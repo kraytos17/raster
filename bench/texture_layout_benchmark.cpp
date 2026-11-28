@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -23,6 +24,7 @@
 #include "raster/memory/soa_mesh.hpp"
 #include "raster/memory/texture.hpp"
 #include "raster/memory/texture_layout.hpp"
+#include "raster/pipeline/rasterizer.hpp"
 #include "raster/render/scene_renderer.hpp"
 
 namespace {
@@ -77,7 +79,8 @@ namespace {
         return order;
     }
 
-    template <typename Mapping> [[nodiscard]]
+    template <typename Mapping>
+    [[nodiscard]]
     std::uint64_t run_pass(
         const Mapping& mapping,
         std::span<const QuadOrigin> order,
@@ -96,7 +99,8 @@ namespace {
         return SDL_GetTicksNS() - start;
     }
 
-    template <typename Mapping> [[nodiscard]]
+    template <typename Mapping>
+    [[nodiscard]]
     double benchmark_layout(
         const char* name, const Mapping& mapping, std::span<const QuadOrigin> order
     ) {
@@ -135,7 +139,8 @@ namespace {
         return ns_per_quad;
     }
 
-    template <typename Texture> [[nodiscard]]
+    template <typename Texture>
+    [[nodiscard]]
     double benchmark_render_scene(
         const char* name,
         const raster::SoAMesh& mesh,
@@ -183,7 +188,8 @@ namespace {
         return static_cast<double>(median);
     }
 
-    template <typename Texture> [[nodiscard]]
+    template <typename Texture>
+    [[nodiscard]]
     double benchmark_scene_configuration(
         const char* name,
         const raster::SoAMesh& mesh,
@@ -201,7 +207,8 @@ namespace {
         return times[times.size() / 2U];
     }
 
-    template <typename Render> [[nodiscard]]
+    template <typename Render>
+    [[nodiscard]]
     std::uint64_t benchmark_frame_times(
         Render& render, const char* failure_message, std::size_t warmups, std::size_t measured
     ) {
@@ -223,6 +230,146 @@ namespace {
 
         std::ranges::sort(times);
         return times[times.size() / 2U];
+    }
+
+    // Isolates the warmed quad-raster stages on one large triangle. Depth
+    // reset happens outside the timed interval; the reject case preloads 1.0
+    // and uses a triangle at z=0.5, while the pass case uses z=1.0 over a
+    // zeroed buffer. `no-op` still exercises all barycentric recovery; the
+    // mask callback only counts visible bits so callback work is kept small.
+    void benchmark_rasterizer_stages(
+        std::size_t width, std::size_t height, std::size_t repetitions
+    ) {
+        if (width < 4U || height < 4U) {
+            throw std::runtime_error("raster-stages requires width and height >= 4");
+        }
+        repetitions = std::max(repetitions, std::size_t{3U});
+        const std::array<raster::ScreenPoint, 3> points{
+            raster::ScreenPoint{.x = 1.0F, .y = 1.0F},
+            raster::ScreenPoint{.x = 1.0F, .y = static_cast<float>(height - 1U)},
+            raster::ScreenPoint{.x = static_cast<float>(width - 1U), .y = 1.0F},
+        };
+        const auto setup = raster::make_screen_triangle(
+            points,
+            std::array<float, 3>{1.0F, 1.0F, 1.0F},
+            std::array<float, 3>{0.5F, 0.5F, 0.5F}
+        );
+        if (!setup) {
+            throw std::runtime_error("raster-stages triangle setup failed");
+        }
+
+        std::vector<float> depth(width * height, 0.0F);
+        auto depth_view = std::mdspan<float, raster::Extents2D>{depth.data(), width, height};
+        std::uint64_t callback_quads = 0U;
+        std::uint64_t depth_writes = 0U;
+        std::uint64_t mask_visits = 0U;
+        constexpr std::size_t warmups = 2U;
+        const auto empty_fragment =
+            [](std::size_t, std::size_t, const raster::QuadBarycentrics&) noexcept {
+        };
+        const auto mask_fragment =
+            [&](std::size_t, std::size_t, const raster::QuadBarycentrics& quad) noexcept {
+            mask_visits += static_cast<std::uint64_t>(std::popcount(quad.visible_mask));
+        };
+        const auto count_fragment =
+            [&](std::size_t, std::size_t, const raster::QuadBarycentrics&) noexcept {
+            ++callback_quads;
+        };
+        const auto time_stage = [&](const char* label, auto&& render, bool clear_depth) {
+            for (std::size_t pass = 0U; pass < warmups; ++pass) {
+                if (clear_depth) {
+                    std::ranges::fill(depth, 0.0F);
+                }
+                render();
+            }
+            std::vector<std::uint64_t> samples{};
+            samples.reserve(repetitions);
+            for (std::size_t pass = 0U; pass < repetitions; ++pass) {
+                // Keep depth reset outside the timed interval. The depth-reject
+                // case uses a stable 1.0 buffer and doesn't write it.
+                if (clear_depth) {
+                    std::ranges::fill(depth, 0.0F);
+                }
+                const auto begin = SDL_GetTicksNS();
+                render();
+                samples.push_back(SDL_GetTicksNS() - begin);
+            }
+            std::ranges::sort(samples);
+            std::println(
+                "raster-stages {}: median {:.3f} ms / {} runs",
+                label,
+                static_cast<double>(samples[samples.size() / 2U]) / 1.0e6,
+                repetitions
+            );
+        };
+
+        raster::RasterRegion region{
+            .min_x = 0U,
+            .min_y = 0U,
+            .max_x = width,
+            .max_y = height,
+        };
+        auto passing_triangle = *setup;
+        passing_triangle.z_ndc = {1.0F, 1.0F, 1.0F};
+        std::ranges::fill(depth, 0.0F);
+        time_stage("coverage+barycentric, no-op callback", [&] noexcept {
+            raster::rasterize_triangle_quads(
+                passing_triangle,
+                width,
+                height,
+                std::optional<std::mdspan<float, raster::Extents2D>>{},
+                empty_fragment,
+                region
+            );
+        }, false);
+        time_stage("coverage+barycentric+mask callback", [&] noexcept {
+            raster::rasterize_triangle_quads(
+                passing_triangle,
+                width,
+                height,
+                std::optional<std::mdspan<float, raster::Extents2D>>{},
+                mask_fragment,
+                region
+            );
+        }, false);
+        std::println("raster-stages mask visits: {}", mask_visits);
+
+        std::ranges::fill(depth, 1.0F);
+        time_stage("coverage+depth reject", [&] noexcept {
+            raster::rasterize_triangle_quads(
+                passing_triangle,
+                width,
+                height,
+                depth_view,
+                empty_fragment,
+                region
+            );
+        }, false);
+        time_stage("coverage+depth pass+no-op callback", [&] noexcept {
+            raster::rasterize_triangle_quads(
+                passing_triangle,
+                width,
+                height,
+                depth_view,
+                empty_fragment,
+                region
+            );
+        }, true);
+        depth_writes = static_cast<std::uint64_t>(
+            std::ranges::count_if(depth, [](float value) noexcept { return value > 0.0F; })
+        );
+        std::println("raster-stages depth writes: {}", depth_writes);
+        time_stage("coverage+depth pass+count callback", [&] noexcept {
+            raster::rasterize_triangle_quads(
+                passing_triangle,
+                width,
+                height,
+                depth_view,
+                count_fragment,
+                region
+            );
+        }, true);
+        std::println("raster-stages callback quads: {}", callback_quads);
     }
 
     void benchmark_thread_scaling(
@@ -339,7 +486,8 @@ namespace {
         std::size_t columns,
         std::size_t triangles_per_chunk,
         std::string_view only = {},
-        std::size_t threads = 0U
+        std::size_t threads = 0U,
+        std::size_t warmups = 1U
     ) {
         const auto mesh =
             raster::make_grid_mesh_tiled(columns, columns, 30.0F, -0.5F, -90.0F, 8.0F, 8U);
@@ -362,7 +510,6 @@ namespace {
             height
         );
 
-        constexpr std::size_t warmups = 1U;
         constexpr std::size_t measured = 5U;
         raster::Framebuffer framebuffer{width, height};
         raster::render::SceneRenderDiagnostics cull_stats{};
@@ -557,7 +704,8 @@ namespace {
         return checksum;
     }
 
-    template <typename Function> [[nodiscard]]
+    template <typename Function>
+    [[nodiscard]]
     std::uint64_t median_timing(Function function, std::size_t warmups, std::size_t samples) {
         for (std::size_t warmup = 0; warmup < warmups; ++warmup) {
             static_cast<void>(function());
@@ -848,6 +996,8 @@ int main(int argc, char* argv[]) noexcept {
                 || first_argument
                 == "scene-cull"
                 || first_argument
+                == "raster-stages"
+                || first_argument
                 == "heap-aging"
             ? first_argument
             : std::string_view{"fetch"};
@@ -903,6 +1053,29 @@ int main(int argc, char* argv[]) noexcept {
             }
 
             benchmark_heap_aging(texture, width, height, chain_nodes, churn_seed);
+            return 0;
+        }
+
+        if (selected_mode == "raster-stages") {
+            const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
+                if (argc <= index) {
+                    return fallback;
+                }
+                const auto parsed = std::string_view(argv[index]);
+                std::size_t value = 0U;
+                for (const auto digit : parsed) {
+                    if (digit < '0' || digit > '9') {
+                        return fallback;
+                    }
+                    value = value * 10U + static_cast<std::size_t>(digit - '0');
+                }
+                return value == 0U ? fallback : value;
+            };
+            benchmark_rasterizer_stages(
+                parse_extent(2, 1920U),
+                parse_extent(3, 1080U),
+                parse_extent(4, 7U)
+            );
             return 0;
         }
 
@@ -976,7 +1149,8 @@ int main(int argc, char* argv[]) noexcept {
                     parse_extent(2, 500U),
                     parse_extent(5, 128U),
                     argc > 6 ? std::string_view{argv[6]} : std::string_view{},
-                    argc > 7 ? parse_extent(7, 0U) : 0U
+                    argc > 7 ? parse_extent(7, 0U) : 0U,
+                    argc > 8 ? parse_extent(8, 1U) : 1U
                 );
                 return 0;
             }
@@ -1041,7 +1215,8 @@ int main(int argc, char* argv[]) noexcept {
         }
         if (selected_mode != "fetch") {
             report_failure(
-                "mode must be fetch, scene, scene-threads, scene-stress, scene-cull, or heap-aging"
+                "mode must be fetch, scene, scene-threads, scene-stress, scene-cull, "
+                "raster-stages, or heap-aging"
             );
             return 2;
         }

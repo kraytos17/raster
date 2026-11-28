@@ -113,9 +113,9 @@ namespace raster::render::detail {
             std::array<float, 4> nz{};
             std::array<float, 4> lane_sun{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
-                red[lane] = static_cast<float>((packed[lane] >> 16U) & 0xFFU) / 255.0F;
-                green[lane] = static_cast<float>((packed[lane] >> 8U) & 0xFFU) / 255.0F;
-                blue[lane] = static_cast<float>(packed[lane] & 0xFFU) / 255.0F;
+                red[lane] = raster::k_byte_to_unit[(packed[lane] >> 16U) & 0xFFU];
+                green[lane] = raster::k_byte_to_unit[(packed[lane] >> 8U) & 0xFFU];
+                blue[lane] = raster::k_byte_to_unit[packed[lane] & 0xFFU];
                 nx[lane] = quad_normal[lane].x;
                 ny[lane] = quad_normal[lane].y;
                 nz[lane] = quad_normal[lane].z;

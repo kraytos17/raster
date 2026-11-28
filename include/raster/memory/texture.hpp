@@ -65,6 +65,17 @@ namespace raster {
         return result;
     }
 
+    // Byte-to-unit lookup replacing byte/255.0F divisions in the unpack
+    // path. Entries are built with the same division expression, so loads
+    // are bit-identical while avoiding 12 divss per quad.
+    inline constexpr std::array<float, 256> k_byte_to_unit = [] {
+        std::array<float, 256> table{};
+        for (std::size_t byte = 0; byte < 256U; ++byte) {
+            table[byte] = static_cast<float>(byte) / 255.0F;
+        }
+        return table;
+    }();
+
     template <typename Layout = std::layout_right>
     class Texture2D {
     public:

@@ -338,6 +338,14 @@ namespace {
         check_layout.template operator()<std::layout_right>();
         check_layout.template operator()<raster::LayoutTiled4x4>();
     }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("byte-to-unit table matches byte division exactly", "[texture][unpack]") {
+        for (std::size_t byte = 0; byte < 256U; ++byte) {
+            const auto expected = static_cast<float>(byte) / 255.0F;
+            REQUIRE(raster::k_byte_to_unit[byte] == expected);
+        }
+    }
 } // namespace
 
 #if defined(__clang__)
