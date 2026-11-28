@@ -38,7 +38,8 @@ namespace raster {
         InvalidGuardBand,
     };
 
-    template <typename T, std::size_t Capacity> struct FixedPolygon {
+    template <typename T, std::size_t Capacity>
+    struct FixedPolygon {
         std::array<T, Capacity> vertices{};
         std::size_t size{};
 
@@ -68,11 +69,13 @@ namespace raster {
         }
     };
 
-    template <typename VaryingsT> struct ClippedTriangle {
+    template <typename VaryingsT>
+    struct ClippedTriangle {
         std::array<VaryingsT, 3> vertices{};
     };
 
-    template <typename VaryingsT> struct ClippedTriangleFan {
+    template <typename VaryingsT>
+    struct ClippedTriangleFan {
         std::array<ClippedTriangle<VaryingsT>, clipped_triangle_capacity> triangles{};
         std::size_t size{};
 
@@ -272,7 +275,8 @@ namespace raster {
     //
     // The with-outcodes entry shares one outcode computation between the
     // coarse frustum reject and the clip itself.
-    template <ShaderProgram Shader> [[nodiscard]]
+    template <ShaderProgram Shader>
+    [[nodiscard]]
     std::expected<ClippedTriangleFan<typename Shader::Varyings>, ClipError>
     clip_triangle_impl_with_masks(
         const Shader& shader,
@@ -401,7 +405,8 @@ namespace raster {
         return fan;
     }
 
-    template <ShaderProgram Shader> [[nodiscard]]
+    template <ShaderProgram Shader>
+    [[nodiscard]]
     std::expected<ClippedTriangleFan<typename Shader::Varyings>, ClipError>
     clip_triangle_impl_with_outcodes(
         const Shader& shader,
@@ -428,7 +433,8 @@ namespace raster {
         );
     }
 
-    template <ShaderProgram Shader> [[nodiscard]]
+    template <ShaderProgram Shader>
+    [[nodiscard]]
     std::expected<ClippedTriangleFan<typename Shader::Varyings>, ClipError> clip_triangle_impl(
         const Shader& shader,
         const typename Shader::Varyings& vertex_a,
@@ -456,7 +462,8 @@ namespace raster {
         );
     }
 
-    template <ShaderProgram Shader> [[nodiscard]]
+    template <ShaderProgram Shader>
+    [[nodiscard]]
     std::expected<ClippedTriangleFan<typename Shader::Varyings>, ClipError> clip_triangle(
         const Shader& shader,
         const typename Shader::Varyings& vertex_a,
@@ -468,7 +475,8 @@ namespace raster {
 
     // Experimental wider X/Y clipping envelope. Near/far remain canonical;
     // the screen-space rasterizer still clamps coverage to the viewport.
-    template <ShaderProgram Shader> [[nodiscard]]
+    template <ShaderProgram Shader>
+    [[nodiscard]]
     std::
         expected<ClippedTriangleFan<typename Shader::Varyings>, ClipError> clip_triangle_guard_band(
             const Shader& shader,

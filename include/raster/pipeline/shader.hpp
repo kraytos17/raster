@@ -30,7 +30,8 @@ namespace raster {
     // perspective-correct alpha values; with all inv_w equal to 1 they are
     // bitwise identical to the screen-space weights.
     struct ShaderBase {
-        template <typename VaryingsT> [[nodiscard]]
+        template <typename VaryingsT>
+        [[nodiscard]]
         constexpr auto interpolate(
             this const auto&,
             const VaryingsT& varying_a,
@@ -42,8 +43,7 @@ namespace raster {
             constexpr auto attribute_count = std::tuple_size_v<decltype(attributes_a)>;
             return [&]<std::size_t... Index>(std::index_sequence<Index...>) {
                 using ResultTuple = std::tuple<
-                    std::remove_cvref_t<std::tuple_element_t<Index, decltype(attributes_a)>>...
-                >;
+                    std::remove_cvref_t<std::tuple_element_t<Index, decltype(attributes_a)>>...>;
                 return ResultTuple{lerp3(
                     std::get<Index>(attributes_a),
                     std::get<Index>(varying_b.attributes()),
@@ -60,7 +60,8 @@ namespace raster {
         // linearly with the same edge parameter t (not with corrected pixel
         // barycentrics). The shader's attributes() tuple is the single list of
         // custom fields that participates in clipping and later rasterization.
-        template <typename VaryingsT> [[nodiscard]]
+        template <typename VaryingsT>
+        [[nodiscard]]
         constexpr auto interpolate_edge(
             this const auto&, const VaryingsT& varying_a, const VaryingsT& varying_b, float t
         ) noexcept {

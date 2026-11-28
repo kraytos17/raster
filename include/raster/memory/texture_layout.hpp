@@ -8,7 +8,8 @@ namespace raster {
     struct LayoutMorton;
 
     namespace detail {
-        template <typename Extents> class LayoutTiled4x4Mapping {
+        template <typename Extents>
+        class LayoutTiled4x4Mapping {
         public:
 
             using extents_type = Extents;
@@ -83,7 +84,8 @@ namespace raster {
             extents_type extents_{};
         };
 
-        template <typename Extents> class LayoutMortonMapping {
+        template <typename Extents>
+        class LayoutMortonMapping {
         public:
 
             using extents_type = Extents;
@@ -167,10 +169,12 @@ namespace raster {
     } // namespace detail
 
     struct LayoutTiled4x4 {
-        template <typename Extents> using mapping = detail::LayoutTiled4x4Mapping<Extents>;
+        template <typename Extents>
+        using mapping = detail::LayoutTiled4x4Mapping<Extents>;
     };
 
     struct LayoutMorton {
-        template <typename Extents> using mapping = detail::LayoutMortonMapping<Extents>;
+        template <typename Extents>
+        using mapping = detail::LayoutMortonMapping<Extents>;
     };
 } // namespace raster

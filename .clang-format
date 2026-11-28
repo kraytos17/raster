@@ -1,5 +1,6 @@
 BasedOnStyle: LLVM
 
+# Rustfmt-inspired layout
 IndentWidth: 4
 TabWidth: 4
 UseTab: Never
@@ -12,26 +13,28 @@ NamespaceIndentation: All
 
 ColumnLimit: 100
 
-# --- Brackets: block indent, one item per line when too long ---
+# Brackets and argument layout
 AlignAfterOpenBracket: BlockIndent
 AlignOperands: DontAlign
 BinPackArguments: false
 BinPackParameters: OnePerLine
 BinPackLongBracedList: false
 AllowAllArgumentsOnNextLine: false
-BreakBeforeTemplateCloser: true
+BreakBeforeTemplateCloser: false
 Cpp11BracedListStyle: true
 
-# --- Operators: break before them, one per line ---
+# Operators and expressions
 BreakBeforeBinaryOperators: NonAssignment
 BreakBinaryOperations: OnePerLine
 BreakBeforeTernaryOperators: true
+PenaltyBreakAssignment: 2
+PenaltyBreakBeforeFirstCallParameter: 2
 
-# --- Braces: K&R style, `} else {` ---
+# Braces: K&R
 BreakBeforeBraces: Attach
 InsertNewlineAtEOF: true
 
-# --- Short constructs: rustfmt only keeps empty blocks/structs on one line ---
+# Keep control flow and non-empty constructs on multiple lines.
 AllowShortFunctionsOnASingleLine: Empty
 AllowShortRecordOnASingleLine: Empty
 AllowShortBlocksOnASingleLine: Never
@@ -43,11 +46,11 @@ AllowShortNamespacesOnASingleLine: false
 AllowShortLambdasOnASingleLine: Inline
 AllowShortCompoundRequirementOnASingleLine: true
 
-# --- Signatures & C++20/23 Concepts ---
+# Signatures and C++20/23 concepts
 BreakAfterReturnType: Automatic
 PenaltyReturnTypeOnItsOwnLine: 1000
 BreakAfterAttributes: Always
-BreakTemplateDeclarations: No
+BreakTemplateDeclarations: Yes
 BreakBeforeConceptDeclarations: Never
 RequiresClausePosition: OwnLine
 RequiresExpressionIndentation: OuterScope
@@ -57,7 +60,7 @@ BreakConstructorInitializers: AfterColon
 BreakInheritanceList: AfterColon
 PackConstructorInitializers: Never
 
-# --- Trailing commas, blank lines, comments ---
+# Blank lines, comments, and trailing commas
 EnumTrailingComma: Insert
 MaxEmptyLinesToKeep: 1
 KeepEmptyLines:
@@ -74,20 +77,20 @@ SpacesBeforeTrailingComments: 1
 ReflowComments: Never
 BreakStringLiterals: false
 
-# --- Alignment: rustfmt never aligns columns ---
+# Do not vertically align unrelated declarations or assignments.
 AlignConsecutiveAssignments: None
 AlignConsecutiveDeclarations: None
 AlignConsecutiveMacros: None
 AlignConsecutiveBitFields: None
 AlignArrayOfStructures: None
 
-# --- Syntax cleanup ---
+# Syntax cleanup
 InsertBraces: true
 RemoveSemicolon: true
 RemoveParentheses: ReturnStatement
 SortUsingDeclarations: LexicographicNumeric
 
-# --- Misc ---
+# Miscellaneous
 PointerAlignment: Left
 ReferenceAlignment: Left
 SpaceBeforeParens: ControlStatements
@@ -99,7 +102,7 @@ IntegerLiteralSeparator:
   Hex: 0
 Standard: Latest
 
-# --- Includes: std first, then project ---
+# Includes: standard/library headers first, then project headers.
 IncludeBlocks: Regroup
 IncludeCategories:
   - Regex: '^<.*>'

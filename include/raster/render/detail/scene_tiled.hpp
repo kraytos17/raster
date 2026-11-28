@@ -21,7 +21,8 @@
 #include "raster/render/scene_renderer.hpp"
 
 namespace raster::render::detail {
-    template <typename Layout> struct TileRenderState {
+    template <typename Layout>
+    struct TileRenderState {
         explicit TileRenderState(std::size_t concurrency) :
             executor{concurrency} {}
 
@@ -60,7 +61,8 @@ namespace raster::render::detail {
         std::vector<std::vector<PreparedTriangle<DepthShader>>> thread_shadow_prepared{};
     };
 
-    template <typename Layout> [[nodiscard]]
+    template <typename Layout>
+    [[nodiscard]]
     bool draw_tiled_mesh(
         Framebuffer& framebuffer,
         FloorShader<Layout>& shader,
@@ -180,7 +182,8 @@ namespace raster::render::detail {
     // Depth-only shadow pass over tiles: parallel prepare into per-worker
     // scratch, ordered merge, parallel bin, then one worker per shadow-map
     // tile rasterizing depth with a no-op fragment.
-    template <typename Layout> [[nodiscard]]
+    template <typename Layout>
+    [[nodiscard]]
     bool render_shadow_map_tiled(
         ShadowMap& shadow,
         DepthShader& light_shader,

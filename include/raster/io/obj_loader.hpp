@@ -237,7 +237,11 @@ namespace raster {
                     return std::unexpected{AssetError::IndexOutOfBounds};
                 }
 
-                const ObjVertexKey key{.position = *position, .uv = *uv, .normal = *normal};
+                const ObjVertexKey key{
+                    .position = *position,
+                    .uv = *uv,
+                    .normal = *normal,
+                };
                 if (const auto found = unified_vertices.find(key);
                     found != unified_vertices.end()) {
                     return found->second;

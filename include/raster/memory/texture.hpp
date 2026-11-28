@@ -65,7 +65,8 @@ namespace raster {
         return result;
     }
 
-    template <typename Layout = std::layout_right> class Texture2D {
+    template <typename Layout = std::layout_right>
+    class Texture2D {
     public:
 
         using Extents = std::dextents<std::size_t, 2>;

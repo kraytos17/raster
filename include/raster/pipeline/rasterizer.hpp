@@ -329,7 +329,8 @@ namespace raster {
     // its bounding box and the viewport, walking aligned 2x2 pixel quads.
     // Coverage uses the biased edge values; the fragment callback receives
     // unbiased screen-space weights plus perspective-correct weights.
-    template <FragmentCallback Fragment> void rasterize_triangle(
+    template <FragmentCallback Fragment>
+    void rasterize_triangle(
         const ScreenTriangle& triangle,
         std::size_t viewport_width,
         std::size_t viewport_height,
@@ -361,7 +362,8 @@ namespace raster {
     // visibility mask — a fully occluded quad skips perspective recovery and
     // fragment shading entirely — and passing pixels write depth before
     // shading.
-    template <FragmentCallback Fragment> void rasterize_triangle(
+    template <FragmentCallback Fragment>
+    void rasterize_triangle(
         const ScreenTriangle& triangle,
         std::size_t viewport_width,
         std::size_t viewport_height,
@@ -390,7 +392,8 @@ namespace raster {
         );
     }
 
-    template <QuadFragmentCallback Fragment> void rasterize_triangle_quads(
+    template <QuadFragmentCallback Fragment>
+    void rasterize_triangle_quads(
         const ScreenTriangle& triangle,
         std::size_t viewport_width,
         std::size_t viewport_height,
@@ -406,7 +409,8 @@ namespace raster {
         );
     }
 
-    template <QuadFragmentCallback Fragment> void rasterize_triangle_quads(
+    template <QuadFragmentCallback Fragment>
+    void rasterize_triangle_quads(
         const ScreenTriangle& triangle,
         std::size_t viewport_width,
         std::size_t viewport_height,

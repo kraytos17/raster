@@ -75,7 +75,8 @@ namespace raster {
             std::span<const ScreenTriangle>, std::size_t, std::size_t, TileBins&
         );
 
-        template <typename Executor, typename Prepared> friend void bin_triangles(
+        template <typename Executor, typename Prepared>
+        friend void bin_triangles(
             const std::vector<std::vector<Prepared>>&,
             std::size_t,
             std::size_t,
@@ -116,7 +117,8 @@ namespace raster {
         }
     } // namespace detail
 
-    template <typename Executor, typename Prepared> void bin_triangles(
+    template <typename Executor, typename Prepared>
+    void bin_triangles(
         const std::vector<std::vector<Prepared>>& worker_triangles,
         std::size_t viewport_width,
         std::size_t viewport_height,

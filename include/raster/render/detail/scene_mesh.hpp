@@ -23,7 +23,8 @@
 namespace raster::render::detail {
     // Shared vertex-fetch, frustum-reject, and clip prologue for the serial
     // and tiled prepare paths.
-    template <typename Shader> [[nodiscard]]
+    template <typename Shader>
+    [[nodiscard]]
     inline bool clip_source_triangle(
         Shader& shader,
         const SoAMesh& mesh,
@@ -95,7 +96,8 @@ namespace raster::render::detail {
 
     // Per-quad mip selection shared by the serial and tiled rasterize paths.
     // The metallic-roughness texture gets its own LOD from its own size.
-    template <typename Layout> inline void compute_quad_lods(
+    template <typename Layout>
+    inline void compute_quad_lods(
         const FloorShader<Layout>& shader,
         const QuadDerivatives& derivatives,
         float& lod,
@@ -115,7 +117,8 @@ namespace raster::render::detail {
             : lod;
     }
 
-    template <typename Layout> void draw_mesh_triangle(
+    template <typename Layout>
+    void draw_mesh_triangle(
         Framebuffer& framebuffer,
         FloorShader<Layout>& shader,
         const typename FloorShader<Layout>::Varyings& varying_a,
@@ -205,7 +208,8 @@ namespace raster::render::detail {
         );
     }
 
-    template <typename Layout> [[nodiscard]]
+    template <typename Layout>
+    [[nodiscard]]
     bool draw_mesh(
         Framebuffer& framebuffer,
         FloorShader<Layout>& shader,
@@ -274,12 +278,14 @@ namespace raster::render::detail {
         return true;
     }
 
-    template <typename Shader> struct PreparedTriangle {
+    template <typename Shader>
+    struct PreparedTriangle {
         ScreenTriangle setup{};
         std::array<typename Shader::Varyings, 3> vertices{};
     };
 
-    template <typename Shader> [[nodiscard]]
+    template <typename Shader>
+    [[nodiscard]]
     bool prepare_mesh(
         Shader& shader,
         const SoAMesh& mesh,
@@ -391,7 +397,8 @@ namespace raster::render::detail {
         return true;
     }
 
-    template <typename Layout> void rasterize_prepared_triangle(
+    template <typename Layout>
+    void rasterize_prepared_triangle(
         Framebuffer& framebuffer,
         FloorShader<Layout>& shader,
         const PreparedTriangle<FloorShader<Layout>>& triangle,

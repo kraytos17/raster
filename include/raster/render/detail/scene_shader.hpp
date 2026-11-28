@@ -21,7 +21,8 @@
 #include "raster/render/scene_renderer.hpp"
 
 namespace raster::render::detail {
-    template <typename Layout> struct FloorShader final : ShaderBase {
+    template <typename Layout>
+    struct FloorShader final : ShaderBase {
         struct Uniforms {
             Mat4f model_view_projection{};
             Mat4f light_view_projection{};
@@ -78,7 +79,8 @@ namespace raster::render::detail {
         // it) and substitutes a zero placeholder to keep the tuple shape
         // stable. The skipped lerp also frees registers across the texture
         // and shadow calls in the per-quad fragment.
-        template <typename VaryingsT> [[nodiscard]]
+        template <typename VaryingsT>
+        [[nodiscard]]
         constexpr auto interpolate(
             const VaryingsT& varying_a,
             const VaryingsT& varying_b,

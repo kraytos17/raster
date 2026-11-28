@@ -9,7 +9,8 @@
 #include "raster/memory/framebuffer.hpp"
 
 namespace raster {
-    template <typename T> using AlignedVector = std::vector<T, AlignedAllocator<T>>;
+    template <typename T>
+    using AlignedVector = std::vector<T, AlignedAllocator<T>>;
 
     // Geometry streams are separate, contiguous, 64-byte-aligned arrays.
     // indices contains unified SoA vertex indices in triangle triplets.

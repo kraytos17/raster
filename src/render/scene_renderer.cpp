@@ -81,7 +81,8 @@ namespace raster::render {
             detail::TileRenderState<LayoutTiled4x4>{concurrency} {}
     };
 
-    template <typename Layout> [[nodiscard]]
+    template <typename Layout>
+    [[nodiscard]]
     bool render_scene_impl(
         Framebuffer& framebuffer,
         const SoAMesh& mesh,

@@ -13,7 +13,8 @@
 #endif
 
 namespace {
-    template <typename T> const T& checked(const std::optional<T>& value) {
+    template <typename T>
+    const T& checked(const std::optional<T>& value) {
         if (!value.has_value()) {
             throw std::runtime_error("expected loaded material texture");
         }

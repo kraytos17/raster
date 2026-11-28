@@ -20,7 +20,8 @@ namespace raster::render::detail {
     // Shared quad store: one wide trilinear sample per quad for the
     // textured path (scalar gathers, wide blend/mix/pack), scalar
     // fragment loop for solid-debug and checker fallbacks.
-    template <typename ColorView, typename Layout> void store_shaded_quad(
+    template <typename ColorView, typename Layout>
+    void store_shaded_quad(
         ColorView color,
         FloorShader<Layout>& shader,
         const typename FloorShader<Layout>::Varyings& varying_a,
