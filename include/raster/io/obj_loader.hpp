@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -218,6 +219,130 @@ namespace raster {
     // Parses v/vt/vn triangle and polygon faces, resolving positive and
     // negative Wavefront indices and deduplicating unified tuples in a flat_map.
     // Polygon faces are triangulated as a fan (v0, vi, vi+1).
+    // Tangent frames are derived per vertex after indexing: per-triangle
+    // UV-gradient tangents are accumulated in mesh order, then each frame is
+    // orthogonalized against its normal. Degenerate UV triangles contribute
+    // nothing; a zero accumulated tangent falls back to a deterministic
+    // perpendicular so every vertex still gets a defined frame.
+    namespace detail {
+        struct TangentPair {
+            Vec3f direction{};
+            Vec3f bitangent{};
+        };
+
+        // UV-gradient tangent pair for one triangle; both vectors are zero
+        // when the UV triangle is degenerate, contributing nothing.
+        [[nodiscard]]
+        inline TangentPair triangle_tangents(
+            const Vec3f& p0,
+            const Vec3f& p1,
+            const Vec3f& p2,
+            const Vec2f& uv0,
+            const Vec2f& uv1,
+            const Vec2f& uv2
+        ) noexcept {
+            const auto edge1 = Vec3f{
+                .x = p1.x - p0.x,
+                .y = p1.y - p0.y,
+                .z = p1.z - p0.z,
+            };
+            const auto edge2 = Vec3f{
+                .x = p2.x - p0.x,
+                .y = p2.y - p0.y,
+                .z = p2.z - p0.z,
+            };
+
+            const auto delta1 = Vec2f{.x = uv1.x - uv0.x, .y = uv1.y - uv0.y};
+            const auto delta2 = Vec2f{.x = uv2.x - uv0.x, .y = uv2.y - uv0.y};
+            const auto denominator = delta1.x * delta2.y - delta2.x * delta1.y;
+            if (denominator == 0.0F) {
+                return TangentPair{};
+            }
+
+            const auto scale = 1.0F / denominator;
+            return TangentPair{
+                .direction =
+                    Vec3f{
+                        .x = (edge1.x * delta2.y - edge2.x * delta1.y) * scale,
+                        .y = (edge1.y * delta2.y - edge2.y * delta1.y) * scale,
+                        .z = (edge1.z * delta2.y - edge2.z * delta1.y) * scale,
+                    },
+                .bitangent = Vec3f{
+                    .x = (edge2.x * delta1.x - edge1.x * delta2.x) * scale,
+                    .y = (edge2.y * delta1.x - edge1.y * delta2.x) * scale,
+                    .z = (edge2.z * delta1.x - edge1.z * delta2.x) * scale,
+                },
+            };
+        }
+
+        [[nodiscard]]
+        inline Vec3f fallback_tangent(const Vec3f& normal) noexcept {
+            const auto helper = std::fabs(normal.y) < 0.99F
+                ? Vec3f{.x = 0.0F, .y = 1.0F, .z = 0.0F}
+                : Vec3f{.x = 1.0F, .y = 0.0F, .z = 0.0F};
+            return normalize(cross(helper, normal));
+        }
+
+        // Derives per-vertex tangent frames for a fully indexed mesh:
+        // per-triangle UV-gradient tangents accumulate in mesh order, then
+        // each frame is orthogonalized against its normal with handedness
+        // from the accumulated bitangent. Degenerate UV triangles contribute
+        // nothing; a zero accumulated tangent falls back to a deterministic
+        // perpendicular so every vertex still gets a defined frame.
+        inline void compute_tangent_frames(SoAMesh& mesh) {
+            const auto vertex_count = mesh.positions.size();
+            std::vector<Vec3f> accumulated_tan(vertex_count);
+            std::vector<Vec3f> accumulated_bit(vertex_count);
+            for (std::size_t base = 0; base + 3U <= mesh.indices.size(); base += 3U) {
+                const auto i0 = static_cast<std::size_t>(mesh.indices[base]);
+                const auto i1 = static_cast<std::size_t>(mesh.indices[base + 1U]);
+                const auto i2 = static_cast<std::size_t>(mesh.indices[base + 2U]);
+                const auto pair = triangle_tangents(
+                    mesh.positions[i0],
+                    mesh.positions[i1],
+                    mesh.positions[i2],
+                    mesh.uvs[i0],
+                    mesh.uvs[i1],
+                    mesh.uvs[i2]
+                );
+                for (const auto target : {i0, i1, i2}) {
+                    accumulated_tan[target] = Vec3f{
+                        .x = accumulated_tan[target].x + pair.direction.x,
+                        .y = accumulated_tan[target].y + pair.direction.y,
+                        .z = accumulated_tan[target].z + pair.direction.z,
+                    };
+                    accumulated_bit[target] = Vec3f{
+                        .x = accumulated_bit[target].x + pair.bitangent.x,
+                        .y = accumulated_bit[target].y + pair.bitangent.y,
+                        .z = accumulated_bit[target].z + pair.bitangent.z,
+                    };
+                }
+            }
+
+            mesh.tangents.reserve(vertex_count);
+            for (std::size_t vertex = 0; vertex < vertex_count; ++vertex) {
+                const auto normal = mesh.normals[vertex];
+                const auto projection = dot(normal, accumulated_tan[vertex]);
+                auto tangent = Vec3f{
+                    .x = accumulated_tan[vertex].x - normal.x * projection,
+                    .y = accumulated_tan[vertex].y - normal.y * projection,
+                    .z = accumulated_tan[vertex].z - normal.z * projection,
+                };
+                if (length_squared(tangent) == 0.0F) {
+                    tangent = fallback_tangent(normal);
+                } else {
+                    tangent = normalize(tangent);
+                }
+
+                const auto handedness =
+                    dot(cross(normal, tangent), accumulated_bit[vertex]) < 0.0F ? -1.0F : 1.0F;
+                mesh.tangents.push_back(
+                    Vec4f{.x = tangent.x, .y = tangent.y, .z = tangent.z, .w = handedness}
+                );
+            }
+        }
+    } // namespace detail
+
     [[nodiscard]]
     inline std::expected<SoAMesh, AssetError> parse_obj_buffer(std::string_view content) noexcept {
         try {
@@ -388,6 +513,7 @@ namespace raster {
             if (mesh.indices.empty()) {
                 return std::unexpected{AssetError::EmptyMesh};
             }
+            detail::compute_tangent_frames(mesh);
             return mesh;
         } catch (...) {
             return std::unexpected{AssetError::AllocationFailed};

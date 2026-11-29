@@ -63,8 +63,10 @@ namespace raster::platform {
             raster::pbr::Material pbr_factors{};
             raster::Texture2D<raster::LayoutTiled4x4> pbr_base_color_texture{};
             raster::Texture2D<raster::LayoutTiled4x4> pbr_metallic_roughness_texture{};
+            raster::Texture2D<raster::LayoutTiled4x4> pbr_normal_map_texture{};
             bool pbr_material_loaded{};
             bool pbr_has_metallic_roughness_texture{};
+            bool pbr_has_normal_map_texture{};
             raster::render::TileRenderer tile_renderer{raster::resolve_tile_workers(
                 static_cast<std::size_t>(std::thread::hardware_concurrency()),
                 requested_tile_workers()
@@ -168,6 +170,11 @@ namespace raster::platform {
                     state.pbr_metallic_roughness_texture =
                         std::move(pbr_material->metallic_roughness_texture.value());
                     state.pbr_has_metallic_roughness_texture = true;
+                }
+                if (pbr_material->normal_map_texture.has_value()) {
+                    state.pbr_normal_map_texture =
+                        std::move(pbr_material->normal_map_texture.value());
+                    state.pbr_has_normal_map_texture = true;
                 }
                 state.pbr_material_loaded = true;
             }
@@ -468,6 +475,8 @@ namespace raster::platform {
         const auto* metallic_roughness = use_pbr && state.pbr_has_metallic_roughness_texture
             ? &state.pbr_metallic_roughness_texture
             : nullptr;
+        const auto* normal_map =
+            use_pbr && state.pbr_has_normal_map_texture ? &state.pbr_normal_map_texture : nullptr;
 
         const auto check_render_allocations = state.clip_stress_test && state.tile_renderer_warmed;
         bool rendered = false;
@@ -489,7 +498,8 @@ namespace raster::platform {
                 state.camera,
                 use_pbr ? raster::render::SceneShading::Pbr : raster::render::SceneShading::Diffuse,
                 state.pbr_factors,
-                metallic_roughness
+                metallic_roughness,
+                normal_map
             );
             if (rendered && state.free_look_test && state.free_look_framebuffer) {
                 upscale_nearest(*state.free_look_framebuffer, state.framebuffer);

@@ -30,6 +30,9 @@ namespace raster {
         mesh.positions.reserve((columns + 1U) * (rows + 1U));
         mesh.normals.reserve((columns + 1U) * (rows + 1U));
         mesh.uvs.reserve((columns + 1U) * (rows + 1U));
+        // Analytic frame: +u runs along +X, +v along +Z, normal is +Y, so
+        // cross(N, T) is -Z and the handedness is -1 to recover +Z.
+        mesh.tangents.reserve((columns + 1U) * (rows + 1U));
         mesh.indices.reserve(columns * rows * 6U);
         for (std::size_t row = 0; row <= rows; ++row) {
             const auto v = static_cast<float>(row) / static_cast<float>(rows);
@@ -45,6 +48,7 @@ namespace raster {
 
                 mesh.normals.push_back(Vec3f{.x = 0.0F, .y = 1.0F, .z = 0.0F});
                 mesh.uvs.push_back(Vec2f{.x = u * uv_repeat, .y = v * uv_repeat});
+                mesh.tangents.push_back(Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = -1.0F});
             }
         }
 
@@ -87,6 +91,9 @@ namespace raster {
         mesh.positions.reserve((columns + 1U) * (rows + 1U));
         mesh.normals.reserve((columns + 1U) * (rows + 1U));
         mesh.uvs.reserve((columns + 1U) * (rows + 1U));
+        // Analytic frame: +u runs along +X, +v along +Z, normal is +Y, so
+        // cross(N, T) is -Z and the handedness is -1 to recover +Z.
+        mesh.tangents.reserve((columns + 1U) * (rows + 1U));
         mesh.indices.reserve(columns * rows * 6U);
         for (std::size_t row = 0; row <= rows; ++row) {
             const auto v = static_cast<float>(row) / static_cast<float>(rows);
@@ -102,6 +109,7 @@ namespace raster {
 
                 mesh.normals.push_back(Vec3f{.x = 0.0F, .y = 1.0F, .z = 0.0F});
                 mesh.uvs.push_back(Vec2f{.x = u * uv_repeat, .y = v * uv_repeat});
+                mesh.tangents.push_back(Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = -1.0F});
             }
         }
 

@@ -57,6 +57,7 @@ namespace {
         REQUIRE(material->factors.perceptual_roughness == 1.0F);
         REQUIRE_FALSE(material->base_color_texture.has_value());
         REQUIRE_FALSE(material->metallic_roughness_texture.has_value());
+        REQUIRE_FALSE(material->normal_map_texture.has_value());
 
         const auto factors_only =
             raster::load_pbr_material_buffer("metallic 0.4\n", std::filesystem::path{"assets"});
@@ -68,7 +69,8 @@ namespace {
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("material sidecar buffer resolves sibling texture paths", "[asset][material]") {
         constexpr std::string_view source = "base_color_texture ../textures/pbr_base.tga\n"
-                                            "metallic_roughness_texture ../textures/pbr_mr.tga\n";
+                                            "metallic_roughness_texture ../textures/pbr_mr.tga\n"
+                                            "normal_map_texture ../textures/pbr_mr.tga\n";
         const auto material = raster::load_pbr_material_buffer(
             source,
             std::filesystem::path{RASTER_ASSET_DIR} / "materials"
@@ -76,6 +78,11 @@ namespace {
         REQUIRE(material.has_value());
         REQUIRE(material->base_color_texture.has_value());
         REQUIRE(material->metallic_roughness_texture.has_value());
+        REQUIRE(material->normal_map_texture.has_value());
+        REQUIRE(
+            checked(material->normal_map_texture).color_space()
+            == raster::TextureColorSpace::EncodedBytes
+        );
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
@@ -157,7 +164,8 @@ namespace {
                 loaded->factors,
                 loaded->metallic_roughness_texture.has_value()
                     ? &checked(loaded->metallic_roughness_texture)
-                    : nullptr
+                    : nullptr,
+                nullptr
             )
         );
         raster::render::TileRenderer renderer{3U};
@@ -175,7 +183,8 @@ namespace {
             loaded->factors,
             loaded->metallic_roughness_texture.has_value()
                 ? &checked(loaded->metallic_roughness_texture)
-                : nullptr
+                : nullptr,
+            nullptr
         ));
         REQUIRE(tiled.color_storage == serial.color_storage);
         REQUIRE(tiled.depth_storage == serial.depth_storage);

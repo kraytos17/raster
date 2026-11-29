@@ -37,12 +37,24 @@ namespace raster::render::detail {
         const auto vertex_a = static_cast<std::size_t>(mesh.indices[index_base]);
         const auto vertex_b = static_cast<std::size_t>(mesh.indices[index_base + 1U]);
         const auto vertex_c = static_cast<std::size_t>(mesh.indices[index_base + 2U]);
-        const auto varying_a =
-            shader.vertex(mesh.positions[vertex_a], mesh.uvs[vertex_a], mesh.normals[vertex_a]);
-        const auto varying_b =
-            shader.vertex(mesh.positions[vertex_b], mesh.uvs[vertex_b], mesh.normals[vertex_b]);
-        const auto varying_c =
-            shader.vertex(mesh.positions[vertex_c], mesh.uvs[vertex_c], mesh.normals[vertex_c]);
+        const auto varying_a = shader.vertex(
+            mesh.positions[vertex_a],
+            mesh.uvs[vertex_a],
+            mesh.normals[vertex_a],
+            mesh.tangent_or_default(vertex_a)
+        );
+        const auto varying_b = shader.vertex(
+            mesh.positions[vertex_b],
+            mesh.uvs[vertex_b],
+            mesh.normals[vertex_b],
+            mesh.tangent_or_default(vertex_b)
+        );
+        const auto varying_c = shader.vertex(
+            mesh.positions[vertex_c],
+            mesh.uvs[vertex_c],
+            mesh.normals[vertex_c],
+            mesh.tangent_or_default(vertex_c)
+        );
 
         ++local.source_triangles;
         if (!raster::detail::finite(varying_a.clip_pos)
@@ -95,13 +107,15 @@ namespace raster::render::detail {
     }
 
     // Per-quad mip selection shared by the serial and tiled rasterize paths.
-    // The metallic-roughness texture gets its own LOD from its own size.
+    // The metallic-roughness texture gets its own LOD from its own size, as
+    // does the normal map; both fall back to the base LOD when absent.
     template <typename Layout>
     inline void compute_quad_lods(
         const FloorShader<Layout>& shader,
         const QuadDerivatives& derivatives,
         float& lod,
-        float& mr_lod
+        float& mr_lod,
+        float& normal_lod
     ) noexcept {
         lod = mip_lod(
             derivatives,
@@ -113,6 +127,13 @@ namespace raster::render::detail {
                   derivatives,
                   shader.uniforms.metallic_roughness_texture->width(),
                   shader.uniforms.metallic_roughness_texture->height()
+              )
+            : lod;
+        normal_lod = shader.uniforms.normal_map != nullptr
+            ? mip_lod(
+                  derivatives,
+                  shader.uniforms.normal_map->width(),
+                  shader.uniforms.normal_map->height()
               )
             : lod;
     }
@@ -175,6 +196,7 @@ namespace raster::render::detail {
             std::array<Vec3f, 4> quad_normal{};
             std::array<Vec3f, 4> quad_position{};
             std::array<Vec4f, 4> quad_light{};
+            std::array<Vec4f, 4> quad_tangent{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 const auto& barycentrics = quad.lanes[lane];
                 const auto attributes =
@@ -184,12 +206,14 @@ namespace raster::render::detail {
                 quad_normal[lane] = std::get<1>(attributes);
                 quad_position[lane] = std::get<2>(attributes);
                 quad_light[lane] = std::get<3>(attributes);
+                quad_tangent[lane] = std::get<4>(attributes);
             }
 
             const auto derivatives = quad_derivatives(quad_uv);
             float lod = 0.0F;
             float mr_lod = 0.0F;
-            compute_quad_lods(shader, derivatives, lod, mr_lod);
+            float normal_lod = 0.0F;
+            compute_quad_lods(shader, derivatives, lod, mr_lod, normal_lod);
             store_shaded_quad(
                 color,
                 shader,
@@ -201,8 +225,10 @@ namespace raster::render::detail {
                 quad_normal,
                 quad_position,
                 quad_light,
+                quad_tangent,
                 lod,
-                mr_lod
+                mr_lod,
+                normal_lod
             );
         }
         );
@@ -418,6 +444,7 @@ namespace raster::render::detail {
             std::array<Vec3f, 4> quad_normal{};
             std::array<Vec3f, 4> quad_position{};
             std::array<Vec4f, 4> quad_light{};
+            std::array<Vec4f, 4> quad_tangent{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 const auto attributes =
                     shader.interpolate(varying_a, varying_b, varying_c, quad.lanes[lane]);
@@ -426,12 +453,14 @@ namespace raster::render::detail {
                 quad_normal[lane] = std::get<1>(attributes);
                 quad_position[lane] = std::get<2>(attributes);
                 quad_light[lane] = std::get<3>(attributes);
+                quad_tangent[lane] = std::get<4>(attributes);
             }
 
             const auto derivatives = quad_derivatives(quad_uv);
             float lod = 0.0F;
             float mr_lod = 0.0F;
-            compute_quad_lods(shader, derivatives, lod, mr_lod);
+            float normal_lod = 0.0F;
+            compute_quad_lods(shader, derivatives, lod, mr_lod, normal_lod);
             store_shaded_quad(
                 color,
                 shader,
@@ -443,8 +472,10 @@ namespace raster::render::detail {
                 quad_normal,
                 quad_position,
                 quad_light,
+                quad_tangent,
                 lod,
-                mr_lod
+                mr_lod,
+                normal_lod
             );
         },
             region

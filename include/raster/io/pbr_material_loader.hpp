@@ -19,6 +19,7 @@ namespace raster {
         pbr::Material factors{};
         std::optional<Texture2D<LayoutTiled4x4>> base_color_texture{};
         std::optional<Texture2D<LayoutTiled4x4>> metallic_roughness_texture{};
+        std::optional<Texture2D<LayoutTiled4x4>> normal_map_texture{};
     };
 
     namespace material_detail {
@@ -88,10 +89,10 @@ namespace raster {
     } // namespace material_detail
 
     // Format is project-owned (not OBJ MTL or glTF): `base_color r g b`,
-    // `metallic m`, `roughness r`, `base_color_texture path`, and
-    // `metallic_roughness_texture path`. Texture paths are relative to the
-    // descriptor. Per-face materials are not represented; this descriptor
-    // applies to one renderer draw.
+    // `metallic m`, `roughness r`, `base_color_texture path`,
+    // `metallic_roughness_texture path`, and `normal_map_texture path`.
+    // Texture paths are relative to the descriptor. Per-face materials are
+    // not represented; this descriptor applies to one renderer draw.
     [[nodiscard]]
     inline std::expected<LoadedPbrMaterial, AssetError> load_pbr_material_buffer(
         std::string_view source, const std::filesystem::path& base_directory
@@ -161,7 +162,14 @@ namespace raster {
                     } else {
                         material.factors.perceptual_roughness = pbr::saturate(*parsed);
                     }
-                } else if (key == "base_color_texture" || key == "metallic_roughness_texture") {
+                } else if (
+                    key
+                    == "base_color_texture"
+                    || key
+                    == "metallic_roughness_texture"
+                    || key
+                    == "normal_map_texture"
+                ) {
                     if (payload.empty() || payload.find_first_of(" \t") != std::string_view::npos) {
                         return std::unexpected{AssetError::MalformedMaterial};
                     }
@@ -178,8 +186,13 @@ namespace raster {
                     }
                     if (key == "base_color_texture") {
                         material.base_color_texture.emplace(*image, TextureColorSpace::Srgb);
-                    } else {
+                    } else if (key == "metallic_roughness_texture") {
                         material.metallic_roughness_texture.emplace(
+                            *image,
+                            TextureColorSpace::EncodedBytes
+                        );
+                    } else {
+                        material.normal_map_texture.emplace(
                             *image,
                             TextureColorSpace::EncodedBytes
                         );

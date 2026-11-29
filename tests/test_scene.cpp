@@ -142,6 +142,7 @@ namespace {
                 raster::render::SceneShading::Diffuse,
                 raster::pbr::Material(),
                 nullptr,
+                nullptr,
                 &serial_diagnostics
             )
         );
@@ -157,6 +158,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             &tiled_diagnostics
         ));
@@ -242,6 +244,7 @@ namespace {
                 raster::render::SceneShading::Diffuse,
                 raster::pbr::Material(),
                 nullptr,
+                nullptr,
                 &serial_diagnostics
             )
         );
@@ -257,6 +260,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             &tiled_diagnostics
         ));
@@ -347,6 +351,7 @@ namespace {
                 raster::render::SceneShading::Pbr,
                 raster::pbr::Material{},
                 nullptr,
+                nullptr,
                 &whole_stats,
                 {},
                 &view_origin
@@ -365,6 +370,7 @@ namespace {
             raster::render::SceneShading::Pbr,
             raster::pbr::Material{},
             nullptr,
+            nullptr,
             &unchunked_stats,
             {},
             &view_origin
@@ -381,6 +387,7 @@ namespace {
             camera,
             raster::render::SceneShading::Pbr,
             raster::pbr::Material{},
+            nullptr,
             nullptr,
             &chunk_stats,
             chunks,
@@ -418,6 +425,7 @@ namespace {
             camera,
             raster::render::SceneShading::Pbr,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             &distant_stats,
             distant_chunks,
@@ -972,6 +980,47 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("scalar fragment perturbs normals from the tangent map", "[scene][shader][normal]") {
+        // 2x2 normal map with the tilted texel at (0,0) and flat texels
+        // elsewhere; uv (0.25, 0.25) at lod 0 lands exactly on texel (0,0)
+        // (texel coordinate 0.0, fractions 0.0), so a UV mix-up would sample
+        // a flat texel and the exact expectation below would fail loudly.
+        // Tilted (255, 128, 128) decodes to (1.0, 0.0039, 0.0039): against
+        // the (0, 0.6, 0.8) sun the gain is 0.4 + 0.6 * 0.0055 ~= 0.4033,
+        // i.e. 0x1.9cf922p-2 on every channel for the white texel.
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels = {0xFFFFFFFFU};
+        const raster::Texture2D<raster::LayoutTiled4x4> texture{base_image};
+        raster::TgaImage normal_image{};
+        normal_image.width = 2U;
+        normal_image.height = 2U;
+        normal_image.pixels = {0xFFFF8080U, 0xFF8080FFU, 0xFF8080FFU, 0xFF8080FFU};
+        const raster::Texture2D<raster::LayoutTiled4x4> normal_map{normal_image};
+
+        raster::render::detail::FloorShader<raster::LayoutTiled4x4> shader{};
+        shader.uniforms.texture = &texture;
+        shader.uniforms.normal_map = &normal_map;
+        shader.uniforms.sun_direction = raster::Vec3f{.x = 0.0F, .y = 0.6F, .z = 0.8F};
+        shader.uniforms.ambient = 0.4F;
+        shader.uniforms.sun_scale = 0.6F;
+        const raster::render::detail::FloorShader<raster::LayoutTiled4x4>::Varyings varying{
+            .clip_pos = raster::Vec4f{.x = 0.0F, .y = 0.0F, .z = 0.5F, .w = 1.0F},
+            .uv = raster::Vec2f{.x = 0.25F, .y = 0.25F},
+            .normal = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F},
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .light_clip = raster::Vec4f{.x = 0.0F, .y = 0.0F, .z = 0.5F, .w = 1.0F},
+            .tangent = raster::Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F},
+        };
+        const auto shaded = shader.fragment(varying);
+        REQUIRE(shaded.x == 0x1.9cf922p-2F);
+        REQUIRE(shaded.y == 0x1.9cf922p-2F);
+        REQUIRE(shaded.z == 0x1.9cf922p-2F);
+        REQUIRE(shaded.w == 1.0F);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE(
         "warmed renderer stays allocation-free after heap churn", "[scene][allocation][aging]"
     ) {
@@ -1123,6 +1172,26 @@ namespace {
         }
         REQUIRE(repeated_rendered);
         REQUIRE(allocation_count == 0U);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("grid mesh carries analytic tangent frames", "[scene][tangent]") {
+        // +u runs along +X and +v along +Z with normal +Y, so every frame is
+        // (1, 0, 0) with handedness -1 (cross(N, T) is -Z, negated to +Z).
+        const auto mesh = raster::make_grid_mesh(4U, 4U, 4.0F, -0.5F, -20.0F, 8.0F);
+        REQUIRE(mesh.has_tangent_frame());
+        REQUIRE(mesh.has_consistent_vertex_streams());
+        REQUIRE(mesh.tangents.size() == mesh.positions.size());
+        for (const auto& tangent : mesh.tangents) {
+            REQUIRE(tangent.x == 1.0F);
+            REQUIRE(tangent.y == 0.0F);
+            REQUIRE(tangent.z == 0.0F);
+            REQUIRE(tangent.w == -1.0F);
+        }
+        const auto tiled = raster::make_grid_mesh_tiled(4U, 4U, 4.0F, -0.5F, -20.0F, 8.0F, 8U);
+        REQUIRE(tiled.has_tangent_frame());
+        REQUIRE(tiled.has_consistent_vertex_streams());
+        REQUIRE(tiled.tangents.size() == tiled.positions.size());
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
@@ -1882,6 +1951,319 @@ namespace {
             0xFF336699U,
             0xFF336699U
         );
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("flat normal map reproduces unmapped output exactly", "[scene][normal]") {
+        // A (128, 128, 255) map decodes to (0.0039, 0.0039, 1.0), so the
+        // perturbed normal stays within 2e-5 of the geometric normal and the
+        // gain within 1e-5 of 1: every mid-range byte rounds exactly as
+        // without the map. The whole framebuffer must match bit-for-bit,
+        // serial and tiled.
+        raster::TgaImage image{};
+        image.width = 1U;
+        image.height = 1U;
+        image.pixels.push_back(0xFF336699U);
+        const raster::Texture2D<raster::LayoutTiled4x4> texture{image};
+        raster::TgaImage normal_image{};
+        normal_image.width = 1U;
+        normal_image.height = 1U;
+        normal_image.pixels.push_back(0xFF8080FFU);
+        const raster::Texture2D<raster::LayoutTiled4x4> normal_map{normal_image};
+        const auto mesh = make_two_sided_triangle(raster::Vec3f{.x = 0.0F, .y = 0.6F, .z = 0.8F});
+        constexpr std::size_t width = 64U;
+        constexpr std::size_t height = 64U;
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 3.0F},
+            .yaw = 0.0F,
+            .pitch = 0.0F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        REQUIRE(
+            raster::render::
+                render_scene(plain, mesh, 0U, false, true, false, false, texture, camera)
+        );
+        raster::Framebuffer mapped_serial{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                mapped_serial,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                texture,
+                camera,
+                raster::render::SceneShading::Diffuse,
+                raster::pbr::Material(),
+                nullptr,
+                &normal_map
+            )
+        );
+        REQUIRE(mapped_serial.color_storage == plain.color_storage);
+        REQUIRE(mapped_serial.depth_storage == plain.depth_storage);
+
+        raster::Framebuffer mapped_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            mapped_tiled,
+            mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            texture,
+            camera,
+            raster::render::SceneShading::Diffuse,
+            raster::pbr::Material(),
+            nullptr,
+            &normal_map
+        ));
+        REQUIRE(mapped_tiled.color_storage == mapped_serial.color_storage);
+        REQUIRE(mapped_tiled.depth_storage == mapped_serial.depth_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR normal map perturbs the shaded result", "[scene][pbr][normal]") {
+        // A tilted map steers the normal away from the sun, so the PBR
+        // result must differ from the unmapped render; serial and tiled
+        // must still agree bit-for-bit (the mr test's inequality + parity
+        // style, since PBR's view-dependent terms vary per pixel).
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels.push_back(0xFF336699U);
+        const raster::Texture2D<raster::LayoutTiled4x4> base_texture{
+            base_image,
+            raster::TextureColorSpace::Srgb
+        };
+        raster::TgaImage normal_image{};
+        normal_image.width = 1U;
+        normal_image.height = 1U;
+        normal_image.pixels.push_back(0xFFFF8080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> normal_map{normal_image};
+        const auto mesh = make_two_sided_triangle(raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F});
+        constexpr std::size_t width = 64U;
+        constexpr std::size_t height = 64U;
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 3.0F},
+            .yaw = 0.0F,
+            .pitch = 0.0F,
+        };
+        constexpr raster::pbr::Material factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 1.0F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                plain,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors
+            )
+        );
+        raster::Framebuffer mapped{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                mapped,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                &normal_map
+            )
+        );
+        REQUIRE(mapped.color_storage != plain.color_storage);
+
+        raster::Framebuffer mapped_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            mapped_tiled,
+            mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            base_texture,
+            camera,
+            raster::render::SceneShading::Pbr,
+            factors,
+            nullptr,
+            &normal_map
+        ));
+        REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
+        REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);
+
+        // Data textures must stay linear: an sRGB or empty normal map is
+        // rejected, mirroring the metallic-roughness texture contract.
+        const raster::Texture2D<raster::LayoutTiled4x4> srgb_normal{
+            normal_image,
+            raster::TextureColorSpace::Srgb
+        };
+        REQUIRE_FALSE(
+            raster::render::render_scene(
+                mapped_tiled,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                &srgb_normal
+            )
+        );
+        const raster::Texture2D<raster::LayoutTiled4x4> empty_normal{};
+        REQUIRE_FALSE(
+            raster::render::render_scene(
+                mapped_tiled,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                &empty_normal
+            )
+        );
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("tilted normal map relights the texel", "[scene][normal]") {
+        // TBN-identity triangle (XY plane, UV-matched so the loader frame is
+        // (1, 0, 0, +1)): map texel (255, 128, 128) decodes to (1.0, 0.0039,
+        // 0.0039), so the surface normal becomes ≈ +X and the sun (0, 0.6,
+        // 0.8) barely grazes it: gain = 0.4 + 0.6 * 0.0055 ≈ 0.4033 against
+        // 0.88 unmapped. Covered pixels are uniform 0xFF15293E (channel
+        // fractions 0.57/0.14/0.70 keep 6e-2+ from any rounding boundary),
+        // serial and tiled agree.
+        raster::TgaImage image{};
+        image.width = 1U;
+        image.height = 1U;
+        image.pixels.push_back(0xFF336699U);
+        const raster::Texture2D<raster::LayoutTiled4x4> texture{image};
+        raster::TgaImage normal_image{};
+        normal_image.width = 1U;
+        normal_image.height = 1U;
+        normal_image.pixels.push_back(0xFFFF8080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> normal_map{normal_image};
+        raster::SoAMesh mesh{};
+        mesh.positions = {
+            raster::Vec3f{.x = -1.0F, .y = -1.0F, .z = 0.0F},
+            raster::Vec3f{.x = 1.0F, .y = -1.0F, .z = 0.0F},
+            raster::Vec3f{.x = 0.0F, .y = 1.0F, .z = 0.0F},
+        };
+        mesh.normals = {
+            raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F},
+            raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F},
+            raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F},
+        };
+        mesh.uvs = {
+            raster::Vec2f{.x = 0.0F, .y = 0.0F},
+            raster::Vec2f{.x = 1.0F, .y = 0.0F},
+            raster::Vec2f{.x = 0.0F, .y = 1.0F},
+        };
+        mesh.indices = {0U, 1U, 2U, 0U, 2U, 1U};
+        mesh.tangents = {
+            raster::Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F},
+            raster::Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F},
+            raster::Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F},
+        };
+        REQUIRE(mesh.has_consistent_vertex_streams());
+        constexpr std::size_t width = 64U;
+        constexpr std::size_t height = 64U;
+        constexpr std::uint32_t clear = 0xFF101018U;
+        constexpr std::uint32_t expected = 0xFF15293EU;
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 3.0F},
+            .yaw = 0.0F,
+            .pitch = 0.0F,
+        };
+
+        const auto check_frame = [&](const raster::Framebuffer& framebuffer) {
+            const auto colors = std::as_const(framebuffer).color_view();
+            std::size_t lit = 0U;
+            for (std::size_t y = 0; y < height; ++y) {
+                for (std::size_t x = 0; x < width; ++x) {
+                    if (colors[y, x] == expected) {
+                        ++lit;
+                    } else {
+                        REQUIRE(colors[y, x] == clear);
+                    }
+                }
+            }
+            REQUIRE(lit > 20U);
+        };
+
+        raster::Framebuffer serial{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                serial,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                texture,
+                camera,
+                raster::render::SceneShading::Diffuse,
+                raster::pbr::Material(),
+                nullptr,
+                &normal_map
+            )
+        );
+        check_frame(serial);
+
+        raster::Framebuffer tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            tiled,
+            mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            texture,
+            camera,
+            raster::render::SceneShading::Diffuse,
+            raster::pbr::Material(),
+            nullptr,
+            &normal_map
+        ));
+        check_frame(tiled);
+        REQUIRE(tiled.color_storage == serial.color_storage);
     }
 
     raster::SoAMesh make_shadow_scene() {

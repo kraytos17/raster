@@ -98,6 +98,7 @@ namespace raster::render {
         bool draw_overlay,
         detail::TileRenderState<Layout>* tile_state = nullptr,
         const Texture2D<Layout>* metallic_roughness = nullptr,
+        const Texture2D<Layout>* normal_map = nullptr,
         SceneRenderDiagnostics* diagnostics = nullptr,
         std::span<const SceneChunk> chunks = {},
         const Vec3f* lod_reference = nullptr
@@ -133,6 +134,19 @@ namespace raster::render {
             && (metallic_roughness->level_count()
                 == 0U
                 || metallic_roughness->color_space()
+                != TextureColorSpace::EncodedBytes)) {
+            return false;
+        }
+        // Normal maps are linear data read by the diffuse and PBR paths
+        // whenever bound (solid diagnostics ignore them); an empty map
+        // would index no mip levels, and sRGB bytes would decode to wrong
+        // vectors, so both are rejected like the metallic-roughness map.
+        if (normal_map
+            != nullptr
+            && !solid_color_debug
+            && (normal_map->level_count()
+                == 0U
+                || normal_map->color_space()
                 != TextureColorSpace::EncodedBytes)) {
             return false;
         }
@@ -192,6 +206,7 @@ namespace raster::render {
         shader.uniforms.model_view_projection = projection * view;
         shader.uniforms.texture = &texture;
         shader.uniforms.metallic_roughness_texture = metallic_roughness;
+        shader.uniforms.normal_map = normal_map;
         shader.uniforms.solid_color_debug = solid_color_debug;
         shader.uniforms.shading = shading;
         shader.uniforms.material = material;
@@ -326,6 +341,7 @@ namespace raster::render {
         SceneShading shading,
         const pbr::Material& material,
         const Texture2D<LayoutTiled4x4>* metallic_roughness,
+        const Texture2D<LayoutTiled4x4>* normal_map,
         SceneRenderDiagnostics* diagnostics,
         std::span<const SceneChunk> chunks,
         const Vec3f* lod_reference
@@ -345,6 +361,7 @@ namespace raster::render {
             true,
             nullptr,
             metallic_roughness,
+            normal_map,
             diagnostics,
             chunks,
             lod_reference
@@ -371,6 +388,7 @@ namespace raster::render {
         SceneShading shading,
         const pbr::Material& material,
         const Texture2D<LayoutTiled4x4>* metallic_roughness,
+        const Texture2D<LayoutTiled4x4>* normal_map,
         SceneRenderDiagnostics* diagnostics,
         std::span<const SceneChunk> chunks,
         const Vec3f* lod_reference
@@ -390,6 +408,7 @@ namespace raster::render {
             true,
             impl_.get(),
             metallic_roughness,
+            normal_map,
             diagnostics,
             chunks,
             lod_reference

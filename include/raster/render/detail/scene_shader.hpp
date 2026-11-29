@@ -28,6 +28,10 @@ namespace raster::render::detail {
             Mat4f light_view_projection{};
             const Texture2D<Layout>* texture{};
             const Texture2D<Layout>* metallic_roughness_texture{};
+            // Optional tangent-space normal map (linear bytes, same layout
+            // family as the base texture). Null disables normal mapping and
+            // leaves every shading path exactly as before.
+            const Texture2D<Layout>* normal_map{};
             const ShadowMap* shadow_map{};
             bool solid_color_debug{};
             SceneShading shading{SceneShading::Diffuse};
@@ -48,17 +52,28 @@ namespace raster::render::detail {
             Vec3f normal{};
             Vec3f position{};
             Vec4f light_clip{};
+            // Tangent frame (xyz, handedness) for normal mapping; lerped
+            // like the other attributes. The handedness sign survives
+            // interpolation for non-mirrored seams, which is all the
+            // bundled assets use.
+            Vec4f tangent{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F};
             float mip_lod{};
             float metallic_roughness_lod{};
+            float normal_lod{};
 
             [[nodiscard]]
             constexpr auto attributes(this auto&& self) noexcept {
-                return std::tie(self.uv, self.normal, self.position, self.light_clip);
+                return std::tie(self.uv, self.normal, self.position, self.light_clip, self.tangent);
             }
         };
 
         [[nodiscard]]
-        constexpr Varyings vertex(Vec3f position, Vec2f uv, Vec3f normal) const noexcept {
+        constexpr Varyings vertex(
+            Vec3f position,
+            Vec2f uv,
+            Vec3f normal,
+            Vec4f tangent = Vec4f{.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 1.0F}
+        ) const noexcept {
             const Vec4f world{
                 .x = position.x,
                 .y = position.y,
@@ -71,6 +86,7 @@ namespace raster::render::detail {
                 .normal = normal,
                 .position = position,
                 .light_clip = uniforms.light_view_projection * world,
+                .tangent = tangent,
             };
         }
 
@@ -92,8 +108,8 @@ namespace raster::render::detail {
                 const auto attributes_b = varying_b.attributes();
                 const auto attributes_c = varying_c.attributes();
                 static_assert(
-                    std::tuple_size_v<decltype(attributes_a)> == 4,
-                    "FloorShader attributes are (uv, normal, position, light_clip)"
+                    std::tuple_size_v<decltype(attributes_a)> == 5,
+                    "FloorShader attributes are (uv, normal, position, light_clip, tangent)"
                 );
                 return std::tuple{
                     raster::lerp3(
@@ -117,6 +133,14 @@ namespace raster::render::detail {
                         std::get<3>(attributes_a),
                         std::get<3>(attributes_b),
                         std::get<3>(attributes_c),
+                        barycentrics.a0,
+                        barycentrics.a1,
+                        barycentrics.a2
+                    ),
+                    raster::lerp3(
+                        std::get<4>(attributes_a),
+                        std::get<4>(attributes_b),
+                        std::get<4>(attributes_c),
                         barycentrics.a0,
                         barycentrics.a1,
                         barycentrics.a2
@@ -279,6 +303,32 @@ namespace raster::render::detail {
             return ndc_z + bias >= texel;
         }
 
+        // Perturbs an interpolated normal by a tangent-space normal-map
+        // sample (linear 0..1 channels). The tangent frame comes from the
+        // mesh (xyz, handedness w); with a flat (0.5, 0.5, 1.0) sample the
+        // result is the input normal.
+        [[nodiscard]]
+        Vec3f perturb_normal(Vec3f normal, Vec4f tangent, Vec3f map) const noexcept {
+            const Vec3f axis = normalize(Vec3f{.x = tangent.x, .y = tangent.y, .z = tangent.z});
+            const Vec3f bitangent = cross(normal, axis) * tangent.w;
+            return normalize(
+                Vec3f{
+                    .x = axis.x * map.x + bitangent.x * map.y + normal.x * map.z,
+                    .y = axis.y * map.x + bitangent.y * map.y + normal.y * map.z,
+                    .z = axis.z * map.x + bitangent.z * map.y + normal.z * map.z,
+                }
+            );
+        }
+
+        [[nodiscard]]
+        static Vec3f decode_normal_sample(std::uint32_t texel) noexcept {
+            return Vec3f{
+                .x = raster::k_byte_to_unit[(texel >> 16U) & 0xFFU] * 2.0F - 1.0F,
+                .y = raster::k_byte_to_unit[(texel >> 8U) & 0xFFU] * 2.0F - 1.0F,
+                .z = raster::k_byte_to_unit[texel & 0xFFU] * 2.0F - 1.0F,
+            };
+        }
+
         [[nodiscard]]
         constexpr Vec4f fragment(const Varyings& varying) const noexcept {
             const auto use_pbr = uniforms.shading == SceneShading::Pbr;
@@ -328,20 +378,38 @@ namespace raster::render::detail {
                 uniforms.metallic_roughness_texture != nullptr
             );
 
+            // Normal mapping perturbs the interpolated normal before
+            // lighting; without a bound normal map the varying flows
+            // through untouched.
+            const bool mapped = textured && uniforms.normal_map != nullptr;
+            Vec3f surface_normal = varying.normal;
+            if (mapped) {
+                const auto normal_texel = uniforms.normal_map->sample_trilinear(
+                    varying.uv.x,
+                    varying.uv.y,
+                    varying.normal_lod
+                );
+                surface_normal = perturb_normal(
+                    varying.normal,
+                    varying.tangent,
+                    decode_normal_sample(normal_texel)
+                );
+            }
+
             // Solid and checker diagnostics stay unlit; only the textured
             // path goes through the sun and the shadow map.
-            const bool lit = textured && shadow_lit(varying.light_clip, varying.normal);
+            const bool lit = textured && shadow_lit(varying.light_clip, surface_normal);
             Vec3f shaded = texture_color;
             if (textured) {
                 if (use_pbr) {
-                    shaded = shade_pbr(resolved, varying.position, varying.normal, lit);
+                    shaded = shade_pbr(resolved, varying.position, surface_normal, lit);
                 } else {
                     const Vec3f albedo{
                         .x = texture_color.x * uniforms.material.base_color.x,
                         .y = texture_color.y * uniforms.material.base_color.y,
                         .z = texture_color.z * uniforms.material.base_color.z,
                     };
-                    shaded = shade_lit(albedo, varying.normal, lit);
+                    shaded = shade_lit(albedo, surface_normal, lit);
                 }
             }
 
@@ -377,7 +445,7 @@ namespace raster::render::detail {
         };
 
         [[nodiscard]]
-        constexpr Varyings vertex(Vec3f position, Vec2f, Vec3f) const noexcept {
+        constexpr Varyings vertex(Vec3f position, Vec2f, Vec3f, Vec4f = {}) const noexcept {
             const Vec4f world{
                 .x = position.x,
                 .y = position.y,

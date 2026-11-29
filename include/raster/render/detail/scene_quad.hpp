@@ -32,8 +32,10 @@ namespace raster::render::detail {
         const std::array<Vec3f, 4>& quad_normal,
         const std::array<Vec3f, 4>& quad_position,
         const std::array<Vec4f, 4>& quad_light,
+        const std::array<Vec4f, 4>& quad_tangent,
         float lod,
-        float mr_lod
+        float mr_lod,
+        float normal_lod
     ) noexcept {
         static const bool profile =
             SDL_GetEnvironmentVariable(SDL_GetEnvironment(), "RASTER_PROFILE") != nullptr;
@@ -72,6 +74,24 @@ namespace raster::render::detail {
                     );
                 }
 
+                Vec3f surface_normal = quad_normal[lane];
+                if (shader.uniforms.normal_map != nullptr) {
+                    const auto normal_linear = shader.uniforms.normal_map->sample_trilinear_linear(
+                        quad_uv[lane].x,
+                        quad_uv[lane].y,
+                        normal_lod
+                    );
+                    surface_normal = shader.perturb_normal(
+                        quad_normal[lane],
+                        quad_tangent[lane],
+                        Vec3f{
+                            .x = normal_linear.x * 2.0F - 1.0F,
+                            .y = normal_linear.y * 2.0F - 1.0F,
+                            .z = normal_linear.z * 2.0F - 1.0F,
+                        }
+                    );
+                }
+
                 const auto resolved = pbr::resolve_textured_material(
                     shader.uniforms.material,
                     Vec3f{.x = sampled.x, .y = sampled.y, .z = sampled.z},
@@ -79,9 +99,9 @@ namespace raster::render::detail {
                     shader.uniforms.metallic_roughness_texture != nullptr
                 );
 
-                const auto lit = shader.shadow_lit(quad_light[lane], quad_normal[lane]);
+                const auto lit = shader.shadow_lit(quad_light[lane], surface_normal);
                 const auto shaded =
-                    shader.shade_pbr(resolved, quad_position[lane], quad_normal[lane], lit);
+                    shader.shade_pbr(resolved, quad_position[lane], surface_normal, lit);
                 color[quad_y + (lane >> 1U), quad_x + (lane & 1U)] = pack_channels({
                     linear_to_srgb(shaded.z) * 255.0F,
                     linear_to_srgb(shaded.y) * 255.0F,
@@ -105,6 +125,34 @@ namespace raster::render::detail {
             // scalar shader math, repack. The sample→pack→unpack roundtrip
             // is idempotent on texel bytes, so this matches a
             // single-rounding float path exactly.
+            //
+            // Normal mapping perturbs the interpolated normals before the
+            // shared normalize+dot below; without a bound map the varyings
+            // flow through untouched.
+            std::array<Vec3f, 4> perturbed_normals{};
+            const std::array<Vec3f, 4>* normal_source = &quad_normal;
+            if (shader.uniforms.normal_map != nullptr) {
+                std::array<std::uint32_t, 4> packed_normals{};
+                shader.uniforms.normal_map
+                    ->sample_trilinear_quad4(u, v, normal_lod, packed_normals);
+                for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                    perturbed_normals[lane] = shader.perturb_normal(
+                        quad_normal[lane],
+                        quad_tangent[lane],
+                        Vec3f{
+                            .x = raster::k_byte_to_unit[(packed_normals[lane] >> 16U) & 0xFFU]
+                                * 2.0F
+                                - 1.0F,
+                            .y = raster::k_byte_to_unit[(packed_normals[lane] >> 8U) & 0xFFU]
+                                * 2.0F
+                                - 1.0F,
+                            .z = raster::k_byte_to_unit[packed_normals[lane] & 0xFFU] * 2.0F - 1.0F,
+                        }
+                    );
+                }
+                normal_source = &perturbed_normals;
+            }
+
             std::array<float, 4> red{};
             std::array<float, 4> green{};
             std::array<float, 4> blue{};
@@ -117,7 +165,7 @@ namespace raster::render::detail {
                 red[lane] = raster::k_byte_to_unit[(packed[lane] >> 16U) & 0xFFU];
                 green[lane] = raster::k_byte_to_unit[(packed[lane] >> 8U) & 0xFFU];
                 blue[lane] = raster::k_byte_to_unit[packed[lane] & 0xFFU];
-                const auto normal = raster::normalize(quad_normal[lane]);
+                const auto normal = raster::normalize((*normal_source)[lane]);
                 ndotl[lane] = raster::dot(normal, shader.uniforms.sun_direction);
                 // Shadowed lanes keep ambient only: a zero scale zeroes
                 // the diffuse term exactly like the scalar branch.
@@ -166,8 +214,10 @@ namespace raster::render::detail {
                     .normal = quad_normal[lane],
                     .position = quad_position[lane],
                     .light_clip = quad_light[lane],
+                    .tangent = quad_tangent[lane],
                     .mip_lod = lod,
                     .metallic_roughness_lod = mr_lod,
+                    .normal_lod = normal_lod,
                 }
             );
 

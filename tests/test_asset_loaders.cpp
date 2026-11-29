@@ -19,6 +19,63 @@
 
 namespace {
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("OBJ loader derives axis-aligned tangent frames", "[asset][obj][tangent]") {
+        // Right triangle in the XY plane with matching UVs: the tangent is
+        // exactly +X with +1 handedness (bitangent +Y).
+        constexpr std::string_view obj = R"(
+v 0 0 0
+v 1 0 0
+v 0 1 0
+vt 0 0
+vt 1 0
+vt 0 1
+vn 0 0 1
+vn 0 0 1
+vn 0 0 1
+f 1/1/1 2/2/2 3/3/3
+)";
+        const auto mesh = raster::parse_obj_buffer(obj);
+        REQUIRE(mesh.has_value());
+        REQUIRE(mesh->has_tangent_frame());
+        REQUIRE(mesh->tangents.size() == 3U);
+        for (const auto& tangent : mesh->tangents) {
+            REQUIRE(tangent.x == 1.0F);
+            REQUIRE(tangent.y == 0.0F);
+            REQUIRE(tangent.z == 0.0F);
+            REQUIRE(tangent.w == 1.0F);
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("OBJ loader falls back for degenerate UV triangles", "[asset][obj][tangent]") {
+        // All three UVs coincide, so the UV-gradient denominator is zero and
+        // every frame must come from the deterministic perpendicular fallback:
+        // unit length, orthogonal to the normal, handedness +1.
+        constexpr std::string_view obj = R"(
+v 0 0 0
+v 1 0 0
+v 0 1 0
+vt 0 0
+vt 0 0
+vt 0 0
+vn 0 0 1
+vn 0 0 1
+vn 0 0 1
+f 1/1/1 2/2/2 3/3/3
+)";
+        const auto mesh = raster::parse_obj_buffer(obj);
+        REQUIRE(mesh.has_value());
+        REQUIRE(mesh->has_tangent_frame());
+        REQUIRE(mesh->tangents.size() == 3U);
+        for (const auto& tangent : mesh->tangents) {
+            REQUIRE(tangent.w == 1.0F);
+            const auto xyz = raster::Vec3f{.x = tangent.x, .y = tangent.y, .z = tangent.z};
+            REQUIRE(raster::length_squared(xyz) == 1.0F);
+            REQUIRE(raster::dot(xyz, raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F}) == 0.0F);
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("OBJ line generator skips blank and comment lines", "[asset][obj][generator]") {
         constexpr std::string_view source =
             "\n  # comment\n v 1 2 3 # trailing comment\n\tvt 0.25 0.75\r\n";
