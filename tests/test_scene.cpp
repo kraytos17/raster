@@ -880,8 +880,8 @@ namespace {
                 raster::Vec2f{.x = 0.1F, .y = 0.2F},
                 raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 1.0F}
             );
-            const auto lean = depth_shader.vertex(position, raster::Vec2f{}, raster::Vec3f{});
-            const auto lean_other = depth_shader.vertex(other, raster::Vec2f{}, raster::Vec3f{});
+            const auto lean = depth_shader.vertex(position, raster::Vec2f(), raster::Vec3f{});
+            const auto lean_other = depth_shader.vertex(other, raster::Vec2f(), raster::Vec3f{});
             REQUIRE(lean.clip_pos.x == full.clip_pos.x);
             REQUIRE(lean.clip_pos.y == full.clip_pos.y);
             REQUIRE(lean.clip_pos.z == full.clip_pos.z);

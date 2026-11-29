@@ -222,6 +222,63 @@ namespace raster::render::detail {
             return ndc_z + bias >= texel;
         }
 
+        // Shadow test with a precomputed dot(normalize(normal), sun_direction)
+        // lane (scalar dot, same add/mul order as the inline computation, so
+        // the slope, bias, and comparison are bit-identical). Lets the quad
+        // shader share one normalize + dot between the shadow slope and the
+        // diffuse term instead of normalizing the same normal twice.
+        [[nodiscard]]
+        bool shadow_lit_dot(Vec4f light_clip, float dot) const noexcept {
+            if (uniforms.shadow_map == nullptr || light_clip.w <= 0.0F) {
+                return true;
+            }
+
+            const auto inv_w = 1.0F / light_clip.w;
+            const auto ndc_x = light_clip.x * inv_w;
+            const auto ndc_y = light_clip.y * inv_w;
+            const auto ndc_z = light_clip.z * inv_w;
+            // Defensive: NaN would make the float-to-size_t casts below
+            // undefined; treat as outside the frustum instead.
+            if (!std::isfinite(ndc_x) || !std::isfinite(ndc_y) || !std::isfinite(ndc_z)) {
+                return true;
+            }
+            if (ndc_x
+                < -1.0F
+                || ndc_x
+                > 1.0F
+                || ndc_y
+                < -1.0F
+                || ndc_y
+                > 1.0F
+                || ndc_z
+                < 0.0F
+                || ndc_z
+                > 1.0F) {
+                return true;
+            }
+
+            // Same mapping the rasterizer used to write the map.
+            const auto sample_at =
+                viewport_to_screen(ndc_x, ndc_y, ShadowMap::k_size, ShadowMap::k_size);
+            if (sample_at.x
+                < 0.0F
+                || sample_at.y
+                < 0.0F
+                || sample_at.x
+                >= static_cast<float>(ShadowMap::k_size)
+                || sample_at.y
+                >= static_cast<float>(ShadowMap::k_size)) {
+                return true;
+            }
+
+            const auto ix = static_cast<std::size_t>(sample_at.x);
+            const auto iy = static_cast<std::size_t>(sample_at.y);
+            const auto texel = (*uniforms.shadow_map).depth[iy * ShadowMap::k_size + ix];
+            const auto slope = 1.0F - std::max(dot, 0.0F);
+            const auto bias = uniforms.shadow_bias + uniforms.shadow_slope * slope;
+            return ndc_z + bias >= texel;
+        }
+
         [[nodiscard]]
         constexpr Vec4f fragment(const Varyings& varying) const noexcept {
             const auto use_pbr = uniforms.shading == SceneShading::Pbr;

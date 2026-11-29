@@ -479,6 +479,57 @@ namespace {
         benchmark_thread_scaling(mesh, texture, width, height, camera, "grid stress", 1U, 3U);
     }
 
+    // Render-only steady-state shade benchmark: mesh, texture (with mips),
+    // and framebuffer are built once outside timing; only warmed serial
+    // renders are measured, so setup (checker gen, mip build) cannot leak
+    // into attribution. Uses the legacy diffuse path with shadows enabled.
+    void benchmark_shade_only(
+        const raster::Texture2D<raster::LayoutTiled4x4>& texture,
+        std::size_t width,
+        std::size_t height,
+        std::size_t columns,
+        std::size_t repetitions
+    ) {
+        const auto mesh = raster::make_grid_mesh(columns, columns, 30.0F, -0.5F, -90.0F, 8.0F);
+        constexpr raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 6.0F, .z = 6.0F},
+            .yaw = 0.0F,
+            .pitch = -0.19F,
+        };
+        raster::Framebuffer framebuffer{width, height};
+        const auto render_serial = [&] noexcept {
+            return raster::render::render_scene(
+                framebuffer,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                texture,
+                camera
+            );
+        };
+
+        constexpr std::size_t warmups = 2U;
+        const auto median =
+            benchmark_frame_times(render_serial, "shade-only render failed", warmups, repetitions);
+        std::uint64_t checksum = 0U;
+        for (const auto texel : framebuffer.color_storage) {
+            checksum = checksum * 0x100000001B3ULL + static_cast<std::uint64_t>(texel);
+        }
+        std::println(
+            "shade-only serial: {} triangles at {}x{}, median {:.3f} ms/frame ({} runs, {} warmups), checksum={:016x}",
+            mesh.triangle_count(),
+            width,
+            height,
+            static_cast<double>(median) / 1.0e6,
+            repetitions,
+            warmups,
+            checksum
+        );
+    }
+
     void benchmark_scene_cull(
         const raster::Texture2D<raster::LayoutTiled4x4>& texture,
         std::size_t width,
@@ -980,12 +1031,9 @@ namespace {
 
 int main(int argc, char* argv[]) noexcept {
     try {
-        const Extents extents{texture_height, texture_width};
-        const std::layout_right::mapping<Extents> row_major{extents};
-        const raster::LayoutTiled4x4::mapping<Extents> tiled{extents};
-        const raster::LayoutMorton::mapping<Extents> morton{extents};
-        const auto sequential_order = make_quad_order(false);
-        const auto randomized_order = make_quad_order(true);
+        // Quad orders, layout mappings, and scene textures are built lazily
+        // per mode below so setup (checker fill, mip builds, order shuffle)
+        // never leaks into another mode's profile.
         const auto first_argument = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
         const auto selected_mode = first_argument
                 == "scene"
@@ -995,6 +1043,8 @@ int main(int argc, char* argv[]) noexcept {
                 == "scene-stress"
                 || first_argument
                 == "scene-cull"
+                || first_argument
+                == "shade-only"
                 || first_argument
                 == "raster-stages"
                 || first_argument
@@ -1095,11 +1145,14 @@ int main(int argc, char* argv[]) noexcept {
             || selected_mode
             == "scene-stress"
             || selected_mode
+            == "shade-only"
+            || selected_mode
             == "scene-cull") {
             auto checker_image = make_checker_4k();
-            const raster::Texture2D<std::layout_right> row_major_texture{checker_image};
+            // Tiled is the only layout the single-layout modes need;
+            // row-major/Morton (+ their mip chains) are built lazily inside
+            // the all-layouts `scene` comparison below.
             const raster::Texture2D<raster::LayoutTiled4x4> tiled_texture{checker_image};
-            const raster::Texture2D<raster::LayoutMorton> morton_texture{checker_image};
             if (selected_mode == "scene-stress") {
                 const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
                     if (argc <= index) {
@@ -1122,6 +1175,32 @@ int main(int argc, char* argv[]) noexcept {
                     parse_extent(3, 1920U),
                     parse_extent(4, 1080U),
                     parse_extent(2, 224U)
+                );
+                return 0;
+            }
+            if (selected_mode == "shade-only") {
+                const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
+                    if (argc <= index) {
+                        return fallback;
+                    }
+
+                    const auto parsed = std::string_view(argv[index]);
+                    std::size_t value = 0;
+                    for (const auto digit : parsed) {
+                        if (digit < '0' || digit > '9') {
+                            return fallback;
+                        }
+                        value = value * 10U + static_cast<std::size_t>(digit - '0');
+                    }
+                    return value == 0U ? fallback : value;
+                };
+
+                benchmark_shade_only(
+                    tiled_texture,
+                    parse_extent(3, 640U),
+                    parse_extent(4, 480U),
+                    parse_extent(2, 224U),
+                    parse_extent(5, 11U)
                 );
                 return 0;
             }
@@ -1178,6 +1257,7 @@ int main(int argc, char* argv[]) noexcept {
             double tiled_time = 0.0;
             double morton_time = 0.0;
             if (selected_layout.empty() || selected_layout == "row-major") {
+                const raster::Texture2D<std::layout_right> row_major_texture{checker_image};
                 row_major_time = benchmark_scene_configuration(
                     "layout_right scene",
                     *mesh_result,
@@ -1196,6 +1276,7 @@ int main(int argc, char* argv[]) noexcept {
                 );
             }
             if (selected_layout.empty() || selected_layout == "morton") {
+                const raster::Texture2D<raster::LayoutMorton> morton_texture{checker_image};
                 morton_time = benchmark_scene_configuration(
                     "Morton scene",
                     *mesh_result,
@@ -1216,7 +1297,7 @@ int main(int argc, char* argv[]) noexcept {
         if (selected_mode != "fetch") {
             report_failure(
                 "mode must be fetch, scene, scene-threads, scene-stress, scene-cull, "
-                "raster-stages, or heap-aging"
+                "shade-only, raster-stages, or heap-aging"
             );
             return 2;
         }
@@ -1249,6 +1330,13 @@ int main(int argc, char* argv[]) noexcept {
             warmup_passes,
             measured_passes
         );
+
+        const Extents extents{texture_height, texture_width};
+        const std::layout_right::mapping<Extents> row_major{extents};
+        const raster::LayoutTiled4x4::mapping<Extents> tiled{extents};
+        const raster::LayoutMorton::mapping<Extents> morton{extents};
+        const auto sequential_order = make_quad_order(false);
+        const auto randomized_order = make_quad_order(true);
 
         const bool use_sequential = selected_order.empty() || selected_order == "sequential";
         const bool use_shuffled = selected_order.empty() || selected_order == "shuffled";

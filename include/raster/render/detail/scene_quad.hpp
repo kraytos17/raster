@@ -108,38 +108,33 @@ namespace raster::render::detail {
             std::array<float, 4> red{};
             std::array<float, 4> green{};
             std::array<float, 4> blue{};
-            std::array<float, 4> nx{};
-            std::array<float, 4> ny{};
-            std::array<float, 4> nz{};
+            // One normalize + dot per lane shared by the shadow slope and the
+            // diffuse term (same scalar operation order as the inline
+            // computations they replace, so all downstream bits match).
+            std::array<float, 4> ndotl{};
             std::array<float, 4> lane_sun{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 red[lane] = raster::k_byte_to_unit[(packed[lane] >> 16U) & 0xFFU];
                 green[lane] = raster::k_byte_to_unit[(packed[lane] >> 8U) & 0xFFU];
                 blue[lane] = raster::k_byte_to_unit[packed[lane] & 0xFFU];
-                nx[lane] = quad_normal[lane].x;
-                ny[lane] = quad_normal[lane].y;
-                nz[lane] = quad_normal[lane].z;
+                const auto normal = raster::normalize(quad_normal[lane]);
+                ndotl[lane] = raster::dot(normal, shader.uniforms.sun_direction);
                 // Shadowed lanes keep ambient only: a zero scale zeroes
                 // the diffuse term exactly like the scalar branch.
                 const bool lit = (quad.visible_mask & (1U << lane))
                     == 0U
-                    || shader.shadow_lit(quad_light[lane], quad_normal[lane]);
+                    || shader.shadow_lit_dot(quad_light[lane], ndotl[lane]);
                 lane_sun[lane] = lit ? shader.uniforms.sun_scale : 0.0F;
             }
 
             std::array<float, 4> lit_red{};
             std::array<float, 4> lit_green{};
             std::array<float, 4> lit_blue{};
-            simd::apply_light4(
+            simd::apply_light_dot(
                 red,
                 green,
                 blue,
-                nx,
-                ny,
-                nz,
-                shader.uniforms.sun_direction.x,
-                shader.uniforms.sun_direction.y,
-                shader.uniforms.sun_direction.z,
+                ndotl,
                 shader.uniforms.ambient,
                 lane_sun,
                 lit_red,

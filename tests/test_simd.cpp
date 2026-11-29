@@ -316,6 +316,96 @@ namespace {
             }
         }
     }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("precomputed-dot lighting matches full lighting exactly", "[simd][light]") {
+        DeterministicRng rng{};
+        for (std::size_t trial = 0; trial < 512U; ++trial) {
+            std::array<float, 4> red{};
+            std::array<float, 4> green{};
+            std::array<float, 4> blue{};
+            std::array<float, 4> nx{};
+            std::array<float, 4> ny{};
+            std::array<float, 4> nz{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                red[lane] = rng.range(0.0F, 1.0F);
+                green[lane] = rng.range(0.0F, 1.0F);
+                blue[lane] = rng.range(0.0F, 1.0F);
+                const auto pick = trial % 5U;
+                if (pick == 0U && lane == 0U) {
+                    nx[lane] = 0.0F;
+                    ny[lane] = 0.0F;
+                    nz[lane] = 0.0F;
+                } else if (pick == 1U && lane == 1U) {
+                    nx[lane] = 1e-20F;
+                    ny[lane] = 0.0F;
+                    nz[lane] = 0.0F;
+                } else if (pick == 2U) {
+                    nx[lane] = 0.0F;
+                    ny[lane] = 0.6F;
+                    nz[lane] = 0.8F;
+                } else {
+                    nx[lane] = rng.range(-1.0F, 1.0F);
+                    ny[lane] = rng.range(-1.0F, 1.0F);
+                    nz[lane] = rng.range(-1.0F, 1.0F);
+                }
+            }
+            const float sun_x = rng.range(-1.0F, 1.0F);
+            const float sun_y = rng.range(-1.0F, 1.0F);
+            const float sun_z = rng.range(-1.0F, 1.0F);
+            constexpr float ambient = 0.4F;
+            const std::array<float, 4> sun_scale{0.6F, 0.0F, 0.6F, 0.0F};
+            // Scalar normalize + dot with the same operation order the quad
+            // shader uses when sharing one dot between shadow and diffuse.
+            std::array<float, 4> dot{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                const auto dot_nn = nx[lane] * nx[lane] + ny[lane] * ny[lane] + nz[lane] * nz[lane];
+                const auto len = std::sqrt(dot_nn);
+                const auto hx = len == 0.0F ? 0.0F : nx[lane] / len;
+                const auto hy = len == 0.0F ? 0.0F : ny[lane] / len;
+                const auto hz = len == 0.0F ? 0.0F : nz[lane] / len;
+                dot[lane] = hx * sun_x + hy * sun_y + hz * sun_z;
+            }
+            std::array<float, 4> full_red{};
+            std::array<float, 4> full_green{};
+            std::array<float, 4> full_blue{};
+            raster::simd::apply_light4(
+                red,
+                green,
+                blue,
+                nx,
+                ny,
+                nz,
+                sun_x,
+                sun_y,
+                sun_z,
+                ambient,
+                sun_scale,
+                full_red,
+                full_green,
+                full_blue
+            );
+            std::array<float, 4> dot_red{};
+            std::array<float, 4> dot_green{};
+            std::array<float, 4> dot_blue{};
+            raster::simd::apply_light_dot(
+                red,
+                green,
+                blue,
+                dot,
+                ambient,
+                sun_scale,
+                dot_red,
+                dot_green,
+                dot_blue
+            );
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                REQUIRE(dot_red[lane] == full_red[lane]);
+                REQUIRE(dot_green[lane] == full_green[lane]);
+                REQUIRE(dot_blue[lane] == full_blue[lane]);
+            }
+        }
+    }
 } // namespace
 
 #if defined(__clang__)

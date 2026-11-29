@@ -287,6 +287,32 @@ namespace raster::simd {
         _mm_storeu_ps(out_green.data(), _mm_mul_ps(_mm_loadu_ps(green.data()), gain));
         _mm_storeu_ps(out_blue.data(), _mm_mul_ps(_mm_loadu_ps(blue.data()), gain));
     }
+
+    // Gain + multiply tail of apply_light4 for precomputed
+    // dot(normalize(n), sun) lanes (scalar dot, same add/mul order as the
+    // packed path, so per-lane bits match): max, gain, per-channel multiply.
+    // Lets the quad shader normalize once per lane and share the dot between
+    // the shadow slope and the diffuse term instead of normalizing twice.
+    inline void apply_light_dot(
+        const std::array<float, 4>& red,
+        const std::array<float, 4>& green,
+        const std::array<float, 4>& blue,
+        const std::array<float, 4>& dot,
+        float ambient,
+        const std::array<float, 4>& sun_scale,
+        std::array<float, 4>& out_red,
+        std::array<float, 4>& out_green,
+        std::array<float, 4>& out_blue
+    ) noexcept {
+        const __m128 zero = _mm_setzero_ps();
+        const __m128 diffuse = _mm_max_ps(_mm_loadu_ps(dot.data()), zero);
+        const __m128 gain =
+            _mm_add_ps(_mm_set1_ps(ambient), _mm_mul_ps(diffuse, _mm_loadu_ps(sun_scale.data())));
+
+        _mm_storeu_ps(out_red.data(), _mm_mul_ps(_mm_loadu_ps(red.data()), gain));
+        _mm_storeu_ps(out_green.data(), _mm_mul_ps(_mm_loadu_ps(green.data()), gain));
+        _mm_storeu_ps(out_blue.data(), _mm_mul_ps(_mm_loadu_ps(blue.data()), gain));
+    }
 #else
     // Non-x86_64 fallback with identical semantics.
     inline void barycentric_weights8(
@@ -425,6 +451,26 @@ namespace raster::simd {
             const auto diffuse = std::max(hx * sun_x + hy * sun_y + hz * sun_z, 0.0F);
             const auto gain = ambient + diffuse * sun_scale[lane];
 
+            out_red[lane] = red[lane] * gain;
+            out_green[lane] = green[lane] * gain;
+            out_blue[lane] = blue[lane] * gain;
+        }
+    }
+
+    inline void apply_light_dot(
+        const std::array<float, 4>& red,
+        const std::array<float, 4>& green,
+        const std::array<float, 4>& blue,
+        const std::array<float, 4>& dot,
+        float ambient,
+        const std::array<float, 4>& sun_scale,
+        std::array<float, 4>& out_red,
+        std::array<float, 4>& out_green,
+        std::array<float, 4>& out_blue
+    ) noexcept {
+        for (std::size_t lane = 0; lane < 4U; ++lane) {
+            const auto diffuse = std::max(dot[lane], 0.0F);
+            const auto gain = ambient + diffuse * sun_scale[lane];
             out_red[lane] = red[lane] * gain;
             out_green[lane] = green[lane] * gain;
             out_blue[lane] = blue[lane] * gain;
