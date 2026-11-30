@@ -123,6 +123,7 @@ namespace raster::render {
             const pbr::Material& material = pbr::Material(),
             const Texture2D<LayoutTiled4x4>* metallic_roughness = nullptr,
             const Texture2D<LayoutTiled4x4>* normal_map = nullptr,
+            const Texture2D<LayoutTiled4x4>* environment_map = nullptr,
             SceneRenderDiagnostics* diagnostics = nullptr,
             std::span<const SceneChunk> chunks = {},
             const Vec3f* lod_reference = nullptr
@@ -152,6 +153,7 @@ namespace raster::render {
         const pbr::Material& material = pbr::Material(),
         const Texture2D<LayoutTiled4x4>* metallic_roughness = nullptr,
         const Texture2D<LayoutTiled4x4>* normal_map = nullptr,
+        const Texture2D<LayoutTiled4x4>* environment_map = nullptr,
         SceneRenderDiagnostics* diagnostics = nullptr,
         std::span<const SceneChunk> chunks = {},
         const Vec3f* lod_reference = nullptr

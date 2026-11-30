@@ -20,6 +20,7 @@ namespace raster {
         std::optional<Texture2D<LayoutTiled4x4>> base_color_texture{};
         std::optional<Texture2D<LayoutTiled4x4>> metallic_roughness_texture{};
         std::optional<Texture2D<LayoutTiled4x4>> normal_map_texture{};
+        std::optional<Texture2D<LayoutTiled4x4>> environment_map_texture{};
     };
 
     namespace material_detail {
@@ -89,10 +90,11 @@ namespace raster {
     } // namespace material_detail
 
     // Format is project-owned (not OBJ MTL or glTF): `base_color r g b`,
-    // `metallic m`, `roughness r`, `base_color_texture path`,
-    // `metallic_roughness_texture path`, and `normal_map_texture path`.
-    // Texture paths are relative to the descriptor. Per-face materials are
-    // not represented; this descriptor applies to one renderer draw.
+    // `metallic m`, `roughness r`, `env_specular s`, `base_color_texture path`,
+    // `metallic_roughness_texture path`, `normal_map_texture path`, and
+    // `environment_map_texture path`. Texture paths are relative to the
+    // descriptor. Per-face materials are not represented; this descriptor
+    // applies to one renderer draw.
     [[nodiscard]]
     inline std::expected<LoadedPbrMaterial, AssetError> load_pbr_material_buffer(
         std::string_view source, const std::filesystem::path& base_directory
@@ -148,7 +150,7 @@ namespace raster {
                     }
                     material.factors.base_color =
                         Vec3f{.x = channels[0], .y = channels[1], .z = channels[2]};
-                } else if (key == "metallic" || key == "roughness") {
+                } else if (key == "metallic" || key == "roughness" || key == "env_specular") {
                     if (payload.empty() || payload.find_first_of(" \t") != std::string_view::npos) {
                         return std::unexpected{AssetError::MalformedMaterial};
                     }
@@ -159,8 +161,10 @@ namespace raster {
                     }
                     if (key == "metallic") {
                         material.factors.metallic = pbr::saturate(*parsed);
-                    } else {
+                    } else if (key == "roughness") {
                         material.factors.perceptual_roughness = pbr::saturate(*parsed);
+                    } else {
+                        material.factors.env_specular_scale = pbr::saturate(*parsed);
                     }
                 } else if (
                     key
@@ -169,6 +173,8 @@ namespace raster {
                     == "metallic_roughness_texture"
                     || key
                     == "normal_map_texture"
+                    || key
+                    == "environment_map_texture"
                 ) {
                     if (payload.empty() || payload.find_first_of(" \t") != std::string_view::npos) {
                         return std::unexpected{AssetError::MalformedMaterial};
@@ -191,8 +197,13 @@ namespace raster {
                             *image,
                             TextureColorSpace::EncodedBytes
                         );
-                    } else {
+                    } else if (key == "normal_map_texture") {
                         material.normal_map_texture.emplace(
+                            *image,
+                            TextureColorSpace::EncodedBytes
+                        );
+                    } else {
+                        material.environment_map_texture.emplace(
                             *image,
                             TextureColorSpace::EncodedBytes
                         );

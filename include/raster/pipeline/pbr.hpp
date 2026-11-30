@@ -19,6 +19,10 @@ namespace raster::pbr {
         Vec3f base_color{.x = 1.0F, .y = 1.0F, .z = 1.0F}; // linear-light RGB
         float metallic{};
         float perceptual_roughness{1.0F};
+        // Image-based specular weight. 0 keeps sun-only highlights; the
+        // diffuse irradiance term needs no gate (a flat map reproduces the
+        // legacy ambient fill exactly, pinned by test).
+        float env_specular_scale{};
     };
 
     struct Parameters {
@@ -189,6 +193,44 @@ namespace raster::pbr {
         };
     }
 
+    // Octahedral direction encoding for image-based lighting without any
+    // transcendental functions: maps a unit direction to [0, 1]^2 UVs with
+    // a fold for the lower hemisphere. sign(0) is +1 by convention, and a
+    // zero input maps to the center texel instead of dividing by zero.
+    [[nodiscard]]
+    inline Vec2f octahedral_encode(Vec3f direction) noexcept {
+        const auto extent =
+            std::fabs(direction.x) + std::fabs(direction.y) + std::fabs(direction.z);
+        const auto scale = extent > 0.0F ? 1.0F / extent : 0.0F;
+        const auto folded_x = direction.x * scale;
+        const auto folded_y = direction.y * scale;
+        const auto folded_z = direction.z * scale;
+        const auto sign_x = folded_x < 0.0F ? -1.0F : 1.0F;
+        const auto sign_y = folded_y < 0.0F ? -1.0F : 1.0F;
+        if (folded_z >= 0.0F) {
+            return Vec2f{.x = folded_x * 0.5F + 0.5F, .y = folded_y * 0.5F + 0.5F};
+        }
+        return Vec2f{
+            .x = (1.0F - std::fabs(folded_y)) * sign_x * 0.5F + 0.5F,
+            .y = (1.0F - std::fabs(folded_x)) * sign_y * 0.5F + 0.5F,
+        };
+    }
+
+    // Roughness-biased specular LOD over an env chain with level_count
+    // mips: mirror reflections keep the derivative-driven base LOD, fully
+    // rough ones fall back to the coarsest average. Clamped to the chain.
+    [[nodiscard]]
+    inline float env_specular_lod(
+        float base_lod, float perceptual_roughness, std::size_t levels
+    ) noexcept {
+        if (levels == 0U) {
+            return 0.0F;
+        }
+
+        const auto max_lod = static_cast<float>(levels - 1U);
+        return std::min(base_lod + saturate(perceptual_roughness) * max_lod, max_lod);
+    }
+
     // Combine per-draw factors with texture samples. base_linear is the
     // sRGB-decoded base-color texel; mr_linear is the linear mr texel with
     // G = roughness and B = metallic (R/A ignored, glTF convention).
@@ -210,6 +252,7 @@ namespace raster::pbr {
                 },
             .metallic = metallic,
             .perceptual_roughness = roughness,
+            .env_specular_scale = factors.env_specular_scale,
         };
     }
 

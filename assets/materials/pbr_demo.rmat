@@ -1,7 +1,10 @@
-# Project-owned single-draw metallic-roughness material.
+# Project-owned single-draw metallic-roughness material with tangent-space
+# normal mapping and image-based lighting from a bundled octahedral env map.
 base_color 1.0 1.0 1.0
 metallic 0.0
 roughness 0.65
+env_specular 1.0
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
 normal_map_texture ../textures/pbr_normal.tga
+environment_map_texture ../textures/pbr_env.tga

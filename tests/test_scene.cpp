@@ -143,6 +143,7 @@ namespace {
                 raster::pbr::Material(),
                 nullptr,
                 nullptr,
+                nullptr,
                 &serial_diagnostics
             )
         );
@@ -158,6 +159,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             nullptr,
             &tiled_diagnostics
@@ -245,6 +247,7 @@ namespace {
                 raster::pbr::Material(),
                 nullptr,
                 nullptr,
+                nullptr,
                 &serial_diagnostics
             )
         );
@@ -260,6 +263,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             nullptr,
             &tiled_diagnostics
@@ -352,6 +356,7 @@ namespace {
                 raster::pbr::Material{},
                 nullptr,
                 nullptr,
+                nullptr,
                 &whole_stats,
                 {},
                 &view_origin
@@ -371,6 +376,7 @@ namespace {
             raster::pbr::Material{},
             nullptr,
             nullptr,
+            nullptr,
             &unchunked_stats,
             {},
             &view_origin
@@ -387,6 +393,7 @@ namespace {
             camera,
             raster::render::SceneShading::Pbr,
             raster::pbr::Material{},
+            nullptr,
             nullptr,
             nullptr,
             &chunk_stats,
@@ -425,6 +432,7 @@ namespace {
             camera,
             raster::render::SceneShading::Pbr,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             nullptr,
             &distant_stats,
@@ -2248,6 +2256,193 @@ namespace {
             factors,
             nullptr,
             &normal_map
+        ));
+        REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
+        REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR flat environment reproduces unmapped output exactly", "[scene][pbr][ibl]") {
+        // A uniform 102-gray map decodes to exactly 0.4, so with specular
+        // disabled the diffuse irradiance term matches the legacy ambient
+        // fill bit-for-bit: whole framebuffer equality, serial and tiled.
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels.push_back(0xFF336699U);
+        const raster::Texture2D<raster::LayoutTiled4x4> base_texture{
+            base_image,
+            raster::TextureColorSpace::Srgb
+        };
+        raster::TgaImage env_image{};
+        env_image.width = 1U;
+        env_image.height = 1U;
+        env_image.pixels.push_back(0xFF666666U);
+        const raster::Texture2D<raster::LayoutTiled4x4> environment{env_image};
+        const auto mesh = make_two_sided_triangle(raster::Vec3f{.x = 0.0F, .y = 0.6F, .z = 0.8F});
+        constexpr std::size_t width = 64U;
+        constexpr std::size_t height = 64U;
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 3.0F},
+            .yaw = 0.0F,
+            .pitch = 0.0F,
+        };
+        constexpr raster::pbr::Material factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 1.0F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                plain,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors
+            )
+        );
+        raster::Framebuffer mapped{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                mapped,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                nullptr,
+                &environment
+            )
+        );
+        REQUIRE(mapped.color_storage == plain.color_storage);
+        REQUIRE(mapped.depth_storage == plain.depth_storage);
+
+        raster::Framebuffer mapped_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            mapped_tiled,
+            mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            base_texture,
+            camera,
+            raster::render::SceneShading::Pbr,
+            factors,
+            nullptr,
+            nullptr,
+            &environment
+        ));
+        REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
+        REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR environment changes the image and stays tiled-identical", "[scene][pbr][ibl]") {
+        // The bundled octahedral sky plus full specular weight must move
+        // pixels relative to the unmapped render, while tiled rendering
+        // stays bit-identical to serial (the established PBR style:
+        // inequality proves the effect, parity proves determinism).
+        const auto mesh = raster::load_obj(
+            std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"
+        );
+        REQUIRE(mesh.has_value());
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels.push_back(0xFF808080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> base_texture{
+            base_image,
+            raster::TextureColorSpace::Srgb
+        };
+        const auto environment =
+            raster::load_tga(std::filesystem::path{RASTER_ASSET_DIR} / "textures/pbr_env.tga");
+        REQUIRE(environment.has_value());
+        const raster::Texture2D<raster::LayoutTiled4x4> environment_map{*environment};
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
+            .yaw = 0.07F,
+            .pitch = 0.03F,
+        };
+        constexpr raster::pbr::Material factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.65F,
+            .env_specular_scale = 1.0F,
+        };
+        constexpr std::size_t width = 96U;
+        constexpr std::size_t height = 80U;
+
+        raster::Framebuffer plain{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                plain,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors
+            )
+        );
+        raster::Framebuffer mapped{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                mapped,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                nullptr,
+                &environment_map
+            )
+        );
+        REQUIRE(mapped.color_storage != plain.color_storage);
+
+        raster::Framebuffer mapped_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            mapped_tiled,
+            *mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            base_texture,
+            camera,
+            raster::render::SceneShading::Pbr,
+            factors,
+            nullptr,
+            nullptr,
+            &environment_map
         ));
         REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
         REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);

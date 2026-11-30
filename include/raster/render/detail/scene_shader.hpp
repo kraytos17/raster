@@ -32,6 +32,10 @@ namespace raster::render::detail {
             // family as the base texture). Null disables normal mapping and
             // leaves every shading path exactly as before.
             const Texture2D<Layout>* normal_map{};
+            // Optional octahedral radiance environment for image-based
+            // lighting, sampled with roughness-biased LODs. Null keeps the
+            // legacy ambient fill bit-identical.
+            const Texture2D<Layout>* environment_map{};
             const ShadowMap* shadow_map{};
             bool solid_color_debug{};
             SceneShading shading{SceneShading::Diffuse};
@@ -163,7 +167,12 @@ namespace raster::render::detail {
 
         [[nodiscard]]
         Vec3f shade_pbr(
-            const pbr::Material& resolved, Vec3f position, Vec3f normal, bool lit
+            const pbr::Material& resolved,
+            Vec3f position,
+            Vec3f normal,
+            bool lit,
+            Vec3f irradiance,
+            Vec3f env_specular
         ) const noexcept {
             const auto n = normalize(normal);
             const auto view = normalize(uniforms.eye_position - position);
@@ -179,13 +188,39 @@ namespace raster::render::detail {
                 },
                 lit ? 1.0F : 0.0F
             );
-            // Deliberately non-physical linear fill remains independent of
-            // shadow visibility; it is not part of the direct BRDF.
-            const auto fill = uniforms.ambient * (1.0F - pbr::saturate(resolved.metallic));
+            // Image-based diffuse replaces the flat ambient fill: with no
+            // bound map the caller passes a uniform-ambient irradiance, which
+            // keeps the two multiplies below bit-identical to the legacy
+            // computation. Like the legacy fill, it is independent of shadow
+            // visibility and is not part of the direct BRDF.
+            const auto dielectric = 1.0F - pbr::saturate(resolved.metallic);
+            const auto diffuse = Vec3f{
+                .x = resolved.base_color.x * (irradiance.x * dielectric),
+                .y = resolved.base_color.y * (irradiance.y * dielectric),
+                .z = resolved.base_color.z * (irradiance.z * dielectric),
+            };
+            // Image-based specular with Schlick-only Fresnel (no split-sum
+            // DFG): env_specular is the roughness-blurred environment in the
+            // mirror direction. A zero sample or scale contributes exactly
+            // +0.0, so the legacy path is untouched when IBL is off.
+            const auto parameters = pbr::make_metallic_roughness(
+                resolved.base_color,
+                resolved.metallic,
+                resolved.perceptual_roughness
+            );
+
+            const auto halfway = normalize(view + uniforms.sun_direction);
+            const auto view_half = pbr::saturate(dot(view, halfway));
+            const auto fresnel = pbr::fresnel_schlick(parameters.f0, view_half);
+            const auto specular = Vec3f{
+                .x = env_specular.x * fresnel.x * resolved.env_specular_scale,
+                .y = env_specular.y * fresnel.y * resolved.env_specular_scale,
+                .z = env_specular.z * fresnel.z * resolved.env_specular_scale,
+            };
             return Vec3f{
-                .x = direct.x + resolved.base_color.x * fill,
-                .y = direct.y + resolved.base_color.y * fill,
-                .z = direct.z + resolved.base_color.z * fill,
+                .x = direct.x + diffuse.x + specular.x,
+                .y = direct.y + diffuse.y + specular.y,
+                .z = direct.z + diffuse.z + specular.z,
             };
         }
 
@@ -402,7 +437,21 @@ namespace raster::render::detail {
             Vec3f shaded = texture_color;
             if (textured) {
                 if (use_pbr) {
-                    shaded = shade_pbr(resolved, varying.position, surface_normal, lit);
+                    // The scalar fallback never samples an environment map;
+                    // the ambient splat and zero specular keep the legacy
+                    // computation bit-identical.
+                    shaded = shade_pbr(
+                        resolved,
+                        varying.position,
+                        surface_normal,
+                        lit,
+                        Vec3f{
+                            .x = uniforms.ambient,
+                            .y = uniforms.ambient,
+                            .z = uniforms.ambient,
+                        },
+                        Vec3f{}
+                    );
                 } else {
                     const Vec3f albedo{
                         .x = texture_color.x * uniforms.material.base_color.x,

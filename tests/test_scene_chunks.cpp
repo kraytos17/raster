@@ -203,6 +203,7 @@ namespace {
                 raster::pbr::Material(),
                 nullptr,
                 nullptr,
+                nullptr,
                 &whole_stats,
                 {},
                 &lod_origin
@@ -220,6 +221,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             nullptr,
             &chunk_stats,
@@ -304,6 +306,7 @@ namespace {
                 nullptr,
                 nullptr,
                 nullptr,
+                nullptr,
                 {},
                 &lod_origin
             )
@@ -320,6 +323,7 @@ namespace {
             camera,
             raster::render::SceneShading::Diffuse,
             raster::pbr::Material(),
+            nullptr,
             nullptr,
             nullptr,
             &cull_stats,
@@ -396,6 +400,7 @@ namespace {
                 behind,
                 raster::render::SceneShading::Diffuse,
                 raster::pbr::Material(),
+                nullptr,
                 nullptr,
                 nullptr,
                 &stats,

@@ -76,6 +76,11 @@ Texture paths inside the descriptor are relative to the descriptor directory.
 Base-color TGA is loaded as sRGB; metallic-roughness TGA remains linear data (G roughness,
 B metallic), as does the optional tangent-space normal-map TGA (linear RGB
 bytes decoding to [-1, 1]; the bundled `pbr_normal.tga` is a hammered relief).
+Image-based lighting optionally adds a bundled octahedral radiance map
+(`environment_map_texture`, linear bytes in the octahedral layout the renderer
+samples, e.g. `pbr_env.tga`) plus an analytic-free specular term scaled by
+`env_specular` (default 0: diffuse irradiance only, which reproduces the legacy
+ambient fill exactly under a uniform map).
 The app uses that material for the full draw. Per-vertex tangent frames are
 derived from mesh UVs at load time (grid builders emit analytic frames), and
 interpolated like any other varying; binding no normal map leaves every
@@ -89,9 +94,11 @@ allowed; omitted factors use `Material` defaults, and finite factor values clamp
 base_color 0.8 0.4 0.2  # linear RGB factors
 metallic 0.5
 roughness 0.3
+env_specular 1.0
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
 normal_map_texture ../textures/pbr_normal.tga
+environment_map_texture ../textures/pbr_env.tga
 ```
 
 Full glTF import and per-face OBJ materials remain future work.

@@ -585,6 +585,7 @@ namespace {
                         raster::pbr::Material(),
                         nullptr,
                         nullptr,
+                        nullptr,
                         &cull_stats,
                         active_chunks,
                         &camera.position
@@ -602,6 +603,7 @@ namespace {
                     camera,
                     raster::render::SceneShading::Diffuse,
                     raster::pbr::Material(),
+                    nullptr,
                     nullptr,
                     nullptr,
                     &cull_stats,

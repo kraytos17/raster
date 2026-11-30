@@ -10,6 +10,46 @@
 
 namespace {
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("octahedral encode maps axes to exact texel centers", "[pbr][ibl]") {
+        // +Z is the map center; axis directions land on edge centers with
+        // the documented sign(0) == +1 convention; the zero vector is
+        // guarded to the center instead of dividing by zero.
+        using raster::Vec2f;
+        using raster::Vec3f;
+        const auto at = [](float x, float y, float z) noexcept {
+            return raster::pbr::octahedral_encode(Vec3f{.x = x, .y = y, .z = z});
+        };
+        REQUIRE(at(0.0F, 0.0F, 1.0F) == Vec2f{.x = 0.5F, .y = 0.5F});
+        REQUIRE(at(1.0F, 0.0F, 0.0F) == Vec2f{.x = 1.0F, .y = 0.5F});
+        REQUIRE(at(-1.0F, 0.0F, 0.0F) == Vec2f{.x = 0.0F, .y = 0.5F});
+        REQUIRE(at(0.0F, 1.0F, 0.0F) == Vec2f{.x = 0.5F, .y = 1.0F});
+        REQUIRE(at(0.0F, -1.0F, 0.0F) == Vec2f{.x = 0.5F, .y = 0.0F});
+        REQUIRE(at(0.0F, 0.0F, -1.0F) == Vec2f{.x = 1.0F, .y = 1.0F});
+        REQUIRE(at(0.0F, 0.0F, 0.0F) == Vec2f{.x = 0.5F, .y = 0.5F});
+        // Folded hemisphere stays inside the unit square for diagonals.
+        const auto folded = at(0.0F, -0.70710678F, -0.70710678F);
+        REQUIRE(folded.x >= 0.0F);
+        REQUIRE(folded.x <= 1.0F);
+        REQUIRE(folded.y >= 0.0F);
+        REQUIRE(folded.y <= 1.0F);
+        const auto unfolded = at(0.70710678F, 0.0F, 0.70710678F);
+        REQUIRE(unfolded.x == 0.75F);
+        REQUIRE(unfolded.y == 0.5F);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("specular env LOD blends from derivative to coarsest mip", "[pbr][ibl]") {
+        // Mirrors stay at the derivative LOD, fully rough surfaces fall
+        // back to the 1x1 average, and everything clamps to the chain.
+        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.0F, 5U) == 0.0F);
+        REQUIRE(raster::pbr::env_specular_lod(2.0F, 0.0F, 5U) == 2.0F);
+        REQUIRE(raster::pbr::env_specular_lod(1.0F, 1.0F, 5U) == 4.0F);
+        REQUIRE(raster::pbr::env_specular_lod(3.0F, 1.0F, 5U) == 4.0F);
+        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.5F, 1U) == 0.0F);
+        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.0F, 0U) == 0.0F);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("GGX NDF is finite, positive, and peaks at the normal", "[pbr][ggx]") {
         constexpr auto alpha = 0.5F;
         const auto at_normal = raster::pbr::ggx_distribution(1.0F, alpha);

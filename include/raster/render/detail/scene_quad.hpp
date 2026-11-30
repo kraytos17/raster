@@ -54,6 +54,9 @@ namespace raster::render::detail {
             != nullptr
             && shader.uniforms.shading
             == SceneShading::Pbr) {
+            std::array<Vec3f, 4> surf_normals{};
+            std::array<pbr::Material, 4> resolved_quads{};
+            std::array<bool, 4> lit_quads{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 if ((quad.visible_mask & (1U << lane)) == 0U) {
                     continue;
@@ -92,16 +95,114 @@ namespace raster::render::detail {
                     );
                 }
 
-                const auto resolved = pbr::resolve_textured_material(
+                surf_normals[lane] = surface_normal;
+                resolved_quads[lane] = pbr::resolve_textured_material(
                     shader.uniforms.material,
                     Vec3f{.x = sampled.x, .y = sampled.y, .z = sampled.z},
                     Vec3f{.x = mr_sample.x, .y = mr_sample.y, .z = mr_sample.z},
                     shader.uniforms.metallic_roughness_texture != nullptr
                 );
+                lit_quads[lane] = shader.shadow_lit(quad_light[lane], surface_normal);
+            }
 
-                const auto lit = shader.shadow_lit(quad_light[lane], surface_normal);
-                const auto shaded =
-                    shader.shade_pbr(resolved, quad_position[lane], surface_normal, lit);
+            const auto* environment = shader.uniforms.environment_map;
+            const Vec3f ambient_irradiance{
+                .x = shader.uniforms.ambient,
+                .y = shader.uniforms.ambient,
+                .z = shader.uniforms.ambient,
+            };
+
+            std::array<Vec3f, 4> irradiance{
+                ambient_irradiance,
+                ambient_irradiance,
+                ambient_irradiance,
+                ambient_irradiance,
+            };
+            std::array<Vec3f, 4> env_specular{};
+            if (environment != nullptr) {
+                std::array<Vec2f, 4> env_uv{};
+                std::array<Vec2f, 4> env_spec_uv{};
+                for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                    if ((quad.visible_mask & (1U << lane)) == 0U) {
+                        continue;
+                    }
+
+                    const auto shading_normal = raster::normalize(surf_normals[lane]);
+                    const auto view_direction = raster::normalize(
+                        Vec3f{
+                            .x = shader.uniforms.eye_position.x - quad_position[lane].x,
+                            .y = shader.uniforms.eye_position.y - quad_position[lane].y,
+                            .z = shader.uniforms.eye_position.z - quad_position[lane].z,
+                        }
+                    );
+
+                    const auto view_dot = raster::dot(shading_normal, view_direction);
+                    const auto reflection = Vec3f{
+                        .x = shading_normal.x * (2.0F * view_dot) - view_direction.x,
+                        .y = shading_normal.y * (2.0F * view_dot) - view_direction.y,
+                        .z = shading_normal.z * (2.0F * view_dot) - view_direction.z,
+                    };
+
+                    env_uv[lane] = pbr::octahedral_encode(shading_normal);
+                    env_spec_uv[lane] = pbr::octahedral_encode(reflection);
+                }
+
+                const auto env_derivatives = quad_derivatives(env_uv);
+                const auto env_lod =
+                    mip_lod(env_derivatives, environment->width(), environment->height());
+                const auto spec_derivatives = quad_derivatives(env_spec_uv);
+                const auto spec_base_lod =
+                    mip_lod(spec_derivatives, environment->width(), environment->height());
+
+                const auto do_specular = shader.uniforms.material.env_specular_scale != 0.0F;
+                for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                    if ((quad.visible_mask & (1U << lane)) == 0U) {
+                        continue;
+                    }
+
+                    const auto sampled_irradiance = environment->sample_trilinear_linear(
+                        env_uv[lane].x,
+                        env_uv[lane].y,
+                        env_lod
+                    );
+
+                    irradiance[lane] = Vec3f{
+                        .x = sampled_irradiance.x,
+                        .y = sampled_irradiance.y,
+                        .z = sampled_irradiance.z,
+                    };
+                    if (do_specular) {
+                        const auto spec_lod = pbr::env_specular_lod(
+                            spec_base_lod,
+                            resolved_quads[lane].perceptual_roughness,
+                            environment->level_count()
+                        );
+                        const auto sampled_spec = environment->sample_trilinear_linear(
+                            env_spec_uv[lane].x,
+                            env_spec_uv[lane].y,
+                            spec_lod
+                        );
+                        env_specular[lane] = Vec3f{
+                            .x = sampled_spec.x,
+                            .y = sampled_spec.y,
+                            .z = sampled_spec.z,
+                        };
+                    }
+                }
+            }
+            for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                if ((quad.visible_mask & (1U << lane)) == 0U) {
+                    continue;
+                }
+
+                const auto shaded = shader.shade_pbr(
+                    resolved_quads[lane],
+                    quad_position[lane],
+                    surf_normals[lane],
+                    lit_quads[lane],
+                    irradiance[lane],
+                    env_specular[lane]
+                );
                 color[quad_y + (lane >> 1U), quad_x + (lane & 1U)] = pack_channels({
                     linear_to_srgb(shaded.z) * 255.0F,
                     linear_to_srgb(shaded.y) * 255.0F,
