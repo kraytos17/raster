@@ -4,3 +4,4 @@ metallic 0.0
 roughness 0.65
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
+normal_map_texture ../textures/pbr_normal.tga

@@ -2159,6 +2159,101 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE(
+        "normal-mapped crate differs from unmapped, tiled matches serial", "[scene][normal][prop]"
+    ) {
+        // End-to-end bundled demo: prop_crate.obj (loader-derived tangent
+        // frames, full 0-1 face UVs) under a tilted normal map. The map must
+        // change the frame (unmapped serial differs) while tiled rendering
+        // stays bit-identical to serial, color and depth.
+        const auto mesh =
+            raster::load_obj(std::filesystem::path{RASTER_ASSET_DIR} / "models/prop_crate.obj");
+        REQUIRE(mesh.has_value());
+        REQUIRE(mesh->has_tangent_frame());
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels.push_back(0xFF808080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> base_texture{
+            base_image,
+            raster::TextureColorSpace::Srgb
+        };
+        raster::TgaImage normal_image{};
+        normal_image.width = 1U;
+        normal_image.height = 1U;
+        normal_image.pixels.push_back(0xFFFF8080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> normal_map{normal_image};
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.0F, .y = 0.0F, .z = 3.5F},
+            .yaw = 0.0F,
+            .pitch = 0.0F,
+        };
+        constexpr std::size_t width = 96U;
+        constexpr std::size_t height = 80U;
+        constexpr raster::pbr::Material factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 1.0F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                plain,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors
+            )
+        );
+        raster::Framebuffer mapped{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                mapped,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                factors,
+                nullptr,
+                &normal_map
+            )
+        );
+        REQUIRE(mapped.color_storage != plain.color_storage);
+
+        raster::Framebuffer mapped_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        REQUIRE(renderer.render_scene(
+            mapped_tiled,
+            *mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            base_texture,
+            camera,
+            raster::render::SceneShading::Pbr,
+            factors,
+            nullptr,
+            &normal_map
+        ));
+        REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
+        REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("tilted normal map relights the texel", "[scene][normal]") {
         // TBN-identity triangle (XY plane, UV-matched so the loader frame is
         // (1, 0, 0, +1)): map texel (255, 128, 128) decodes to (1.0, 0.0039,

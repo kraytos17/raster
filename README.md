@@ -74,7 +74,12 @@ An opt-in single-draw material sidecar is loaded by setting
 `RASTER_PBR_MATERIAL=materials/pbr_demo.rmat` (path relative to the asset root).
 Texture paths inside the descriptor are relative to the descriptor directory.
 Base-color TGA is loaded as sRGB; metallic-roughness TGA remains linear data (G roughness,
-B metallic). The app uses that material for the full draw. OBJ `usemtl` groups and
+B metallic), as does the optional tangent-space normal-map TGA (linear RGB
+bytes decoding to [-1, 1]; the bundled `pbr_normal.tga` is a hammered relief).
+The app uses that material for the full draw. Per-vertex tangent frames are
+derived from mesh UVs at load time (grid builders emit analytic frames), and
+interpolated like any other varying; binding no normal map leaves every
+shading path bit-identical. OBJ `usemtl` groups and
 per-face material selection are not implemented.
 
 The project-specific `.rmat` format is not MTL or glTF. Blank lines and `#` comments are
@@ -86,6 +91,7 @@ metallic 0.5
 roughness 0.3
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
+normal_map_texture ../textures/pbr_normal.tga
 ```
 
 Full glTF import and per-face OBJ materials remain future work.
