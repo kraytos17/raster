@@ -50,6 +50,66 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("split-sum DFG fit has finite pinned reference points", "[pbr][ibl][dfg]") {
+        // Values from the project-canonical Lazarov/Karis analytic fit:
+        // normal view at zero roughness tends to (1, 0); grazing view
+        // remains finite; increasing roughness reduces A near normal and
+        // raises the integrated grazing contribution B.
+        const auto smooth_normal = raster::pbr::integrate_brdf_approx(1.0F, 0.0F);
+        REQUIRE(std::fabs(smooth_normal.x - 0.99412708F) < 1.0e-6F);
+        REQUIRE(std::fabs(smooth_normal.y - 0.00587292F) < 1.0e-6F);
+
+        const auto rough_normal = raster::pbr::integrate_brdf_approx(1.0F, 1.0F);
+        REQUIRE(std::fabs(rough_normal.x - 0.4524F) < 1.0e-6F);
+        REQUIRE(rough_normal.y == 0.0F);
+        REQUIRE(rough_normal.x < smooth_normal.x);
+
+        const auto grazing = raster::pbr::integrate_brdf_approx(0.0F, 0.5F);
+        REQUIRE(std::isfinite(grazing.x));
+        REQUIRE(std::isfinite(grazing.y));
+        REQUIRE(grazing.x >= 0.0F);
+        REQUIRE(grazing.y >= 0.0F);
+        REQUIRE(grazing.y > smooth_normal.y);
+
+        const auto clamped = raster::pbr::integrate_brdf_approx(2.0F, -1.0F);
+        REQUIRE(clamped == smooth_normal);
+
+        // Applying the coefficients is the split-sum equation
+        // prefiltered_env * (F0*A + B), with a separate opt-in scale.
+        const auto result = raster::pbr::apply_split_sum_specular(
+            raster::Vec3f{.x = 0.8F, .y = 0.6F, .z = 0.4F},
+            raster::Vec3f{.x = 0.04F, .y = 0.5F, .z = 1.0F},
+            raster::Vec2f{.x = 0.7F, .y = 0.1F},
+            0.5F
+        );
+        REQUIRE(result.x == 0.8F * (0.04F * 0.7F + 0.1F) * 0.5F);
+        REQUIRE(result.y == 0.6F * (0.5F * 0.7F + 0.1F) * 0.5F);
+        REQUIRE(result.z == 0.4F * (1.0F * 0.7F + 0.1F) * 0.5F);
+        REQUIRE(
+            raster::pbr::apply_split_sum_specular(
+                raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                raster::Vec3f{.x = 0.04F, .y = 0.04F, .z = 0.04F},
+                smooth_normal,
+                0.0F
+            )
+            == raster::Vec3f{}
+        );
+
+        const auto smooth_specular = raster::pbr::apply_split_sum_specular(
+            raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            raster::Vec3f{.x = 0.04F, .y = 0.04F, .z = 0.04F},
+            smooth_normal
+        );
+        const auto rough_specular = raster::pbr::apply_split_sum_specular(
+            raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            raster::Vec3f{.x = 0.04F, .y = 0.04F, .z = 0.04F},
+            rough_normal
+        );
+        REQUIRE(smooth_specular.x > rough_specular.x);
+        REQUIRE(rough_specular.x >= 0.0F);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("GGX NDF is finite, positive, and peaks at the normal", "[pbr][ggx]") {
         constexpr auto alpha = 0.5F;
         const auto at_normal = raster::pbr::ggx_distribution(1.0F, alpha);

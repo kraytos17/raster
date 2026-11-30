@@ -172,7 +172,8 @@ namespace raster::render::detail {
             Vec3f normal,
             bool lit,
             Vec3f irradiance,
-            Vec3f env_specular
+            Vec3f env_specular,
+            Vec2f dfg
         ) const noexcept {
             const auto n = normalize(normal);
             const auto view = normalize(uniforms.eye_position - position);
@@ -199,24 +200,21 @@ namespace raster::render::detail {
                 .y = resolved.base_color.y * (irradiance.y * dielectric),
                 .z = resolved.base_color.z * (irradiance.z * dielectric),
             };
-            // Image-based specular with Schlick-only Fresnel (no split-sum
-            // DFG): env_specular is the roughness-blurred environment in the
-            // mirror direction. A zero sample or scale contributes exactly
-            // +0.0, so the legacy path is untouched when IBL is off.
+            // Split-sum specular IBL: the prefiltered environment is
+            // multiplied by the integrated Fresnel scale/bias pair. A zero
+            // sample or scale contributes exactly +0.0, so the legacy path
+            // is untouched when IBL is off.
             const auto parameters = pbr::make_metallic_roughness(
                 resolved.base_color,
                 resolved.metallic,
                 resolved.perceptual_roughness
             );
-
-            const auto halfway = normalize(view + uniforms.sun_direction);
-            const auto view_half = pbr::saturate(dot(view, halfway));
-            const auto fresnel = pbr::fresnel_schlick(parameters.f0, view_half);
-            const auto specular = Vec3f{
-                .x = env_specular.x * fresnel.x * resolved.env_specular_scale,
-                .y = env_specular.y * fresnel.y * resolved.env_specular_scale,
-                .z = env_specular.z * fresnel.z * resolved.env_specular_scale,
-            };
+            const auto specular = pbr::apply_split_sum_specular(
+                env_specular,
+                parameters.f0,
+                dfg,
+                resolved.env_specular_scale
+            );
             return Vec3f{
                 .x = direct.x + diffuse.x + specular.x,
                 .y = direct.y + diffuse.y + specular.y,
@@ -450,7 +448,8 @@ namespace raster::render::detail {
                             .y = uniforms.ambient,
                             .z = uniforms.ambient,
                         },
-                        Vec3f{}
+                        Vec3f(),
+                        Vec2f{}
                     );
                 } else {
                     const Vec3f albedo{

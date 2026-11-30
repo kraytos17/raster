@@ -2449,6 +2449,101 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR DFG attenuates the rough environment response", "[scene][pbr][ibl][dfg]") {
+        // Same sphere/env/view with near-mirror smooth versus fully rough:
+        // split-sum DFG must reduce integrated specular response at high
+        // roughness. The environment radiance is positive everywhere, so
+        // aggregate encoded luminance is a stable observable.
+        const auto mesh = raster::load_obj(
+            std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"
+        );
+        REQUIRE(mesh.has_value());
+        raster::TgaImage base_image{};
+        base_image.width = 1U;
+        base_image.height = 1U;
+        base_image.pixels.push_back(0xFF808080U);
+        const raster::Texture2D<raster::LayoutTiled4x4> base_texture{
+            base_image,
+            raster::TextureColorSpace::Srgb
+        };
+        const auto environment =
+            raster::load_tga(std::filesystem::path{RASTER_ASSET_DIR} / "textures/pbr_env.tga");
+        REQUIRE(environment.has_value());
+        const raster::Texture2D<raster::LayoutTiled4x4> environment_map{*environment};
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
+            .yaw = 0.07F,
+            .pitch = 0.03F,
+        };
+        constexpr raster::pbr::Material base_factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.65F,
+            .env_specular_scale = 1.0F,
+        };
+        constexpr std::size_t width = 96U;
+        constexpr std::size_t height = 80U;
+        auto smooth_factors = base_factors;
+        smooth_factors.perceptual_roughness = 0.0F;
+        auto rough_factors = base_factors;
+        rough_factors.perceptual_roughness = 1.0F;
+        raster::Framebuffer smooth_frame{width, height};
+        raster::Framebuffer rough_frame{width, height};
+        REQUIRE(
+            raster::render::render_scene(
+                smooth_frame,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                smooth_factors,
+                nullptr,
+                nullptr,
+                &environment_map
+            )
+        );
+        REQUIRE(
+            raster::render::render_scene(
+                rough_frame,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                base_texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                rough_factors,
+                nullptr,
+                nullptr,
+                &environment_map
+            )
+        );
+        const auto luminance = [](const raster::Framebuffer& framebuffer) {
+            const auto colors = std::as_const(framebuffer).color_view();
+            std::uint64_t sum = 0U;
+            for (std::size_t y = 0; y < height; ++y) {
+                for (std::size_t x = 0; x < width; ++x) {
+                    if (colors[y, x] == 0xFF101018U) {
+                        continue;
+                    }
+                    sum += (static_cast<std::uint64_t>((colors[y, x] >> 16U) & 0xFFU) * 54U)
+                        + (static_cast<std::uint64_t>((colors[y, x] >> 8U) & 0xFFU) * 183U)
+                        + (static_cast<std::uint64_t>(colors[y, x] & 0xFFU) * 19U);
+                }
+            }
+            return sum;
+        };
+        REQUIRE(luminance(smooth_frame) > luminance(rough_frame));
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("tilted normal map relights the texel", "[scene][normal]") {
         // TBN-identity triangle (XY plane, UV-matched so the loader frame is
         // (1, 0, 0, +1)): map texel (255, 128, 128) decodes to (1.0, 0.0039,

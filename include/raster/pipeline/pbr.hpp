@@ -115,6 +115,45 @@ namespace raster::pbr {
         };
     }
 
+    // Split-sum GGX preintegrated DFG approximation (Lazarov/Karis fit).
+    // Returns the scale/bias pair A,B for specular IBL:
+    //     prefiltered_env * (F0 * A + B)
+    // The fit takes perceptual roughness and NdotV, both saturated here.
+    // It is the analytic approximation of the usual DFG LUT, avoiding a
+    // second asset and texture fetch while retaining the two-term Fresnel
+    // integration that Schlick-at-view-half alone omits.
+    [[nodiscard]]
+    inline Vec2f integrate_brdf_approx(float no_v, float perceptual_roughness) noexcept {
+        const auto nv = saturate(no_v);
+        const auto roughness = saturate(perceptual_roughness);
+        const auto r_x = 1.0F - roughness;
+        const auto r_y = 0.0425F - 0.0275F * roughness;
+        const auto r_z = 1.04F - 0.572F * roughness;
+        const auto r_w = -0.04F + 0.022F * roughness;
+        const auto a004 = std::min(r_x * r_x, std::exp2(-9.28F * nv)) * r_x + r_y;
+        return Vec2f{
+            .x = std::max(-1.04F * a004 + r_z, 0.0F),
+            // The compact fit can undershoot zero by a few thousandths at
+            // maximum roughness; a negative DFG bias is not physical and
+            // would subtract reflected energy from an HDR environment.
+            .y = std::max(1.04F * a004 + r_w, 0.0F),
+        };
+    }
+
+    // Applies the split-sum DFG scale/bias to a roughness-prefiltered
+    // environment sample. Kept separate from shade_pbr so anchor values and
+    // roughness energy behavior can be tested without renderer state.
+    [[nodiscard]]
+    inline Vec3f apply_split_sum_specular(
+        Vec3f prefiltered_environment, Vec3f f0, Vec2f dfg, float scale = 1.0F
+    ) noexcept {
+        return Vec3f{
+            .x = prefiltered_environment.x * (f0.x * dfg.x + dfg.y) * scale,
+            .y = prefiltered_environment.y * (f0.y * dfg.x + dfg.y) * scale,
+            .z = prefiltered_environment.z * (f0.z * dfg.x + dfg.y) * scale,
+        };
+    }
+
     // Direct Cook-Torrance metallic-roughness BRDF. `light` points from the
     // surface toward the source. Returned BRDF is not multiplied by sun
     // radiance or NoL; evaluate_direct applies both.

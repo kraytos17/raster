@@ -119,6 +119,7 @@ namespace raster::render::detail {
                 ambient_irradiance,
             };
             std::array<Vec3f, 4> env_specular{};
+            std::array<Vec2f, 4> dfg{};
             if (environment != nullptr) {
                 std::array<Vec2f, 4> env_uv{};
                 std::array<Vec2f, 4> env_spec_uv{};
@@ -137,6 +138,10 @@ namespace raster::render::detail {
                     );
 
                     const auto view_dot = raster::dot(shading_normal, view_direction);
+                    dfg[lane] = pbr::integrate_brdf_approx(
+                        view_dot,
+                        resolved_quads[lane].perceptual_roughness
+                    );
                     const auto reflection = Vec3f{
                         .x = shading_normal.x * (2.0F * view_dot) - view_direction.x,
                         .y = shading_normal.y * (2.0F * view_dot) - view_direction.y,
@@ -201,7 +206,8 @@ namespace raster::render::detail {
                     surf_normals[lane],
                     lit_quads[lane],
                     irradiance[lane],
-                    env_specular[lane]
+                    env_specular[lane],
+                    dfg[lane]
                 );
                 color[quad_y + (lane >> 1U), quad_x + (lane & 1U)] = pack_channels({
                     linear_to_srgb(shaded.z) * 255.0F,
