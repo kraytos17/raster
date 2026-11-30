@@ -108,6 +108,14 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("sRGB byte lookup matches the transfer function exactly", "[texture][color-space]") {
+        for (std::uint32_t byte = 0U; byte < 256U; ++byte) {
+            const auto encoded = static_cast<float>(byte) / 255.0F;
+            REQUIRE(raster::srgb_byte_to_linear(byte) == raster::srgb_to_linear(encoded));
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("sRGB texture filters and builds mipmaps in linear light", "[texture][color-space]") {
         raster::TgaImage image{};
         image.width = 2U;

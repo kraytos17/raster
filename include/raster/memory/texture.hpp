@@ -24,6 +24,24 @@ namespace raster {
         return value <= 0.04045F ? value / 12.92F : std::pow((value + 0.055F) / 1.055F, 2.4F);
     }
 
+    // sRGB texels are stored as bytes. Reusing the exact transfer function
+    // result for each byte avoids powf per gathered corner while remaining
+    // bit-identical to srgb_to_linear(float(byte) / 255). Static storage is
+    // fixed-size and allocation-free; its one-time initialization occurs on
+    // first mapped sample (normally during renderer warmup).
+    [[nodiscard]]
+    inline float srgb_byte_to_linear(std::uint32_t byte) noexcept {
+        static const auto table = [] {
+            std::array<float, 256> values{};
+            for (std::size_t index = 0; index < values.size(); ++index) {
+                const auto encoded = static_cast<float>(index) / 255.0F;
+                values[index] = srgb_to_linear(encoded);
+            }
+            return values;
+        }();
+        return table[byte & 0xFFU];
+    }
+
     [[nodiscard]]
     inline float linear_to_srgb(float linear) noexcept {
         const auto value = std::clamp(linear, 0.0F, 1.0F);
@@ -361,10 +379,9 @@ namespace raster {
             const auto wy0 = 1.0F - fraction_y;
             const auto decode = [this](std::uint32_t texel, std::size_t channel) noexcept {
                 const auto shift = static_cast<std::uint32_t>(channel * 8U);
-                const auto encoded = static_cast<float>((texel >> shift) & 0xFFU) / 255.0F;
                 return color_space_ == TextureColorSpace::Srgb && channel < 3U
-                    ? srgb_to_linear(encoded)
-                    : encoded;
+                    ? srgb_byte_to_linear((texel >> shift) & 0xFFU)
+                    : static_cast<float>((texel >> shift) & 0xFFU) / 255.0F;
             };
 
             std::array<float, 4> result{};
@@ -504,7 +521,7 @@ namespace raster {
                                     sums[channel] += byte;
                                     auto value = static_cast<float>(byte);
                                     if (color_space_ == TextureColorSpace::Srgb && channel < 3U) {
-                                        value = srgb_to_linear(value / 255.0F);
+                                        value = srgb_byte_to_linear(byte);
                                     }
                                     linear_sums[channel] += value;
                                 }

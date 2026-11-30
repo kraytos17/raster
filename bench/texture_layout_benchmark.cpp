@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "raster/io/obj_loader.hpp"
+#include "raster/io/pbr_material_loader.hpp"
 #include "raster/io/tga_loader.hpp"
 #include "raster/memory/framebuffer.hpp"
 #include "raster/memory/grid_mesh.hpp"
@@ -243,6 +244,7 @@ namespace {
         if (width < 4U || height < 4U) {
             throw std::runtime_error("raster-stages requires width and height >= 4");
         }
+
         repetitions = std::max(repetitions, std::size_t{3U});
         const std::array<raster::ScreenPoint, 3> points{
             raster::ScreenPoint{.x = 1.0F, .y = 1.0F},
@@ -282,6 +284,7 @@ namespace {
                 }
                 render();
             }
+
             std::vector<std::uint64_t> samples{};
             samples.reserve(repetitions);
             for (std::size_t pass = 0U; pass < repetitions; ++pass) {
@@ -290,10 +293,12 @@ namespace {
                 if (clear_depth) {
                     std::ranges::fill(depth, 0.0F);
                 }
+
                 const auto begin = SDL_GetTicksNS();
                 render();
                 samples.push_back(SDL_GetTicksNS() - begin);
             }
+
             std::ranges::sort(samples);
             std::println(
                 "raster-stages {}: median {:.3f} ms / {} runs",
@@ -309,6 +314,7 @@ namespace {
             .max_x = width,
             .max_y = height,
         };
+
         auto passing_triangle = *setup;
         passing_triangle.z_ndc = {1.0F, 1.0F, 1.0F};
         std::ranges::fill(depth, 0.0F);
@@ -332,8 +338,8 @@ namespace {
                 region
             );
         }, false);
-        std::println("raster-stages mask visits: {}", mask_visits);
 
+        std::println("raster-stages mask visits: {}", mask_visits);
         std::ranges::fill(depth, 1.0F);
         time_stage("coverage+depth reject", [&] noexcept {
             raster::rasterize_triangle_quads(
@@ -358,6 +364,7 @@ namespace {
         depth_writes = static_cast<std::uint64_t>(
             std::ranges::count_if(depth, [](float value) noexcept { return value > 0.0F; })
         );
+
         std::println("raster-stages depth writes: {}", depth_writes);
         time_stage("coverage+depth pass+count callback", [&] noexcept {
             raster::rasterize_triangle_quads(
@@ -496,6 +503,7 @@ namespace {
             .yaw = 0.0F,
             .pitch = -0.19F,
         };
+
         raster::Framebuffer framebuffer{width, height};
         const auto render_serial = [&] noexcept {
             return raster::render::render_scene(
@@ -518,6 +526,7 @@ namespace {
         for (const auto texel : framebuffer.color_storage) {
             checksum = checksum * 0x100000001B3ULL + static_cast<std::uint64_t>(texel);
         }
+
         std::println(
             "shade-only serial: {} triangles at {}x{}, median {:.3f} ms/frame ({} runs, {} warmups), checksum={:016x}",
             mesh.triangle_count(),
@@ -528,6 +537,176 @@ namespace {
             warmups,
             checksum
         );
+    }
+
+    void benchmark_pbr_stages(
+        const raster::SoAMesh& mesh,
+        const raster::LoadedPbrMaterial& loaded,
+        std::size_t width,
+        std::size_t height,
+        std::size_t repetitions,
+        std::string_view selected = "all"
+    ) {
+        if (!loaded.base_color_texture.has_value()) {
+            throw std::runtime_error("pbr-profile requires a base-color texture");
+        }
+
+        repetitions = std::max(repetitions, std::size_t{3U});
+        constexpr raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
+            .yaw = 0.07F,
+            .pitch = 0.03F,
+        };
+
+        raster::Framebuffer framebuffer{width, height};
+        const auto& base = *loaded.base_color_texture;
+        const auto* mr = loaded.metallic_roughness_texture.has_value()
+            ? &*loaded.metallic_roughness_texture
+            : nullptr;
+        const auto* normal = loaded.normal_map_texture.has_value()
+            ? &*loaded.normal_map_texture
+            : nullptr;
+        const auto* environment = loaded.environment_map_texture.has_value()
+            ? &*loaded.environment_map_texture
+            : nullptr;
+
+        struct Configuration {
+            const char* name;
+            const raster::Texture2D<raster::LayoutTiled4x4>* mr;
+            const raster::Texture2D<raster::LayoutTiled4x4>* normal;
+            const raster::Texture2D<raster::LayoutTiled4x4>* environment;
+            float env_specular_scale;
+        };
+
+        const std::array configurations{
+            Configuration{
+                .name = "direct only",
+                .mr = nullptr,
+                .normal = nullptr,
+                .environment = nullptr,
+                .env_specular_scale = 0.0F,
+            },
+            Configuration{
+                .name = "+ metallic-roughness",
+                .mr = mr,
+                .normal = nullptr,
+                .environment = nullptr,
+                .env_specular_scale = 0.0F,
+            },
+            Configuration{
+                .name = "+ normal map",
+                .mr = nullptr,
+                .normal = normal,
+                .environment = nullptr,
+                .env_specular_scale = 0.0F,
+            },
+            Configuration{
+                .name = "+ diffuse IBL",
+                .mr = nullptr,
+                .normal = nullptr,
+                .environment = environment,
+                .env_specular_scale = 0.0F,
+            },
+            Configuration{
+                .name = "+ specular IBL",
+                .mr = nullptr,
+                .normal = nullptr,
+                .environment = environment,
+                .env_specular_scale = 1.0F,
+            },
+            Configuration{
+                .name = "full material",
+                .mr = mr,
+                .normal = normal,
+                .environment = environment,
+                .env_specular_scale = 1.0F,
+            },
+        };
+
+        const auto matches = [selected](std::string_view label) noexcept {
+            if (selected == "all") {
+                return true;
+            }
+            if (selected == "direct") {
+                return label == "direct only";
+            }
+            if (selected == "mr") {
+                return label == "+ metallic-roughness";
+            }
+            if (selected == "normal") {
+                return label == "+ normal map";
+            }
+            if (selected == "diffuse-ibl") {
+                return label == "+ diffuse IBL";
+            }
+            if (selected == "specular-ibl") {
+                return label == "+ specular IBL";
+            }
+            return selected == "full" && label == "full material";
+        };
+        if (selected != "all"
+            && selected != "direct"
+            && selected != "mr"
+            && selected != "normal"
+            && selected != "diffuse-ibl"
+            && selected != "specular-ibl"
+            && selected != "full") {
+            throw std::runtime_error(
+                "pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, or full"
+            );
+        }
+
+        constexpr std::size_t warmups = 2U;
+        std::println(
+            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial, PBR",
+            mesh.triangle_count(),
+            width,
+            height,
+            warmups,
+            repetitions
+        );
+        for (const auto& configuration : configurations) {
+            if (!matches(configuration.name)) {
+                continue;
+            }
+
+            auto material = loaded.factors;
+            material.env_specular_scale = configuration.env_specular_scale;
+            const auto render_once = [&] noexcept {
+                return raster::render::render_scene(
+                    framebuffer,
+                    mesh,
+                    0U,
+                    false,
+                    true,
+                    false,
+                    false,
+                    base,
+                    camera,
+                    raster::render::SceneShading::Pbr,
+                    material,
+                    configuration.mr,
+                    configuration.normal,
+                    configuration.environment
+                );
+            };
+
+            const auto median = benchmark_frame_times(
+                render_once, "PBR stage render failed", warmups, repetitions
+            );
+
+            std::uint64_t checksum = 0U;
+            for (const auto texel : framebuffer.color_storage) {
+                checksum = checksum * 0x100000001B3ULL + static_cast<std::uint64_t>(texel);
+            }
+
+            std::println(
+                "pbr-profile {}: median {:.3f} ms/frame, checksum={:016x}",
+                configuration.name,
+                static_cast<double>(median) / 1.0e6,
+                checksum
+            );
+        }
     }
 
     void benchmark_scene_cull(
@@ -906,7 +1085,6 @@ namespace {
 
         std::size_t churn_live_bytes = 0U;
         auto churn = make_heap_churn(churn_seed, churn_live_bytes);
-
         // Allocate both comparison fixtures back-to-back after churn. A's
         // allocations live from before churn; B's are new in the aged heap.
         auto fixture_after = std::make_unique<AgingRenderer>(width, height);
@@ -1050,12 +1228,13 @@ int main(int argc, char* argv[]) noexcept {
                 || first_argument
                 == "shade-only"
                 || first_argument
+                == "pbr-profile"
+                || first_argument
                 == "raster-stages"
                 || first_argument
                 == "heap-aging"
             ? first_argument
             : std::string_view{"fetch"};
-
         if (selected_mode == "heap-aging") {
             const auto parse_extent = [&](int index, std::size_t fallback) {
                 if (argc <= index) {
@@ -1109,8 +1288,31 @@ int main(int argc, char* argv[]) noexcept {
             benchmark_heap_aging(texture, width, height, chain_nodes, churn_seed);
             return 0;
         }
-
         if (selected_mode == "raster-stages") {
+            const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
+                if (argc <= index) {
+                    return fallback;
+                }
+
+                const auto parsed = std::string_view(argv[index]);
+                std::size_t value = 0U;
+                for (const auto digit : parsed) {
+                    if (digit < '0' || digit > '9') {
+                        return fallback;
+                    }
+                    value = value * 10U + static_cast<std::size_t>(digit - '0');
+                }
+                return value == 0U ? fallback : value;
+            };
+
+            benchmark_rasterizer_stages(
+                parse_extent(2, 1920U),
+                parse_extent(3, 1080U),
+                parse_extent(4, 7U)
+            );
+            return 0;
+        }
+        if (selected_mode == "pbr-profile") {
             const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
                 if (argc <= index) {
                     return fallback;
@@ -1125,10 +1327,27 @@ int main(int argc, char* argv[]) noexcept {
                 }
                 return value == 0U ? fallback : value;
             };
-            benchmark_rasterizer_stages(
-                parse_extent(2, 1920U),
-                parse_extent(3, 1080U),
-                parse_extent(4, 7U)
+            const auto mesh = raster::load_obj(
+                std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"
+            );
+            if (!mesh) {
+                throw std::runtime_error("could not load bundled clipping sphere OBJ");
+            }
+
+            const auto material = raster::load_pbr_material(
+                std::filesystem::path{RASTER_ASSET_DIR} / "materials/pbr_demo.rmat"
+            );
+            if (!material) {
+                throw std::runtime_error("could not load bundled PBR demo material");
+            }
+
+            benchmark_pbr_stages(
+                *mesh,
+                *material,
+                parse_extent(2, 640U),
+                parse_extent(3, 480U),
+                parse_extent(4, 11U),
+                argc > 5 ? std::string_view{argv[5]} : std::string_view{"all"}
             );
             return 0;
         }
@@ -1301,7 +1520,7 @@ int main(int argc, char* argv[]) noexcept {
         if (selected_mode != "fetch") {
             report_failure(
                 "mode must be fetch, scene, scene-threads, scene-stress, scene-cull, "
-                "shade-only, raster-stages, or heap-aging"
+                "shade-only, pbr-profile, raster-stages, or heap-aging"
             );
             return 2;
         }
