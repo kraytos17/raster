@@ -10,6 +10,7 @@ artifact; the generator runs only offline.
 
 from __future__ import annotations
 
+import argparse
 import math
 import struct
 import sys
@@ -198,7 +199,15 @@ def write_tga(path: Path, size: int, sample) -> None:
 
 
 def main() -> int:
-    root = Path(__file__).resolve().parent.parent / "assets" / "textures"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "assets" / "textures",
+        help="directory receiving source and prepared TGA maps plus pbr_env.ibl",
+    )
+    root = parser.parse_args().output_dir
+    root.mkdir(parents=True, exist_ok=True)
     write_tga(root / "pbr_env.tga", SIZE, radiance)
     write_tga(root / "pbr_env_irradiance.tga", 16, diffuse_irradiance)
     manifest = ["# Prepared octahedral image-based-lighting maps.",

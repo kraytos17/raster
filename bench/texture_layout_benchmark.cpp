@@ -587,28 +587,28 @@ namespace {
                 .env_specular_scale = 0.0F,
             },
             Configuration{
-                .name = "+ metallic-roughness",
+                .name = "metallic-roughness only",
                 .mr = mr,
                 .normal = nullptr,
                 .environment = nullptr,
                 .env_specular_scale = 0.0F,
             },
             Configuration{
-                .name = "+ normal map",
+                .name = "normal map only",
                 .mr = nullptr,
                 .normal = normal,
                 .environment = nullptr,
                 .env_specular_scale = 0.0F,
             },
             Configuration{
-                .name = "+ diffuse IBL",
+                .name = "diffuse IBL only",
                 .mr = nullptr,
                 .normal = nullptr,
                 .environment = environment,
                 .env_specular_scale = 0.0F,
             },
             Configuration{
-                .name = "+ specular IBL",
+                .name = "specular IBL only",
                 .mr = nullptr,
                 .normal = nullptr,
                 .environment = environment,
@@ -631,16 +631,16 @@ namespace {
                 return label == "direct only";
             }
             if (selected == "mr") {
-                return label == "+ metallic-roughness";
+                return label == "metallic-roughness only";
             }
             if (selected == "normal") {
-                return label == "+ normal map";
+                return label == "normal map only";
             }
             if (selected == "diffuse-ibl") {
-                return label == "+ diffuse IBL";
+                return label == "diffuse IBL only";
             }
             if (selected == "specular-ibl") {
-                return label == "+ specular IBL";
+                return label == "specular IBL only";
             }
             return selected == "full" && label == "full material";
         };
@@ -658,7 +658,7 @@ namespace {
 
         constexpr std::size_t warmups = 2U;
         std::println(
-            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial, PBR",
+            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial, PBR; variants isolate each optional map and full material combines all",
             mesh.triangle_count(),
             width,
             height,

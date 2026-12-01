@@ -68,7 +68,9 @@ The programmatic scene renderer supports one metallic-roughness material per dra
 factors, an sRGB base-color texture, and optionally an `EncodedBytes` metallic-roughness
 texture. The data texture uses G for perceptual roughness and B for metallic; missing
 textures leave both factors unchanged. Textures are borrowed and must remain alive for
-the duration of the render call. Each texture gets its own mip LOD based on its size.
+the duration of the render call. Base-color and material textures select derivative
+LODs independently; prepared IBL uses its convolved irradiance base and roughness-indexed
+GGX specular levels.
 
 An opt-in single-draw material sidecar is loaded by setting
 `RASTER_PBR_MATERIAL=materials/pbr_demo.rmat` (path relative to the asset root).
@@ -81,7 +83,10 @@ irradiance map (cosine-convolved and divided by pi) plus a complete
 GGX-prefiltered specular mip chain, all stored as linear bytes. `env_specular`
 scales the split-sum specular term (default 0). The offline
 `scripts/generate_env_map.py` tool deterministically generates the bundled
-source sky, irradiance map, and prefiltered specular chain.
+source sky, irradiance map, and prefiltered specular chain. Verify the
+committed binary assets without overwriting them with:
+`python3 scripts/generate_env_map.py --output-dir /tmp/pbr-env-repro` and
+compare the generated `pbr_env*` files with `assets/textures/`.
 The app uses that material for the full draw. Per-vertex tangent frames are
 derived from mesh UVs at load time (grid builders emit analytic frames), and
 interpolated like any other varying; binding no normal map leaves every
