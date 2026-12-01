@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <iostream>
 #include <mdspan>
 #include <memory>
 #include <numbers>
@@ -545,7 +546,8 @@ namespace {
         std::size_t width,
         std::size_t height,
         std::size_t repetitions,
-        std::string_view selected = "all"
+        std::string_view selected = "all",
+        bool wait_for_profiler = false
     ) {
         if (!loaded.base_color_texture.has_value()) {
             throw std::runtime_error("pbr-profile requires a base-color texture");
@@ -560,6 +562,24 @@ namespace {
 
         raster::Framebuffer framebuffer{width, height};
         const auto& base = *loaded.base_color_texture;
+        const auto& base_level = base.level(0U);
+        const Extents base_extents{base_level.height, base_level.width};
+        const typename raster::Texture2D<raster::LayoutTiled4x4>::View::mapping_type base_mapping{
+            base_extents
+        };
+        raster::TgaImage encoded_base_image{};
+        encoded_base_image.width = base_level.width;
+        encoded_base_image.height = base_level.height;
+        encoded_base_image.pixels.resize(base_level.width * base_level.height);
+        for (std::size_t y = 0; y < base_level.height; ++y) {
+            for (std::size_t x = 0; x < base_level.width; ++x) {
+                encoded_base_image.pixels[y * base_level.width + x] =
+                    base_level.texels[base_mapping(y, x)];
+            }
+        }
+        const raster::Texture2D<raster::LayoutTiled4x4> encoded_base{
+            encoded_base_image, raster::TextureColorSpace::EncodedBytes
+        };
         const auto* mr = loaded.metallic_roughness_texture.has_value()
             ? &*loaded.metallic_roughness_texture
             : nullptr;
@@ -572,54 +592,86 @@ namespace {
 
         struct Configuration {
             const char* name;
+            const raster::Texture2D<raster::LayoutTiled4x4>* base;
             const raster::Texture2D<raster::LayoutTiled4x4>* mr;
             const raster::Texture2D<raster::LayoutTiled4x4>* normal;
             const raster::IblEnvironment<raster::LayoutTiled4x4>* environment;
             float env_specular_scale;
+            bool pbr;
         };
 
         const std::array configurations{
             Configuration{
                 .name = "direct only",
+                .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
                 .environment = nullptr,
                 .env_specular_scale = 0.0F,
+                .pbr = true,
             },
             Configuration{
                 .name = "metallic-roughness only",
+                .base = &base,
                 .mr = mr,
                 .normal = nullptr,
                 .environment = nullptr,
                 .env_specular_scale = 0.0F,
+                .pbr = true,
             },
             Configuration{
                 .name = "normal map only",
+                .base = &base,
                 .mr = nullptr,
                 .normal = normal,
                 .environment = nullptr,
                 .env_specular_scale = 0.0F,
+                .pbr = true,
             },
             Configuration{
                 .name = "diffuse IBL only",
+                .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
                 .environment = environment,
                 .env_specular_scale = 0.0F,
+                .pbr = true,
             },
             Configuration{
                 .name = "specular IBL only",
+                .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
                 .environment = environment,
                 .env_specular_scale = 1.0F,
+                .pbr = true,
             },
             Configuration{
                 .name = "full material",
+                .base = &base,
                 .mr = mr,
                 .normal = normal,
                 .environment = environment,
                 .env_specular_scale = 1.0F,
+                .pbr = true,
+            },
+            Configuration{
+                .name = "diffuse baseline",
+                .base = &encoded_base,
+                .mr = nullptr,
+                .normal = nullptr,
+                .environment = nullptr,
+                .env_specular_scale = 0.0F,
+                .pbr = false,
+            },
+            Configuration{
+                .name = "diffuse with sRGB base",
+                .base = &base,
+                .mr = nullptr,
+                .normal = nullptr,
+                .environment = nullptr,
+                .env_specular_scale = 0.0F,
+                .pbr = false,
             },
         };
 
@@ -642,7 +694,16 @@ namespace {
             if (selected == "specular-ibl") {
                 return label == "specular IBL only";
             }
-            return selected == "full" && label == "full material";
+            if (selected == "full") {
+                return label == "full material";
+            }
+            if (selected == "diffuse") {
+                return label == "diffuse baseline";
+            }
+            if (selected == "diffuse-srgb") {
+                return label == "diffuse with sRGB base";
+            }
+            return false;
         };
         if (selected != "all"
             && selected != "direct"
@@ -650,15 +711,17 @@ namespace {
             && selected != "normal"
             && selected != "diffuse-ibl"
             && selected != "specular-ibl"
-            && selected != "full") {
+            && selected != "full"
+            && selected != "diffuse"
+            && selected != "diffuse-srgb") {
             throw std::runtime_error(
-                "pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, or full"
+                "pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, or diffuse-srgb"
             );
         }
 
         constexpr std::size_t warmups = 2U;
         std::println(
-            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial, PBR; variants isolate each optional map and full material combines all",
+            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial; variants isolate optional PBR maps and include diffuse controls",
             mesh.triangle_count(),
             width,
             height,
@@ -681,9 +744,10 @@ namespace {
                     true,
                     false,
                     false,
-                    base,
+                    *configuration.base,
                     camera,
-                    raster::render::SceneShading::Pbr,
+                    configuration.pbr ? raster::render::SceneShading::Pbr
+                                       : raster::render::SceneShading::Diffuse,
                     material,
                     configuration.mr,
                     configuration.normal,
@@ -691,8 +755,29 @@ namespace {
                 );
             };
 
+            if (wait_for_profiler) {
+                constexpr std::size_t profiler_warmups = 2U;
+                for (std::size_t warmup = 0U; warmup < profiler_warmups; ++warmup) {
+                    if (!render_once()) {
+                        throw std::runtime_error("PBR profiler warmup render failed");
+                    }
+                }
+                std::println(
+                    stderr,
+                    "pbr-profile ready: variant={} (attach perf to this process, then send newline)",
+                    selected
+                );
+                std::string release_profiler;
+                if (!std::getline(std::cin, release_profiler)) {
+                    throw std::runtime_error("PBR profiler wait input closed before release");
+                }
+            }
+
             const auto median = benchmark_frame_times(
-                render_once, "PBR stage render failed", warmups, repetitions
+                render_once,
+                "PBR stage render failed",
+                wait_for_profiler ? 0U : warmups,
+                repetitions
             );
 
             std::uint64_t checksum = 0U;
@@ -1347,7 +1432,8 @@ int main(int argc, char* argv[]) noexcept {
                 parse_extent(2, 640U),
                 parse_extent(3, 480U),
                 parse_extent(4, 11U),
-                argc > 5 ? std::string_view{argv[5]} : std::string_view{"all"}
+                argc > 5 ? std::string_view{argv[5]} : std::string_view{"all"},
+                argc > 6 && std::string_view{argv[6]} == "wait"
             );
             return 0;
         }

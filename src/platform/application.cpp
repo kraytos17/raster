@@ -118,10 +118,22 @@ namespace raster::platform {
                 SDL_GetEnvironmentVariable(SDL_GetEnvironment(), "RASTER_GUARD_BAND_TEST")
                 != nullptr;
 
+            const auto* pbr_prop =
+                SDL_GetEnvironmentVariable(SDL_GetEnvironment(), "RASTER_PBR_PROP");
+            const bool use_prop_crate = !state.clip_stress_test
+                && !state.free_look_test
+                && !state.guard_band_test
+                && SDL_GetEnvironmentVariable(SDL_GetEnvironment(), "RASTER_PBR_MATERIAL")
+                != nullptr
+                && pbr_prop
+                != nullptr
+                && std::string_view{pbr_prop}
+                == "crate";
             const auto use_sphere =
                 state.clip_stress_test || state.free_look_test || state.guard_band_test;
-            const auto mesh_path = use_sphere ? assets / "models/clipping_sphere.obj"
-                                              : assets / "models/raster_milestone.obj";
+            const auto mesh_path = use_prop_crate ? assets / "models/prop_crate.obj"
+                : use_sphere                      ? assets / "models/clipping_sphere.obj"
+                                                  : assets / "models/raster_milestone.obj";
             auto mesh = raster::load_obj(mesh_path);
             if (!mesh) {
                 std::println(

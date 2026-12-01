@@ -93,6 +93,17 @@ interpolated like any other varying; binding no normal map leaves every
 shading path bit-identical. OBJ `usemtl` groups and
 per-face material selection are not implemented.
 
+For an interactive PBR view, run `just free-look` with the display available;
+it starts on the bundled sphere, supports mouse look and WASD movement, and
+adapts its internal resolution if the frame budget is exceeded. To inspect
+normal mapping on the shipped box prop, set `RASTER_PBR_PROP=crate` along with
+`RASTER_PBR_MATERIAL=materials/pbr_demo.rmat`. The expected cue is small
+hammered highlights/shading changes across each face while the crate silhouette
+and UV layout stay fixed. Prepared IBL adds a cool sky tint upward-facing
+surfaces, darker ground bounce, and a broad view-dependent specular sheen; the
+specular highlight should broaden and dim as roughness increases. Unset
+`RASTER_PBR_MATERIAL` for the default diffuse/checker comparison.
+
 The project-specific `.rmat` format is not MTL or glTF. Blank lines and `#` comments are
 allowed; omitted factors use `Material` defaults, and finite factor values clamp to `[0,1]`:
 
