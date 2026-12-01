@@ -315,6 +315,52 @@ namespace raster {
             };
         }
 
+        // Four-lane linear-light trilinear sampling for a 2x2 shading quad.
+        // Corner gathering/wrapping and texel selection stay scalar and in
+        // the exact scalar order; bilinear and trilinear arithmetic are then
+        // performed across lanes with the same explicit multiply/add order.
+        // PBR callers retain float linear samples rather than packing to
+        // bytes between sampling and BRDF evaluation.
+        void sample_trilinear_linear_quad4(
+            const std::array<float, 4>& u,
+            const std::array<float, 4>& v,
+            float lod,
+            std::array<Vec4f, 4>& out
+        ) const noexcept {
+            const auto clamped_lod = std::clamp(lod, 0.0F, static_cast<float>(levels_.size() - 1U));
+            const auto low_level = static_cast<std::size_t>(std::floor(clamped_lod));
+            const auto high_level = std::min(low_level + 1U, levels_.size() - 1U);
+            const auto fraction = clamped_lod - static_cast<float>(low_level);
+            std::array<std::array<float, 4>, 4> low{};
+            sample_bilinear_linear_quad4(levels_[low_level], u, v, low);
+            if (low_level == high_level) {
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    out[lane] = Vec4f{
+                        .x = low[2][lane],
+                        .y = low[1][lane],
+                        .z = low[0][lane],
+                        .w = low[3][lane],
+                    };
+                }
+                return;
+            }
+
+            std::array<std::array<float, 4>, 4> high{};
+            sample_bilinear_linear_quad4(levels_[high_level], u, v, high);
+            std::array<std::array<float, 4>, 4> mixed{};
+            for (std::size_t channel = 0U; channel < 4U; ++channel) {
+                simd::trilinear_mix4(low[channel], high[channel], fraction, mixed[channel]);
+            }
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                out[lane] = Vec4f{
+                    .x = mixed[2][lane],
+                    .y = mixed[1][lane],
+                    .z = mixed[0][lane],
+                    .w = mixed[3][lane],
+                };
+            }
+        }
+
         // Four-lane trilinear for one 2x2 quad: scalar gathers per lane (same
         // wrap, floor, and wrap-index operations as the single-pixel path, so
         // the same texels are fetched), then wide bilinear blend, wide level
@@ -467,6 +513,48 @@ namespace raster {
                     * fraction_y;
             }
             return result;
+        }
+
+        void sample_bilinear_linear_quad4(
+            const TextureLevel& mip,
+            const std::array<float, 4>& u,
+            const std::array<float, 4>& v,
+            std::array<std::array<float, 4>, 4>& out
+        ) const noexcept {
+            std::array<std::array<std::uint32_t, 4>, 4> corners{};
+            std::array<float, 4> fraction_x{};
+            std::array<float, 4> fraction_y{};
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                gather_bilinear_corners(
+                    mip,
+                    u[lane],
+                    v[lane],
+                    corners[lane],
+                    fraction_x[lane],
+                    fraction_y[lane]
+                );
+            }
+            for (std::size_t channel = 0U; channel < 4U; ++channel) {
+                const auto shift = static_cast<std::uint32_t>(channel * 8U);
+                std::array<float, 4> v00{};
+                std::array<float, 4> v10{};
+                std::array<float, 4> v01{};
+                std::array<float, 4> v11{};
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    const auto decode = [this, shift, channel](std::uint32_t texel) noexcept {
+                        const auto byte = (texel >> shift) & 0xFFU;
+                        return color_space_ == TextureColorSpace::Srgb && channel < 3U
+                            ? srgb_byte_to_linear(byte)
+                            : static_cast<float>(byte) / 255.0F;
+                    };
+
+                    v00[lane] = decode(corners[lane][0]);
+                    v10[lane] = decode(corners[lane][1]);
+                    v01[lane] = decode(corners[lane][2]);
+                    v11[lane] = decode(corners[lane][3]);
+                }
+                simd::bilinear_blend4(v00, v10, v01, v11, fraction_x, fraction_y, out[channel]);
+            }
         }
 
         // Scalar corner gather shared by the single-pixel and quad paths:

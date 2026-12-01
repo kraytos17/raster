@@ -317,8 +317,8 @@ namespace {
             }
         }
 
-        const auto check_layout = [&image]<typename Layout> {
-            const raster::Texture2D<Layout> texture{image};
+        const auto check_layout = [&image]<typename Layout>(raster::TextureColorSpace color_space) {
+            const raster::Texture2D<Layout> texture{image, color_space};
             std::uint32_t state = 0x12345678U;
             const auto next = [&state] noexcept {
                 state = state * 1'664'525U + 1'013'904'223U;
@@ -338,13 +338,23 @@ namespace {
                 const float lod = lods[trial % lods.size()];
                 std::array<std::uint32_t, 4> quad{};
                 texture.sample_trilinear_quad4(u, v, lod, quad);
+                std::array<raster::Vec4f, 4> linear_quad{};
+                texture.sample_trilinear_linear_quad4(u, v, lod, linear_quad);
                 for (std::size_t lane = 0; lane < 4U; ++lane) {
                     REQUIRE(quad[lane] == texture.sample_trilinear(u[lane], v[lane], lod));
+                    const auto scalar = texture.sample_trilinear_linear(u[lane], v[lane], lod);
+                    REQUIRE(linear_quad[lane] == scalar);
                 }
             }
         };
-        check_layout.template operator()<std::layout_right>();
-        check_layout.template operator()<raster::LayoutTiled4x4>();
+        check_layout.template operator()<std::layout_right>(
+            raster::TextureColorSpace::EncodedBytes
+        );
+        check_layout.template operator()<raster::LayoutTiled4x4>(
+            raster::TextureColorSpace::EncodedBytes
+        );
+        check_layout.template operator()<std::layout_right>(raster::TextureColorSpace::Srgb);
+        check_layout.template operator()<raster::LayoutTiled4x4>(raster::TextureColorSpace::Srgb);
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.

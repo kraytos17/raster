@@ -54,6 +54,30 @@ namespace raster::render::detail {
             != nullptr
             && shader.uniforms.shading
             == SceneShading::Pbr) {
+            std::array<float, 4> u{};
+            std::array<float, 4> v{};
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                u[lane] = quad_uv[lane].x;
+                v[lane] = quad_uv[lane].y;
+            }
+
+            // Common-LOD material maps share one four-lane gather/blend pass
+            // each. Keep specular below scalar because its LOD is a
+            // per-material roughness value and differs by visible lane.
+            std::array<Vec4f, 4> sampled_base{};
+            shader.uniforms.texture->sample_trilinear_linear_quad4(u, v, lod, sampled_base);
+            std::array<Vec4f, 4> sampled_mr{};
+            if (shader.uniforms.metallic_roughness_texture != nullptr) {
+                shader.uniforms.metallic_roughness_texture
+                    ->sample_trilinear_linear_quad4(u, v, mr_lod, sampled_mr);
+            }
+
+            std::array<Vec4f, 4> sampled_normal{};
+            if (shader.uniforms.normal_map != nullptr) {
+                shader.uniforms.normal_map
+                    ->sample_trilinear_linear_quad4(u, v, normal_lod, sampled_normal);
+            }
+
             std::array<Vec3f, 4> surf_normals{};
             std::array<pbr::Material, 4> resolved_quads{};
             std::array<bool, 4> lit_quads{};
@@ -62,35 +86,15 @@ namespace raster::render::detail {
                     continue;
                 }
 
-                const auto sampled = shader.uniforms.texture->sample_trilinear_linear(
-                    quad_uv[lane].x,
-                    quad_uv[lane].y,
-                    lod
-                );
-
-                Vec4f mr_sample{.x = 0.0F, .y = 1.0F, .z = 1.0F, .w = 1.0F};
-                if (shader.uniforms.metallic_roughness_texture != nullptr) {
-                    mr_sample = shader.uniforms.metallic_roughness_texture->sample_trilinear_linear(
-                        quad_uv[lane].x,
-                        quad_uv[lane].y,
-                        mr_lod
-                    );
-                }
-
                 Vec3f surface_normal = quad_normal[lane];
                 if (shader.uniforms.normal_map != nullptr) {
-                    const auto normal_linear = shader.uniforms.normal_map->sample_trilinear_linear(
-                        quad_uv[lane].x,
-                        quad_uv[lane].y,
-                        normal_lod
-                    );
                     surface_normal = shader.perturb_normal(
                         quad_normal[lane],
                         quad_tangent[lane],
                         Vec3f{
-                            .x = normal_linear.x * 2.0F - 1.0F,
-                            .y = normal_linear.y * 2.0F - 1.0F,
-                            .z = normal_linear.z * 2.0F - 1.0F,
+                            .x = sampled_normal[lane].x * 2.0F - 1.0F,
+                            .y = sampled_normal[lane].y * 2.0F - 1.0F,
+                            .z = sampled_normal[lane].z * 2.0F - 1.0F,
                         }
                     );
                 }
@@ -98,8 +102,16 @@ namespace raster::render::detail {
                 surf_normals[lane] = surface_normal;
                 resolved_quads[lane] = pbr::resolve_textured_material(
                     shader.uniforms.material,
-                    Vec3f{.x = sampled.x, .y = sampled.y, .z = sampled.z},
-                    Vec3f{.x = mr_sample.x, .y = mr_sample.y, .z = mr_sample.z},
+                    Vec3f{
+                        .x = sampled_base[lane].x,
+                        .y = sampled_base[lane].y,
+                        .z = sampled_base[lane].z,
+                    },
+                    Vec3f{
+                        .x = sampled_mr[lane].x,
+                        .y = sampled_mr[lane].y,
+                        .z = sampled_mr[lane].z,
+                    },
                     shader.uniforms.metallic_roughness_texture != nullptr
                 );
                 lit_quads[lane] = shader.shadow_lit(quad_light[lane], surface_normal);
@@ -155,23 +167,26 @@ namespace raster::render::detail {
                 // Irradiance is already cosine-convolved offline: sample its
                 // authored level zero. Specular is already GGX-prefiltered:
                 // roughness selects its authored convolution level.
-
                 const auto do_specular = shader.uniforms.material.env_specular_scale != 0.0F;
+                std::array<float, 4> env_u{};
+                std::array<float, 4> env_v{};
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    env_u[lane] = env_uv[lane].x;
+                    env_v[lane] = env_uv[lane].y;
+                }
+
+                std::array<Vec4f, 4> sampled_irradiance{};
+                environment->irradiance
+                    .sample_trilinear_linear_quad4(env_u, env_v, 0.0F, sampled_irradiance);
                 for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                     if ((quad.visible_mask & (1U << lane)) == 0U) {
                         continue;
                     }
 
-                    const auto sampled_irradiance = environment->irradiance.sample_trilinear_linear(
-                        env_uv[lane].x,
-                        env_uv[lane].y,
-                        0.0F
-                    );
-
                     irradiance[lane] = Vec3f{
-                        .x = sampled_irradiance.x,
-                        .y = sampled_irradiance.y,
-                        .z = sampled_irradiance.z,
+                        .x = sampled_irradiance[lane].x,
+                        .y = sampled_irradiance[lane].y,
+                        .z = sampled_irradiance[lane].z,
                     };
                     if (do_specular) {
                         const auto spec_lod = pbr::env_specular_lod(
