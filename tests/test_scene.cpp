@@ -11,6 +11,7 @@
 #include <optional>
 #include <ranges>
 #include <SDL3/SDL.h>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -46,6 +47,9 @@ namespace {
         );
         REQUIRE(material.has_value());
         REQUIRE(material->environment.has_value());
+        if (!material || !material->environment.has_value()) {
+            throw std::runtime_error("test PBR material is missing its IBL environment");
+        }
         return *material->environment;
     }
 
