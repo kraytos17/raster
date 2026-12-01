@@ -35,7 +35,7 @@ namespace raster::render::detail {
             // Optional octahedral radiance environment for image-based
             // lighting, sampled with roughness-biased LODs. Null keeps the
             // legacy ambient fill bit-identical.
-            const Texture2D<Layout>* environment_map{};
+            const IblEnvironment<Layout>* environment{};
             const ShadowMap* shadow_map{};
             bool solid_color_debug{};
             SceneShading shading{SceneShading::Diffuse};

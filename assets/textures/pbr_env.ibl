@@ -1,0 +1,9 @@
+# Prepared octahedral image-based-lighting maps.
+irradiance pbr_env_irradiance.tga
+specular_mip pbr_env_specular_0.tga
+specular_mip pbr_env_specular_1.tga
+specular_mip pbr_env_specular_2.tga
+specular_mip pbr_env_specular_3.tga
+specular_mip pbr_env_specular_4.tga
+specular_mip pbr_env_specular_5.tga
+specular_mip pbr_env_specular_6.tga

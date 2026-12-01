@@ -59,7 +59,7 @@ namespace {
         REQUIRE_FALSE(material->base_color_texture.has_value());
         REQUIRE_FALSE(material->metallic_roughness_texture.has_value());
         REQUIRE_FALSE(material->normal_map_texture.has_value());
-        REQUIRE_FALSE(material->environment_map_texture.has_value());
+        REQUIRE_FALSE(material->environment.has_value());
 
         const auto factors_only =
             raster::load_pbr_material_buffer("metallic 0.4\n", std::filesystem::path{"assets"});
@@ -73,7 +73,7 @@ namespace {
         constexpr std::string_view source = "base_color_texture ../textures/pbr_base.tga\n"
                                             "metallic_roughness_texture ../textures/pbr_mr.tga\n"
                                             "normal_map_texture ../textures/pbr_normal.tga\n"
-                                            "environment_map_texture ../textures/pbr_env.tga\n"
+                                            "ibl_manifest ../textures/pbr_env.ibl\n"
                                             "env_specular 0.7\n";
         const auto material = raster::load_pbr_material_buffer(
             source,
@@ -87,11 +87,17 @@ namespace {
             checked(material->normal_map_texture).color_space()
             == raster::TextureColorSpace::EncodedBytes
         );
-        REQUIRE(material->environment_map_texture.has_value());
-        REQUIRE(
-            checked(material->environment_map_texture).color_space()
-            == raster::TextureColorSpace::EncodedBytes
-        );
+        REQUIRE(material->environment.has_value());
+        REQUIRE(checked(material->environment).irradiance.level_count() == 5U);
+        REQUIRE(checked(material->environment).irradiance.width() == 16U);
+        REQUIRE(checked(material->environment).specular.level_count() == 7U);
+        REQUIRE(checked(material->environment).specular.width(1U) == 32U);
+        REQUIRE(checked(material->environment).specular.width(2U) == 16U);
+        REQUIRE(checked(material->environment).specular.width(3U) == 8U);
+        REQUIRE(checked(material->environment).specular.width(4U) == 4U);
+        REQUIRE(checked(material->environment).specular.width(5U) == 2U);
+        REQUIRE(checked(material->environment).specular.width(0U) == 64U);
+        REQUIRE(checked(material->environment).specular.width(6U) == 1U);
         REQUIRE(material->factors.env_specular_scale == 0.7F);
     }
 
@@ -112,6 +118,14 @@ namespace {
         );
         REQUIRE_FALSE(traversal.has_value());
         REQUIRE(traversal.error() == raster::AssetError::InvalidMaterialPath);
+
+        const auto incomplete_chain = raster::load_ibl_environment_buffer(
+            "irradiance ../textures/pbr_env_irradiance.tga\n"
+            "specular_mip ../textures/pbr_env_specular_0.tga\n",
+            std::filesystem::path{RASTER_ASSET_DIR} / "materials"
+        );
+        REQUIRE_FALSE(incomplete_chain.has_value());
+        REQUIRE(incomplete_chain.error() == raster::AssetError::MalformedMaterial);
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
@@ -133,6 +147,11 @@ namespace {
         );
         REQUIRE(checked(material->base_color_texture).width() == 2U);
         REQUIRE(checked(material->metallic_roughness_texture).width() == 2U);
+        REQUIRE(material->environment.has_value());
+        REQUIRE(checked(material->environment).irradiance.width() == 16U);
+        REQUIRE(checked(material->environment).specular.level_count() == 7U);
+        REQUIRE(checked(material->environment).specular.width(0U) == 64U);
+        REQUIRE(checked(material->environment).specular.width(6U) == 1U);
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.

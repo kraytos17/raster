@@ -7,4 +7,4 @@ env_specular 1.0
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
 normal_map_texture ../textures/pbr_normal.tga
-environment_map_texture ../textures/pbr_env.tga
+ibl_manifest ../textures/pbr_env.ibl

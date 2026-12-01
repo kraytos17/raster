@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "raster/io/obj_loader.hpp"
+#include "raster/io/pbr_material_loader.hpp"
 #include "raster/io/tga_loader.hpp"
 #include "raster/math/mat.hpp"
 #include "raster/math/vec.hpp"
@@ -37,6 +38,16 @@
 namespace {
     raster::SoAMesh make_two_sided_triangle(raster::Vec3f normal);
     raster::SoAMesh make_shadow_scene();
+
+    [[nodiscard]]
+    raster::IblEnvironment<raster::LayoutTiled4x4> load_test_environment() {
+        const auto material = raster::load_pbr_material(
+            std::filesystem::path{RASTER_ASSET_DIR} / "materials/pbr_demo.rmat"
+        );
+        REQUIRE(material.has_value());
+        REQUIRE(material->environment.has_value());
+        return *material->environment;
+    }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("tiled scene renderer matches serial color and depth", "[scene][tile]") {
@@ -2274,11 +2285,26 @@ namespace {
             base_image,
             raster::TextureColorSpace::Srgb
         };
-        raster::TgaImage env_image{};
-        env_image.width = 1U;
-        env_image.height = 1U;
-        env_image.pixels.push_back(0xFF666666U);
-        const raster::Texture2D<raster::LayoutTiled4x4> environment{env_image};
+        raster::TgaImage irradiance_image{};
+        irradiance_image.width = 1U;
+        irradiance_image.height = 1U;
+        irradiance_image.pixels.push_back(0xFF666666U);
+        const raster::Texture2D<raster::LayoutTiled4x4> irradiance{
+            irradiance_image,
+            raster::TextureColorSpace::EncodedBytes
+        };
+        raster::TgaImage specular_image{};
+        specular_image.width = 1U;
+        specular_image.height = 1U;
+        specular_image.pixels.push_back(0xFF000000U);
+        const std::array<raster::TgaImage, 1> specular_levels{specular_image};
+        const raster::IblEnvironment<raster::LayoutTiled4x4> environment{
+            .irradiance = irradiance,
+            .specular = raster::Texture2D<raster::LayoutTiled4x4>{
+                std::span<const raster::TgaImage>{specular_levels},
+                raster::TextureColorSpace::EncodedBytes
+            },
+        };
         const auto mesh = make_two_sided_triangle(raster::Vec3f{.x = 0.0F, .y = 0.6F, .z = 0.8F});
         constexpr std::size_t width = 64U;
         constexpr std::size_t height = 64U;
@@ -2355,8 +2381,8 @@ namespace {
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("PBR environment changes the image and stays tiled-identical", "[scene][pbr][ibl]") {
-        // The bundled octahedral sky plus full specular weight must move
-        // pixels relative to the unmapped render, while tiled rendering
+        // The bundled prepared irradiance/specular pair plus full specular
+        // weight must move pixels relative to the unmapped render, while tiled rendering
         // stays bit-identical to serial (the established PBR style:
         // inequality proves the effect, parity proves determinism).
         const auto mesh = raster::load_obj(
@@ -2371,10 +2397,7 @@ namespace {
             base_image,
             raster::TextureColorSpace::Srgb
         };
-        const auto environment =
-            raster::load_tga(std::filesystem::path{RASTER_ASSET_DIR} / "textures/pbr_env.tga");
-        REQUIRE(environment.has_value());
-        const raster::Texture2D<raster::LayoutTiled4x4> environment_map{*environment};
+        const auto environment = load_test_environment();
         const raster::render::FreeLookCamera camera{
             .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
             .yaw = 0.07F,
@@ -2421,7 +2444,7 @@ namespace {
                 factors,
                 nullptr,
                 nullptr,
-                &environment_map
+                &environment
             )
         );
         REQUIRE(mapped.color_storage != plain.color_storage);
@@ -2442,7 +2465,7 @@ namespace {
             factors,
             nullptr,
             nullptr,
-            &environment_map
+            &environment
         ));
         REQUIRE(mapped_tiled.color_storage == mapped.color_storage);
         REQUIRE(mapped_tiled.depth_storage == mapped.depth_storage);
@@ -2450,7 +2473,7 @@ namespace {
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("PBR DFG attenuates the rough environment response", "[scene][pbr][ibl][dfg]") {
-        // Same sphere/env/view with near-mirror smooth versus fully rough:
+        // Same sphere/prepared-env/view with near-mirror smooth versus fully rough:
         // split-sum DFG must reduce integrated specular response at high
         // roughness. The environment radiance is positive everywhere, so
         // aggregate encoded luminance is a stable observable.
@@ -2466,10 +2489,7 @@ namespace {
             base_image,
             raster::TextureColorSpace::Srgb
         };
-        const auto environment =
-            raster::load_tga(std::filesystem::path{RASTER_ASSET_DIR} / "textures/pbr_env.tga");
-        REQUIRE(environment.has_value());
-        const raster::Texture2D<raster::LayoutTiled4x4> environment_map{*environment};
+        const auto environment = load_test_environment();
         const raster::render::FreeLookCamera camera{
             .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
             .yaw = 0.07F,
@@ -2504,7 +2524,7 @@ namespace {
                 smooth_factors,
                 nullptr,
                 nullptr,
-                &environment_map
+                &environment
             )
         );
         REQUIRE(
@@ -2522,7 +2542,7 @@ namespace {
                 rough_factors,
                 nullptr,
                 nullptr,
-                &environment_map
+                &environment
             )
         );
         const auto luminance = [](const raster::Framebuffer& framebuffer) {

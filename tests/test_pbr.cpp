@@ -38,15 +38,16 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
-    TEST_CASE("specular env LOD blends from derivative to coarsest mip", "[pbr][ibl]") {
-        // Mirrors stay at the derivative LOD, fully rough surfaces fall
-        // back to the 1x1 average, and everything clamps to the chain.
-        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.0F, 5U) == 0.0F);
-        REQUIRE(raster::pbr::env_specular_lod(2.0F, 0.0F, 5U) == 2.0F);
-        REQUIRE(raster::pbr::env_specular_lod(1.0F, 1.0F, 5U) == 4.0F);
-        REQUIRE(raster::pbr::env_specular_lod(3.0F, 1.0F, 5U) == 4.0F);
-        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.5F, 1U) == 0.0F);
-        REQUIRE(raster::pbr::env_specular_lod(0.0F, 0.0F, 0U) == 0.0F);
+    TEST_CASE("prefiltered GGX mip is selected by perceptual roughness", "[pbr][ibl]") {
+        // The asset generator authors levels at roughness [0..1]; runtime
+        // chooses the corresponding convolution, independent of screen LOD.
+        REQUIRE(raster::pbr::env_specular_lod(0.0F, 7U) == 0.0F);
+        REQUIRE(raster::pbr::env_specular_lod(1.0F / 6.0F, 7U) == 1.0F);
+        REQUIRE(raster::pbr::env_specular_lod(0.5F, 7U) == 3.0F);
+        REQUIRE(raster::pbr::env_specular_lod(1.0F, 7U) == 6.0F);
+        REQUIRE(raster::pbr::env_specular_lod(2.0F, 7U) == 6.0F);
+        REQUIRE(raster::pbr::env_specular_lod(-1.0F, 7U) == 0.0F);
+        REQUIRE(raster::pbr::env_specular_lod(1.0F, 0U) == 0.0F);
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.

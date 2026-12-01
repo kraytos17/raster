@@ -255,19 +255,18 @@ namespace raster::pbr {
         };
     }
 
-    // Roughness-biased specular LOD over an env chain with level_count
-    // mips: mirror reflections keep the derivative-driven base LOD, fully
-    // rough ones fall back to the coarsest average. Clamped to the chain.
+    // Selects a prefiltered GGX specular mip by perceptual roughness:
+    // level zero is the sharp mirror environment and the last level is the
+    // broadest roughness convolution. Derivative LOD is not added here:
+    // roughness, not screen-space minification, defines the BRDF convolution.
     [[nodiscard]]
-    inline float env_specular_lod(
-        float base_lod, float perceptual_roughness, std::size_t levels
-    ) noexcept {
+    inline float env_specular_lod(float perceptual_roughness, std::size_t levels) noexcept {
         if (levels == 0U) {
             return 0.0F;
         }
 
         const auto max_lod = static_cast<float>(levels - 1U);
-        return std::min(base_lod + saturate(perceptual_roughness) * max_lod, max_lod);
+        return saturate(perceptual_roughness) * max_lod;
     }
 
     // Combine per-draw factors with texture samples. base_linear is the

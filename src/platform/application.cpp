@@ -64,7 +64,7 @@ namespace raster::platform {
             raster::Texture2D<raster::LayoutTiled4x4> pbr_base_color_texture{};
             raster::Texture2D<raster::LayoutTiled4x4> pbr_metallic_roughness_texture{};
             raster::Texture2D<raster::LayoutTiled4x4> pbr_normal_map_texture{};
-            raster::Texture2D<raster::LayoutTiled4x4> pbr_environment_texture{};
+            raster::IblEnvironment<raster::LayoutTiled4x4> pbr_ibl_environment{};
             bool pbr_material_loaded{};
             bool pbr_has_metallic_roughness_texture{};
             bool pbr_has_normal_map_texture{};
@@ -178,9 +178,8 @@ namespace raster::platform {
                         std::move(pbr_material->normal_map_texture.value());
                     state.pbr_has_normal_map_texture = true;
                 }
-                if (pbr_material->environment_map_texture.has_value()) {
-                    state.pbr_environment_texture =
-                        std::move(pbr_material->environment_map_texture.value());
+                if (pbr_material->environment.has_value()) {
+                    state.pbr_ibl_environment = std::move(pbr_material->environment.value());
                     state.pbr_has_environment_texture = true;
                 }
                 state.pbr_material_loaded = true;
@@ -485,7 +484,7 @@ namespace raster::platform {
         const auto* normal_map =
             use_pbr && state.pbr_has_normal_map_texture ? &state.pbr_normal_map_texture : nullptr;
         const auto* environment_map =
-            use_pbr && state.pbr_has_environment_texture ? &state.pbr_environment_texture : nullptr;
+            use_pbr && state.pbr_has_environment_texture ? &state.pbr_ibl_environment : nullptr;
 
         const auto check_render_allocations = state.clip_stress_test && state.tile_renderer_warmed;
         bool rendered = false;

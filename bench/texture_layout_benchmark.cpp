@@ -566,15 +566,15 @@ namespace {
         const auto* normal = loaded.normal_map_texture.has_value()
             ? &*loaded.normal_map_texture
             : nullptr;
-        const auto* environment = loaded.environment_map_texture.has_value()
-            ? &*loaded.environment_map_texture
+        const auto* environment = loaded.environment.has_value()
+            ? &*loaded.environment
             : nullptr;
 
         struct Configuration {
             const char* name;
             const raster::Texture2D<raster::LayoutTiled4x4>* mr;
             const raster::Texture2D<raster::LayoutTiled4x4>* normal;
-            const raster::Texture2D<raster::LayoutTiled4x4>* environment;
+            const raster::IblEnvironment<raster::LayoutTiled4x4>* environment;
             float env_specular_scale;
         };
 

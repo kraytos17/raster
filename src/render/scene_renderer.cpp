@@ -99,7 +99,7 @@ namespace raster::render {
         detail::TileRenderState<Layout>* tile_state = nullptr,
         const Texture2D<Layout>* metallic_roughness = nullptr,
         const Texture2D<Layout>* normal_map = nullptr,
-        const Texture2D<Layout>* environment_map = nullptr,
+        const IblEnvironment<Layout>* environment = nullptr,
         SceneRenderDiagnostics* diagnostics = nullptr,
         std::span<const SceneChunk> chunks = {},
         const Vec3f* lod_reference = nullptr
@@ -156,11 +156,15 @@ namespace raster::render {
         // would decode to the wrong radiance.
         if (shading
             == SceneShading::Pbr
-            && environment_map
+            && environment
             != nullptr
-            && (environment_map->level_count()
+            && (environment->irradiance.level_count()
                 == 0U
-                || environment_map->color_space()
+                || environment->irradiance.color_space()
+                != TextureColorSpace::EncodedBytes
+                || environment->specular.level_count()
+                == 0U
+                || environment->specular.color_space()
                 != TextureColorSpace::EncodedBytes)) {
             return false;
         }
@@ -221,7 +225,7 @@ namespace raster::render {
         shader.uniforms.texture = &texture;
         shader.uniforms.metallic_roughness_texture = metallic_roughness;
         shader.uniforms.normal_map = normal_map;
-        shader.uniforms.environment_map = environment_map;
+        shader.uniforms.environment = environment;
         shader.uniforms.solid_color_debug = solid_color_debug;
         shader.uniforms.shading = shading;
         shader.uniforms.material = material;
@@ -357,7 +361,7 @@ namespace raster::render {
         const pbr::Material& material,
         const Texture2D<LayoutTiled4x4>* metallic_roughness,
         const Texture2D<LayoutTiled4x4>* normal_map,
-        const Texture2D<LayoutTiled4x4>* environment_map,
+        const IblEnvironment<LayoutTiled4x4>* environment,
         SceneRenderDiagnostics* diagnostics,
         std::span<const SceneChunk> chunks,
         const Vec3f* lod_reference
@@ -378,7 +382,7 @@ namespace raster::render {
             nullptr,
             metallic_roughness,
             normal_map,
-            environment_map,
+            environment,
             diagnostics,
             chunks,
             lod_reference
@@ -406,7 +410,7 @@ namespace raster::render {
         const pbr::Material& material,
         const Texture2D<LayoutTiled4x4>* metallic_roughness,
         const Texture2D<LayoutTiled4x4>* normal_map,
-        const Texture2D<LayoutTiled4x4>* environment_map,
+        const IblEnvironment<LayoutTiled4x4>* environment,
         SceneRenderDiagnostics* diagnostics,
         std::span<const SceneChunk> chunks,
         const Vec3f* lod_reference
@@ -427,7 +431,7 @@ namespace raster::render {
             impl_.get(),
             metallic_roughness,
             normal_map,
-            environment_map,
+            environment,
             diagnostics,
             chunks,
             lod_reference

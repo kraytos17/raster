@@ -6,10 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <mdspan>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "raster/io/tga_loader.hpp"
 #include "raster/math/vec.hpp"
+#include "raster/memory/texture_layout.hpp"
 #include "raster/pipeline/simd_quad.hpp"
 
 namespace raster {
@@ -125,6 +128,74 @@ namespace raster {
                 }
             }
             build_mips();
+        }
+
+        // Builds a texture from an authored mip chain. Unlike the image
+        // constructor above, this preserves every supplied level verbatim
+        // rather than generating box-filtered levels. Used for offline
+        // convolved irradiance and GGX-prefiltered environment assets.
+        explicit Texture2D(
+            std::span<const TgaImage> mip_images,
+            TextureColorSpace color_space = TextureColorSpace::EncodedBytes
+        ) :
+            color_space_{color_space} {
+            if (mip_images.empty()) {
+                throw std::invalid_argument("authored texture mip chain is empty");
+            }
+
+            width_ = mip_images.front().width;
+            height_ = mip_images.front().height;
+            levels_.reserve(mip_images.size());
+            std::size_t expected_width = width_;
+            std::size_t expected_height = height_;
+            for (std::size_t index = 0; index < mip_images.size(); ++index) {
+                const auto& image = mip_images[index];
+                if (index
+                    != 0U
+                    && mip_images[index - 1U].width
+                    == 1U
+                    && mip_images[index - 1U].height
+                    == 1U) {
+                    throw std::invalid_argument("authored texture mip chain has trailing levels");
+                }
+                if (image.width
+                    == 0U
+                    || image.height
+                    == 0U
+                    || image.height
+                    > std::numeric_limits<std::size_t>::max()
+                    / image.width
+                    || image.width
+                    != expected_width
+                    || image.height
+                    != expected_height
+                    || image.pixels.size()
+                    != image.width
+                    * image.height) {
+                    throw std::invalid_argument("authored texture mip dimensions are invalid");
+                }
+
+                const typename View::mapping_type mapping{Extents{image.height, image.width}};
+                TextureLevel level{
+                    .width = image.width,
+                    .height = image.height,
+                    .texels = std::vector<std::uint32_t>(mapping.required_span_size()),
+                    .width_f = static_cast<float>(image.width),
+                    .height_f = static_cast<float>(image.height),
+                };
+                for (std::size_t y = 0; y < image.height; ++y) {
+                    for (std::size_t x = 0; x < image.width; ++x) {
+                        level.texels[mapping(y, x)] = image.pixels[y * image.width + x];
+                    }
+                }
+
+                levels_.push_back(std::move(level));
+                expected_width = std::max((expected_width + 1U) / 2U, std::size_t{1U});
+                expected_height = std::max((expected_height + 1U) / 2U, std::size_t{1U});
+            }
+            if (expected_width != 1U || expected_height != 1U) {
+                throw std::invalid_argument("authored texture mip chain is incomplete");
+            }
         }
 
         [[nodiscard]]
@@ -572,6 +643,16 @@ namespace raster {
         std::size_t height_{};
         TextureColorSpace color_space_{TextureColorSpace::EncodedBytes};
         std::vector<TextureLevel> levels_{};
+    };
+
+    // Prepared image-based-lighting inputs: diffuse stores cosine-convolved
+    // irradiance divided by pi (the Lambertian factor), while specular levels
+    // are GGX-prefiltered for perceptual roughness values from 0 to 1. Keeping
+    // them distinct prevents ordinary box mips from masquerading as IBL.
+    template <typename Layout = LayoutTiled4x4>
+    struct IblEnvironment {
+        Texture2D<Layout> irradiance;
+        Texture2D<Layout> specular;
     };
 
     struct QuadDerivatives {

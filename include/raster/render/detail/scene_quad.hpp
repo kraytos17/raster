@@ -105,7 +105,7 @@ namespace raster::render::detail {
                 lit_quads[lane] = shader.shadow_lit(quad_light[lane], surface_normal);
             }
 
-            const auto* environment = shader.uniforms.environment_map;
+            const auto* environment = shader.uniforms.environment;
             const Vec3f ambient_irradiance{
                 .x = shader.uniforms.ambient,
                 .y = shader.uniforms.ambient,
@@ -152,12 +152,9 @@ namespace raster::render::detail {
                     env_spec_uv[lane] = pbr::octahedral_encode(reflection);
                 }
 
-                const auto env_derivatives = quad_derivatives(env_uv);
-                const auto env_lod =
-                    mip_lod(env_derivatives, environment->width(), environment->height());
-                const auto spec_derivatives = quad_derivatives(env_spec_uv);
-                const auto spec_base_lod =
-                    mip_lod(spec_derivatives, environment->width(), environment->height());
+                // Irradiance is already cosine-convolved offline: sample its
+                // authored level zero. Specular is already GGX-prefiltered:
+                // roughness selects its authored convolution level.
 
                 const auto do_specular = shader.uniforms.material.env_specular_scale != 0.0F;
                 for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
@@ -165,10 +162,10 @@ namespace raster::render::detail {
                         continue;
                     }
 
-                    const auto sampled_irradiance = environment->sample_trilinear_linear(
+                    const auto sampled_irradiance = environment->irradiance.sample_trilinear_linear(
                         env_uv[lane].x,
                         env_uv[lane].y,
-                        env_lod
+                        0.0F
                     );
 
                     irradiance[lane] = Vec3f{
@@ -178,11 +175,10 @@ namespace raster::render::detail {
                     };
                     if (do_specular) {
                         const auto spec_lod = pbr::env_specular_lod(
-                            spec_base_lod,
                             resolved_quads[lane].perceptual_roughness,
-                            environment->level_count()
+                            environment->specular.level_count()
                         );
-                        const auto sampled_spec = environment->sample_trilinear_linear(
+                        const auto sampled_spec = environment->specular.sample_trilinear_linear(
                             env_spec_uv[lane].x,
                             env_spec_uv[lane].y,
                             spec_lod
