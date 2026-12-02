@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -45,6 +46,72 @@ namespace raster::simd {
 #else
         return false;
 #endif
+    }
+
+    // Four-lane bilinear coordinate setup matching the scalar order exactly:
+    // wrap = x-floor(x); texel = wrap*extent - .5; base=floor(texel);
+    // fraction=texel-base. The caller uses these bases for scalar wrapped
+    // address calculation and texel loads. AVX2 is runtime-gated so this
+    // helper keeps the project's baseline x86-64 compatibility.
+#if defined(RASTER_SIMD_BACKEND_X86_64)
+    __attribute__((target("avx2"))) inline void bilinear_coordinates4_avx2(
+        const std::array<float, 4>& u,
+        const std::array<float, 4>& v,
+        float width,
+        float height,
+        std::array<std::int32_t, 4>& base_x,
+        std::array<std::int32_t, 4>& base_y,
+        std::array<float, 4>& fraction_x,
+        std::array<float, 4>& fraction_y
+    ) noexcept {
+        const __m128 input_u = _mm_loadu_ps(u.data());
+        const __m128 input_v = _mm_loadu_ps(v.data());
+        const __m128 wrap_u = _mm_sub_ps(input_u, _mm_floor_ps(input_u));
+        const __m128 wrap_v = _mm_sub_ps(input_v, _mm_floor_ps(input_v));
+        const __m128 half = _mm_set1_ps(0.5F);
+        const __m128 texel_x = _mm_sub_ps(_mm_mul_ps(wrap_u, _mm_set1_ps(width)), half);
+        const __m128 texel_y = _mm_sub_ps(_mm_mul_ps(wrap_v, _mm_set1_ps(height)), half);
+        const __m128 floor_x = _mm_floor_ps(texel_x);
+        const __m128 floor_y = _mm_floor_ps(texel_y);
+        const __m128i integer_x = _mm_cvttps_epi32(floor_x);
+        const __m128i integer_y = _mm_cvttps_epi32(floor_y);
+
+        std::memcpy(base_x.data(), &integer_x, sizeof(integer_x));
+        std::memcpy(base_y.data(), &integer_y, sizeof(integer_y));
+        _mm_storeu_ps(fraction_x.data(), _mm_sub_ps(texel_x, floor_x));
+        _mm_storeu_ps(fraction_y.data(), _mm_sub_ps(texel_y, floor_y));
+    }
+#endif
+
+    inline void bilinear_coordinates4(
+        const std::array<float, 4>& u,
+        const std::array<float, 4>& v,
+        float width,
+        float height,
+        std::array<std::int32_t, 4>& base_x,
+        std::array<std::int32_t, 4>& base_y,
+        std::array<float, 4>& fraction_x,
+        std::array<float, 4>& fraction_y
+    ) noexcept {
+#if defined(RASTER_SIMD_BACKEND_X86_64)
+        if (cpu_has_avx2()) {
+            bilinear_coordinates4_avx2(u, v, width, height, base_x, base_y, fraction_x, fraction_y);
+            return;
+        }
+#endif
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            const auto wrapped_u = u[lane] - std::floor(u[lane]);
+            const auto wrapped_v = v[lane] - std::floor(v[lane]);
+            const auto texel_x = wrapped_u * width - 0.5F;
+            const auto texel_y = wrapped_v * height - 0.5F;
+            const auto floored_x = std::floor(texel_x);
+            const auto floored_y = std::floor(texel_y);
+
+            base_x[lane] = static_cast<std::int32_t>(floored_x);
+            base_y[lane] = static_cast<std::int32_t>(floored_y);
+            fraction_x[lane] = texel_x - floored_x;
+            fraction_y[lane] = texel_y - floored_y;
+        }
     }
 
 #if defined(RASTER_SIMD_BACKEND_X86_64)

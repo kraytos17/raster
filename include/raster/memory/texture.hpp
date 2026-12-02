@@ -606,17 +606,23 @@ namespace raster {
             std::array<std::array<float, 4>, 3>& out
         ) const noexcept {
             std::array<std::array<std::uint32_t, 4>, 4> corners{};
+            std::array<std::int32_t, 4> base_x{};
+            std::array<std::int32_t, 4> base_y{};
             std::array<float, 4> fraction_x{};
             std::array<float, 4> fraction_y{};
+            simd::bilinear_coordinates4(
+                u,
+                v,
+                mip.width_f,
+                mip.height_f,
+                base_x,
+                base_y,
+                fraction_x,
+                fraction_y
+            );
+
             for (std::size_t lane = 0U; lane < 4U; ++lane) {
-                gather_bilinear_corners(
-                    mip,
-                    u[lane],
-                    v[lane],
-                    corners[lane],
-                    fraction_x[lane],
-                    fraction_y[lane]
-                );
+                gather_bilinear_corners_from_base(mip, base_x[lane], base_y[lane], corners[lane]);
             }
             for (std::size_t channel = 0U; channel < 3U; ++channel) {
                 const auto shift = static_cast<std::uint32_t>(channel * 8U);
@@ -668,16 +674,30 @@ namespace raster {
 
             fraction_x = texel_x - floored_x;
             fraction_y = texel_y - floored_y;
+            gather_bilinear_corners_from_base(
+                mip,
+                static_cast<std::int32_t>(base_x),
+                static_cast<std::int32_t>(base_y),
+                corners
+            );
+        }
+
+        void gather_bilinear_corners_from_base(
+            const TextureLevel& mip,
+            std::int32_t base_x,
+            std::int32_t base_y,
+            std::array<std::uint32_t, 4>& corners
+        ) const noexcept {
             const typename View::mapping_type mapping{Extents{mip.height, mip.width}};
             // base is in [-1, extent - 1] (texel is in [-0.5, extent - 0.5)),
             // so each wrap needs only one side: negatives can only be -1 and
             // base + 1 can only overflow to exactly extent.
-            const auto wrap_base = [](std::int64_t base, std::size_t extent) noexcept {
-                const auto signed_extent = static_cast<std::int64_t>(extent);
+            const auto wrap_base = [](std::int32_t base, std::size_t extent) noexcept {
+                const auto signed_extent = static_cast<std::int32_t>(extent);
                 return static_cast<std::size_t>(base < 0 ? base + signed_extent : base);
             };
-            const auto wrap_next = [](std::int64_t base, std::size_t extent) noexcept {
-                const auto signed_extent = static_cast<std::int64_t>(extent);
+            const auto wrap_next = [](std::int32_t base, std::size_t extent) noexcept {
+                const auto signed_extent = static_cast<std::int32_t>(extent);
                 const auto next = base + 1;
                 return static_cast<std::size_t>(
                     next >= signed_extent ? next - signed_extent : next
