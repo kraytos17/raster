@@ -64,18 +64,18 @@ namespace raster::render::detail {
             // Common-LOD material maps share one four-lane gather/blend pass
             // each. Keep specular below scalar because its LOD is a
             // per-material roughness value and differs by visible lane.
-            std::array<Vec4f, 4> sampled_base{};
-            shader.uniforms.texture->sample_trilinear_linear_quad4(u, v, lod, sampled_base);
-            std::array<Vec4f, 4> sampled_mr{};
+            std::array<Vec3f, 4> sampled_base{};
+            shader.uniforms.texture->sample_trilinear_rgb_quad4(u, v, lod, sampled_base);
+            std::array<Vec3f, 4> sampled_mr{};
             if (shader.uniforms.metallic_roughness_texture != nullptr) {
                 shader.uniforms.metallic_roughness_texture
-                    ->sample_trilinear_linear_quad4(u, v, mr_lod, sampled_mr);
+                    ->sample_trilinear_rgb_quad4(u, v, mr_lod, sampled_mr);
             }
 
-            std::array<Vec4f, 4> sampled_normal{};
+            std::array<Vec3f, 4> sampled_normal{};
             if (shader.uniforms.normal_map != nullptr) {
                 shader.uniforms.normal_map
-                    ->sample_trilinear_linear_quad4(u, v, normal_lod, sampled_normal);
+                    ->sample_trilinear_rgb_quad4(u, v, normal_lod, sampled_normal);
             }
 
             std::array<Vec3f, 4> surf_normals{};
@@ -175,9 +175,9 @@ namespace raster::render::detail {
                     env_v[lane] = env_uv[lane].y;
                 }
 
-                std::array<Vec4f, 4> sampled_irradiance{};
+                std::array<Vec3f, 4> sampled_irradiance{};
                 environment->irradiance
-                    .sample_trilinear_linear_quad4(env_u, env_v, 0.0F, sampled_irradiance);
+                    .sample_trilinear_rgb_quad4(env_u, env_v, 0.0F, sampled_irradiance);
                 for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                     if ((quad.visible_mask & (1U << lane)) == 0U) {
                         continue;

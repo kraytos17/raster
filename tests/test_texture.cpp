@@ -340,10 +340,15 @@ namespace {
                 texture.sample_trilinear_quad4(u, v, lod, quad);
                 std::array<raster::Vec4f, 4> linear_quad{};
                 texture.sample_trilinear_linear_quad4(u, v, lod, linear_quad);
+                std::array<raster::Vec3f, 4> rgb_quad{};
+                texture.sample_trilinear_rgb_quad4(u, v, lod, rgb_quad);
                 for (std::size_t lane = 0; lane < 4U; ++lane) {
                     REQUIRE(quad[lane] == texture.sample_trilinear(u[lane], v[lane], lod));
                     const auto scalar = texture.sample_trilinear_linear(u[lane], v[lane], lod);
                     REQUIRE(linear_quad[lane] == scalar);
+                    REQUIRE(rgb_quad[lane].x == scalar.x);
+                    REQUIRE(rgb_quad[lane].y == scalar.y);
+                    REQUIRE(rgb_quad[lane].z == scalar.z);
                 }
             }
         };

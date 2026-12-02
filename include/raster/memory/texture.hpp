@@ -361,6 +361,48 @@ namespace raster {
             }
         }
 
+        // RGB-only linear-light variant for PBR maps whose alpha is unused.
+        // It keeps scalar corner selection but skips alpha decode, bilinear
+        // interpolation and trilinear mixing for every quad lane.
+        void sample_trilinear_rgb_quad4(
+            const std::array<float, 4>& u,
+            const std::array<float, 4>& v,
+            float lod,
+            std::array<Vec3f, 4>& out
+        ) const noexcept {
+            const auto clamped_lod = std::clamp(lod, 0.0F, static_cast<float>(levels_.size() - 1U));
+            const auto low_level = static_cast<std::size_t>(std::floor(clamped_lod));
+            const auto high_level = std::min(low_level + 1U, levels_.size() - 1U);
+            const auto fraction = clamped_lod - static_cast<float>(low_level);
+
+            std::array<std::array<float, 4>, 3> low{};
+            sample_bilinear_rgb_quad4(levels_[low_level], u, v, low);
+            if (low_level == high_level) {
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    out[lane] = Vec3f{
+                        .x = low[2][lane],
+                        .y = low[1][lane],
+                        .z = low[0][lane],
+                    };
+                }
+                return;
+            }
+
+            std::array<std::array<float, 4>, 3> high{};
+            sample_bilinear_rgb_quad4(levels_[high_level], u, v, high);
+            std::array<std::array<float, 4>, 3> mixed{};
+            for (std::size_t channel = 0U; channel < 3U; ++channel) {
+                simd::trilinear_mix4(low[channel], high[channel], fraction, mixed[channel]);
+            }
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                out[lane] = Vec3f{
+                    .x = mixed[2][lane],
+                    .y = mixed[1][lane],
+                    .z = mixed[0][lane],
+                };
+            }
+        }
+
         // Four-lane trilinear for one 2x2 quad: scalar gathers per lane (same
         // wrap, floor, and wrap-index operations as the single-pixel path, so
         // the same texels are fetched), then wide bilinear blend, wide level
@@ -552,6 +594,51 @@ namespace raster {
                     v10[lane] = decode(corners[lane][1]);
                     v01[lane] = decode(corners[lane][2]);
                     v11[lane] = decode(corners[lane][3]);
+                }
+                simd::bilinear_blend4(v00, v10, v01, v11, fraction_x, fraction_y, out[channel]);
+            }
+        }
+
+        void sample_bilinear_rgb_quad4(
+            const TextureLevel& mip,
+            const std::array<float, 4>& u,
+            const std::array<float, 4>& v,
+            std::array<std::array<float, 4>, 3>& out
+        ) const noexcept {
+            std::array<std::array<std::uint32_t, 4>, 4> corners{};
+            std::array<float, 4> fraction_x{};
+            std::array<float, 4> fraction_y{};
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                gather_bilinear_corners(
+                    mip,
+                    u[lane],
+                    v[lane],
+                    corners[lane],
+                    fraction_x[lane],
+                    fraction_y[lane]
+                );
+            }
+            for (std::size_t channel = 0U; channel < 3U; ++channel) {
+                const auto shift = static_cast<std::uint32_t>(channel * 8U);
+                std::array<float, 4> v00{};
+                std::array<float, 4> v10{};
+                std::array<float, 4> v01{};
+                std::array<float, 4> v11{};
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    const auto byte00 = (corners[lane][0] >> shift) & 0xFFU;
+                    const auto byte10 = (corners[lane][1] >> shift) & 0xFFU;
+                    const auto byte01 = (corners[lane][2] >> shift) & 0xFFU;
+                    const auto byte11 = (corners[lane][3] >> shift) & 0xFFU;
+                    const auto decode = [this, channel](std::uint32_t byte) noexcept {
+                        return color_space_ == TextureColorSpace::Srgb && channel < 3U
+                            ? srgb_byte_to_linear(byte)
+                            : static_cast<float>(byte) / 255.0F;
+                    };
+
+                    v00[lane] = decode(byte00);
+                    v10[lane] = decode(byte10);
+                    v01[lane] = decode(byte01);
+                    v11[lane] = decode(byte11);
                 }
                 simd::bilinear_blend4(v00, v10, v01, v11, fraction_x, fraction_y, out[channel]);
             }
