@@ -403,6 +403,128 @@ namespace raster {
             }
         }
 
+        // Four-lane RGB trilinear sampling with independently selected LODs.
+        // This is used by roughness-prefiltered specular IBL, where each
+        // fragment's material roughness can select a different mip pair.
+        // Corner selection remains scalar per lane; RGB bilinear blending is
+        // shared across lanes, and alpha is never decoded or interpolated.
+        void sample_trilinear_rgb_quad4_per_lane_lod(
+            const std::array<float, 4>& u,
+            const std::array<float, 4>& v,
+            const std::array<float, 4>& lods,
+            std::array<Vec3f, 4>& out
+        ) const noexcept {
+            std::array<std::array<std::uint32_t, 4>, 4> low_corners{};
+            std::array<std::array<std::uint32_t, 4>, 4> high_corners{};
+            std::array<float, 4> low_fraction_x{};
+            std::array<float, 4> low_fraction_y{};
+            std::array<float, 4> high_fraction_x{};
+            std::array<float, 4> high_fraction_y{};
+            std::array<float, 4> lod_fraction{};
+            std::array<bool, 4> single_level{};
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                const auto clamped_lod =
+                    std::clamp(lods[lane], 0.0F, static_cast<float>(levels_.size() - 1U));
+
+                const auto low_level = static_cast<std::size_t>(std::floor(clamped_lod));
+                const auto high_level = std::min(low_level + 1U, levels_.size() - 1U);
+                lod_fraction[lane] = clamped_lod - static_cast<float>(low_level);
+                single_level[lane] = low_level == high_level;
+                gather_bilinear_corners(
+                    levels_[low_level],
+                    u[lane],
+                    v[lane],
+                    low_corners[lane],
+                    low_fraction_x[lane],
+                    low_fraction_y[lane]
+                );
+                if (single_level[lane]) {
+                    high_corners[lane] = low_corners[lane];
+                    high_fraction_x[lane] = low_fraction_x[lane];
+                    high_fraction_y[lane] = low_fraction_y[lane];
+                } else {
+                    gather_bilinear_corners(
+                        levels_[high_level],
+                        u[lane],
+                        v[lane],
+                        high_corners[lane],
+                        high_fraction_x[lane],
+                        high_fraction_y[lane]
+                    );
+                }
+            }
+
+            const auto decode_and_blend = [&]<bool Srgb> noexcept {
+                std::array<std::array<float, 4>, 3> low_blended{};
+                std::array<std::array<float, 4>, 3> high_blended{};
+                for (std::size_t channel = 0U; channel < 3U; ++channel) {
+                    const auto shift = static_cast<std::uint32_t>(channel * 8U);
+                    std::array<float, 4> low_v00{};
+                    std::array<float, 4> low_v10{};
+                    std::array<float, 4> low_v01{};
+                    std::array<float, 4> low_v11{};
+                    std::array<float, 4> high_v00{};
+                    std::array<float, 4> high_v10{};
+                    std::array<float, 4> high_v01{};
+                    std::array<float, 4> high_v11{};
+                    for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                        const auto decode = [](std::uint32_t texel, std::uint32_t channel_shift) {
+                            const auto byte = (texel >> channel_shift) & 0xFFU;
+                            if constexpr (Srgb) {
+                                return srgb_byte_to_linear(byte);
+                            } else {
+                                return static_cast<float>(byte) / 255.0F;
+                            }
+                        };
+
+                        low_v00[lane] = decode(low_corners[lane][0], shift);
+                        low_v10[lane] = decode(low_corners[lane][1], shift);
+                        low_v01[lane] = decode(low_corners[lane][2], shift);
+                        low_v11[lane] = decode(low_corners[lane][3], shift);
+                        high_v00[lane] = decode(high_corners[lane][0], shift);
+                        high_v10[lane] = decode(high_corners[lane][1], shift);
+                        high_v01[lane] = decode(high_corners[lane][2], shift);
+                        high_v11[lane] = decode(high_corners[lane][3], shift);
+                    }
+
+                    simd::bilinear_blend4(
+                        low_v00,
+                        low_v10,
+                        low_v01,
+                        low_v11,
+                        low_fraction_x,
+                        low_fraction_y,
+                        low_blended[channel]
+                    );
+                    simd::bilinear_blend4(
+                        high_v00,
+                        high_v10,
+                        high_v01,
+                        high_v11,
+                        high_fraction_x,
+                        high_fraction_y,
+                        high_blended[channel]
+                    );
+                }
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    std::array<float, 3> mixed{};
+                    for (std::size_t channel = 0U; channel < 3U; ++channel) {
+                        mixed[channel] = single_level[lane] ? low_blended[channel][lane]
+                                                            : low_blended[channel][lane]
+                                + (high_blended[channel][lane] - low_blended[channel][lane])
+                                * lod_fraction[lane];
+                    }
+                    out[lane] = Vec3f{.x = mixed[2], .y = mixed[1], .z = mixed[0]};
+                }
+            };
+
+            if (color_space_ == TextureColorSpace::Srgb) {
+                decode_and_blend.template operator()<true>();
+            } else {
+                decode_and_blend.template operator()<false>();
+            }
+        }
+
         // Four-lane trilinear for one 2x2 quad: scalar gathers per lane (same
         // wrap, floor, and wrap-index operations as the single-pixel path, so
         // the same texels are fetched), then wide bilinear blend, wide level
@@ -620,33 +742,43 @@ namespace raster {
                 fraction_x,
                 fraction_y
             );
-
             for (std::size_t lane = 0U; lane < 4U; ++lane) {
                 gather_bilinear_corners_from_base(mip, base_x[lane], base_y[lane], corners[lane]);
             }
-            for (std::size_t channel = 0U; channel < 3U; ++channel) {
-                const auto shift = static_cast<std::uint32_t>(channel * 8U);
-                std::array<float, 4> v00{};
-                std::array<float, 4> v10{};
-                std::array<float, 4> v01{};
-                std::array<float, 4> v11{};
-                for (std::size_t lane = 0U; lane < 4U; ++lane) {
-                    const auto byte00 = (corners[lane][0] >> shift) & 0xFFU;
-                    const auto byte10 = (corners[lane][1] >> shift) & 0xFFU;
-                    const auto byte01 = (corners[lane][2] >> shift) & 0xFFU;
-                    const auto byte11 = (corners[lane][3] >> shift) & 0xFFU;
-                    const auto decode = [this, channel](std::uint32_t byte) noexcept {
-                        return color_space_ == TextureColorSpace::Srgb && channel < 3U
-                            ? srgb_byte_to_linear(byte)
-                            : static_cast<float>(byte) / 255.0F;
-                    };
 
-                    v00[lane] = decode(byte00);
-                    v10[lane] = decode(byte10);
-                    v01[lane] = decode(byte01);
-                    v11[lane] = decode(byte11);
+            const auto decode_and_blend = [&]<bool Srgb> noexcept {
+                for (std::size_t channel = 0U; channel < 3U; ++channel) {
+                    const auto shift = static_cast<std::uint32_t>(channel * 8U);
+                    std::array<float, 4> v00{};
+                    std::array<float, 4> v10{};
+                    std::array<float, 4> v01{};
+                    std::array<float, 4> v11{};
+                    for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                        const auto byte00 = (corners[lane][0] >> shift) & 0xFFU;
+                        const auto byte10 = (corners[lane][1] >> shift) & 0xFFU;
+                        const auto byte01 = (corners[lane][2] >> shift) & 0xFFU;
+                        const auto byte11 = (corners[lane][3] >> shift) & 0xFFU;
+                        const auto decode = [](std::uint32_t byte) noexcept {
+                            if constexpr (Srgb) {
+                                return srgb_byte_to_linear(byte);
+                            } else {
+                                return static_cast<float>(byte) / 255.0F;
+                            }
+                        };
+
+                        v00[lane] = decode(byte00);
+                        v10[lane] = decode(byte10);
+                        v01[lane] = decode(byte01);
+                        v11[lane] = decode(byte11);
+                    }
+                    simd::bilinear_blend4(v00, v10, v01, v11, fraction_x, fraction_y, out[channel]);
                 }
-                simd::bilinear_blend4(v00, v10, v01, v11, fraction_x, fraction_y, out[channel]);
+            };
+
+            if (color_space_ == TextureColorSpace::Srgb) {
+                decode_and_blend.template operator()<true>();
+            } else {
+                decode_and_blend.template operator()<false>();
             }
         }
 

@@ -170,6 +170,7 @@ namespace raster::render::detail {
                 const auto do_specular = shader.uniforms.material.env_specular_scale != 0.0F;
                 std::array<float, 4> env_u{};
                 std::array<float, 4> env_v{};
+                std::array<float, 4> spec_lods{};
                 for (std::size_t lane = 0U; lane < 4U; ++lane) {
                     env_u[lane] = env_uv[lane].x;
                     env_v[lane] = env_uv[lane].y;
@@ -189,21 +190,25 @@ namespace raster::render::detail {
                         .z = sampled_irradiance[lane].z,
                     };
                     if (do_specular) {
-                        const auto spec_lod = pbr::env_specular_lod(
+                        spec_lods[lane] = pbr::env_specular_lod(
                             resolved_quads[lane].perceptual_roughness,
                             environment->specular.level_count()
                         );
-                        const auto sampled_spec = environment->specular.sample_trilinear_linear(
-                            env_spec_uv[lane].x,
-                            env_spec_uv[lane].y,
-                            spec_lod
-                        );
-                        env_specular[lane] = Vec3f{
-                            .x = sampled_spec.x,
-                            .y = sampled_spec.y,
-                            .z = sampled_spec.z,
-                        };
                     }
+                }
+                if (do_specular) {
+                    std::array<float, 4> env_spec_u{};
+                    std::array<float, 4> env_spec_v{};
+                    for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                        env_spec_u[lane] = env_spec_uv[lane].x;
+                        env_spec_v[lane] = env_spec_uv[lane].y;
+                    }
+                    environment->specular.sample_trilinear_rgb_quad4_per_lane_lod(
+                        env_spec_u,
+                        env_spec_v,
+                        spec_lods,
+                        env_specular
+                    );
                 }
             }
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
