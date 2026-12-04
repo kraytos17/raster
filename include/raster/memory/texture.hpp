@@ -8,6 +8,7 @@
 #include <mdspan>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "raster/io/tga_loader.hpp"
@@ -454,7 +455,8 @@ namespace raster {
                 }
             }
 
-            const auto decode_and_blend = [&]<bool Srgb> noexcept {
+            // NOLINTNEXTLINE(readability-redundant-lambda-parameter-list): explicit template lambda syntax needs () for cppcheck.
+            const auto decode_and_blend = [&]<bool Srgb>() noexcept {
                 std::array<std::array<float, 4>, 3> low_blended{};
                 std::array<std::array<float, 4>, 3> high_blended{};
                 for (std::size_t channel = 0U; channel < 3U; ++channel) {
@@ -746,7 +748,8 @@ namespace raster {
                 gather_bilinear_corners_from_base(mip, base_x[lane], base_y[lane], corners[lane]);
             }
 
-            const auto decode_and_blend = [&]<bool Srgb> noexcept {
+            // NOLINTNEXTLINE(readability-redundant-lambda-parameter-list): explicit template lambda syntax needs () for cppcheck.
+            const auto decode_and_blend = [&]<bool Srgb>() noexcept {
                 for (std::size_t channel = 0U; channel < 3U; ++channel) {
                     const auto shift = static_cast<std::uint32_t>(channel * 8U);
                     std::array<float, 4> v00{};
@@ -820,7 +823,6 @@ namespace raster {
             std::int32_t base_y,
             std::array<std::uint32_t, 4>& corners
         ) const noexcept {
-            const typename View::mapping_type mapping{Extents{mip.height, mip.width}};
             // base is in [-1, extent - 1] (texel is in [-0.5, extent - 0.5)),
             // so each wrap needs only one side: negatives can only be -1 and
             // base + 1 can only overflow to exactly extent.
@@ -841,10 +843,27 @@ namespace raster {
             const auto y0 = wrap_base(base_y, mip.height);
             const auto y1 = wrap_next(base_y, mip.height);
 
-            corners[0] = mip.texels[mapping(y0, x0)];
-            corners[1] = mip.texels[mapping(y0, x1)];
-            corners[2] = mip.texels[mapping(y1, x0)];
-            corners[3] = mip.texels[mapping(y1, x1)];
+            if constexpr (std::is_same_v<Layout, LayoutTiled4x4>) {
+                // Factor the separable 4x4 tile address into x and y terms.
+                // Adjacent corners share each row/column contribution, so the
+                // tile divisions, tile multiplications, and in-tile offsets
+                // are evaluated once per axis rather than once per corner.
+                const auto tiles_x = (mip.width + 3U) / 4U;
+                const auto x_offset0 = (x0 / 4U) * 16U + x0 % 4U;
+                const auto x_offset1 = (x1 / 4U) * 16U + x1 % 4U;
+                const auto y_offset0 = (y0 / 4U) * (tiles_x * 16U) + (y0 % 4U) * 4U;
+                const auto y_offset1 = (y1 / 4U) * (tiles_x * 16U) + (y1 % 4U) * 4U;
+                corners[0] = mip.texels[y_offset0 + x_offset0];
+                corners[1] = mip.texels[y_offset0 + x_offset1];
+                corners[2] = mip.texels[y_offset1 + x_offset0];
+                corners[3] = mip.texels[y_offset1 + x_offset1];
+            } else {
+                const typename View::mapping_type mapping{Extents{mip.height, mip.width}};
+                corners[0] = mip.texels[mapping(y0, x0)];
+                corners[1] = mip.texels[mapping(y0, x1)];
+                corners[2] = mip.texels[mapping(y1, x0)];
+                corners[3] = mip.texels[mapping(y1, x1)];
+            }
         }
 
         // Bilinear interpolation in float: the four corner weights are
