@@ -67,7 +67,10 @@ The programmatic scene renderer supports one metallic-roughness material per dra
 `SceneShading::Pbr`, a `pbr::Material` with linear RGB base-color, metallic and roughness
 factors, an sRGB base-color texture, and optionally an `EncodedBytes` metallic-roughness
 texture. The data texture uses G for perceptual roughness and B for metallic; missing
-textures leave both factors unchanged. Textures are borrowed and must remain alive for
+textures leave both factors unchanged. An optional clearcoat layer adds a second
+dielectric GGX lobe over direct light only (no IBL coat term yet), with
+`clearcoat` intensity and `clearcoat_roughness` factors; both default to 0,
+which keeps the legacy single-layer BRDF bit-identical. Textures are borrowed and must remain alive for
 the duration of the render call. Base-color and material textures select derivative
 LODs independently; prepared IBL uses its convolved irradiance base and roughness-indexed
 GGX specular levels.
@@ -114,6 +117,8 @@ base_color 0.8 0.4 0.2  # linear RGB factors
 metallic 0.5
 roughness 0.3
 env_specular 1.0
+clearcoat 0.0           # second dielectric lobe (direct light only)
+clearcoat_roughness 0.0
 base_color_texture ../textures/pbr_base.tga
 metallic_roughness_texture ../textures/pbr_mr.tga
 normal_map_texture ../textures/pbr_normal.tga

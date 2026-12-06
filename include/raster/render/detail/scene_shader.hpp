@@ -173,7 +173,8 @@ namespace raster::render::detail {
             bool lit,
             Vec3f irradiance,
             Vec3f env_specular,
-            Vec2f dfg
+            Vec2f dfg,
+            Vec3f coat_light
         ) const noexcept {
             const auto n = normalize(normal);
             const auto view = normalize(uniforms.eye_position - position);
@@ -215,10 +216,13 @@ namespace raster::render::detail {
                 dfg,
                 resolved.env_specular_scale
             );
+            // Clearcoat specular IBL arrives pre-resolved (prefiltered fetch
+            // at coat roughness, DFG, scale and coat factor applied by the
+            // caller)
             return Vec3f{
-                .x = direct.x + diffuse.x + specular.x,
-                .y = direct.y + diffuse.y + specular.y,
-                .z = direct.z + diffuse.z + specular.z,
+                .x = direct.x + diffuse.x + specular.x + coat_light.x,
+                .y = direct.y + diffuse.y + specular.y + coat_light.y,
+                .z = direct.z + diffuse.z + specular.z + coat_light.z,
             };
         }
 
@@ -436,8 +440,8 @@ namespace raster::render::detail {
             if (textured) {
                 if (use_pbr) {
                     // The scalar fallback never samples an environment map;
-                    // the ambient splat and zero specular keep the legacy
-                    // computation bit-identical.
+                    // the ambient splat and zero specular (plus zero coat
+                    // light) keep the legacy computation bit-identical.
                     shaded = shade_pbr(
                         resolved,
                         varying.position,
@@ -449,7 +453,8 @@ namespace raster::render::detail {
                             .z = uniforms.ambient,
                         },
                         Vec3f(),
-                        Vec2f{}
+                        Vec2f(),
+                        Vec3f()
                     );
                 } else {
                     const Vec3f albedo{

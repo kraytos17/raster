@@ -111,6 +111,29 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("clearcoat split-sum IBL matches the hand case", "[pbr][coat]") {
+        // Coat IBL is prefiltered * (0.04 * A + B), weighted by the coat
+        // factor and the specular scale; zero coat contributes exactly +0.
+        const auto result = raster::pbr::apply_coat_specular_irradiance(
+            raster::Vec3f{.x = 0.8F, .y = 0.6F, .z = 0.4F},
+            raster::Vec2f{.x = 0.7F, .y = 0.1F},
+            0.5F,
+            2.0F
+        );
+        REQUIRE(result.x == 0.8F * (0.04F * 0.7F + 0.1F) * 2.0F * 0.5F);
+        REQUIRE(result.y == 0.6F * (0.04F * 0.7F + 0.1F) * 2.0F * 0.5F);
+        REQUIRE(result.z == 0.4F * (0.04F * 0.7F + 0.1F) * 2.0F * 0.5F);
+        REQUIRE(
+            raster::pbr::apply_coat_specular_irradiance(
+                raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                raster::Vec2f{.x = 0.5F, .y = 0.25F},
+                0.0F
+            )
+            == raster::Vec3f{}
+        );
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("GGX NDF is finite, positive, and peaks at the normal", "[pbr][ggx]") {
         constexpr auto alpha = 0.5F;
         const auto at_normal = raster::pbr::ggx_distribution(1.0F, alpha);
@@ -229,6 +252,50 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("white dielectric clearcoat matches the hand case", "[pbr][brdf]") {
+        constexpr raster::pbr::Material material{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 1.0F,
+            .clearcoat = 1.0F,
+            .clearcoat_roughness = 1.0F,
+        };
+        constexpr raster::Vec3f normal{.x = 0.0F, .y = 0.0F, .z = 1.0F};
+        const auto brdf = raster::pbr::evaluate_brdf(material, normal, normal, normal);
+        // Base layer is the 0.97/pi hand case, attenuated by the coat
+        // transmission (1 - 0.04 * 1) = 0.96; the coat lobe is
+        // D * V * F = (1/pi) * 0.25 * 0.04 = 0.01/pi at alpha = 1.
+        const auto expected = 0.9412F / raster::pbr::pi;
+        REQUIRE(std::fabs(brdf.x - expected) < 1.0e-7F);
+        REQUIRE(std::fabs(brdf.y - expected) < 1.0e-7F);
+        REQUIRE(std::fabs(brdf.z - expected) < 1.0e-7F);
+
+        // Zero coat leaves the legacy BRDF bit-identical: factor 0 and an
+        // explicitly zeroed coat agree lane-for-lane.
+        constexpr raster::pbr::Material legacy{
+            .base_color = raster::Vec3f{.x = 0.65F, .y = 0.32F, .z = 0.12F},
+            .metallic = 0.35F,
+            .perceptual_roughness = 0.42F,
+        };
+        constexpr raster::pbr::Material uncoated{
+            .base_color = raster::Vec3f{.x = 0.65F, .y = 0.32F, .z = 0.12F},
+            .metallic = 0.35F,
+            .perceptual_roughness = 0.42F,
+            .clearcoat = 0.0F,
+            .clearcoat_roughness = 0.0F,
+        };
+        const raster::Vec3f view =
+            raster::normalize(raster::Vec3f{.x = 0.2F, .y = 0.1F, .z = 1.0F});
+        const raster::Vec3f light =
+            raster::normalize(raster::Vec3f{.x = -0.3F, .y = 0.4F, .z = 1.0F});
+        const auto plain = raster::pbr::evaluate_brdf(legacy, normal, view, light);
+        const auto gated = raster::pbr::evaluate_brdf(uncoated, normal, view, light);
+        REQUIRE(gated.x == plain.x);
+        REQUIRE(gated.y == plain.y);
+        REQUIRE(gated.z == plain.z);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("textured factors combine base color with G/B data channels", "[pbr][material]") {
         constexpr raster::pbr::Material factors{
             .base_color = raster::Vec3f{.x = 1.0F, .y = 0.5F, .z = 0.25F},
@@ -251,12 +318,40 @@ namespace {
         REQUIRE(no_map.metallic == 0.5F);
         REQUIRE(no_map.perceptual_roughness == 0.8F);
         REQUIRE(no_map.base_color.x == 0.5F);
+
+        // Clearcoat stays factors-only: no texture channel feeds it, so the
+        // resolved coat matches the factor in both modes (R ignored either
+        // way), saturated into [0, 1].
+        constexpr raster::pbr::Material coated_factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.5F,
+            .clearcoat = 1.4F,
+            .clearcoat_roughness = -0.2F,
+        };
+        const auto coated =
+            raster::pbr::resolve_textured_material(coated_factors, base_linear, mr_linear, true);
+        REQUIRE(coated.clearcoat == 1.0F);
+        REQUIRE(coated.clearcoat_roughness == 0.0F);
+        const auto coated_plain =
+            raster::pbr::resolve_textured_material(coated_factors, base_linear, mr_linear, false);
+        REQUIRE(coated_plain.clearcoat == 1.0F);
+        REQUIRE(coated_plain.clearcoat_roughness == 0.0F);
+        constexpr raster::pbr::Material plain_factors{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.5F,
+        };
+        const auto plain_resolved =
+            raster::pbr::resolve_textured_material(plain_factors, base_linear, mr_linear, true);
+        REQUIRE(plain_resolved.clearcoat == 0.0F);
+        REQUIRE(plain_resolved.clearcoat_roughness == 0.0F);
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("project material descriptor parses factors and rejects junk", "[pbr][material]") {
         constexpr std::string_view good =
-            "# dielectric\nbase_color 1.0 0.5 0.25\nmetallic 0.2\nroughness 0.6\n";
+            "# dielectric\nbase_color 1.0 0.5 0.25\nmetallic 0.2\nroughness 0.6\nclearcoat 0.8\nclearcoat_roughness 0.3\n";
         const auto material = raster::pbr::parse_material_buffer(good);
         REQUIRE(material.has_value());
         REQUIRE(material->base_color.x == 1.0F);
@@ -264,7 +359,22 @@ namespace {
         REQUIRE(material->base_color.z == 0.25F);
         REQUIRE(material->metallic == 0.2F);
         REQUIRE(material->perceptual_roughness == 0.6F);
+        REQUIRE(material->clearcoat == 0.8F);
+        REQUIRE(material->clearcoat_roughness == 0.3F);
+        constexpr std::string_view clamped =
+            "clearcoat 1.5\nclearcoat_roughness -0.5\nroughness 2.0\n";
+        const auto clamped_material = raster::pbr::parse_material_buffer(clamped);
+        REQUIRE(clamped_material.has_value());
+        REQUIRE(clamped_material->clearcoat == 1.0F);
+        REQUIRE(clamped_material->clearcoat_roughness == 0.0F);
+        REQUIRE(clamped_material->perceptual_roughness == 1.0F);
+        const auto uncoated = raster::pbr::parse_material_buffer("roughness 0.6\n");
+        REQUIRE(uncoated.has_value());
+        REQUIRE(uncoated->clearcoat == 0.0F);
+        REQUIRE(uncoated->clearcoat_roughness == 0.0F);
         REQUIRE_FALSE(raster::pbr::parse_material_buffer("metallic nope\n").has_value());
+        REQUIRE_FALSE(raster::pbr::parse_material_buffer("clearcoat nope\n").has_value());
+        REQUIRE_FALSE(raster::pbr::parse_material_buffer("clearcoat 1 2\n").has_value());
         REQUIRE_FALSE(raster::pbr::parse_material_buffer("").has_value());
         REQUIRE_FALSE(raster::pbr::parse_material_buffer("metallic nan\n").has_value());
         REQUIRE_FALSE(raster::pbr::parse_material_buffer("roughness inf\n").has_value());

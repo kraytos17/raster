@@ -55,6 +55,26 @@ from separate per-configuration processes (3 rounds):
 | 4 | ~16 ms | ~3.5x |
 | 8 | ~15 ms | ~3.8x |
 
+### Scaling ceiling analysis
+
+Same-session `perf stat` (wait mode, per-render normalization): tiled/4
+executes only ~1.6% more instructions per frame than serial (binning and
+tile-loop overhead are negligible), but ~30% more CPU cycles for the same
+work — per-core IPC falls from ~2.5 to ~1.95 under 4-way sharing. The
+shadow pass was exonerated as the limiter (disabling it leaves efficiency
+unchanged at 74%), and prepare/bin measure ~0.25 ms. Conclusion: there is
+no significant serial section left to parallelize and no work inflation
+to remove; scaling tops out at the 4 physical cores (plus SMT scraps),
+with the remainder being shared LLC/bandwidth pressure inherent to the
+pixel workload. At 1920x1080 the tiled path even exceeds 4x (cache
+locality beats serial bandwidth). Do not chase this further on this
+machine without new counter-evidence; larger core counts scale it
+linearly up to their own memory-system limits.
+
+Note: `RASTER_PROFILE=1` phase timings distort absolute raster time
+(per-quad shared-counter atomics under threading plus warmup ramp); use
+`perf` wait-mode pairs for claims, as in Methodology.
+
 ## Expected checksums (all resolutions share per-resolution values)
 
 Reference values at 640x480, stable across every optimization so far:
@@ -85,6 +105,7 @@ treat it as a regression until proven otherwise.
 | `8b377b8` | Uniform-LOD fast path in specular quad sampler | ≈ neutral (−0.4% full, −2.4% specular-only) |
 | `6e1262d` | Vectorize IBL setup (reflection, octahedral, DFG); frame dump + perf history | ≈ −2.7% full cycles (5/5 pairs), ≈ neutral DFG tail |
 | `c376ffd` | Vectorize `perturb_normal` | ≈ −4.4% full cycles (5/5 pairs), −1.3% instructions |
+| `076d50e` | Threaded PBR profile mode with checksum parity | parity at 1/2/4/8 workers; ~3.8x on 4 cores |
 
 Later rows rest on earlier ones; effects are each measured against their
 immediate parent with 5× alternating `perf stat -e cycles,instructions,…
@@ -93,9 +114,16 @@ paired counters are cited as evidence.
 
 ### In progress (uncommitted at the time of writing)
 
-- Threaded PBR (`pbr-profile-tiled`): bit-identical checksums at 1/2/4/8
-  workers across all variants; see the scaling table above. Fold into the
-  history table with its commit hash once committed.
+- Clearcoat PBR lobe, direct light only (slice 1): bit-identical checksums
+  with coat at 0, new hand-case/scene/parse tests; gated legacy path keeps
+  the taken branch at saturate plus one predicted call-site branch.
+- Clearcoat specular IBL (slice 2): roughness-indexed coat fetch sharing
+  the reflection UVs, `apply_coat_specular_irradiance` anchor-tested, IBL
+  scene coverage with serial/tiled parity. Measured feature cost with the
+  coat off: ≈ +1.5% cycles / +2.9% instructions on full PBR (paired A/B,
+  5/5 pairs same direction) with zero checksum drift; coat users pay one
+  uniform-LOD quad fetch plus the lobe. IBL diffuse attenuation under the
+  coat remains future work.
 
 ## Expected visuals
 

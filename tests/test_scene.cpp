@@ -600,6 +600,157 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR clearcoat adds a specular lobe and stays deterministic", "[scene][pbr]") {
+        constexpr std::size_t width = 96U;
+        constexpr std::size_t height = 80U;
+        const auto mesh = raster::load_obj(
+            std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"
+        );
+        REQUIRE(mesh.has_value());
+
+        raster::TgaImage image{};
+        image.width = 1U;
+        image.height = 1U;
+        image.pixels = {0xFFB08050U};
+        const raster::Texture2D<raster::LayoutTiled4x4> texture{
+            image,
+            raster::TextureColorSpace::Srgb
+        };
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
+            .yaw = 0.07F,
+            .pitch = 0.03F,
+        };
+        const raster::pbr::Material uncoated{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.3F,
+        };
+        const raster::pbr::Material coated{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.3F,
+            .env_specular_scale = 0.0F,
+            .clearcoat = 1.0F,
+            .clearcoat_roughness = 0.3F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        raster::Framebuffer coated_frame{width, height};
+        const auto render_pbr = [&](raster::Framebuffer& target,
+                                    const raster::pbr::Material& material) noexcept {
+            return raster::render::render_scene(
+                target,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                material
+            );
+        };
+        REQUIRE(render_pbr(plain, uncoated));
+        REQUIRE(render_pbr(coated_frame, coated));
+        REQUIRE(coated_frame.color_storage != plain.color_storage);
+        REQUIRE(render_pbr(plain, coated));
+        REQUIRE(plain.color_storage == coated_frame.color_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("PBR clearcoat IBL responds to the coat roughness", "[scene][pbr][ibl]") {
+        // With a bound environment, a full coat must move pixels relative to
+        // the uncoated render through the coat specular path alone (both use
+        // the same base IBL), and stay serial/tiled-identical to cover the
+        // roughness-indexed coat fetch under tiling.
+        constexpr std::size_t width = 96U;
+        constexpr std::size_t height = 80U;
+        const auto mesh = raster::load_obj(
+            std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"
+        );
+        REQUIRE(mesh.has_value());
+
+        raster::TgaImage image{};
+        image.width = 1U;
+        image.height = 1U;
+        image.pixels = {0xFFB08050U};
+        const raster::Texture2D<raster::LayoutTiled4x4> texture{
+            image,
+            raster::TextureColorSpace::Srgb
+        };
+        const auto environment = load_test_environment();
+        const raster::render::FreeLookCamera camera{
+            .position = raster::Vec3f{.x = 0.1F, .y = -0.2F, .z = 3.5F},
+            .yaw = 0.07F,
+            .pitch = 0.03F,
+        };
+        const raster::pbr::Material uncoated{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.55F,
+            .env_specular_scale = 1.0F,
+        };
+        const raster::pbr::Material coated{
+            .base_color = raster::Vec3f{.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .metallic = 0.0F,
+            .perceptual_roughness = 0.55F,
+            .env_specular_scale = 1.0F,
+            .clearcoat = 1.0F,
+            .clearcoat_roughness = 0.3F,
+        };
+
+        raster::Framebuffer plain{width, height};
+        raster::Framebuffer coated_frame{width, height};
+        raster::Framebuffer coated_tiled{width, height};
+        raster::render::TileRenderer renderer{4U};
+        const auto render_pbr = [&](raster::Framebuffer& target,
+                                    const raster::pbr::Material& material) noexcept {
+            return raster::render::render_scene(
+                target,
+                *mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                texture,
+                camera,
+                raster::render::SceneShading::Pbr,
+                material,
+                nullptr,
+                nullptr,
+                &environment
+            );
+        };
+        REQUIRE(render_pbr(plain, uncoated));
+        REQUIRE(render_pbr(coated_frame, coated));
+        REQUIRE(coated_frame.color_storage != plain.color_storage);
+        REQUIRE(render_pbr(plain, coated));
+        REQUIRE(plain.color_storage == coated_frame.color_storage);
+        REQUIRE(renderer.render_scene(
+            coated_tiled,
+            *mesh,
+            0U,
+            false,
+            true,
+            false,
+            false,
+            texture,
+            camera,
+            raster::render::SceneShading::Pbr,
+            coated,
+            nullptr,
+            nullptr,
+            &environment
+        ));
+        REQUIRE(coated_tiled.color_storage == coated_frame.color_storage);
+        REQUIRE(coated_tiled.depth_storage == coated_frame.depth_storage);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("PBR metallic-roughness texture modulates material per texel", "[scene][pbr]") {
         const auto mesh = raster::load_obj(
             std::filesystem::path{RASTER_ASSET_DIR} / "models/clipping_sphere.obj"

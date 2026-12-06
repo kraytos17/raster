@@ -175,6 +175,11 @@ namespace raster::render::detail {
             std::array<Vec3f, 4> env_specular{};
             std::array<float, 4> dfg_x{};
             std::array<float, 4> dfg_y{};
+            // Clearcoat specular IBL contribution, resolved per lane when a
+            // nonzero coat is bound alongside an environment; zero otherwise
+            // (including the environment-less path below), in which case the
+            // shade sum below is bit-identical to the coat-free path.
+            std::array<Vec3f, 4> coat_light{};
             if (environment != nullptr) {
                 std::array<float, 4> snx{};
                 std::array<float, 4> sny{};
@@ -259,6 +264,41 @@ namespace raster::render::detail {
                         env_specular
                     );
                 }
+
+                // Clearcoat specular IBL shares the reflection UVs above but
+                // is convolved for the coat roughness, so it needs its own
+                // prefiltered fetch. Coat roughness is factors-only (no
+                // texture channel feeds it), so every lane selects the same
+                // mip and the uniform-LOD quad sampler applies.
+                const auto coat_factor = pbr::saturate(shader.uniforms.material.clearcoat);
+                if (coat_factor != 0.0F && do_specular) {
+                    const auto coat_roughness =
+                        pbr::saturate(shader.uniforms.material.clearcoat_roughness);
+                    const auto coat_lod =
+                        pbr::env_specular_lod(coat_roughness, environment->specular.level_count());
+
+                    std::array<Vec3f, 4> sampled_coat{};
+                    environment->specular
+                        .sample_trilinear_rgb_quad4(env_spec_u, env_spec_v, coat_lod, sampled_coat);
+
+                    std::array<float, 4> coat_rough{};
+                    coat_rough.fill(coat_roughness);
+                    std::array<float, 4> coat_dfg_x{};
+                    std::array<float, 4> coat_dfg_y{};
+                    simd::brdf_dfg4(vdot, coat_rough, coat_dfg_x, coat_dfg_y);
+                    for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                        if ((quad.visible_mask & (1U << lane)) == 0U) {
+                            continue;
+                        }
+
+                        coat_light[lane] = pbr::apply_coat_specular_irradiance(
+                            sampled_coat[lane],
+                            Vec2f{.x = coat_dfg_x[lane], .y = coat_dfg_y[lane]},
+                            coat_factor,
+                            shader.uniforms.material.env_specular_scale
+                        );
+                    }
+                }
             }
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 if ((quad.visible_mask & (1U << lane)) == 0U) {
@@ -272,7 +312,8 @@ namespace raster::render::detail {
                     lit_quads[lane],
                     irradiance[lane],
                     env_specular[lane],
-                    Vec2f{.x = dfg_x[lane], .y = dfg_y[lane]}
+                    Vec2f{.x = dfg_x[lane], .y = dfg_y[lane]},
+                    coat_light[lane]
                 );
                 color[quad_y + (lane >> 1U), quad_x + (lane & 1U)] = pack_channels({
                     linear_to_srgb(shaded.z) * 255.0F,

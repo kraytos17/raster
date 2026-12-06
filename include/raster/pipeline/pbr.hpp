@@ -23,12 +23,21 @@ namespace raster::pbr {
         // diffuse irradiance term needs no gate (a flat map reproduces the
         // legacy ambient fill exactly, pinned by test).
         float env_specular_scale{};
+        // Clearcoat intensity and layer roughness. 0 keeps the legacy
+        // single-layer BRDF bit-identical; the coat adds a second
+        // dielectric GGX lobe (F0 = 0.04) over direct light only in this
+        // slice, attenuating the base layer by (1 - Fcc * clearcoat).
+        // Texture channels are factors-only for now (the MR red channel
+        // stays ignored); IBL coat response is future work.
+        float clearcoat{};
+        float clearcoat_roughness{};
     };
 
     struct Parameters {
         Vec3f diffuse_color{}; // linear-light, metallic energy removed
         Vec3f f0{}; // linear-light normal-incidence reflectance
         float alpha{}; // remapped/clamped microfacet roughness
+        float clearcoat_alpha{}; // remapped coat roughness
     };
 
     [[nodiscard]]
@@ -44,7 +53,10 @@ namespace raster::pbr {
 
     [[nodiscard]]
     inline Parameters make_metallic_roughness(
-        Vec3f base_color, float metallic, float perceptual_roughness
+        Vec3f base_color,
+        float metallic,
+        float perceptual_roughness,
+        float clearcoat_roughness = 0.0F
     ) noexcept {
         const auto metal = saturate(metallic);
         const auto dielectric_weight = 1.0F - metal;
@@ -62,6 +74,7 @@ namespace raster::pbr {
                     .z = 0.04F * dielectric_weight + base_color.z * metal,
                 },
             .alpha = perceptual_roughness_to_alpha(perceptual_roughness),
+            .clearcoat_alpha = perceptual_roughness_to_alpha(clearcoat_roughness),
         };
     }
 
@@ -154,11 +167,66 @@ namespace raster::pbr {
         };
     }
 
+    // Clearcoat split-sum IBL: the coat-convolved prefiltered environment
+    // integrated against a dielectric F0 = 0.04 DFG, weighted by the coat
+    // factor. Zero coat contributes exactly +0, so the legacy path is
+    // untouched when the coat is off. Coat response to direct light lives
+    // in evaluate_brdf; coat attenuation of IBL diffuse is future work.
+    [[nodiscard]]
+    inline Vec3f apply_coat_specular_irradiance(
+        Vec3f prefiltered_environment, Vec2f dfg, float clearcoat, float scale = 1.0F
+    ) noexcept {
+        const auto specular = apply_split_sum_specular(
+            prefiltered_environment,
+            Vec3f{.x = 0.04F, .y = 0.04F, .z = 0.04F},
+            dfg,
+            scale
+        );
+        return Vec3f{
+            .x = specular.x * clearcoat,
+            .y = specular.y * clearcoat,
+            .z = specular.z * clearcoat,
+        };
+    }
+
+    // Clearcoat dielectric lobe for the coated path below. Same GGX NDF
+    // and height-correlated Smith visibility as the base layer (not
+    // Kelemen), Schlick F0 = 0.04, base attenuated by the coat
+    // transmission (1 - Fcc * clearcoat). Kept in a noinline helper so the
+    // hot path pays only a saturate plus one perfectly-predicted branch
+    // (coat is uniform per draw) before taking the exact legacy
+    // expression; measured cost of the feature when unused is ~+2%
+    // instructions at neutral cycles.
+    [[nodiscard]]
+    __attribute__((noinline)) inline Vec3f apply_clearcoat_layer(
+        Vec3f base_brdf,
+        float no_h,
+        float no_v,
+        float no_l,
+        float vo_h,
+        float clearcoat_alpha,
+        float clearcoat
+    ) noexcept {
+        const auto coat_fresnel = fresnel_schlick(0.04F, vo_h);
+        const auto base_attenuation = 1.0F - coat_fresnel * clearcoat;
+        const auto coat_distribution = ggx_distribution(no_h, clearcoat_alpha);
+        const auto coat_visibility = smith_ggx_correlated_visibility(no_v, no_l, clearcoat_alpha);
+        const auto coat_scale = clearcoat * coat_distribution * coat_visibility * coat_fresnel;
+        return Vec3f{
+            .x = base_brdf.x * base_attenuation + coat_scale,
+            .y = base_brdf.y * base_attenuation + coat_scale,
+            .z = base_brdf.z * base_attenuation + coat_scale,
+        };
+    }
+
     // Direct Cook-Torrance metallic-roughness BRDF. `light` points from the
     // surface toward the source. Returned BRDF is not multiplied by sun
-    // radiance or NoL; evaluate_direct applies both.
+    // radiance or NoL; evaluate_direct applies both. Always inlined: this
+    // is the per-fragment hot path, and the coat branch below must not
+    // push it over the inline budget into a per-lane call (the coat work
+    // itself stays out-of-line in apply_clearcoat_layer).
     [[nodiscard]]
-    inline Vec3f evaluate_brdf(
+    __attribute__((always_inline)) inline Vec3f evaluate_brdf(
         const Material& material, const Vec3f& normal, const Vec3f& view, const Vec3f& light
     ) noexcept {
         const auto no_l = saturate(dot(normal, light));
@@ -179,7 +247,8 @@ namespace raster::pbr {
         const auto parameters = make_metallic_roughness(
             material.base_color,
             material.metallic,
-            material.perceptual_roughness
+            material.perceptual_roughness,
+            material.clearcoat_roughness
         );
 
         const auto distribution = ggx_distribution(no_h, parameters.alpha);
@@ -188,7 +257,8 @@ namespace raster::pbr {
         const auto fresnel = fresnel_schlick(parameters.f0, vo_h);
         const auto specular_scale = distribution * visibility;
         const auto diffuse_scale = 1.0F / pi;
-        return Vec3f{
+        const auto coat = saturate(material.clearcoat);
+        const auto base_brdf = Vec3f{
             .x = parameters.diffuse_color.x
                 * (1.0F - fresnel.x)
                 * diffuse_scale
@@ -205,12 +275,30 @@ namespace raster::pbr {
                 + fresnel.z
                 * specular_scale,
         };
+
+        // Uncoated fast path: base_brdf above is the exact legacy
+        // expression, and the coat factor is uniform per draw, so this
+        // branch predicts perfectly and existing content pays only the
+        // saturate plus the branch.
+        if (coat == 0.0F) {
+            return base_brdf;
+        }
+        return apply_clearcoat_layer(
+            base_brdf,
+            no_h,
+            no_v,
+            no_l,
+            vo_h,
+            parameters.clearcoat_alpha,
+            coat
+        );
     }
 
     // One directional-light contribution. Shadow visibility is a scalar
     // multiplier on incident radiance, not on the BRDF or material albedo.
+    // Always inlined alongside evaluate_brdf above for the same reason.
     [[nodiscard]]
-    inline Vec3f evaluate_direct(
+    __attribute__((always_inline)) inline Vec3f evaluate_direct(
         const Material& material,
         const Vec3f& normal,
         const Vec3f& view,
@@ -273,7 +361,9 @@ namespace raster::pbr {
     // sRGB-decoded base-color texel; mr_linear is the linear mr texel with
     // G = roughness and B = metallic (R/A ignored, glTF convention).
     // Without an mr texture the factors are used directly (absent channels
-    // default to 1, so factor * 1 == factor).
+    // default to 1, so factor * 1 == factor). Clearcoat stays factors-only:
+    // no texture channel feeds it yet, so textured and untextured resolves
+    // agree exactly when the factors match.
     [[nodiscard]]
     inline Material resolve_textured_material(
         const Material& factors, Vec3f base_linear, Vec3f mr_linear, bool has_mr_texture
@@ -291,6 +381,8 @@ namespace raster::pbr {
             .metallic = metallic,
             .perceptual_roughness = roughness,
             .env_specular_scale = factors.env_specular_scale,
+            .clearcoat = saturate(factors.clearcoat),
+            .clearcoat_roughness = saturate(factors.clearcoat_roughness),
         };
     }
 
@@ -418,7 +510,16 @@ namespace raster::pbr {
                     .z = saturate(channels[2]),
                 };
                 saw_any = true;
-            } else if (keyword == "metallic" || keyword == "roughness") {
+            } else if (
+                keyword
+                == "metallic"
+                || keyword
+                == "roughness"
+                || keyword
+                == "clearcoat"
+                || keyword
+                == "clearcoat_roughness"
+            ) {
                 if (payload.empty() || payload.find_first_of(" \t") != std::string_view::npos) {
                     return std::unexpected{MaterialParseError::Malformed};
                 }
@@ -429,8 +530,12 @@ namespace raster::pbr {
                 }
                 if (keyword == "metallic") {
                     out.metallic = saturate(*parsed);
-                } else {
+                } else if (keyword == "roughness") {
                     out.perceptual_roughness = saturate(*parsed);
+                } else if (keyword == "clearcoat") {
+                    out.clearcoat = saturate(*parsed);
+                } else {
+                    out.clearcoat_roughness = saturate(*parsed);
                 }
                 saw_any = true;
             } else {
