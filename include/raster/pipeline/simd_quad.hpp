@@ -366,21 +366,29 @@ namespace raster::simd {
         std::array<float, 4>& oz
     ) noexcept {
         const __m128 zero = _mm_setzero_ps();
-        const auto normalize = [&](__m128 vx, __m128 vy, __m128 vz) noexcept {
+        const auto normalize =
+            [&](__m128 vx, __m128 vy, __m128 vz, __m128& ox, __m128& oy, __m128& oz) noexcept {
             const __m128 len_sq =
                 _mm_add_ps(_mm_add_ps(_mm_mul_ps(vx, vx), _mm_mul_ps(vy, vy)), _mm_mul_ps(vz, vz));
 
             const __m128 len = _mm_sqrt_ps(len_sq);
             const __m128 nonzero = _mm_cmpneq_ps(len, zero);
-            return std::array<__m128, 3>{
-                _mm_and_ps(_mm_div_ps(vx, len), nonzero),
-                _mm_and_ps(_mm_div_ps(vy, len), nonzero),
-                _mm_and_ps(_mm_div_ps(vz, len), nonzero),
-            };
+            ox = _mm_and_ps(_mm_div_ps(vx, len), nonzero);
+            oy = _mm_and_ps(_mm_div_ps(vy, len), nonzero);
+            oz = _mm_and_ps(_mm_div_ps(vz, len), nonzero);
         };
 
-        const auto axis =
-            normalize(_mm_loadu_ps(tx.data()), _mm_loadu_ps(ty.data()), _mm_loadu_ps(tz.data()));
+        __m128 ax{};
+        __m128 ay{};
+        __m128 az{};
+        normalize(
+            _mm_loadu_ps(tx.data()),
+            _mm_loadu_ps(ty.data()),
+            _mm_loadu_ps(tz.data()),
+            ax,
+            ay,
+            az
+        );
 
         const __m128 handed = _mm_loadu_ps(tw.data());
         const __m128 in_x = _mm_loadu_ps(nx.data());
@@ -390,29 +398,32 @@ namespace raster::simd {
         const __m128 map_y = _mm_loadu_ps(my.data());
         const __m128 map_z = _mm_loadu_ps(mz.data());
         const __m128 bit_x =
-            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_y, axis[2]), _mm_mul_ps(in_z, axis[1])), handed);
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_y, az), _mm_mul_ps(in_z, ay)), handed);
         const __m128 bit_y =
-            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_z, axis[0]), _mm_mul_ps(in_x, axis[2])), handed);
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_z, ax), _mm_mul_ps(in_x, az)), handed);
         const __m128 bit_z =
-            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_x, axis[1]), _mm_mul_ps(in_y, axis[0])), handed);
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_x, ay), _mm_mul_ps(in_y, ax)), handed);
 
         const __m128 comb_x = _mm_add_ps(
-            _mm_add_ps(_mm_mul_ps(axis[0], map_x), _mm_mul_ps(bit_x, map_y)),
+            _mm_add_ps(_mm_mul_ps(ax, map_x), _mm_mul_ps(bit_x, map_y)),
             _mm_mul_ps(in_x, map_z)
         );
         const __m128 comb_y = _mm_add_ps(
-            _mm_add_ps(_mm_mul_ps(axis[1], map_x), _mm_mul_ps(bit_y, map_y)),
+            _mm_add_ps(_mm_mul_ps(ay, map_x), _mm_mul_ps(bit_y, map_y)),
             _mm_mul_ps(in_y, map_z)
         );
         const __m128 comb_z = _mm_add_ps(
-            _mm_add_ps(_mm_mul_ps(axis[2], map_x), _mm_mul_ps(bit_z, map_y)),
+            _mm_add_ps(_mm_mul_ps(az, map_x), _mm_mul_ps(bit_z, map_y)),
             _mm_mul_ps(in_z, map_z)
         );
 
-        const auto out = normalize(comb_x, comb_y, comb_z);
-        _mm_storeu_ps(ox.data(), out[0]);
-        _mm_storeu_ps(oy.data(), out[1]);
-        _mm_storeu_ps(oz.data(), out[2]);
+        __m128 out_x{};
+        __m128 out_y{};
+        __m128 out_z{};
+        normalize(comb_x, comb_y, comb_z, out_x, out_y, out_z);
+        _mm_storeu_ps(ox.data(), out_x);
+        _mm_storeu_ps(oy.data(), out_y);
+        _mm_storeu_ps(oz.data(), out_z);
     }
 
     // Four-lane split-sum DFG fit matching pbr::integrate_brdf_approx

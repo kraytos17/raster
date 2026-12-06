@@ -10,12 +10,14 @@
 #include <mdspan>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <print>
 #include <random>
 #include <ranges>
 #include <SDL3/SDL.h>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -549,7 +551,8 @@ namespace {
         std::size_t height,
         std::size_t repetitions,
         std::string_view selected = "all",
-        bool wait_for_profiler = false
+        bool wait_for_profiler = false,
+        std::size_t workers = 0U
     ) {
         if (!loaded.base_color_texture.has_value()) {
             throw std::runtime_error("pbr-profile requires a base-color texture");
@@ -569,6 +572,7 @@ namespace {
         const typename raster::Texture2D<raster::LayoutTiled4x4>::View::mapping_type base_mapping{
             base_extents
         };
+
         raster::TgaImage encoded_base_image{};
         encoded_base_image.width = base_level.width;
         encoded_base_image.height = base_level.height;
@@ -731,14 +735,18 @@ namespace {
         }
 
         constexpr std::size_t warmups = 2U;
+        const std::string execution =
+            workers == 0U ? "serial" : std::format("tiled/{} workers", workers);
         std::println(
-            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, serial; variants isolate optional PBR maps and include diffuse controls",
+            "pbr-profile: {} triangles at {}x{}, {} warmups + {} measured, {}; variants isolate optional PBR maps and include diffuse controls",
             mesh.triangle_count(),
             width,
             height,
             warmups,
-            repetitions
+            repetitions,
+            execution
         );
+
         // Optional headless frame dump for visual inspection: set
         // RASTER_PBR_DUMP_DIR to write one TGA per rendered variant after
         // its checksum line. Best-effort; failures warn and continue so
@@ -759,6 +767,70 @@ namespace {
                 );
             }
         }
+        // Tiled rendering reuses the same impl, shaders, and empty chunk set
+        // as serial; only the executor differs, so checksums must match
+        // exactly when the merge preserves input order. The pool is shared
+        // across variants (as in real app usage) and warmed once up front
+        // so early variants don't absorb thread ramp-up.
+        std::optional<raster::render::TileRenderer> tiled;
+        if (workers > 0U) {
+            tiled.emplace(workers);
+        }
+        const auto render_variant = [&](const Configuration& variant,
+                                        const raster::pbr::Material& variant_material) noexcept {
+            if (tiled.has_value()) {
+                return tiled->render_scene(
+                    framebuffer,
+                    mesh,
+                    0U,
+                    false,
+                    true,
+                    false,
+                    false,
+                    *variant.base,
+                    camera,
+                    variant.pbr ? raster::render::SceneShading::Pbr
+                                : raster::render::SceneShading::Diffuse,
+                    variant_material,
+                    variant.mr,
+                    variant.normal,
+                    variant.environment
+                );
+            }
+            return raster::render::render_scene(
+                framebuffer,
+                mesh,
+                0U,
+                false,
+                true,
+                false,
+                false,
+                *variant.base,
+                camera,
+                variant.pbr ? raster::render::SceneShading::Pbr
+                            : raster::render::SceneShading::Diffuse,
+                variant_material,
+                variant.mr,
+                variant.normal,
+                variant.environment
+            );
+        };
+        if (tiled.has_value()) {
+            for (const auto& configuration : configurations) {
+                if (!matches(configuration.name)) {
+                    continue;
+                }
+
+                auto warm_material = loaded.factors;
+                warm_material.env_specular_scale = configuration.env_specular_scale;
+                for (std::size_t extra = 0U; extra < 5U; ++extra) {
+                    if (!render_variant(configuration, warm_material)) {
+                        throw std::runtime_error("PBR tiled warmup render failed");
+                    }
+                }
+                break;
+            }
+        }
         for (const auto& configuration : configurations) {
             if (!matches(configuration.name)) {
                 continue;
@@ -767,23 +839,7 @@ namespace {
             auto material = loaded.factors;
             material.env_specular_scale = configuration.env_specular_scale;
             const auto render_once = [&] noexcept {
-                return raster::render::render_scene(
-                    framebuffer,
-                    mesh,
-                    0U,
-                    false,
-                    true,
-                    false,
-                    false,
-                    *configuration.base,
-                    camera,
-                    configuration.pbr ? raster::render::SceneShading::Pbr
-                                       : raster::render::SceneShading::Diffuse,
-                    material,
-                    configuration.mr,
-                    configuration.normal,
-                    configuration.environment
-                );
+                return render_variant(configuration, material);
             };
 
             if (wait_for_profiler) {
@@ -1370,6 +1426,8 @@ int main(int argc, char* argv[]) noexcept {
                 || first_argument
                 == "pbr-profile"
                 || first_argument
+                == "pbr-profile-tiled"
+                || first_argument
                 == "raster-stages"
                 || first_argument
                 == "heap-aging"
@@ -1452,7 +1510,7 @@ int main(int argc, char* argv[]) noexcept {
             );
             return 0;
         }
-        if (selected_mode == "pbr-profile") {
+        if (selected_mode == "pbr-profile" || selected_mode == "pbr-profile-tiled") {
             const auto parse_extent = [&](int index, std::size_t fallback) noexcept {
                 if (argc <= index) {
                     return fallback;
@@ -1481,6 +1539,7 @@ int main(int argc, char* argv[]) noexcept {
                 throw std::runtime_error("could not load bundled PBR demo material");
             }
 
+            const bool tiled = selected_mode == "pbr-profile-tiled";
             benchmark_pbr_stages(
                 *mesh,
                 *material,
@@ -1488,7 +1547,9 @@ int main(int argc, char* argv[]) noexcept {
                 parse_extent(3, 480U),
                 parse_extent(4, 11U),
                 argc > 5 ? std::string_view{argv[5]} : std::string_view{"all"},
-                argc > 6 && std::string_view{argv[6]} == "wait"
+                tiled ? argc > 7 && std::string_view{argv[7]} == "wait"
+                      : argc > 6 && std::string_view{argv[6]} == "wait",
+                tiled ? parse_extent(6, 4U) : 0U
             );
             return 0;
         }
@@ -1661,7 +1722,7 @@ int main(int argc, char* argv[]) noexcept {
         if (selected_mode != "fetch") {
             report_failure(
                 "mode must be fetch, scene, scene-threads, scene-stress, scene-cull, "
-                "shade-only, pbr-profile, raster-stages, or heap-aging"
+                "shade-only, pbr-profile, pbr-profile-tiled, raster-stages, or heap-aging"
             );
             return 2;
         }

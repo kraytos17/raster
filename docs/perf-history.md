@@ -32,7 +32,28 @@ RASTER_PBR_DUMP_DIR=/tmp/pbr-frames \
 
 # Interactive view (crate with normal mapping + IBL):
 RASTER_PBR_PROP=crate RASTER_PBR_MATERIAL=materials/pbr_demo.rmat just free-look
+
+# Threaded PBR: same scene through TileRenderer (N workers), all variants:
+./build/release-native/raster_texture_benchmark pbr-profile-tiled 640 480 11 all 8
+# Usage: pbr-profile-tiled [width [height [reps [variant [workers [wait]]]]].
+# Checksums must equal the serial table below; the pool is shared across
+# variants and warmed once so early variants don't absorb thread ramp-up.
 ```
+
+## Threaded scaling (full-material, 640x480)
+
+Serial and tiled PBR are bit-identical by test
+(`PBR environment changes the image and stays tiled-identical`) and by
+checksum on the profile scene at 1/2/4/8 workers, all 8 variants. Medians
+from separate per-configuration processes (3 rounds):
+
+| Workers | Median | Speedup vs serial |
+|---|---|---|
+| serial | ~57 ms | 1.0x |
+| 1 | ~57 ms | 1.0x (no tiled overhead) |
+| 2 | ~30 ms | ~1.9x |
+| 4 | ~16 ms | ~3.5x |
+| 8 | ~15 ms | ~3.8x |
 
 ## Expected checksums (all resolutions share per-resolution values)
 
@@ -62,6 +83,8 @@ treat it as a regression until proven otherwise.
 | `e562bbb` | sRGB branch hoist + batched specular IBL sampling | ≈ −8–11% cycles |
 | `7d291ac` | Factor tiled bilinear gather addresses | ≈ −1–2% cycles |
 | `8b377b8` | Uniform-LOD fast path in specular quad sampler | ≈ neutral (−0.4% full, −2.4% specular-only) |
+| `6e1262d` | Vectorize IBL setup (reflection, octahedral, DFG); frame dump + perf history | ≈ −2.7% full cycles (5/5 pairs), ≈ neutral DFG tail |
+| `c376ffd` | Vectorize `perturb_normal` | ≈ −4.4% full cycles (5/5 pairs), −1.3% instructions |
 
 Later rows rest on earlier ones; effects are each measured against their
 immediate parent with 5× alternating `perf stat -e cycles,instructions,…
@@ -70,12 +93,9 @@ paired counters are cited as evidence.
 
 ### In progress (uncommitted at the time of writing)
 
-- Vectorized IBL reflection + octahedral encode: ≈ −2.7% full-material
-  cycles (5/5 pairs), −1.5% instructions, checksums unchanged.
-- Vectorized DFG linear head/tail (scalar `exp2` kept): ≈ neutral
-  (−0.15% instructions, noisy cycles); completes the vectorized IBL block
-  started above. Fold into the history table with its commit hash once
-  committed.
+- Threaded PBR (`pbr-profile-tiled`): bit-identical checksums at 1/2/4/8
+  workers across all variants; see the scaling table above. Fold into the
+  history table with its commit hash once committed.
 
 ## Expected visuals
 
