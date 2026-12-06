@@ -344,6 +344,77 @@ namespace raster::simd {
         _mm_storeu_ps(out_v.data(), select(upper_hemisphere, upper_v, lower_v));
     }
 
+    // Four-lane tangent-space normal perturbation matching
+    // FloorShader::perturb_normal exactly: normalize the tangent xyz (a
+    // zero-length tangent stays zero via masked divide, mirroring the
+    // scalar zero branch), cross with the interpolated normal, scale the
+    // bitangent by handedness, combine with the map sample in the same
+    // multiply/add order, and normalize the result. SSE2-only.
+    inline void perturb_normals4(
+        const std::array<float, 4>& nx,
+        const std::array<float, 4>& ny,
+        const std::array<float, 4>& nz,
+        const std::array<float, 4>& tx,
+        const std::array<float, 4>& ty,
+        const std::array<float, 4>& tz,
+        const std::array<float, 4>& tw,
+        const std::array<float, 4>& mx,
+        const std::array<float, 4>& my,
+        const std::array<float, 4>& mz,
+        std::array<float, 4>& ox,
+        std::array<float, 4>& oy,
+        std::array<float, 4>& oz
+    ) noexcept {
+        const __m128 zero = _mm_setzero_ps();
+        const auto normalize = [&](__m128 vx, __m128 vy, __m128 vz) noexcept {
+            const __m128 len_sq =
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(vx, vx), _mm_mul_ps(vy, vy)), _mm_mul_ps(vz, vz));
+
+            const __m128 len = _mm_sqrt_ps(len_sq);
+            const __m128 nonzero = _mm_cmpneq_ps(len, zero);
+            return std::array<__m128, 3>{
+                _mm_and_ps(_mm_div_ps(vx, len), nonzero),
+                _mm_and_ps(_mm_div_ps(vy, len), nonzero),
+                _mm_and_ps(_mm_div_ps(vz, len), nonzero),
+            };
+        };
+
+        const auto axis =
+            normalize(_mm_loadu_ps(tx.data()), _mm_loadu_ps(ty.data()), _mm_loadu_ps(tz.data()));
+
+        const __m128 handed = _mm_loadu_ps(tw.data());
+        const __m128 in_x = _mm_loadu_ps(nx.data());
+        const __m128 in_y = _mm_loadu_ps(ny.data());
+        const __m128 in_z = _mm_loadu_ps(nz.data());
+        const __m128 map_x = _mm_loadu_ps(mx.data());
+        const __m128 map_y = _mm_loadu_ps(my.data());
+        const __m128 map_z = _mm_loadu_ps(mz.data());
+        const __m128 bit_x =
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_y, axis[2]), _mm_mul_ps(in_z, axis[1])), handed);
+        const __m128 bit_y =
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_z, axis[0]), _mm_mul_ps(in_x, axis[2])), handed);
+        const __m128 bit_z =
+            _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(in_x, axis[1]), _mm_mul_ps(in_y, axis[0])), handed);
+
+        const __m128 comb_x = _mm_add_ps(
+            _mm_add_ps(_mm_mul_ps(axis[0], map_x), _mm_mul_ps(bit_x, map_y)),
+            _mm_mul_ps(in_x, map_z)
+        );
+        const __m128 comb_y = _mm_add_ps(
+            _mm_add_ps(_mm_mul_ps(axis[1], map_x), _mm_mul_ps(bit_y, map_y)),
+            _mm_mul_ps(in_y, map_z)
+        );
+        const __m128 comb_z = _mm_add_ps(
+            _mm_add_ps(_mm_mul_ps(axis[2], map_x), _mm_mul_ps(bit_z, map_y)),
+            _mm_mul_ps(in_z, map_z)
+        );
+
+        const auto out = normalize(comb_x, comb_y, comb_z);
+        _mm_storeu_ps(ox.data(), out[0]);
+        _mm_storeu_ps(oy.data(), out[1]);
+        _mm_storeu_ps(oz.data(), out[2]);
+    }
+
     // Four-lane split-sum DFG fit matching pbr::integrate_brdf_approx
     // exactly: saturate (clamp) inputs, linear head, one scalar exp2 per
     // lane (same libm call on the same input bits, so identical results),
@@ -638,6 +709,40 @@ namespace raster::simd {
                 out_u[lane] = (1.0F - std::fabs(folded_y)) * sign_x * 0.5F + 0.5F;
                 out_v[lane] = (1.0F - std::fabs(folded_x)) * sign_y * 0.5F + 0.5F;
             }
+        }
+    }
+
+    inline void perturb_normals4(
+        const std::array<float, 4>& nx,
+        const std::array<float, 4>& ny,
+        const std::array<float, 4>& nz,
+        const std::array<float, 4>& tx,
+        const std::array<float, 4>& ty,
+        const std::array<float, 4>& tz,
+        const std::array<float, 4>& tw,
+        const std::array<float, 4>& mx,
+        const std::array<float, 4>& my,
+        const std::array<float, 4>& mz,
+        std::array<float, 4>& ox,
+        std::array<float, 4>& oy,
+        std::array<float, 4>& oz
+    ) noexcept {
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            const auto len_axis =
+                std::sqrt(tx[lane] * tx[lane] + ty[lane] * ty[lane] + tz[lane] * tz[lane]);
+            const auto ax = len_axis == 0.0F ? 0.0F : tx[lane] / len_axis;
+            const auto ay = len_axis == 0.0F ? 0.0F : ty[lane] / len_axis;
+            const auto az = len_axis == 0.0F ? 0.0F : tz[lane] / len_axis;
+            const auto bx = (ny[lane] * az - nz[lane] * ay) * tw[lane];
+            const auto by = (nz[lane] * ax - nx[lane] * az) * tw[lane];
+            const auto bz = (nx[lane] * ay - ny[lane] * ax) * tw[lane];
+            const auto cx = ax * mx[lane] + bx * my[lane] + nx[lane] * mz[lane];
+            const auto cy = ay * mx[lane] + by * my[lane] + ny[lane] * mz[lane];
+            const auto cz = az * mx[lane] + bz * my[lane] + nz[lane] * mz[lane];
+            const auto len_out = std::sqrt(cx * cx + cy * cy + cz * cz);
+            ox[lane] = len_out == 0.0F ? 0.0F : cx / len_out;
+            oy[lane] = len_out == 0.0F ? 0.0F : cy / len_out;
+            oz[lane] = len_out == 0.0F ? 0.0F : cz / len_out;
         }
     }
 

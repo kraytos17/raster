@@ -82,23 +82,63 @@ namespace raster::render::detail {
             std::array<Vec3f, 4> surf_normals{};
             std::array<pbr::Material, 4> resolved_quads{};
             std::array<bool, 4> lit_quads{};
+            // Wide tangent-space perturb: transpose visible lanes to SoA
+            // then perturb all four lanes with identical operation order.
+            const bool use_normal_map = shader.uniforms.normal_map != nullptr;
+            std::array<float, 4> pox{};
+            std::array<float, 4> poy{};
+            std::array<float, 4> poz{};
+            if (use_normal_map) {
+                std::array<float, 4> pnx{};
+                std::array<float, 4> pny{};
+                std::array<float, 4> pnz{};
+                std::array<float, 4> ptx{};
+                std::array<float, 4> pty{};
+                std::array<float, 4> ptz{};
+                std::array<float, 4> ptw{};
+                std::array<float, 4> pmx{};
+                std::array<float, 4> pmy{};
+                std::array<float, 4> pmz{};
+                for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                    if ((quad.visible_mask & (1U << lane)) == 0U) {
+                        continue;
+                    }
+
+                    pnx[lane] = quad_normal[lane].x;
+                    pny[lane] = quad_normal[lane].y;
+                    pnz[lane] = quad_normal[lane].z;
+                    ptx[lane] = quad_tangent[lane].x;
+                    pty[lane] = quad_tangent[lane].y;
+                    ptz[lane] = quad_tangent[lane].z;
+                    ptw[lane] = quad_tangent[lane].w;
+                    pmx[lane] = sampled_normal[lane].x * 2.0F - 1.0F;
+                    pmy[lane] = sampled_normal[lane].y * 2.0F - 1.0F;
+                    pmz[lane] = sampled_normal[lane].z * 2.0F - 1.0F;
+                }
+                simd::perturb_normals4(
+                    pnx,
+                    pny,
+                    pnz,
+                    ptx,
+                    pty,
+                    ptz,
+                    ptw,
+                    pmx,
+                    pmy,
+                    pmz,
+                    pox,
+                    poy,
+                    poz
+                );
+            }
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                 if ((quad.visible_mask & (1U << lane)) == 0U) {
                     continue;
                 }
 
-                Vec3f surface_normal = quad_normal[lane];
-                if (shader.uniforms.normal_map != nullptr) {
-                    surface_normal = shader.perturb_normal(
-                        quad_normal[lane],
-                        quad_tangent[lane],
-                        Vec3f{
-                            .x = sampled_normal[lane].x * 2.0F - 1.0F,
-                            .y = sampled_normal[lane].y * 2.0F - 1.0F,
-                            .z = sampled_normal[lane].z * 2.0F - 1.0F,
-                        }
-                    );
-                }
+                const Vec3f surface_normal = use_normal_map
+                    ? Vec3f{.x = pox[lane], .y = poy[lane], .z = poz[lane]}
+                    : quad_normal[lane];
 
                 surf_normals[lane] = surface_normal;
                 resolved_quads[lane] = pbr::resolve_textured_material(
@@ -267,20 +307,52 @@ namespace raster::render::detail {
                 std::array<std::uint32_t, 4> packed_normals{};
                 shader.uniforms.normal_map
                     ->sample_trilinear_quad4(u, v, normal_lod, packed_normals);
+                // All lanes are perturbed here
+                std::array<float, 4> pnx{};
+                std::array<float, 4> pny{};
+                std::array<float, 4> pnz{};
+                std::array<float, 4> ptx{};
+                std::array<float, 4> pty{};
+                std::array<float, 4> ptz{};
+                std::array<float, 4> ptw{};
+                std::array<float, 4> pmx{};
+                std::array<float, 4> pmy{};
+                std::array<float, 4> pmz{};
+                std::array<float, 4> pox{};
+                std::array<float, 4> poy{};
+                std::array<float, 4> poz{};
                 for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
-                    perturbed_normals[lane] = shader.perturb_normal(
-                        quad_normal[lane],
-                        quad_tangent[lane],
-                        Vec3f{
-                            .x = raster::k_byte_to_unit[(packed_normals[lane] >> 16U) & 0xFFU]
-                                * 2.0F
-                                - 1.0F,
-                            .y = raster::k_byte_to_unit[(packed_normals[lane] >> 8U) & 0xFFU]
-                                * 2.0F
-                                - 1.0F,
-                            .z = raster::k_byte_to_unit[packed_normals[lane] & 0xFFU] * 2.0F - 1.0F,
-                        }
-                    );
+                    pnx[lane] = quad_normal[lane].x;
+                    pny[lane] = quad_normal[lane].y;
+                    pnz[lane] = quad_normal[lane].z;
+                    ptx[lane] = quad_tangent[lane].x;
+                    pty[lane] = quad_tangent[lane].y;
+                    ptz[lane] = quad_tangent[lane].z;
+                    ptw[lane] = quad_tangent[lane].w;
+                    pmx[lane] =
+                        raster::k_byte_to_unit[(packed_normals[lane] >> 16U) & 0xFFU] * 2.0F - 1.0F;
+                    pmy[lane] =
+                        raster::k_byte_to_unit[(packed_normals[lane] >> 8U) & 0xFFU] * 2.0F - 1.0F;
+                    pmz[lane] = raster::k_byte_to_unit[packed_normals[lane] & 0xFFU] * 2.0F - 1.0F;
+                }
+
+                simd::perturb_normals4(
+                    pnx,
+                    pny,
+                    pnz,
+                    ptx,
+                    pty,
+                    ptz,
+                    ptw,
+                    pmx,
+                    pmy,
+                    pmz,
+                    pox,
+                    poy,
+                    poz
+                );
+                for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
+                    perturbed_normals[lane] = Vec3f{.x = pox[lane], .y = poy[lane], .z = poz[lane]};
                 }
                 normal_source = &perturbed_normals;
             }
@@ -289,8 +361,7 @@ namespace raster::render::detail {
             std::array<float, 4> green{};
             std::array<float, 4> blue{};
             // One normalize + dot per lane shared by the shadow slope and the
-            // diffuse term (same scalar operation order as the inline
-            // computations they replace, so all downstream bits match).
+            // diffuse term.
             std::array<float, 4> ndotl{};
             std::array<float, 4> lane_sun{};
             for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {

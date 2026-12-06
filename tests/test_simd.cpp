@@ -283,6 +283,78 @@ namespace {
     }
 
     // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("wide perturb matches scalar exactly", "[simd][perturb]") {
+        DeterministicRng rng{};
+        for (std::size_t trial = 0; trial < 512U; ++trial) {
+            std::array<float, 4> nx{};
+            std::array<float, 4> ny{};
+            std::array<float, 4> nz{};
+            std::array<float, 4> tx{};
+            std::array<float, 4> ty{};
+            std::array<float, 4> tz{};
+            std::array<float, 4> tw{};
+            std::array<float, 4> mx{};
+            std::array<float, 4> my{};
+            std::array<float, 4> mz{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                // Pin degenerate inputs: zero tangent (zero axis), zero
+                // normal, zero map, and the flat (0,0,1) map that must
+                // reproduce the input normal.
+                switch ((trial + lane) % 8U) {
+                    case 0U:
+                        tx[lane] = 0.0F;
+                        ty[lane] = 0.0F;
+                        tz[lane] = 0.0F;
+                        break;
+                    default:
+                        tx[lane] = rng.range(-1.0F, 1.0F);
+                        ty[lane] = rng.range(-1.0F, 1.0F);
+                        tz[lane] = rng.range(-1.0F, 1.0F);
+                        break;
+                }
+                nx[lane] = (trial + lane) % 11U == 0U ? 0.0F : rng.range(-1.0F, 1.0F);
+                ny[lane] = nx[lane] == 0.0F ? 0.0F : rng.range(-1.0F, 1.0F);
+                nz[lane] = nx[lane] == 0.0F ? 0.0F : rng.range(-1.0F, 1.0F);
+                tw[lane] = (trial + lane) % 2U == 0U ? 1.0F : -1.0F;
+                if ((trial + lane) % 5U == 0U) {
+                    mx[lane] = 0.0F;
+                    my[lane] = 0.0F;
+                    mz[lane] = 1.0F;
+                } else if ((trial + lane) % 5U == 1U) {
+                    mx[lane] = 0.0F;
+                    my[lane] = 0.0F;
+                    mz[lane] = 0.0F;
+                } else {
+                    mx[lane] = rng.range(-1.0F, 1.0F);
+                    my[lane] = rng.range(-1.0F, 1.0F);
+                    mz[lane] = rng.range(-1.0F, 1.0F);
+                }
+            }
+            std::array<float, 4> ox{};
+            std::array<float, 4> oy{};
+            std::array<float, 4> oz{};
+            raster::simd::perturb_normals4(nx, ny, nz, tx, ty, tz, tw, mx, my, mz, ox, oy, oz);
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                const auto axis =
+                    raster::normalize(raster::Vec3f{.x = tx[lane], .y = ty[lane], .z = tz[lane]});
+                const auto bitangent =
+                    raster::cross(raster::Vec3f{.x = nx[lane], .y = ny[lane], .z = nz[lane]}, axis)
+                    * tw[lane];
+                const auto expected = raster::normalize(
+                    raster::Vec3f{
+                        .x = axis.x * mx[lane] + bitangent.x * my[lane] + nx[lane] * mz[lane],
+                        .y = axis.y * mx[lane] + bitangent.y * my[lane] + ny[lane] * mz[lane],
+                        .z = axis.z * mx[lane] + bitangent.z * my[lane] + nz[lane] * mz[lane],
+                    }
+                );
+                REQUIRE(ox[lane] == expected.x);
+                REQUIRE(oy[lane] == expected.y);
+                REQUIRE(oz[lane] == expected.z);
+            }
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
     TEST_CASE("wide trilinear mix matches scalar exactly", "[simd][mix]") {
         DeterministicRng rng{};
         for (std::size_t trial = 0; trial < 256U; ++trial) {
