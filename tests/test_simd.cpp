@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "raster/memory/texture.hpp"
+#include "raster/pipeline/pbr.hpp"
 #include "raster/pipeline/simd_quad.hpp"
 
 #if defined(__clang__)
@@ -163,6 +164,120 @@ namespace {
                     + (v01[lane] * wx0 + v11[lane] * fx[lane])
                     * fy[lane];
                 REQUIRE(blended[lane] == expected);
+            }
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("wide reflection matches scalar exactly", "[simd][reflect]") {
+        DeterministicRng rng{};
+        for (std::size_t trial = 0; trial < 256U; ++trial) {
+            std::array<float, 4> nx{};
+            std::array<float, 4> ny{};
+            std::array<float, 4> nz{};
+            std::array<float, 4> vdx{};
+            std::array<float, 4> vdy{};
+            std::array<float, 4> vdz{};
+            std::array<float, 4> view_dot{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                nx[lane] = rng.range(-1.0F, 1.0F);
+                ny[lane] = rng.range(-1.0F, 1.0F);
+                nz[lane] = rng.range(-1.0F, 1.0F);
+                vdx[lane] = rng.range(-1.0F, 1.0F);
+                vdy[lane] = rng.range(-1.0F, 1.0F);
+                vdz[lane] = rng.range(-1.0F, 1.0F);
+                view_dot[lane] = rng.range(-1.5F, 1.5F);
+            }
+            std::array<float, 4> rnx{};
+            std::array<float, 4> rny{};
+            std::array<float, 4> rnz{};
+            raster::simd::reflection4(nx, ny, nz, vdx, vdy, vdz, view_dot, rnx, rny, rnz);
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                const auto twice = 2.0F * view_dot[lane];
+                REQUIRE(rnx[lane] == nx[lane] * twice - vdx[lane]);
+                REQUIRE(rny[lane] == ny[lane] * twice - vdy[lane]);
+                REQUIRE(rnz[lane] == nz[lane] * twice - vdz[lane]);
+            }
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("wide octahedral encode matches scalar exactly", "[simd][octahedral]") {
+        DeterministicRng rng{};
+        for (std::size_t trial = 0; trial < 512U; ++trial) {
+            std::array<float, 4> dx{};
+            std::array<float, 4> dy{};
+            std::array<float, 4> dz{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                // Pin axes (exact texel centers, both signs), the -z fold,
+                // the zero vector (center texel), and random interiors.
+                switch ((trial + lane) % 8U) {
+                    case 0U:
+                        dx[lane] = 1.0F;
+                        dy[lane] = 0.0F;
+                        dz[lane] = 0.0F;
+                        break;
+                    case 1U:
+                        dx[lane] = -1.0F;
+                        dy[lane] = 0.0F;
+                        dz[lane] = 0.0F;
+                        break;
+                    case 2U:
+                        dx[lane] = 0.0F;
+                        dy[lane] = 1.0F;
+                        dz[lane] = 0.0F;
+                        break;
+                    case 3U:
+                        dx[lane] = 0.0F;
+                        dy[lane] = 0.0F;
+                        dz[lane] = -1.0F;
+                        break;
+                    case 4U:
+                        dx[lane] = 0.0F;
+                        dy[lane] = 0.0F;
+                        dz[lane] = 0.0F;
+                        break;
+                    default:
+                        dx[lane] = rng.range(-1.0F, 1.0F);
+                        dy[lane] = rng.range(-1.0F, 1.0F);
+                        dz[lane] = rng.range(-1.0F, 1.0F);
+                        break;
+                }
+            }
+            std::array<float, 4> out_u{};
+            std::array<float, 4> out_v{};
+            raster::simd::octahedral_encode4(dx, dy, dz, out_u, out_v);
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                const auto expected = raster::pbr::octahedral_encode(
+                    raster::Vec3f{.x = dx[lane], .y = dy[lane], .z = dz[lane]}
+                );
+                REQUIRE(out_u[lane] == expected.x);
+                REQUIRE(out_v[lane] == expected.y);
+            }
+        }
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("wide DFG fit matches scalar exactly", "[simd][dfg]") {
+        DeterministicRng rng{};
+        for (std::size_t trial = 0; trial < 512U; ++trial) {
+            std::array<float, 4> view_dot{};
+            std::array<float, 4> roughness{};
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                // Include out-of-range values to pin both saturations,
+                // plus exact 0/1 boundaries.
+                const auto pin = (trial + lane) % 7U;
+                view_dot[lane] = pin == 0U ? 0.0F : pin == 1U ? 1.0F : rng.range(-1.5F, 1.5F);
+                roughness[lane] = pin == 2U ? 0.0F : pin == 3U ? 1.0F : rng.range(-0.5F, 1.5F);
+            }
+            std::array<float, 4> dfg_x{};
+            std::array<float, 4> dfg_y{};
+            raster::simd::brdf_dfg4(view_dot, roughness, dfg_x, dfg_y);
+            for (std::size_t lane = 0; lane < 4U; ++lane) {
+                const auto expected =
+                    raster::pbr::integrate_brdf_approx(view_dot[lane], roughness[lane]);
+                REQUIRE(dfg_x[lane] == expected.x);
+                REQUIRE(dfg_y[lane] == expected.y);
             }
         }
     }

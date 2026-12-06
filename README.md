@@ -102,7 +102,9 @@ hammered highlights/shading changes across each face while the crate silhouette
 and UV layout stay fixed. Prepared IBL adds a cool sky tint upward-facing
 surfaces, darker ground bounce, and a broad view-dependent specular sheen; the
 specular highlight should broaden and dim as roughness increases. Unset
-`RASTER_PBR_MATERIAL` for the default diffuse/checker comparison.
+`RASTER_PBR_MATERIAL` for the default diffuse/checker comparison. Numeric
+progress, expected frame checksums, and frame-dump instructions live in
+`docs/perf-history.md`.
 
 The project-specific `.rmat` format is not MTL or glTF. Blank lines and `#` comments are
 allowed; omitted factors use `Material` defaults, and finite factor values clamp to `[0,1]`:

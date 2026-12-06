@@ -10,6 +10,7 @@
 
 #include "raster/io/obj_loader.hpp"
 #include "raster/io/tga_loader.hpp"
+#include "raster/io/tga_writer.hpp"
 #include "raster/math/vec.hpp"
 
 #if defined(__clang__)
@@ -395,6 +396,44 @@ f 1/1/1 2/1/1 1/1/1
         const auto unsupported = raster::parse_tga_buffer(unsupported_bytes);
         REQUIRE_FALSE(unsupported.has_value());
         REQUIRE(unsupported.error() == raster::AssetError::UnsupportedFormat);
+    }
+
+    // NOLINTNEXTLINE(clang-diagnostic-c2y-extensions): Catch2 uses __COUNTER__ for registration.
+    TEST_CASE("TGA writer round-trips through the loader exactly", "[asset][tga]") {
+        raster::TgaImage image{};
+        image.width = 3;
+        image.height = 2;
+        image.pixels.resize(image.width * image.height);
+        // Distinct R/G/B/A channels per texel, including transparent black
+        // and opaque white, to pin channel order and alpha handling.
+        image.pixels[0] = 0x00123456U;
+        image.pixels[1] = 0xFF000000U;
+        image.pixels[2] = 0xFF00FF00U;
+        image.pixels[3] = 0x800000FFU;
+        image.pixels[4] = 0xFFFFFFFFU;
+        image.pixels[5] = 0xFFFF0000U;
+
+        const auto bytes = raster::serialize_tga(image);
+        REQUIRE(bytes.has_value());
+        REQUIRE(bytes->size() == 18U + image.pixels.size() * 4U);
+        const auto reloaded =
+            raster::parse_tga_buffer(std::span<const std::byte>{bytes->data(), bytes->size()});
+        REQUIRE(reloaded.has_value());
+        REQUIRE(reloaded->width == image.width);
+        REQUIRE(reloaded->height == image.height);
+        REQUIRE(reloaded->pixels.size() == image.pixels.size());
+        for (std::size_t index = 0U; index < image.pixels.size(); ++index) {
+            REQUIRE(reloaded->pixels[index] == image.pixels[index]);
+        }
+
+        raster::TgaImage empty{};
+        REQUIRE_FALSE(raster::serialize_tga(empty).has_value());
+        REQUIRE(raster::serialize_tga(empty).error() == raster::AssetError::MalformedImage);
+
+        raster::TgaImage oversized{};
+        oversized.width = 70'000U;
+        oversized.height = 2U;
+        REQUIRE_FALSE(raster::serialize_tga(oversized).has_value());
     }
 } // namespace
 

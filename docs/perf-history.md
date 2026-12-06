@@ -1,0 +1,103 @@
+# PBR performance history and visual reference
+
+This file is the project's shared visual/numeric progress record for the
+rasterizer's physically-based path. It answers two questions:
+
+1. **What should I see right now?** — expected framebuffer checksums and
+   how to dump and view actual frames.
+2. **How did we get here?** — the optimization trajectory with measured
+   effects. No claim below is trusted without same-session before/after
+   `perf stat` A/B pairs; see "Methodology".
+
+All checksums are bit-identical anchors: any pixel change anywhere in a
+variant's frame changes its checksum. Timings are host-specific (this
+machine drifts ~20% between sessions); checksums do not drift.
+
+## Reproducing the numbers
+
+```sh
+# Timings + checksums for all variants (640x480, 11 measured frames):
+./build/release-native/raster_texture_benchmark pbr-profile 640 480 11 all
+
+# Same, but sampled by perf after setup/warmup (paired A/B methodology):
+./build/release-native/raster_texture_benchmark pbr-profile 640 480 11 full wait
+# ... attach `perf stat`, then send a newline to release the run.
+
+# Dump every rendered variant frame as TGA for visual inspection:
+RASTER_PBR_DUMP_DIR=/tmp/pbr-frames \
+  ./build/release-native/raster_texture_benchmark pbr-profile 640 480 3 all
+# Writes pbr-<variant>-<WxH>.tga files; any image viewer opens them.
+# The dump is the true frame: the file's pixel FNV equals the reported
+# framebuffer checksum.
+
+# Interactive view (crate with normal mapping + IBL):
+RASTER_PBR_PROP=crate RASTER_PBR_MATERIAL=materials/pbr_demo.rmat just free-look
+```
+
+## Expected checksums (all resolutions share per-resolution values)
+
+Reference values at 640x480, stable across every optimization so far:
+
+| Variant | Checksum |
+|---|---|
+| direct only | `fe23087f57cbf7ea` |
+| metallic-roughness only | `edc7cc941a2b1a3a` |
+| normal map only | `e236de371151c24c` |
+| diffuse IBL only | `06d88ad8d4a9f40a` |
+| specular IBL only | `94a34111999c22ce` |
+| full material | `9beff7c1d4f42477` |
+| diffuse baseline | `a67d2cd1c07d52a4` |
+| diffuse with sRGB base | `7cd70c3b974807f5` |
+
+If your run prints different checksums, the rendered output changed:
+treat it as a regression until proven otherwise.
+
+## Trajectory (full-material, 640x480 medians)
+
+| Commit | Change | Measured effect |
+|---|---|---|
+| `30d0c5e` | Batch linear trilinear sampling across PBR quads | baseline ~80–87 ms/frame |
+| `0f79f64` | Skip alpha in PBR quad sampling | ≈ −7–9% cycles |
+| `5e075ce` | Vectorize PBR quad texture coordinates | ≈ −2–7% cycles |
+| `e562bbb` | sRGB branch hoist + batched specular IBL sampling | ≈ −8–11% cycles |
+| `7d291ac` | Factor tiled bilinear gather addresses | ≈ −1–2% cycles |
+| `8b377b8` | Uniform-LOD fast path in specular quad sampler | ≈ neutral (−0.4% full, −2.4% specular-only) |
+
+Later rows rest on earlier ones; effects are each measured against their
+immediate parent with 5× alternating `perf stat -e cycles,instructions,…
+… wait` pairs. Single-run wall times are noisy on this host; only the
+paired counters are cited as evidence.
+
+### In progress (uncommitted at the time of writing)
+
+- Vectorized IBL reflection + octahedral encode: ≈ −2.7% full-material
+  cycles (5/5 pairs), −1.5% instructions, checksums unchanged.
+- Vectorized DFG linear head/tail (scalar `exp2` kept): ≈ neutral
+  (−0.15% instructions, noisy cycles); completes the vectorized IBL block
+  started above. Fold into the history table with its commit hash once
+  committed.
+
+## Expected visuals
+
+- **Interactive crate** (`RASTER_PBR_PROP=crate` + demo material):
+  small hammered highlights shifting across each face (normal mapping),
+  cool sky tint on up-facing surfaces with darker ground bounce (IBL),
+  and a broad view-dependent specular sheen that broadens/dims with
+  roughness (`roughness 0.65`, `metallic 0.0`, `env_specular 1.0`).
+  Unset `RASTER_PBR_MATERIAL` for the diffuse/checker comparison view.
+- **Headless frames**: `RASTER_PBR_DUMP_DIR` TGAs listed above;
+  `pbr-full-material-*.tga` is the canonical "what the renderer draws".
+- **Per-variant isolation**: `pbr-profile … <variant>` renders with one
+  optional map at a time (`direct`, `mr`, `normal`, `diffuse-ibl`,
+  `specular-ibl`, `full`, plus `diffuse`/`diffuse-srgb` controls), so a
+  visual change can be attributed to a specific map.
+
+## Methodology (for future entries)
+
+1. Measure before optimizing: same-session binaries, 5× alternating
+   `perf stat … wait` pairs, report cycles + instructions + checksums.
+2. Preserve bit-identical output: scalar-equivalence tests plus
+   unchanged `pbr-profile` checksums, or cover the change with tests.
+3. Keep legacy diffuse as the default; PBR stays opt-in.
+4. No `std::vector` in hot paths unless justified.
+5. Commit only when explicitly asked.

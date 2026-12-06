@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <mdspan>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "raster/io/obj_loader.hpp"
 #include "raster/io/pbr_material_loader.hpp"
 #include "raster/io/tga_loader.hpp"
+#include "raster/io/tga_writer.hpp"
 #include "raster/memory/framebuffer.hpp"
 #include "raster/memory/grid_mesh.hpp"
 #include "raster/memory/soa_mesh.hpp"
@@ -591,18 +593,20 @@ namespace {
             : nullptr;
 
         struct Configuration {
-            const char* name;
-            const raster::Texture2D<raster::LayoutTiled4x4>* base;
-            const raster::Texture2D<raster::LayoutTiled4x4>* mr;
-            const raster::Texture2D<raster::LayoutTiled4x4>* normal;
-            const raster::IblEnvironment<raster::LayoutTiled4x4>* environment;
-            float env_specular_scale;
-            bool pbr;
+            std::string_view name{};
+            std::string_view slug{};
+            const raster::Texture2D<raster::LayoutTiled4x4>* base = nullptr;
+            const raster::Texture2D<raster::LayoutTiled4x4>* mr = nullptr;
+            const raster::Texture2D<raster::LayoutTiled4x4>* normal = nullptr;
+            const raster::IblEnvironment<raster::LayoutTiled4x4>* environment = nullptr;
+            float env_specular_scale = 0.0F;
+            bool pbr = false;
         };
 
         const std::array configurations{
             Configuration{
                 .name = "direct only",
+                .slug = "direct-only",
                 .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
@@ -612,6 +616,7 @@ namespace {
             },
             Configuration{
                 .name = "metallic-roughness only",
+                .slug = "metallic-roughness-only",
                 .base = &base,
                 .mr = mr,
                 .normal = nullptr,
@@ -621,6 +626,7 @@ namespace {
             },
             Configuration{
                 .name = "normal map only",
+                .slug = "normal-map-only",
                 .base = &base,
                 .mr = nullptr,
                 .normal = normal,
@@ -630,6 +636,7 @@ namespace {
             },
             Configuration{
                 .name = "diffuse IBL only",
+                .slug = "diffuse-ibl-only",
                 .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
@@ -639,6 +646,7 @@ namespace {
             },
             Configuration{
                 .name = "specular IBL only",
+                .slug = "specular-ibl-only",
                 .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
@@ -648,6 +656,7 @@ namespace {
             },
             Configuration{
                 .name = "full material",
+                .slug = "full-material",
                 .base = &base,
                 .mr = mr,
                 .normal = normal,
@@ -657,6 +666,7 @@ namespace {
             },
             Configuration{
                 .name = "diffuse baseline",
+                .slug = "diffuse-baseline",
                 .base = &encoded_base,
                 .mr = nullptr,
                 .normal = nullptr,
@@ -666,6 +676,7 @@ namespace {
             },
             Configuration{
                 .name = "diffuse with sRGB base",
+                .slug = "diffuse-srgb",
                 .base = &base,
                 .mr = nullptr,
                 .normal = nullptr,
@@ -728,6 +739,26 @@ namespace {
             warmups,
             repetitions
         );
+        // Optional headless frame dump for visual inspection: set
+        // RASTER_PBR_DUMP_DIR to write one TGA per rendered variant after
+        // its checksum line. Best-effort; failures warn and continue so
+        // profiling is never blocked by the filesystem.
+        const char* dump_directory = SDL_GetEnvironmentVariable(
+            SDL_GetEnvironment(), "RASTER_PBR_DUMP_DIR"
+        );
+        const bool dump_frames = dump_directory != nullptr && dump_directory[0] != '\0';
+        if (dump_frames) {
+            std::error_code directory_error{};
+            std::filesystem::create_directories(dump_directory, directory_error);
+            if (directory_error) {
+                std::println(
+                    stderr,
+                    "pbr-profile: could not create dump directory '{}': {}",
+                    dump_directory,
+                    directory_error.message()
+                );
+            }
+        }
         for (const auto& configuration : configurations) {
             if (!matches(configuration.name)) {
                 continue;
@@ -791,6 +822,30 @@ namespace {
                 static_cast<double>(median) / 1.0e6,
                 checksum
             );
+            if (dump_frames) {
+                raster::TgaImage frame{};
+                frame.width = framebuffer.width;
+                frame.height = framebuffer.height;
+                frame.pixels = framebuffer.color_storage;
+                const auto dump_path = std::filesystem::path{dump_directory}
+                    / std::format(
+                        "pbr-{}-{}x{}.tga",
+                        configuration.slug,
+                        framebuffer.width,
+                        framebuffer.height
+                    );
+                const auto written = raster::write_tga(dump_path, frame);
+                if (!written) {
+                    std::println(
+                        stderr,
+                        "pbr-profile: failed to dump '{}' (error {})",
+                        dump_path.string(),
+                        static_cast<int>(written.error())
+                    );
+                } else {
+                    std::println(stderr, "pbr-profile: dumped '{}'", dump_path.string());
+                }
+            }
         }
     }
 

@@ -131,11 +131,19 @@ namespace raster::render::detail {
                 ambient_irradiance,
                 ambient_irradiance,
             };
+
             std::array<Vec3f, 4> env_specular{};
-            std::array<Vec2f, 4> dfg{};
+            std::array<float, 4> dfg_x{};
+            std::array<float, 4> dfg_y{};
             if (environment != nullptr) {
-                std::array<Vec2f, 4> env_uv{};
-                std::array<Vec2f, 4> env_spec_uv{};
+                std::array<float, 4> snx{};
+                std::array<float, 4> sny{};
+                std::array<float, 4> snz{};
+                std::array<float, 4> vdx{};
+                std::array<float, 4> vdy{};
+                std::array<float, 4> vdz{};
+                std::array<float, 4> vdot{};
+                std::array<float, 4> rough{};
                 for (const auto lane : std::views::iota(std::size_t{0}, std::size_t{4})) {
                     if ((quad.visible_mask & (1U << lane)) == 0U) {
                         continue;
@@ -150,33 +158,39 @@ namespace raster::render::detail {
                         }
                     );
 
-                    const auto view_dot = raster::dot(shading_normal, view_direction);
-                    dfg[lane] = pbr::integrate_brdf_approx(
-                        view_dot,
-                        resolved_quads[lane].perceptual_roughness
-                    );
-                    const auto reflection = Vec3f{
-                        .x = shading_normal.x * (2.0F * view_dot) - view_direction.x,
-                        .y = shading_normal.y * (2.0F * view_dot) - view_direction.y,
-                        .z = shading_normal.z * (2.0F * view_dot) - view_direction.z,
-                    };
-
-                    env_uv[lane] = pbr::octahedral_encode(shading_normal);
-                    env_spec_uv[lane] = pbr::octahedral_encode(reflection);
+                    snx[lane] = shading_normal.x;
+                    sny[lane] = shading_normal.y;
+                    snz[lane] = shading_normal.z;
+                    vdx[lane] = view_direction.x;
+                    vdy[lane] = view_direction.y;
+                    vdz[lane] = view_direction.z;
+                    vdot[lane] = raster::dot(shading_normal, view_direction);
+                    rough[lane] = resolved_quads[lane].perceptual_roughness;
                 }
 
+                // Wide DFG fit (scalar exp2 per lane inside), reflection and
+                // octahedral encoding over all four lanes with the same
+                // operation order as the scalar loop.
+                simd::brdf_dfg4(vdot, rough, dfg_x, dfg_y);
+                // Wide reflection and octahedral encoding over all four
+                // lanes with the same operation order as the scalar loop.
+                std::array<float, 4> rnx{};
+                std::array<float, 4> rny{};
+                std::array<float, 4> rnz{};
+
+                simd::reflection4(snx, sny, snz, vdx, vdy, vdz, vdot, rnx, rny, rnz);
+                std::array<float, 4> env_u{};
+                std::array<float, 4> env_v{};
+                std::array<float, 4> env_spec_u{};
+                std::array<float, 4> env_spec_v{};
+
+                simd::octahedral_encode4(snx, sny, snz, env_u, env_v);
+                simd::octahedral_encode4(rnx, rny, rnz, env_spec_u, env_spec_v);
                 // Irradiance is already cosine-convolved offline: sample its
                 // authored level zero. Specular is already GGX-prefiltered:
                 // roughness selects its authored convolution level.
                 const auto do_specular = shader.uniforms.material.env_specular_scale != 0.0F;
-                std::array<float, 4> env_u{};
-                std::array<float, 4> env_v{};
                 std::array<float, 4> spec_lods{};
-                for (std::size_t lane = 0U; lane < 4U; ++lane) {
-                    env_u[lane] = env_uv[lane].x;
-                    env_v[lane] = env_uv[lane].y;
-                }
-
                 std::array<Vec3f, 4> sampled_irradiance{};
                 environment->irradiance
                     .sample_trilinear_rgb_quad4(env_u, env_v, 0.0F, sampled_irradiance);
@@ -198,12 +212,6 @@ namespace raster::render::detail {
                     }
                 }
                 if (do_specular) {
-                    std::array<float, 4> env_spec_u{};
-                    std::array<float, 4> env_spec_v{};
-                    for (std::size_t lane = 0U; lane < 4U; ++lane) {
-                        env_spec_u[lane] = env_spec_uv[lane].x;
-                        env_spec_v[lane] = env_spec_uv[lane].y;
-                    }
                     environment->specular.sample_trilinear_rgb_quad4_per_lane_lod(
                         env_spec_u,
                         env_spec_v,
@@ -224,7 +232,7 @@ namespace raster::render::detail {
                     lit_quads[lane],
                     irradiance[lane],
                     env_specular[lane],
-                    dfg[lane]
+                    Vec2f{.x = dfg_x[lane], .y = dfg_y[lane]}
                 );
                 color[quad_y + (lane >> 1U), quad_x + (lane & 1U)] = pack_channels({
                     linear_to_srgb(shaded.z) * 255.0F,

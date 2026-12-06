@@ -30,6 +30,7 @@ namespace raster {
         IndexOutOfBounds,
         MalformedMaterial,
         InvalidMaterialPath,
+        FileWriteFailed,
         EmptyMesh,
         AllocationFailed,
     };

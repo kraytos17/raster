@@ -264,6 +264,131 @@ namespace raster::simd {
         );
     }
 
+    // Four-lane IBL reflection: r = n * (2 * view_dot) - view, with the
+    // same multiply/subtract order as the scalar loop in scene_quad.hpp.
+    // SSE2-only.
+    inline void reflection4(
+        const std::array<float, 4>& nx,
+        const std::array<float, 4>& ny,
+        const std::array<float, 4>& nz,
+        const std::array<float, 4>& vdx,
+        const std::array<float, 4>& vdy,
+        const std::array<float, 4>& vdz,
+        const std::array<float, 4>& view_dot,
+        std::array<float, 4>& rnx,
+        std::array<float, 4>& rny,
+        std::array<float, 4>& rnz
+    ) noexcept {
+        const __m128 two = _mm_mul_ps(_mm_loadu_ps(view_dot.data()), _mm_set1_ps(2.0F));
+        _mm_storeu_ps(
+            rnx.data(),
+            _mm_sub_ps(_mm_mul_ps(_mm_loadu_ps(nx.data()), two), _mm_loadu_ps(vdx.data()))
+        );
+        _mm_storeu_ps(
+            rny.data(),
+            _mm_sub_ps(_mm_mul_ps(_mm_loadu_ps(ny.data()), two), _mm_loadu_ps(vdy.data()))
+        );
+        _mm_storeu_ps(
+            rnz.data(),
+            _mm_sub_ps(_mm_mul_ps(_mm_loadu_ps(nz.data()), two), _mm_loadu_ps(vdz.data()))
+        );
+    }
+
+    // Four-lane octahedral direction encoding matching pbr::octahedral_encode
+    // exactly: extent = |x|+|y|+|z| in the same add order, the same divide
+    // for the scale (1/extent, 0 for a zero vector), sign(0) == +1 (cmplt
+    // against +0 matches `< 0.0F`, including for -0.0), and the same upper
+    // versus folded-lower hemisphere blend (cmpge matches `>= 0.0F`). SSE2
+    // only: selections use and/andnot/or rather than blendvps.
+    inline void octahedral_encode4(
+        const std::array<float, 4>& dx,
+        const std::array<float, 4>& dy,
+        const std::array<float, 4>& dz,
+        std::array<float, 4>& out_u,
+        std::array<float, 4>& out_v
+    ) noexcept {
+        const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+        const __m128 zero = _mm_setzero_ps();
+        const __m128 one = _mm_set1_ps(1.0F);
+        const __m128 half = _mm_set1_ps(0.5F);
+        const auto select = [&](__m128 mask, __m128 if_true, __m128 if_false) noexcept {
+            return _mm_or_ps(_mm_and_ps(mask, if_true), _mm_andnot_ps(mask, if_false));
+        };
+
+        const __m128 dir_x = _mm_loadu_ps(dx.data());
+        const __m128 dir_y = _mm_loadu_ps(dy.data());
+        const __m128 dir_z = _mm_loadu_ps(dz.data());
+        const __m128 fabs_x = _mm_and_ps(dir_x, abs_mask);
+        const __m128 fabs_y = _mm_and_ps(dir_y, abs_mask);
+        const __m128 fabs_z = _mm_and_ps(dir_z, abs_mask);
+        const __m128 extent = _mm_add_ps(_mm_add_ps(fabs_x, fabs_y), fabs_z);
+        const __m128 scale = select(_mm_cmpgt_ps(extent, zero), _mm_div_ps(one, extent), zero);
+        const __m128 folded_x = _mm_mul_ps(dir_x, scale);
+        const __m128 folded_y = _mm_mul_ps(dir_y, scale);
+        const __m128 folded_z = _mm_mul_ps(dir_z, scale);
+        const __m128 sign_x = select(_mm_cmplt_ps(folded_x, zero), _mm_set1_ps(-1.0F), one);
+        const __m128 sign_y = select(_mm_cmplt_ps(folded_y, zero), _mm_set1_ps(-1.0F), one);
+        const __m128 upper_u = _mm_add_ps(_mm_mul_ps(folded_x, half), half);
+        const __m128 upper_v = _mm_add_ps(_mm_mul_ps(folded_y, half), half);
+        const __m128 lower_u = _mm_add_ps(
+            _mm_mul_ps(_mm_mul_ps(_mm_sub_ps(one, _mm_and_ps(folded_y, abs_mask)), sign_x), half),
+            half
+        );
+        const __m128 lower_v = _mm_add_ps(
+            _mm_mul_ps(_mm_mul_ps(_mm_sub_ps(one, _mm_and_ps(folded_x, abs_mask)), sign_y), half),
+            half
+        );
+
+        const __m128 upper_hemisphere = _mm_cmpge_ps(folded_z, zero);
+        _mm_storeu_ps(out_u.data(), select(upper_hemisphere, upper_u, lower_u));
+        _mm_storeu_ps(out_v.data(), select(upper_hemisphere, upper_v, lower_v));
+    }
+
+    // Four-lane split-sum DFG fit matching pbr::integrate_brdf_approx
+    // exactly: saturate (clamp) inputs, linear head, one scalar exp2 per
+    // lane (same libm call on the same input bits, so identical results),
+    // then the min/max tail in the same order. SSE2-only.
+    inline void brdf_dfg4(
+        const std::array<float, 4>& view_dot,
+        const std::array<float, 4>& roughness,
+        std::array<float, 4>& dfg_x,
+        std::array<float, 4>& dfg_y
+    ) noexcept {
+        const __m128 zero = _mm_setzero_ps();
+        const __m128 one = _mm_set1_ps(1.0F);
+        const auto saturate = [&](__m128 value) noexcept {
+            return _mm_min_ps(_mm_max_ps(value, zero), one);
+        };
+
+        const __m128 nv = saturate(_mm_loadu_ps(view_dot.data()));
+        const __m128 rough = saturate(_mm_loadu_ps(roughness.data()));
+        const __m128 r_x = _mm_sub_ps(one, rough);
+
+        const __m128 r_y =
+            _mm_sub_ps(_mm_set1_ps(0.0425F), _mm_mul_ps(_mm_set1_ps(0.0275F), rough));
+        const __m128 r_z = _mm_sub_ps(_mm_set1_ps(1.04F), _mm_mul_ps(_mm_set1_ps(0.572F), rough));
+        const __m128 r_w = _mm_add_ps(_mm_set1_ps(-0.04F), _mm_mul_ps(_mm_set1_ps(0.022F), rough));
+
+        std::array<float, 4> exponent{};
+        _mm_storeu_ps(exponent.data(), _mm_mul_ps(_mm_set1_ps(-9.28F), nv));
+        std::array<float, 4> fitted{};
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            fitted[lane] = std::exp2(exponent[lane]);
+        }
+
+        const __m128 exp_fit = _mm_loadu_ps(fitted.data());
+        const __m128 r_x_sq = _mm_mul_ps(r_x, r_x);
+        const __m128 a004 = _mm_add_ps(_mm_mul_ps(_mm_min_ps(r_x_sq, exp_fit), r_x), r_y);
+        _mm_storeu_ps(
+            dfg_x.data(),
+            _mm_max_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(-1.04F), a004), r_z), zero)
+        );
+        _mm_storeu_ps(
+            dfg_y.data(),
+            _mm_max_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1.04F), a004), r_w), zero)
+        );
+    }
+
     // Non-temporal 32-bit fill for write-once framebuffer planes: sequential
     // movnti stores bypass the cache (no prior fetch) and combine into full
     // lines in the store buffer, halving clear bandwidth. Any 4-byte alignment
@@ -468,6 +593,70 @@ namespace raster::simd {
     ) noexcept {
         for (std::size_t lane = 0; lane < 4U; ++lane) {
             out[lane] = low[lane] + (high[lane] - low[lane]) * fraction;
+        }
+    }
+
+    inline void reflection4(
+        const std::array<float, 4>& nx,
+        const std::array<float, 4>& ny,
+        const std::array<float, 4>& nz,
+        const std::array<float, 4>& vdx,
+        const std::array<float, 4>& vdy,
+        const std::array<float, 4>& vdz,
+        const std::array<float, 4>& view_dot,
+        std::array<float, 4>& rnx,
+        std::array<float, 4>& rny,
+        std::array<float, 4>& rnz
+    ) noexcept {
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            const auto twice = 2.0F * view_dot[lane];
+            rnx[lane] = nx[lane] * twice - vdx[lane];
+            rny[lane] = ny[lane] * twice - vdy[lane];
+            rnz[lane] = nz[lane] * twice - vdz[lane];
+        }
+    }
+
+    inline void octahedral_encode4(
+        const std::array<float, 4>& dx,
+        const std::array<float, 4>& dy,
+        const std::array<float, 4>& dz,
+        std::array<float, 4>& out_u,
+        std::array<float, 4>& out_v
+    ) noexcept {
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            const auto extent = std::fabs(dx[lane]) + std::fabs(dy[lane]) + std::fabs(dz[lane]);
+            const auto scale = extent > 0.0F ? 1.0F / extent : 0.0F;
+            const auto folded_x = dx[lane] * scale;
+            const auto folded_y = dy[lane] * scale;
+            const auto folded_z = dz[lane] * scale;
+            const auto sign_x = folded_x < 0.0F ? -1.0F : 1.0F;
+            const auto sign_y = folded_y < 0.0F ? -1.0F : 1.0F;
+            if (folded_z >= 0.0F) {
+                out_u[lane] = folded_x * 0.5F + 0.5F;
+                out_v[lane] = folded_y * 0.5F + 0.5F;
+            } else {
+                out_u[lane] = (1.0F - std::fabs(folded_y)) * sign_x * 0.5F + 0.5F;
+                out_v[lane] = (1.0F - std::fabs(folded_x)) * sign_y * 0.5F + 0.5F;
+            }
+        }
+    }
+
+    inline void brdf_dfg4(
+        const std::array<float, 4>& view_dot,
+        const std::array<float, 4>& roughness,
+        std::array<float, 4>& dfg_x,
+        std::array<float, 4>& dfg_y
+    ) noexcept {
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            const auto nv = std::clamp(view_dot[lane], 0.0F, 1.0F);
+            const auto rough = std::clamp(roughness[lane], 0.0F, 1.0F);
+            const auto r_x = 1.0F - rough;
+            const auto r_y = 0.0425F - 0.0275F * rough;
+            const auto r_z = 1.04F - 0.572F * rough;
+            const auto r_w = -0.04F + 0.022F * rough;
+            const auto a004 = std::min(r_x * r_x, std::exp2(-9.28F * nv)) * r_x + r_y;
+            dfg_x[lane] = std::max(-1.04F * a004 + r_z, 0.0F);
+            dfg_y[lane] = std::max(1.04F * a004 + r_w, 0.0F);
         }
     }
 
