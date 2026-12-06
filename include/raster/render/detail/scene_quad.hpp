@@ -62,8 +62,9 @@ namespace raster::render::detail {
             }
 
             // Common-LOD material maps share one four-lane gather/blend pass
-            // each. Keep specular below scalar because its LOD is a
-            // per-material roughness value and differs by visible lane.
+            // each. Specular IBL uses the per-lane-LOD quad sampler because
+            // roughness can vary per fragment; that sampler fast-paths back
+            // to the uniform path when all four lanes share one LOD.
             std::array<Vec3f, 4> sampled_base{};
             shader.uniforms.texture->sample_trilinear_rgb_quad4(u, v, lod, sampled_base);
             std::array<Vec3f, 4> sampled_mr{};

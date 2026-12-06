@@ -350,6 +350,10 @@ namespace {
                 };
                 std::array<raster::Vec3f, 4> per_lane_rgb{};
                 texture.sample_trilinear_rgb_quad4_per_lane_lod(u, v, lane_lods, per_lane_rgb);
+                const std::array<float, 4> uniform_lods{lod, lod, lod, lod};
+                std::array<raster::Vec3f, 4> uniform_per_lane{};
+                texture
+                    .sample_trilinear_rgb_quad4_per_lane_lod(u, v, uniform_lods, uniform_per_lane);
                 for (std::size_t lane = 0; lane < 4U; ++lane) {
                     REQUIRE(quad[lane] == texture.sample_trilinear(u[lane], v[lane], lod));
                     const auto scalar = texture.sample_trilinear_linear(u[lane], v[lane], lod);
@@ -362,6 +366,9 @@ namespace {
                     REQUIRE(per_lane_rgb[lane].x == lane_scalar.x);
                     REQUIRE(per_lane_rgb[lane].y == lane_scalar.y);
                     REQUIRE(per_lane_rgb[lane].z == lane_scalar.z);
+                    REQUIRE(uniform_per_lane[lane].x == rgb_quad[lane].x);
+                    REQUIRE(uniform_per_lane[lane].y == rgb_quad[lane].y);
+                    REQUIRE(uniform_per_lane[lane].z == rgb_quad[lane].z);
                 }
             }
         };

@@ -415,6 +415,14 @@ namespace raster {
             const std::array<float, 4>& lods,
             std::array<Vec3f, 4>& out
         ) const noexcept {
+            // Uniform roughness (no MR texture or flat MR region) yields one
+            // shared LOD. Reuse the uniform quad path so those quads pay for
+            // one bilinear gather per level instead of four per-lane gathers.
+            if (lods[0] == lods[1] && lods[0] == lods[2] && lods[0] == lods[3]) {
+                sample_trilinear_rgb_quad4(u, v, lods[0], out);
+                return;
+            }
+
             std::array<std::array<std::uint32_t, 4>, 4> low_corners{};
             std::array<std::array<std::uint32_t, 4>, 4> high_corners{};
             std::array<float, 4> low_fraction_x{};
