@@ -1,0 +1,156 @@
+package raster
+
+import "core:math"
+import "core:testing"
+import "src:vmath"
+
+@(private = "file")
+make_vertex :: proc(pos: vmath.Vec4f, uv: [2]f32 = {}, color: [3]f32 = {}) -> Clip_Vertex {
+	v := Clip_Vertex {
+		pos = pos,
+	}
+
+	v.attrs[0] = uv.x
+	v.attrs[1] = uv.y
+	v.attrs[2] = color.x
+	v.attrs[3] = color.y
+	v.attrs[4] = color.z
+	return v
+}
+
+@(private = "file")
+inside_all_planes :: proc(p: vmath.Vec4f) -> bool {
+	for plane in Clip_Plane {
+		if clip_plane_distance(p, plane) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+near_vec4 :: proc(a, b: vmath.Vec4f, eps: f32 = 1e-6) -> bool {
+	return(
+		abs(a.x - b.x) < eps &&
+		abs(a.y - b.y) < eps &&
+		abs(a.z - b.z) < eps &&
+		abs(a.w - b.w) < eps \
+	)
+}
+
+@(test)
+test_clipper_trivially_accepts_in_frustum :: proc(t: ^testing.T) {
+	a := make_vertex({-0.5, -0.5, 0.25, 1}, {0, 0}, {1, 0, 0})
+	b := make_vertex({0.5, -0.5, 0.5, 1}, {1, 0}, {0, 1, 0})
+	c := make_vertex({0, 0.5, 0.75, 1}, {0.5, 1}, {0, 0, 1})
+
+	fan, err := clip_triangle(a, b, c)
+	testing.expect_value(t, err, Clip_Error.None)
+	testing.expect_value(t, fan.count, 1)
+	testing.expect_value(t, fan.triangles[0][0].pos.x, a.pos.x)
+	testing.expect_value(t, fan.triangles[0][1].attrs[0], b.attrs[0])
+	testing.expect_value(t, fan.triangles[0][2].attrs[4], c.attrs[4])
+}
+
+@(test)
+test_clipper_trivially_rejects_each_plane :: proc(t: ^testing.T) {
+	outside := [CLIP_PLANE_COUNT]vmath.Vec4f {
+		{-2, 0, 0.5, 1}, // left
+		{2, 0, 0.5, 1}, // right
+		{0, -2, 0.5, 1}, // bottom
+		{0, 2, 0.5, 1}, // top
+		{0, 0, -0.5, 1}, // far (reverse-Z)
+		{0, 0, 1.5, 1}, // near (reverse-Z)
+	}
+	for p, index in outside {
+		a := make_vertex(p)
+		fan, err := clip_triangle(a, a, a)
+		testing.expect_value(t, err, Clip_Error.None)
+		testing.expectf(t, fan.count == 0, "plane index %d not rejected", index)
+	}
+}
+
+@(test)
+test_clipper_intersects_every_canonical_plane :: proc(t: ^testing.T) {
+	Crossing :: struct {
+		outside, inside_a, inside_b, expected: vmath.Vec4f,
+	}
+	cases := [CLIP_PLANE_COUNT]Crossing {
+		{{-2, 0, 0.5, 1}, {0, -0.5, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-1, -0.25, 0.5, 1}},
+		{{2, 0, 0.5, 1}, {0, -0.5, 0.5, 1}, {-0.5, 0.5, 0.75, 1}, {1, -0.25, 0.5, 1}},
+		{{0, -2, 0.5, 1}, {-0.5, 0, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-0.25, -1, 0.5, 1}},
+		{{0, 2, 0.5, 1}, {-0.5, 0, 0.5, 1}, {0.5, -0.5, 0.75, 1}, {-0.25, 1, 0.5, 1}},
+		{{0, 0, -0.5, 1}, {-0.5, -0.5, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-0.25, -0.25, 0, 1}},
+		{{0, 0, 1.5, 1}, {-0.5, -0.5, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-0.25, -0.25, 1, 1}},
+	}
+
+	for c, index in cases {
+		fan, err := clip_triangle(
+			make_vertex(c.outside),
+			make_vertex(c.inside_a),
+			make_vertex(c.inside_b),
+		)
+		testing.expect_value(t, err, Clip_Error.None)
+		testing.expectf(
+			t,
+			fan.count == 2,
+			"plane %d: expected 2 triangles, got %d",
+			index,
+			fan.count,
+		)
+
+		found := false
+		for tri in 0 ..< fan.count {
+			for corner in 0 ..< 3 {
+				p := fan.triangles[tri][corner].pos
+				testing.expect(t, inside_all_planes(p), "clipped vertex inside frustum")
+				testing.expect(t, p.w > 0, "clipped vertex has w > 0")
+				if near_vec4(p, c.expected) {
+					found = true
+				}
+			}
+		}
+		testing.expectf(t, found, "plane %d: boundary vertex not found", index)
+	}
+}
+
+@(test)
+test_clipper_handles_w_zero_without_dividing :: proc(t: ^testing.T) {
+	behind := make_vertex({0, 0, -0.25, 0}, {0, 0}, {0, 0, 0})
+	visible_a := make_vertex({-0.25, -0.25, 0.5, 1}, {1, 0}, {1, 0, 0})
+	visible_b := make_vertex({0.25, 0.25, 0.5, 1}, {0, 1}, {0, 1, 0})
+
+	fan, err := clip_triangle(behind, visible_a, visible_b)
+	testing.expect_value(t, err, Clip_Error.None)
+	testing.expect(t, fan.count >= 1, "at least one survivor")
+	for tri in 0 ..< fan.count {
+		for corner in 0 ..< 3 {
+			p := fan.triangles[tri][corner].pos
+			testing.expect(t, inside_all_planes(p), "survivor inside frustum")
+			testing.expect(t, p.w > 0, "survivor w > 0")
+		}
+	}
+}
+
+@(test)
+test_clipper_reports_errors :: proc(t: ^testing.T) {
+	ok_b := make_vertex({0.5, 0, 0.5, 1})
+	ok_c := make_vertex({0, 0.5, 0.5, 1})
+
+	bad := make_vertex({math.inf_f32(1), 0, 0, 1})
+	_, err := clip_triangle(bad, ok_b, ok_c)
+	testing.expect_value(t, err, Clip_Error.Non_Finite_Vertex)
+
+	// Common outcode across all three vertices: trivial reject, no error.
+	out_a := make_vertex({2, 0, 0.5, 1})
+	out_b := make_vertex({3, 0.25, 0.5, 1})
+	out_c := make_vertex({4, -0.25, 0.5, 1})
+	fan, reject_err := clip_triangle(out_a, out_b, out_c)
+	testing.expect_value(t, reject_err, Clip_Error.None)
+	testing.expect_value(t, fan.count, 0)
+
+	// Only point satisfying all six inequalities at w = 0 is the origin.
+	origin := make_vertex({0, 0, 0, 0})
+	_, origin_err := clip_triangle(origin, origin, origin)
+	testing.expect_value(t, origin_err, Clip_Error.Invalid_Survivor_W)
+}

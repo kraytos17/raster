@@ -54,6 +54,11 @@ lerp3 :: proc(a, b, c: $T, w0, w1, w2: f32) -> T {
 	return a * w0 + b * w1 + c * w2
 }
 
+// a + (b - a) * t, element-wise for vectors and arrays (mirrors raster::lerp).
+lerp :: proc(a, b: $T, t: f32) -> T {
+	return a + (b - a) * t
+}
+
 xyz :: proc(v: Vec4f) -> Vec3f {
 	return {v.x, v.y, v.z}
 }
