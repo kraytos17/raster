@@ -22,7 +22,7 @@ main :: proc() {
 	sdl3.SetRenderDrawColor(renderer, 0x10, 0x10, 0x18, 0xFF)
 	for _ in 0 ..< 60 {
 		event: sdl3.Event
-		for sdl3.PollEvent(&event) {}
+		for sdl3.PollEvent(&event) {  }
 		sdl3.RenderClear(renderer)
 		sdl3.RenderPresent(renderer)
 	}

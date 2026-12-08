@@ -34,6 +34,24 @@ alloc_aligned :: proc($T: typeid, count: int, allocator: mem.Allocator) -> ([]T,
 	return ([^]T)(raw_data(bytes))[:count], true
 }
 
+@(private)
+alloc_filled_planes :: proc(pixel_count: int, allocator: mem.Allocator) -> ([]u32, []f32, bool) {
+	color, color_ok := alloc_aligned(u32, pixel_count, allocator)
+	if !color_ok {
+		return nil, nil, false
+	}
+
+	depth, depth_ok := alloc_aligned(f32, pixel_count, allocator)
+	if !depth_ok {
+		mem.free(raw_data(color), allocator)
+		return nil, nil, false
+	}
+
+	slice.fill(color, u32(0xFF000000))
+	slice.fill(depth, f32(0))
+	return color, depth, true
+}
+
 framebuffer_init :: proc(
 	width, height: int,
 	allocator := context.allocator,
@@ -48,19 +66,10 @@ framebuffer_init :: proc(
 		return {}, .Invalid_Dimensions
 	}
 
-	color, color_ok := alloc_aligned(u32, width * height, allocator)
-	if !color_ok {
+	color, depth, ok := alloc_filled_planes(width * height, allocator)
+	if !ok {
 		return {}, .Out_Of_Memory
 	}
-
-	depth, depth_ok := alloc_aligned(f32, width * height, allocator)
-	if !depth_ok {
-		mem.free(raw_data(color), allocator)
-		return {}, .Out_Of_Memory
-	}
-
-	slice.fill(color, u32(0xFF000000))
-	slice.fill(depth, f32(0))
 	return Framebuffer {
 			width = width,
 			height = height,
@@ -93,21 +102,12 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 		return .Invalid_Dimensions
 	}
 
-	color, color_ok := alloc_aligned(u32, new_width * new_height, fb.allocator)
-	if !color_ok {
+	color, depth, ok := alloc_filled_planes(new_width * new_height, fb.allocator)
+	if !ok {
 		return .Out_Of_Memory
 	}
 
-	depth, depth_ok := alloc_aligned(f32, new_width * new_height, fb.allocator)
-	if !depth_ok {
-		mem.free(raw_data(color), fb.allocator)
-		return .Out_Of_Memory
-	}
-
-	slice.fill(color, u32(0xFF000000))
-	slice.fill(depth, f32(0))
 	framebuffer_destroy(fb)
-
 	fb.width = new_width
 	fb.height = new_height
 	fb.color = color

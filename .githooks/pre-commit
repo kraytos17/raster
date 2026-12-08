@@ -31,7 +31,7 @@ for file in "${staged_odin[@]}"; do
 done
 
 for pkg in "${!packages[@]}"; do
-    if ! "$odin_bin" check "$pkg"; then
+    if ! "$odin_bin" check "$pkg" -collection:src=src; then
         echo "pre-commit: odin check failed for $pkg" >&2
         exit 1
     fi

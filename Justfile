@@ -1,4 +1,5 @@
 odin := env("ODIN_BIN", "odin")
+collection := "-collection:src=src"
 
 default:
     @just --list
@@ -11,21 +12,22 @@ doctor:
 
 # Build the SDL shell.
 build:
-    {{ odin }} build src/main -out:raster -o:speed
+    {{ odin }} build src/main {{ collection }} -out:raster -o:speed
 
 # Parse and type-check every package (lib packages are covered by test
 # compilation; check only runs on the main package, which has an entry).
 check:
-    {{ odin }} check src/main
+    {{ odin }} check src/main {{ collection }}
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
 # `odin test` (the runner supplies the entry point, so plain `odin check`
 # on them is not meaningful).
 test:
-    {{ odin }} test src/vmath
-    {{ odin }} test src/assets
-    {{ odin }} test src/memory
+    {{ odin }} test src/vmath {{ collection }}
+    {{ odin }} test src/assets {{ collection }}
+    {{ odin }} test src/memory {{ collection }}
+    {{ odin }} test src/raster {{ collection }}
 
 # Remove build outputs.
 clean:

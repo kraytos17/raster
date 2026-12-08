@@ -3,6 +3,7 @@
 // order, top-left normalized row-major 0xAARRGGBB storage.
 package assets
 
+import "base:intrinsics"
 import "core:encoding/endian"
 import "core:os"
 
@@ -46,18 +47,18 @@ parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
 	}
 
 	w, h := int(width), int(height)
-	if h > max(int) / w {
+	pixel_count, count_overflowed := intrinsics.overflow_mul(w, h)
+	if count_overflowed {
 		return {}, .MalformedImage
 	}
 
-	pixel_count := w * h
 	bytes_per_pixel := int(bits_per_pixel / 8)
-	if pixel_count > max(int) / bytes_per_pixel {
+	payload_size, size_overflowed := intrinsics.overflow_mul(pixel_count, bytes_per_pixel)
+	if size_overflowed {
 		return {}, .MalformedImage
 	}
 
 	payload_offset := HEADER_SIZE + id_length
-	payload_size := pixel_count * bytes_per_pixel
 	if payload_offset > len(data) || len(data) - payload_offset < payload_size {
 		return {}, .MalformedImage
 	}
