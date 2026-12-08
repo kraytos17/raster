@@ -1,0 +1,86 @@
+package render
+
+import "core:math"
+import "src:assets"
+import "src:memory"
+import "src:vmath"
+
+FREE_LOOK_CAMERA :: struct {
+	position:   vmath.Vec3f,
+	yaw, pitch: f32,
+}
+
+SCENE_CLEAR_COLOR :: 0xFF101018
+SCENE_FOV_Y :: 1.2566371
+SCENE_NEAR :: 0.005
+SCENE_FAR :: 100
+SCENE_AMBIENT :: 0.4
+SCENE_SUN_SCALE :: 0.6
+
+// Renders `mesh` textured with `texture` from `camera` into `fb`. `shadow`
+// and `prepared` are caller-owned scratch (allocated once). Returns false on
+// a clip error.
+render_scene_diffuse :: proc(
+	fb: ^memory.Framebuffer,
+	mesh: ^assets.Mesh,
+	texture: ^memory.Texture2D,
+	camera: FREE_LOOK_CAMERA,
+	shadow: ^Shadow_Map,
+	prepared: ^[dynamic]Prepared_Triangle,
+	shadows_enabled: bool,
+) -> bool {
+	for &value in fb.color {
+		value = SCENE_CLEAR_COLOR
+	}
+	for &value in fb.depth {
+		value = 0
+	}
+
+	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
+	cosine_pitch := math.cos(camera.pitch)
+	direction := vmath.Vec3f {
+		math.sin(camera.yaw) * cosine_pitch,
+		math.sin(camera.pitch),
+		-math.cos(camera.yaw) * cosine_pitch,
+	}
+
+	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
+	aspect := f32(fb.width) / f32(fb.height)
+	projection := vmath.perspective_reverse_z4f(SCENE_FOV_Y, aspect, SCENE_NEAR, SCENE_FAR)
+	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
+	light_eye := vmath.Vec3f {
+		sun.x * SHADOW_EYE_DISTANCE,
+		sun.y * SHADOW_EYE_DISTANCE,
+		sun.z * SHADOW_EYE_DISTANCE,
+	}
+
+	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
+	light_projection := vmath.ortho_reverse_z4f(
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		SHADOW_NEAR,
+		SHADOW_FAR,
+	)
+
+	light_view_projection := vmath.mul(light_projection, light_view)
+	shader := Floor_Shader {
+		model_view_projection = vmath.mul(projection, view),
+		light_view_projection = light_view_projection,
+		texture               = texture,
+		sun_direction         = sun,
+		ambient               = SCENE_AMBIENT,
+		sun_scale             = SCENE_SUN_SCALE,
+		shadow_bias           = SHADOW_BIAS,
+		shadow_slope          = SHADOW_SLOPE,
+	}
+	if shadows_enabled {
+		if !render_shadow_map(shadow, light_view_projection, mesh, prepared) {
+			return false
+		}
+		shader.shadow_map = shadow
+	}
+	return draw_floor_mesh(fb, &shader, mesh)
+}
