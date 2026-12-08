@@ -571,3 +571,64 @@ texture_init_authored :: proc(
 	}
 	return tex, .None
 }
+
+// RGB-only bilinear for one lane, linear light, in channel order (0 = blue,
+// matching the packed layout). Alpha is never decoded.
+@(private)
+sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f32 {
+	mip := tex.levels[mip_index]
+	corners, fx, fy := bilinear_corners(mip, u, v)
+	wx0 := 1 - fx
+	wy0 := 1 - fy
+	srgb := tex.color_space == .Srgb
+
+	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
+		shift := u32(channel * 8)
+		if srgb {
+			return srgb_byte_to_linear((texel >> shift) & 0xFF)
+		}
+		return f32((texel >> shift) & 0xFF) / 255
+	}
+
+	result: [3]f32
+	for channel in 0 ..< 3 {
+		v00 := decode(corners[0], channel, srgb)
+		v10 := decode(corners[1], channel, srgb)
+		v01 := decode(corners[2], channel, srgb)
+		v11 := decode(corners[3], channel, srgb)
+		result[channel] = (v00 * wx0 + v10 * fx) * wy0 + (v01 * wx0 + v11 * fx) * fy
+	}
+	return result
+}
+
+// Four-lane RGB trilinear, linear light, uniform LOD. Lanes are independent,
+// so the per-lane arithmetic is the SIMD arithmetic in the same order. Output
+// is R,G,B per lane. Alpha is never sampled.
+texture_sample_trilinear_rgb_quad4 :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	lod: f32,
+) -> [4]vmath.Vec3f {
+	top := f32(len(tex.levels) - 1)
+	clamped_lod := clamp(lod, 0, top)
+	low_level := int(cm.floor(clamped_lod))
+	high_level := min(low_level + 1, len(tex.levels) - 1)
+	fraction := clamped_lod - f32(low_level)
+
+	out: [4]vmath.Vec3f
+	for lane in 0 ..< 4 {
+		low := sample_bilinear_rgb(tex, low_level, u[lane], v[lane])
+		if low_level == high_level {
+			out[lane] = {low[2], low[1], low[0]}
+			continue
+		}
+
+		high := sample_bilinear_rgb(tex, high_level, u[lane], v[lane])
+		mixed: [3]f32
+		for channel in 0 ..< 3 {
+			mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
+		}
+		out[lane] = {mixed[2], mixed[1], mixed[0]}
+	}
+	return out
+}
