@@ -22,6 +22,10 @@ Texture_Error :: enum {
 	Pixel_Count_Mismatch,
 	Empty_Mip_Chain,
 	Out_Of_Memory,
+	Authored_Chain_Empty,
+	Authored_Trailing_Levels,
+	Authored_Dimensions,
+	Authored_Chain_Incomplete,
 }
 
 Texture_Level :: struct {
@@ -500,4 +504,70 @@ texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) 
 		out[lane] = texture_sample_trilinear(tex, u[lane], v[lane], lod)
 	}
 	return out
+}
+
+// One authored mip image (row-major, native 0xAARRGGBB).
+Authored_Image :: struct {
+	width, height: int,
+	pixels:        []u32,
+}
+
+// Builds a texture from an authored mip chain (offline convolved irradiance,
+// prefiltered environment). Levels are taken as-is, never regenerated. The
+// chain must start at the given size, halve down to 1x1, and end there.
+// Mirrors the C++ span constructor's checks and their order.
+texture_init_authored :: proc(
+	images: []Authored_Image,
+	layout: Texture_Layout = .Tiled_4x4,
+	color_space: Texture_Color_Space = .Encoded_Bytes,
+	allocator := context.allocator,
+) -> (
+	tex: Texture2D,
+	err: Texture_Error,
+) {
+	if len(images) == 0 {
+		return {}, .Authored_Chain_Empty
+	}
+
+	tex.color_space = color_space
+	tex.allocator = allocator
+	tex.levels = make([dynamic]Texture_Level, 0, len(images), allocator)
+	expected_width := images[0].width
+	expected_height := images[0].height
+	for index in 0 ..< len(images) {
+		image := images[index]
+		if index != 0 && images[index - 1].width == 1 && images[index - 1].height == 1 {
+			texture_destroy(&tex)
+			return {}, .Authored_Trailing_Levels
+		}
+		if image.width <= 0 ||
+		   image.height <= 0 ||
+		   image.width != expected_width ||
+		   image.height != expected_height ||
+		   len(image.pixels) != image.width * image.height {
+			texture_destroy(&tex)
+			return {}, .Authored_Dimensions
+		}
+
+		level, level_err := make_level(image.width, image.height, layout, allocator)
+		if level_err != .None {
+			texture_destroy(&tex)
+			return {}, level_err
+		}
+		for row in 0 ..< image.height {
+			for col in 0 ..< image.width {
+				level.texels[layout_index(layout, image.width, image.height, row, col)] =
+					image.pixels[row * image.width + col]
+			}
+		}
+
+		append(&tex.levels, level)
+		expected_width = max((expected_width + 1) / 2, 1)
+		expected_height = max((expected_height + 1) / 2, 1)
+	}
+	if expected_width != 1 || expected_height != 1 {
+		texture_destroy(&tex)
+		return {}, .Authored_Chain_Incomplete
+	}
+	return tex, .None
 }

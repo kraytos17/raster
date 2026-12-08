@@ -1,0 +1,407 @@
+package assets
+
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "src:memory"
+import "src:pbr"
+import "src:vmath"
+
+Ibl_Environment :: struct {
+	irradiance: memory.Texture2D, // cosine-convolved, divided by pi
+	specular:   memory.Texture2D, // GGX-prefiltered mip chain, roughness 0..1
+}
+
+Loaded_Pbr_Material :: struct {
+	factors:                        pbr.Material,
+	base_color_texture:             memory.Texture2D,
+	metallic_roughness_texture:     memory.Texture2D,
+	normal_map_texture:             memory.Texture2D,
+	environment:                    Ibl_Environment,
+	has_base_color_texture:         bool,
+	has_metallic_roughness_texture: bool,
+	has_normal_map_texture:         bool,
+	has_environment:                bool,
+}
+
+ibl_environment_destroy :: proc(env: ^Ibl_Environment) {
+	memory.texture_destroy(&env.irradiance)
+	memory.texture_destroy(&env.specular)
+}
+
+loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
+	if material.has_base_color_texture {
+		memory.texture_destroy(&material.base_color_texture)
+	}
+	if material.has_metallic_roughness_texture {
+		memory.texture_destroy(&material.metallic_roughness_texture)
+	}
+	if material.has_normal_map_texture {
+		memory.texture_destroy(&material.normal_map_texture)
+	}
+	if material.has_environment {
+		ibl_environment_destroy(&material.environment)
+	}
+	material^ = {}
+}
+
+@(private = "file")
+is_material_space :: proc(r: u8) -> bool {
+	return r == ' ' || r == '\t' || r == '\r' || r == '\n'
+}
+
+@(private = "file")
+trim_material :: proc(text: string) -> string {
+	start := 0
+	end := len(text)
+	for start < end && is_material_space(text[start]) {
+		start += 1
+	}
+	for end > start && is_material_space(text[end - 1]) {
+		end -= 1
+	}
+	return text[start:end]
+}
+
+@(private = "file")
+has_material_separator :: proc(text: string) -> bool {
+	return strings.index_any(text, " \t") >= 0
+}
+
+// Joins a descriptor-relative path. Absolute and empty paths are invalid.
+// The returned string is allocated with `allocator` and owned by the caller.
+@(private = "file")
+resolve_texture_path :: proc(
+	base_directory, relative: string,
+	allocator := context.allocator,
+) -> (
+	path: string,
+	err: Asset_Error,
+) {
+	if len(relative) == 0 || filepath.is_abs(relative) {
+		return "", .InvalidMaterialPath
+	}
+
+	joined, join_err := filepath.join({base_directory, relative}, allocator)
+	if join_err != nil {
+		return "", .AllocationFailed
+	}
+	return joined, .None
+}
+
+@(private = "file")
+map_pbr_parse_error :: proc(err: pbr.Material_Parse_Error) -> Asset_Error {
+	// Empty and Malformed both surface as malformed sidecars here.
+	return err == .None ? .None : .MalformedMaterial
+}
+
+@(private = "file")
+map_authored_error :: proc(err: memory.Texture_Error) -> Asset_Error {
+	switch err {
+	case .None:
+		return .None
+	case .Out_Of_Memory:
+		return .AllocationFailed
+	case .Authored_Chain_Empty,
+	     .Authored_Trailing_Levels,
+	     .Authored_Dimensions,
+	     .Authored_Chain_Incomplete,
+	     .Invalid_Dimensions,
+	     .Pixel_Count_Mismatch,
+	     .Empty_Mip_Chain:
+		return .MalformedMaterial
+	}
+	return .MalformedMaterial
+}
+
+@(private = "file")
+release_images :: proc(images: ^[dynamic]Tga_Image) {
+	for image in images^ {
+		delete(image.pixels)
+	}
+	delete(images^)
+}
+
+// Manifest: `irradiance path` (exactly once) and one or more `specular_mip path`
+// entries, finest to coarsest, each a complete halving chain of TGA images.
+load_ibl_environment_buffer :: proc(
+	source: string,
+	base_directory: string,
+) -> (
+	env: Ibl_Environment,
+	err: Asset_Error,
+) {
+	irradiance: memory.Texture2D
+	have_irradiance := false
+	images: [dynamic]Tga_Image
+	defer release_images(&images)
+
+	rest := source
+	for len(rest) > 0 {
+		newline := strings.index_byte(rest, '\n')
+		line_raw := rest if newline < 0 else rest[:newline]
+		rest = "" if newline < 0 else rest[newline + 1:]
+		line := trim_material(line_raw)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if comment := strings.index_byte(line, '#'); comment >= 0 {
+			line = trim_material(line[:comment])
+		}
+		if len(line) == 0 {
+			continue
+		}
+
+		separator := strings.index_any(line, " \t")
+		if separator < 0 {
+			return {}, fail_ibl(&irradiance, .MalformedMaterial)
+		}
+
+		key := line[:separator]
+		relative := trim_material(line[separator + 1:])
+		if len(relative) == 0 || has_material_separator(relative) {
+			return {}, fail_ibl(&irradiance, .MalformedMaterial)
+		}
+
+		path, path_err := resolve_texture_path(base_directory, relative)
+		if path_err != .None {
+			return {}, fail_ibl(&irradiance, path_err)
+		}
+
+		image, image_err := load_tga(path)
+		delete(path)
+		if image_err != .None {
+			return {}, fail_ibl(&irradiance, image_err)
+		}
+		switch key {
+		case "irradiance":
+			if have_irradiance {
+				delete(image.pixels)
+				return {}, fail_ibl(&irradiance, .MalformedMaterial)
+			}
+
+			tex, tex_err := memory.texture_init(
+				image.width,
+				image.height,
+				image.pixels,
+				.Tiled_4x4,
+				.Encoded_Bytes,
+			)
+			delete(image.pixels)
+			if tex_err != .None {
+				return {}, fail_ibl(&irradiance, map_authored_error(tex_err))
+			}
+
+			irradiance = tex
+			have_irradiance = true
+		case "specular_mip":
+			append(&images, image)
+		case:
+			delete(image.pixels)
+			return {}, fail_ibl(&irradiance, .MalformedMaterial)
+		}
+	}
+	if !have_irradiance || len(images) == 0 {
+		return {}, fail_ibl(&irradiance, .MalformedMaterial)
+	}
+
+	authored := make([]memory.Authored_Image, len(images))
+	defer delete(authored)
+	for image, index in images {
+		authored[index] = memory.Authored_Image {
+			width  = image.width,
+			height = image.height,
+			pixels = image.pixels,
+		}
+	}
+
+	specular, specular_err := memory.texture_init_authored(authored, .Tiled_4x4, .Encoded_Bytes)
+	if specular_err != .None {
+		return {}, fail_ibl(&irradiance, map_authored_error(specular_err))
+	}
+	return Ibl_Environment{irradiance = irradiance, specular = specular}, .None
+}
+
+@(private = "file")
+fail_ibl :: proc(irradiance: ^memory.Texture2D, err: Asset_Error) -> Asset_Error {
+	memory.texture_destroy(irradiance)
+	return err
+}
+
+// Descriptor: base_color r g b, metallic, roughness, env_specular,
+// base_color_texture, metallic_roughness_texture, normal_map_texture,
+// ibl_manifest. Texture paths resolve relative to `base_directory`.
+load_pbr_material_buffer :: proc(
+	source: string,
+	base_directory: string,
+) -> (
+	material: Loaded_Pbr_Material,
+	err: Asset_Error,
+) {
+	material.factors = pbr.material_default()
+	if len(source) == 0 {
+		return {}, .MalformedMaterial
+	}
+
+	rest := source
+	for len(rest) > 0 {
+		newline := strings.index_byte(rest, '\n')
+		line_raw := rest if newline < 0 else rest[:newline]
+		rest = "" if newline < 0 else rest[newline + 1:]
+		line := trim_material(line_raw)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if comment := strings.index_byte(line, '#'); comment >= 0 {
+			line = trim_material(line[:comment])
+		}
+		if len(line) == 0 {
+			continue
+		}
+
+		separator := strings.index_any(line, " \t")
+		if separator < 0 {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedMaterial
+		}
+
+		key := line[:separator]
+		payload := trim_material(line[separator + 1:])
+		switch key {
+		case "base_color":
+			channels: [3]f32
+			remaining := payload
+			for index in 0 ..< 3 {
+				if len(remaining) == 0 {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedMaterial
+				}
+
+				token_end := strings.index_any(remaining, " \t")
+				token := remaining if token_end < 0 else remaining[:token_end]
+				value, value_err := pbr.parse_material_float(token)
+				if value_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedMaterial
+				}
+
+				channels[index] = vmath.saturate(value)
+				remaining = "" if token_end < 0 else trim_material(remaining[token_end + 1:])
+			}
+			if len(remaining) != 0 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedMaterial
+			}
+			material.factors.base_color = {channels[0], channels[1], channels[2]}
+		case "metallic", "roughness", "env_specular":
+			if len(payload) == 0 || has_material_separator(payload) {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedMaterial
+			}
+
+			value, value_err := pbr.parse_material_float(payload)
+			if value_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedMaterial
+			}
+			switch key {
+			case "metallic":
+				material.factors.metallic = vmath.saturate(value)
+			case "roughness":
+				material.factors.perceptual_roughness = vmath.saturate(value)
+			case:
+				material.factors.env_specular_scale = vmath.saturate(value)
+			}
+		case "base_color_texture",
+		     "metallic_roughness_texture",
+		     "normal_map_texture",
+		     "ibl_manifest":
+			if len(payload) == 0 || has_material_separator(payload) {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedMaterial
+			}
+
+			path, path_err := resolve_texture_path(base_directory, payload)
+			if path_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, path_err
+			}
+
+			defer delete(path)
+			if key == "ibl_manifest" {
+				contents, read_err := os.read_entire_file(path, context.allocator)
+				if read_err != nil {
+					loaded_pbr_material_destroy(&material)
+					return {}, .FileNotFound
+				}
+
+				defer delete(contents)
+				env, env_err := load_ibl_environment_buffer(string(contents), filepath.dir(path))
+				if env_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, env_err
+				}
+
+				material.environment = env
+				material.has_environment = true
+				continue
+			}
+
+			image, image_err := load_tga(path)
+			if image_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, image_err
+			}
+
+			defer delete(image.pixels)
+			space: memory.Texture_Color_Space =
+				key == "base_color_texture" ? .Srgb : .Encoded_Bytes
+			tex, tex_err := memory.texture_init(
+				image.width,
+				image.height,
+				image.pixels,
+				.Tiled_4x4,
+				space,
+			)
+			if tex_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, map_authored_error(tex_err)
+			}
+			switch key {
+			case "base_color_texture":
+				material.base_color_texture = tex
+				material.has_base_color_texture = true
+			case "metallic_roughness_texture":
+				material.metallic_roughness_texture = tex
+				material.has_metallic_roughness_texture = true
+			case:
+				material.normal_map_texture = tex
+				material.has_normal_map_texture = true
+			}
+		case:
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedMaterial
+		}
+	}
+	return material, .None
+}
+
+// Loads a `.rmat` file; relative texture paths resolve from its directory.
+load_pbr_material :: proc(
+	descriptor_path: string,
+) -> (
+	material: Loaded_Pbr_Material,
+	err: Asset_Error,
+) {
+	data, read_err := os.read_entire_file(descriptor_path, context.allocator)
+	if read_err != nil {
+		return {}, .FileReadFailed
+	}
+
+	defer delete(data)
+	directory := filepath.dir(descriptor_path)
+	if len(directory) == 0 {
+		directory = "."
+	}
+	return load_pbr_material_buffer(string(data), directory)
+}

@@ -40,7 +40,6 @@ split_token :: proc(text: string) -> (token: string, rest: string) {
 	return text, ""
 }
 
-@(private = "file")
 parse_material_float :: proc(token: string) -> (value: f32, err: Material_Parse_Error) {
 	if len(token) == 0 || token[0] == '+' {
 		return 0, .Malformed

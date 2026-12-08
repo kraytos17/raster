@@ -25,6 +25,8 @@ Asset_Error :: enum {
 	UnsupportedFaceIndex,
 	IndexOutOfBounds,
 	EmptyMesh,
+	MalformedMaterial,
+	InvalidMaterialPath,
 }
 
 parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
