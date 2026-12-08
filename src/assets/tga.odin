@@ -20,6 +20,11 @@ Asset_Error :: enum {
 	UnsupportedFormat,
 	AllocationFailed,
 	FileWriteFailed,
+	MalformedVertex,
+	MalformedFace,
+	UnsupportedFaceIndex,
+	IndexOutOfBounds,
+	EmptyMesh,
 }
 
 parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
