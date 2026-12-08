@@ -1,0 +1,295 @@
+package pbr
+
+import "core:math"
+import "src:vmath"
+
+foreign import libm "system:m"
+
+@(private = "file")
+foreign libm {
+	exp2f :: proc "c" (x: f32) -> f32 ---
+}
+
+PI :: f32(math.PI)
+MINIMUM_ALPHA :: f32(0.045)
+MINIMUM_COSINE :: f32(1.0e-6)
+
+Material :: struct {
+	base_color:           vmath.Vec3f, // linear-light RGB
+	metallic:             f32,
+	perceptual_roughness: f32,
+	// Image-based specular weight; 0 keeps sun-only highlights.
+	env_specular_scale:   f32,
+	clearcoat:            f32,
+	clearcoat_roughness:  f32,
+}
+
+// Default material: white base, metallic 0, roughness 1 (C++ defaults).
+material_default :: proc() -> Material {
+	return Material{base_color = {1, 1, 1}, perceptual_roughness = 1}
+}
+
+Parameters :: struct {
+	diffuse_color:   vmath.Vec3f,
+	f0:              vmath.Vec3f,
+	alpha:           f32,
+	clearcoat_alpha: f32,
+}
+
+perceptual_roughness_to_alpha :: proc(perceptual_roughness: f32) -> f32 {
+	roughness := vmath.saturate(perceptual_roughness)
+	return max(roughness * roughness, MINIMUM_ALPHA)
+}
+
+make_metallic_roughness :: proc(
+	base_color: vmath.Vec3f,
+	metallic: f32,
+	perceptual_roughness: f32,
+	clearcoat_roughness: f32 = 0,
+) -> Parameters {
+	metal := vmath.saturate(metallic)
+	dielectric_weight := 1 - metal
+	return Parameters {
+		diffuse_color = {
+			base_color.x * dielectric_weight,
+			base_color.y * dielectric_weight,
+			base_color.z * dielectric_weight,
+		},
+		f0 = {
+			0.04 * dielectric_weight + base_color.x * metal,
+			0.04 * dielectric_weight + base_color.y * metal,
+			0.04 * dielectric_weight + base_color.z * metal,
+		},
+		alpha = perceptual_roughness_to_alpha(perceptual_roughness),
+		clearcoat_alpha = perceptual_roughness_to_alpha(clearcoat_roughness),
+	}
+}
+
+// Isotropic Trowbridge-Reitz / GGX normal distribution.
+ggx_distribution :: proc(no_h: f32, alpha: f32) -> f32 {
+	nh := vmath.saturate(no_h)
+	a := max(alpha, MINIMUM_ALPHA)
+	alpha2 := a * a
+	denominator_base := nh * nh * (alpha2 - 1) + 1
+	denominator := PI * denominator_base * denominator_base
+	return alpha2 / denominator
+}
+
+// Height-correlated Smith-GGX visibility, G / (4 NoV NoL).
+smith_ggx_correlated_visibility :: proc(no_v: f32, no_l: f32, alpha: f32) -> f32 {
+	nv := vmath.saturate(no_v)
+	nl := vmath.saturate(no_l)
+	if nv <= 0 || nl <= 0 {
+		return 0
+	}
+
+	a := max(alpha, MINIMUM_ALPHA)
+	alpha2 := a * a
+	lambda_v := nl * math.sqrt(nv * nv * (1 - alpha2) + alpha2)
+	lambda_l := nv * math.sqrt(nl * nl * (1 - alpha2) + alpha2)
+	denominator := lambda_v + lambda_l
+	return denominator > 0 ? 0.5 / denominator : 0
+}
+
+fresnel_schlick :: proc(f0: f32, vo_h: f32) -> f32 {
+	cosine := vmath.saturate(vo_h)
+	one_minus_cosine := 1 - cosine
+	x2 := one_minus_cosine * one_minus_cosine
+	x4 := x2 * x2
+	x5 := x4 * one_minus_cosine
+	return f0 + (1 - f0) * x5
+}
+
+fresnel_schlick_vec :: proc(f0: vmath.Vec3f, vo_h: f32) -> vmath.Vec3f {
+	return {fresnel_schlick(f0.x, vo_h), fresnel_schlick(f0.y, vo_h), fresnel_schlick(f0.z, vo_h)}
+}
+
+// Split-sum GGX preintegrated DFG approximation (Lazarov/Karis fit).
+// Returns (A, B) for prefiltered_env * (F0 * A + B).
+integrate_brdf_approx :: proc(no_v: f32, perceptual_roughness: f32) -> vmath.Vec2f {
+	nv := vmath.saturate(no_v)
+	roughness := vmath.saturate(perceptual_roughness)
+	r_x := 1 - roughness
+	r_y := f32(0.0425) - f32(0.0275) * roughness
+	r_z := f32(1.04) - f32(0.572) * roughness
+	r_w := f32(-0.04) + f32(0.022) * roughness
+	a004 := min(r_x * r_x, exp2f(f32(-9.28) * nv)) * r_x + r_y
+	return {
+		max(f32(-1.04) * a004 + r_z, 0),
+		// Clamped at zero: a negative DFG bias would subtract reflected energy.
+		max(f32(1.04) * a004 + r_w, 0),
+	}
+}
+
+apply_split_sum_specular :: proc(
+	prefiltered_environment: vmath.Vec3f,
+	f0: vmath.Vec3f,
+	dfg: vmath.Vec2f,
+	scale: f32 = 1,
+) -> vmath.Vec3f {
+	return {
+		prefiltered_environment.x * (f0.x * dfg.x + dfg.y) * scale,
+		prefiltered_environment.y * (f0.y * dfg.x + dfg.y) * scale,
+		prefiltered_environment.z * (f0.z * dfg.x + dfg.y) * scale,
+	}
+}
+
+// Clearcoat split-sum IBL: dielectric F0 = 0.04, weighted by the coat factor.
+apply_coat_specular_irradiance :: proc(
+	prefiltered_environment: vmath.Vec3f,
+	dfg: vmath.Vec2f,
+	clearcoat: f32,
+	scale: f32 = 1,
+) -> vmath.Vec3f {
+	specular := apply_split_sum_specular(prefiltered_environment, {0.04, 0.04, 0.04}, dfg, scale)
+	return {specular.x * clearcoat, specular.y * clearcoat, specular.z * clearcoat}
+}
+
+// Dielectric clearcoat lobe over the base BRDF; base attenuated by the coat
+// transmission (1 - Fcc * clearcoat).
+apply_clearcoat_layer :: proc(
+	base_brdf: vmath.Vec3f,
+	no_h: f32,
+	no_v: f32,
+	no_l: f32,
+	vo_h: f32,
+	clearcoat_alpha: f32,
+	clearcoat: f32,
+) -> vmath.Vec3f {
+	coat_fresnel := fresnel_schlick(0.04, vo_h)
+	base_attenuation := 1 - coat_fresnel * clearcoat
+	coat_distribution := ggx_distribution(no_h, clearcoat_alpha)
+	coat_visibility := smith_ggx_correlated_visibility(no_v, no_l, clearcoat_alpha)
+	coat_scale := clearcoat * coat_distribution * coat_visibility * coat_fresnel
+	return {
+		base_brdf.x * base_attenuation + coat_scale,
+		base_brdf.y * base_attenuation + coat_scale,
+		base_brdf.z * base_attenuation + coat_scale,
+	}
+}
+
+// Direct Cook-Torrance BRDF. `light` points from the surface toward the
+// source. Not multiplied by radiance or NoL; evaluate_direct does that.
+evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> vmath.Vec3f {
+	no_l := vmath.saturate(vmath.dot(normal, light))
+	no_v := vmath.saturate(vmath.dot(normal, view))
+	if no_l <= 0 || no_v <= 0 {
+		return {}
+	}
+
+	half_sum := view + light
+	half_length_squared := vmath.length_squared(half_sum)
+	if !(half_length_squared > 0) ||
+	   math.is_inf(half_length_squared) ||
+	   math.is_nan(half_length_squared) {
+		return {}
+	}
+
+	half_vector := vmath.normalize(half_sum)
+	no_h := vmath.saturate(vmath.dot(normal, half_vector))
+	vo_h := vmath.saturate(vmath.dot(view, half_vector))
+	parameters := make_metallic_roughness(
+		material.base_color,
+		material.metallic,
+		material.perceptual_roughness,
+		material.clearcoat_roughness,
+	)
+
+	distribution := ggx_distribution(no_h, parameters.alpha)
+	visibility := smith_ggx_correlated_visibility(no_v, no_l, parameters.alpha)
+	fresnel := fresnel_schlick_vec(parameters.f0, vo_h)
+	specular_scale := distribution * visibility
+	diffuse_scale := 1 / PI
+	coat := vmath.saturate(material.clearcoat)
+	base_brdf := vmath.Vec3f {
+		parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale + fresnel.x * specular_scale,
+		parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale + fresnel.y * specular_scale,
+		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale + fresnel.z * specular_scale,
+	}
+	// Uncoated fast path: exact legacy expression.
+	if coat == 0 {
+		return base_brdf
+	}
+	return apply_clearcoat_layer(
+		base_brdf,
+		no_h,
+		no_v,
+		no_l,
+		vo_h,
+		parameters.clearcoat_alpha,
+		coat,
+	)
+}
+
+// One directional-light contribution. Shadow visibility scales incident
+// radiance only, not the BRDF or albedo.
+evaluate_direct :: proc(
+	material: Material,
+	normal, view, light: vmath.Vec3f,
+	sun_radiance: vmath.Vec3f = {1, 1, 1},
+	visibility: f32 = 1,
+) -> vmath.Vec3f {
+	no_l := vmath.saturate(vmath.dot(normal, light))
+	if no_l <= 0 || vmath.saturate(visibility) <= 0 {
+		return {}
+	}
+
+	brdf := evaluate_brdf(material, normal, view, light)
+	scale := no_l * vmath.saturate(visibility)
+	return {
+		brdf.x * sun_radiance.x * scale,
+		brdf.y * sun_radiance.y * scale,
+		brdf.z * sun_radiance.z * scale,
+	}
+}
+
+// Octahedral direction encoding to [0, 1]^2 with lower-hemisphere fold.
+// sign(0) is +1; a zero vector maps to the center.
+octahedral_encode :: proc(direction: vmath.Vec3f) -> vmath.Vec2f {
+	extent := abs(direction.x) + abs(direction.y) + abs(direction.z)
+	scale: f32 = extent > 0 ? 1 / extent : 0
+	folded_x := direction.x * scale
+	folded_y := direction.y * scale
+	folded_z := direction.z * scale
+	sign_x: f32 = folded_x < 0 ? -1 : 1
+	sign_y: f32 = folded_y < 0 ? -1 : 1
+	if folded_z >= 0 {
+		return {folded_x * 0.5 + 0.5, folded_y * 0.5 + 0.5}
+	}
+	return {(1 - abs(folded_y)) * sign_x * 0.5 + 0.5, (1 - abs(folded_x)) * sign_y * 0.5 + 0.5}
+}
+
+// Prefiltered GGX mip by perceptual roughness: level 0 is the mirror
+// environment, the last level the broadest convolution.
+env_specular_lod :: proc(perceptual_roughness: f32, levels: int) -> f32 {
+	if levels == 0 {
+		return 0
+	}
+
+	max_lod := f32(levels - 1)
+	return vmath.saturate(perceptual_roughness) * max_lod
+}
+
+// Combine per-draw factors with texture samples. mr_linear: G = roughness,
+// B = metallic (R/A ignored). Clearcoat stays factors-only.
+resolve_textured_material :: proc(
+	factors: Material,
+	base_linear: vmath.Vec3f,
+	mr_linear: vmath.Vec3f,
+	has_mr_texture: bool,
+) -> Material {
+	metallic := vmath.saturate(factors.metallic * (has_mr_texture ? mr_linear.z : 1))
+	roughness := vmath.saturate(factors.perceptual_roughness * (has_mr_texture ? mr_linear.y : 1))
+	return Material {
+		base_color = {
+			vmath.saturate(factors.base_color.x * base_linear.x),
+			vmath.saturate(factors.base_color.y * base_linear.y),
+			vmath.saturate(factors.base_color.z * base_linear.z),
+		},
+		metallic = metallic,
+		perceptual_roughness = roughness,
+		env_specular_scale = factors.env_specular_scale,
+		clearcoat = vmath.saturate(factors.clearcoat),
+		clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness),
+	}
+}

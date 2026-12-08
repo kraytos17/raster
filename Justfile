@@ -29,6 +29,7 @@ test:
     {{ odin }} test src/memory {{ collection }}
     {{ odin }} test src/raster {{ collection }}
     {{ odin }} test src/render {{ collection }}
+    {{ odin }} test src/pbr {{ collection }}
 
 # Remove build outputs.
 clean:
