@@ -84,3 +84,9 @@ render_scene_diffuse :: proc(
 	}
 	return draw_floor_mesh(fb, &shader, mesh)
 }
+
+// Movement speed grows with distance from the origin, clamped to [2.5, 20]
+// so zoom stays responsive (mirrors free_look_movement_speed).
+free_look_movement_speed :: proc(position: vmath.Vec3f) -> f32 {
+	return clamp(vmath.length(position) * 0.8, 2.5, 20)
+}
