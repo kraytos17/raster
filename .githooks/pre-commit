@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Fast checks for staged files: whitespace errors plus an Odin
+# parse/type-check of the touched packages. Full tests stay explicit.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if ! git diff --cached --check; then
+    echo "pre-commit: fix staged whitespace errors" >&2
+    exit 1
+fi
+
+mapfile -d '' staged_odin < <(
+    git diff --cached --name-only -z --diff-filter=ACMR -- '*.odin'
+)
+
+if ((${#staged_odin[@]} == 0)); then
+    exit 0
+fi
+
+odin_bin="${ODIN_BIN:-odin}"
+if ! command -v "$odin_bin" >/dev/null 2>&1; then
+    echo "pre-commit: $odin_bin not found; install Odin to check staged code" >&2
+    exit 1
+fi
+
+declare -A packages
+for file in "${staged_odin[@]}"; do
+    packages["$(dirname "$file")"]=1
+done
+
+for pkg in "${!packages[@]}"; do
+    if ! "$odin_bin" check "$pkg"; then
+        echo "pre-commit: odin check failed for $pkg" >&2
+        exit 1
+    fi
+done
+
+echo "pre-commit: staged Odin checks OK"

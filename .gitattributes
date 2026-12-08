@@ -47,3 +47,6 @@ CMakeLists.txt  text
 *.dylib         binary
 *.dll           binary
 *.exe           binary
+
+# Odin
+*.odin          text diff=odin

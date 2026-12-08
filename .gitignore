@@ -22,3 +22,6 @@ Testing/
 
 # Local planning documents
 plan/
+
+# Odin build outputs
+/raster

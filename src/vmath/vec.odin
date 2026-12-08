@@ -1,0 +1,54 @@
+package vmath
+
+import cm "core:math"
+
+Vec2f :: distinct [2]f32
+Vec3f :: distinct [3]f32
+Vec4f :: distinct [4]f32
+
+dot :: proc {
+	dot2,
+	dot3,
+	dot4,
+}
+
+dot2 :: proc(a, b: Vec2f) -> f32 {
+	return a.x * b.x + a.y * b.y
+}
+
+dot3 :: proc(a, b: Vec3f) -> f32 {
+	return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+dot4 :: proc(a, b: Vec4f) -> f32 {
+	return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+}
+
+cross :: proc(a, b: Vec3f) -> Vec3f {
+	return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+}
+
+length_squared :: proc(a: Vec3f) -> f32 {
+	return dot(a, a)
+}
+
+length :: proc(a: Vec3f) -> f32 {
+	return cm.sqrt(length_squared(a))
+}
+
+// Normalizes to unit length; the zero vector normalizes to the zero vector
+// instead of producing NaNs (callers rely on well-defined output).
+// NOTE: per-component division, not multiplication by a reciprocal:
+// x * (1/len) rounds twice and is not bit-identical to x / len.
+normalize :: proc(a: Vec3f) -> Vec3f {
+	len := length(a)
+	if len == 0 {
+		return {}
+	}
+	return {a.x / len, a.y / len, a.z / len}
+}
+
+// Clamp to [0, 1]; mirrors raster::saturate.
+saturate :: proc(value: f32) -> f32 {
+	return clamp(value, 0, 1)
+}

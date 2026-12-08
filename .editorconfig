@@ -21,3 +21,6 @@ indent_size = 4
 
 [*.yml]
 indent_size = 2
+
+[*.odin]
+indent_style = tab
