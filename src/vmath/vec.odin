@@ -48,6 +48,16 @@ normalize :: proc(a: Vec3f) -> Vec3f {
 	return {a.x / len, a.y / len, a.z / len}
 }
 
+// Weighted sum a*w0 + b*w1 + c*w2, left-to-right like the C++ lerp3.
+// Works for f32 and any Vec*f (element-wise).
+lerp3 :: proc(a, b, c: $T, w0, w1, w2: f32) -> T {
+	return a * w0 + b * w1 + c * w2
+}
+
+xyz :: proc(v: Vec4f) -> Vec3f {
+	return {v.x, v.y, v.z}
+}
+
 // Clamp to [0, 1]; mirrors raster::saturate.
 saturate :: proc(value: f32) -> f32 {
 	return clamp(value, 0, 1)
