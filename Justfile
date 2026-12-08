@@ -25,6 +25,7 @@ check:
 test:
     {{ odin }} test src/vmath
     {{ odin }} test src/assets
+    {{ odin }} test src/memory
 
 # Remove build outputs.
 clean:

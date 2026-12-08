@@ -12,7 +12,8 @@ framebuffer checksums in `docs/perf-history.md` are the acceptance gate.
 ## Status: M0 skeleton
 
 Working: `vmath` (vectors), `assets` (TGA load/save, float-parse
-gate), SDL shell (presents the clear color, exits on its own). Everything
+gate), `memory` (aligned framebuffer, resize, clear-tile), SDL shell
+(presents the clear color, exits on its own). Everything else
 else (rasterizer, textures, scene, PBR, threading, benchmarks) is future
 milestones — see `~/.opencode/plan/raster-odin-port.md` (updated for the
 in-place branch port).
@@ -43,6 +44,7 @@ src/
   main/     SDL shell (package main, entry point)
   vmath/    Vec2f/Vec3f/Vec4f as distinct fixed arrays + dot/cross/normalize
   assets/   TGA load/save, float-parse differential gate
+  memory/   64-byte aligned framebuffer (resize, clear-tile)
 assets/     shared textures, models, materials (also used by legacy-impl)
 scripts/    shared tooling (also used by legacy-impl)
 docs/       project history; checksums are the cross-language oracle

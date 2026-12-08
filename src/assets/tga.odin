@@ -3,6 +3,7 @@
 // order, top-left normalized row-major 0xAARRGGBB storage.
 package assets
 
+import "core:encoding/endian"
 import "core:os"
 
 Tga_Image :: struct {
@@ -20,14 +21,6 @@ Asset_Error :: enum {
 	FileWriteFailed,
 }
 
-@(private)
-read_u16_le :: proc(data: []byte, offset: int) -> (u16, bool) {
-	if offset < 0 || len(data) - offset < size_of(u16) {
-		return 0, false
-	}
-	return u16(data[offset]) | u16(data[offset + 1]) << 8, true
-}
-
 parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
 	HEADER_SIZE :: 18
 	if len(data) < HEADER_SIZE {
@@ -37,8 +30,8 @@ parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
 	id_length := int(data[0])
 	color_map_type := data[1]
 	image_type := data[2]
-	width, width_ok := read_u16_le(data, 12)
-	height, height_ok := read_u16_le(data, 14)
+	width, width_ok := endian.get_u16(data[12:], .Little)
+	height, height_ok := endian.get_u16(data[14:], .Little)
 	bits_per_pixel := data[16]
 	descriptor := data[17]
 	if !width_ok || !height_ok {
