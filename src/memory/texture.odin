@@ -1,0 +1,503 @@
+package memory
+
+import cm "core:math"
+import "core:math/bits"
+import "core:mem"
+import "src:vmath"
+
+Texture_Layout :: enum u8 {
+	Row_Major,
+	Tiled_4x4, // 4x4 tiles, row-major tiles, row-major within a tile
+	Morton, // Z-order over the padded square
+}
+
+Texture_Color_Space :: enum u8 {
+	Encoded_Bytes, // historical byte-domain filtering
+	Srgb, // decode RGB to linear before filtering; alpha stays linear
+}
+
+Texture_Error :: enum {
+	None,
+	Invalid_Dimensions,
+	Pixel_Count_Mismatch,
+	Empty_Mip_Chain,
+	Out_Of_Memory,
+}
+
+Texture_Level :: struct {
+	width, height: int,
+	layout:        Texture_Layout,
+	texels:        []u32,
+	width_f:       f32,
+	height_f:      f32,
+}
+
+Texture2D :: struct {
+	levels:      [dynamic]Texture_Level,
+	color_space: Texture_Color_Space,
+	allocator:   mem.Allocator,
+}
+
+// Exact sRGB EOTF used as the source for the byte LUT below.
+srgb_to_linear :: proc(encoded: f32) -> f32 {
+	value := clamp(encoded, 0, 1)
+	if value <= 0.04045 {
+		return value / 12.92
+	}
+	return cm.pow((value + 0.055) / 1.055, 2.4)
+}
+
+linear_to_srgb :: proc(linear: f32) -> f32 {
+	value := clamp(linear, 0, 1)
+	if value == 0 || value == 1 {
+		return value
+	}
+	if value <= 0.0031308 {
+		return value * 12.92
+	}
+	return 1.055 * cm.pow(value, 1 / 2.4) - 0.055
+}
+
+@(private)
+srgb_byte_table: [256]f32
+
+@(init, private)
+init_srgb_byte_table :: proc "contextless" () {
+	context = {}
+	for index in 0 ..< 256 {
+		srgb_byte_table[index] = srgb_to_linear(f32(index) / 255)
+	}
+}
+
+srgb_byte_to_linear :: proc(byte: u32) -> f32 {
+	return srgb_byte_table[byte & 0xFF]
+}
+
+// Round-half-up for non-negative values in [0, 255].
+quantize_channel :: proc(value: f32) -> u32 {
+	return u32(value + 0.5)
+}
+
+// Packs four channels (B, G, R, A order) into 0xAARRGGBB, one rounding each.
+pack_channels :: proc(channels: [4]f32) -> u32 {
+	result: u32
+	for channel in 0 ..< 4 {
+		shift := u32(channel * 8)
+		result |= (quantize_channel(channels[channel]) & 0xFF) << shift
+	}
+	return result
+}
+
+// Index of (row, col) in a `width` x `height` level stored with `layout`.
+layout_index :: proc(layout: Texture_Layout, width, height, row, col: int) -> int {
+	switch layout {
+	case .Row_Major:
+		return row * width + col
+	case .Tiled_4x4:
+		tiles_x := (width + 3) / 4
+		tile := (row / 4) * tiles_x + col / 4
+		in_tile := (row % 4) * 4 + col % 4
+		return tile * 16 + in_tile
+	case .Morton:
+		side := morton_padded_side(width, height)
+		bit_count := bits.len(uint(side - 1))
+		morton := 0
+		for bit in 0 ..< bit_count {
+			morton |= ((col >> uint(bit)) & 1) << uint(2 * bit)
+			morton |= ((row >> uint(bit)) & 1) << uint(2 * bit + 1)
+		}
+		return morton
+	}
+	return 0
+}
+
+@(private)
+morton_padded_side :: proc(width, height: int) -> int {
+	// std::bit_ceil(max(width, height)) for width, height >= 1.
+	return 1 << uint(bits.len(uint(max(width, height) - 1)))
+}
+
+// Texels a level occupies in memory for `layout`.
+layout_span :: proc(layout: Texture_Layout, width, height: int) -> int {
+	switch layout {
+	case .Row_Major:
+		return width * height
+	case .Tiled_4x4:
+		return ((width + 3) / 4) * ((height + 3) / 4) * 16
+	case .Morton:
+		side := morton_padded_side(width, height)
+		return side * side
+	}
+	return 0
+}
+
+@(private)
+make_level :: proc(
+	width, height: int,
+	layout: Texture_Layout,
+	allocator: mem.Allocator,
+) -> (
+	level: Texture_Level,
+	err: Texture_Error,
+) {
+	span := layout_span(layout, width, height)
+	texels, alloc_err := make([]u32, span, allocator)
+	if alloc_err != nil {
+		return {}, .Out_Of_Memory
+	}
+	return Texture_Level {
+			width = width,
+			height = height,
+			layout = layout,
+			texels = texels,
+			width_f = f32(width),
+			height_f = f32(height),
+		},
+		.None
+}
+
+// Builds a texture from row-major pixels, then generates a box-filtered mip
+// chain down to 1x1 (linear-light averaging for sRGB textures).
+texture_init :: proc(
+	width, height: int,
+	pixels: []u32,
+	layout: Texture_Layout = .Row_Major,
+	color_space: Texture_Color_Space = .Encoded_Bytes,
+	allocator := context.allocator,
+) -> (
+	tex: Texture2D,
+	err: Texture_Error,
+) {
+	if width <= 0 || height <= 0 {
+		return {}, .Invalid_Dimensions
+	}
+	if len(pixels) != width * height {
+		return {}, .Pixel_Count_Mismatch
+	}
+
+	tex.color_space = color_space
+	tex.allocator = allocator
+	tex.levels = make([dynamic]Texture_Level, 0, 1, allocator)
+	base, base_err := make_level(width, height, layout, allocator)
+	if base_err != .None {
+		texture_destroy(&tex)
+		return {}, base_err
+	}
+
+	append(&tex.levels, base)
+	for row in 0 ..< height {
+		for col in 0 ..< width {
+			base.texels[layout_index(layout, width, height, row, col)] = pixels[row * width + col]
+		}
+	}
+	if mip_err := build_mips(&tex); mip_err != .None {
+		texture_destroy(&tex)
+		return {}, mip_err
+	}
+	return tex, .None
+}
+
+texture_destroy :: proc(tex: ^Texture2D) {
+	for &level in tex.levels {
+		delete(level.texels, tex.allocator)
+	}
+
+	delete(tex.levels)
+	tex.levels = nil
+}
+
+texture_level_count :: proc(tex: ^Texture2D) -> int {
+	return len(tex.levels)
+}
+
+@(private)
+clamp_level :: proc(tex: ^Texture2D, level: int) -> int {
+	return min(level, len(tex.levels) - 1)
+}
+
+@(private)
+build_mips :: proc(tex: ^Texture2D) -> Texture_Error {
+	srgb := tex.color_space == .Srgb
+	for {
+		source := tex.levels[len(tex.levels) - 1]
+		if source.width <= 1 && source.height <= 1 {
+			break
+		}
+
+		next_width := max((source.width + 1) / 2, 1)
+		next_height := max((source.height + 1) / 2, 1)
+		dst, dest_err := make_level(next_width, next_height, source.layout, tex.allocator)
+		if dest_err != .None {
+			return dest_err
+		}
+		for y in 0 ..< next_height {
+			for x in 0 ..< next_width {
+				sums: [4]u32
+				linear_sums: [4]f32
+				sample_count: u32
+				for dy in 0 ..< 2 {
+					for dx in 0 ..< 2 {
+						source_x := min(x * 2 + dx, source.width - 1)
+						source_y := min(y * 2 + dy, source.height - 1)
+						texel :=
+							source.texels[layout_index(source.layout, source.width, source.height, source_y, source_x)]
+						for channel in 0 ..< 4 {
+							shift := u32(channel * 8)
+							byte := (texel >> shift) & 0xFF
+							sums[channel] += byte
+							value := f32(byte)
+							if srgb && channel < 3 {
+								value = srgb_byte_to_linear(byte)
+							}
+							linear_sums[channel] += value
+						}
+						sample_count += 1
+					}
+				}
+
+				result: u32
+				if srgb {
+					averaged: [4]f32
+					for channel in 0 ..< 4 {
+						if channel < 3 {
+							averaged[channel] = linear_sums[channel] / f32(sample_count)
+						} else {
+							averaged[channel] = f32(sums[channel]) / f32(sample_count) / 255
+						}
+					}
+					for channel in 0 ..< 3 {
+						averaged[channel] = linear_to_srgb(averaged[channel]) * 255
+					}
+
+					averaged[3] *= 255
+					result = pack_channels(averaged)
+				} else {
+					for channel in 0 ..< 4 {
+						shift := u32(channel * 8)
+						result |= ((sums[channel] / sample_count) & 0xFF) << shift
+					}
+				}
+				dst.texels[layout_index(dst.layout, next_width, next_height, y, x)] = result
+			}
+		}
+		append(&tex.levels, dst)
+	}
+	return .None
+}
+
+// Nearest texel with fractional wrap (the level chosen by clamping).
+texture_sample_nearest :: proc(tex: ^Texture2D, u, v: f32, mip_level := 0) -> u32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	wrap :: proc(coordinate: f32) -> f32 {
+		fractional := coordinate - cm.floor(coordinate)
+		return clamp(fractional, 0, 0.99999994)
+	}
+
+	x := int(wrap(u) * mip.width_f)
+	y := int(wrap(v) * mip.height_f)
+	return mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+}
+
+// Four corner texels and fractions for bilinear filtering, wrapping at the
+// edges. Corner order: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
+@(private)
+bilinear_corners :: proc(
+	mip: Texture_Level,
+	u, v: f32,
+) -> (
+	corners: [4]u32,
+	fraction_x, fraction_y: f32,
+) {
+	wrap :: proc(coordinate: f32) -> f32 {
+		return coordinate - cm.floor(coordinate)
+	}
+
+	texel_x := wrap(u) * mip.width_f - 0.5
+	texel_y := wrap(v) * mip.height_f - 0.5
+	floored_x := cm.floor(texel_x)
+	floored_y := cm.floor(texel_y)
+	base_x := i32(floored_x)
+	base_y := i32(floored_y)
+	fraction_x = texel_x - floored_x
+	fraction_y = texel_y - floored_y
+	// base is in [-1, extent - 1], so each wrap needs one side only.
+	wrap_base :: proc(base: i32, extent: int) -> int {
+		signed := i32(extent)
+		return int(base < 0 ? base + signed : base)
+	}
+
+	wrap_next :: proc(base: i32, extent: int) -> int {
+		signed := i32(extent)
+		next := base + 1
+		return int(next >= signed ? next - signed : next)
+	}
+
+	x0 := wrap_base(base_x, mip.width)
+	x1 := wrap_next(base_x, mip.width)
+	y0 := wrap_base(base_y, mip.height)
+	y1 := wrap_next(base_y, mip.height)
+
+	corners[0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
+	corners[1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
+	corners[2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
+	corners[3] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x1)]
+	return
+}
+
+// Bilinear in byte units, one rounding per channel at pack time.
+@(private)
+sample_bilinear_channels :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	corners, fx, fy := bilinear_corners(mip, u, v)
+	wx0 := 1 - fx
+	wy0 := 1 - fy
+	result: [4]f32
+	for channel in 0 ..< 4 {
+		shift := u32(channel * 8)
+		v00 := f32((corners[0] >> shift) & 0xFF)
+		v10 := f32((corners[1] >> shift) & 0xFF)
+		v01 := f32((corners[2] >> shift) & 0xFF)
+		v11 := f32((corners[3] >> shift) & 0xFF)
+		result[channel] = (v00 * wx0 + v10 * fx) * wy0 + (v01 * wx0 + v11 * fx) * fy
+	}
+	return result
+}
+
+// Bilinear in linear units for sRGB textures (RGB decoded, alpha /255).
+@(private)
+sample_bilinear_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	corners, fx, fy := bilinear_corners(mip, u, v)
+	wx0 := 1 - fx
+	wy0 := 1 - fy
+	srgb := tex.color_space == .Srgb
+	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
+		shift := u32(channel * 8)
+		if srgb && channel < 3 {
+			return srgb_byte_to_linear((texel >> shift) & 0xFF)
+		}
+		return f32((texel >> shift) & 0xFF) / 255
+	}
+
+	result: [4]f32
+	for channel in 0 ..< 4 {
+		v00 := decode(corners[0], channel, srgb)
+		v10 := decode(corners[1], channel, srgb)
+		v01 := decode(corners[2], channel, srgb)
+		v11 := decode(corners[3], channel, srgb)
+		result[channel] = (v00 * wx0 + v10 * fx) * wy0 + (v01 * wx0 + v11 * fx) * fy
+	}
+	return result
+}
+
+// Trilinear, packed output. sRGB textures mix in linear light and re-encode.
+texture_sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
+	top := f32(len(tex.levels) - 1)
+	clamped_lod := clamp(lod, 0, top)
+	low_level := int(cm.floor(clamped_lod))
+	high_level := min(low_level + 1, len(tex.levels) - 1)
+	fraction := clamped_lod - f32(low_level)
+	srgb := tex.color_space == .Srgb
+	if low_level == high_level {
+		if srgb {
+			low := sample_bilinear_linear(tex, u, v, low_level)
+			encoded := [4]f32 {
+				linear_to_srgb(low[0]) * 255,
+				linear_to_srgb(low[1]) * 255,
+				linear_to_srgb(low[2]) * 255,
+				low[3] * 255,
+			}
+			return pack_channels(encoded)
+		}
+		return pack_channels(sample_bilinear_channels(tex, u, v, low_level))
+	}
+	if srgb {
+		low := sample_bilinear_linear(tex, u, v, low_level)
+		high := sample_bilinear_linear(tex, u, v, high_level)
+		mix :: proc(a, b: f32, t: f32) -> f32 {
+			return a + (b - a) * t
+		}
+
+		encoded := [4]f32 {
+			linear_to_srgb(mix(low[0], high[0], fraction)) * 255,
+			linear_to_srgb(mix(low[1], high[1], fraction)) * 255,
+			linear_to_srgb(mix(low[2], high[2], fraction)) * 255,
+			mix(low[3], high[3], fraction) * 255,
+		}
+		return pack_channels(encoded)
+	}
+
+	low := sample_bilinear_channels(tex, u, v, low_level)
+	high := sample_bilinear_channels(tex, u, v, high_level)
+	mixed: [4]f32
+	for channel in 0 ..< 4 {
+		mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
+	}
+	return pack_channels(mixed)
+}
+
+// Linear-light RGBA. Packed channels are B,G,R,A, so the public R,G,B,A
+// order reads indices 2,1,0,3.
+texture_sample_trilinear_linear :: proc(tex: ^Texture2D, u, v, lod: f32) -> vmath.Vec4f {
+	top := f32(len(tex.levels) - 1)
+	clamped_lod := clamp(lod, 0, top)
+	low_level := int(cm.floor(clamped_lod))
+	high_level := min(low_level + 1, len(tex.levels) - 1)
+	fraction := clamped_lod - f32(low_level)
+	low := sample_bilinear_linear(tex, u, v, low_level)
+	if low_level == high_level {
+		return {low[2], low[1], low[0], low[3]}
+	}
+
+	high := sample_bilinear_linear(tex, u, v, high_level)
+	return {
+		low[2] + (high[2] - low[2]) * fraction,
+		low[1] + (high[1] - low[1]) * fraction,
+		low[0] + (high[0] - low[0]) * fraction,
+		low[3] + (high[3] - low[3]) * fraction,
+	}
+}
+
+// Per-quad UV derivatives from a 2x2 lane arrangement (0,1 top; 2,3 bottom).
+Quad_Derivatives :: struct {
+	duv_dx: vmath.Vec2f,
+	duv_dy: vmath.Vec2f,
+}
+
+quad_derivatives :: proc(uv: [4]vmath.Vec2f) -> Quad_Derivatives {
+	return {
+		duv_dx = {
+			((uv[1].x - uv[0].x) + (uv[3].x - uv[2].x)) * 0.5,
+			((uv[1].y - uv[0].y) + (uv[3].y - uv[2].y)) * 0.5,
+		},
+		duv_dy = {
+			((uv[2].x - uv[0].x) + (uv[3].x - uv[1].x)) * 0.5,
+			((uv[2].y - uv[0].y) + (uv[3].y - uv[1].y)) * 0.5,
+		},
+	}
+}
+
+// Mip LOD from texel-space derivative lengths, clamped at zero.
+mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: int) -> f32 {
+	w := f32(texture_width)
+	h := f32(texture_height)
+	dx_x := derivatives.duv_dx.x * w
+	dx_y := derivatives.duv_dx.y * h
+	dy_x := derivatives.duv_dy.x * w
+	dy_y := derivatives.duv_dy.y * h
+
+	length :: proc(x, y: f32) -> f32 {
+		return cm.sqrt(x * x + y * y)
+	}
+
+	rho := max(length(dx_x, dx_y), length(dy_x, dy_y))
+	return max(cm.log2(max(rho, 1)), 0)
+}
+
+texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [4]u32 {
+	out: [4]u32
+	for lane in 0 ..< 4 {
+		out[lane] = texture_sample_trilinear(tex, u[lane], v[lane], lod)
+	}
+	return out
+}

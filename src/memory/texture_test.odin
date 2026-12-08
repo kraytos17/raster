@@ -1,0 +1,218 @@
+package memory
+
+import "core:testing"
+import "src:vmath"
+
+@(test)
+test_morton_and_tiled_layouts_are_unique_and_exhaustive :: proc(t: ^testing.T) {
+	for layout in ([]Texture_Layout{.Morton, .Tiled_4x4}) {
+		span := layout_span(layout, 8, 8)
+		seen := make([]u8, span)
+		defer delete(seen)
+		for y in 0 ..< 8 {
+			for x in 0 ..< 8 {
+				idx := layout_index(layout, 8, 8, y, x)
+				testing.expectf(t, idx >= 0 && idx < span, "%v index in span", layout)
+				testing.expectf(t, seen[idx] == 0, "%v index unique", layout)
+				seen[idx] = 1
+			}
+		}
+		for value in seen {
+			testing.expectf(t, value == 1, "%v exhaustive", layout)
+		}
+	}
+}
+
+@(test)
+test_swizzled_layouts_bijective_for_padded_dimensions :: proc(t: ^testing.T) {
+	// 5x7 pads to 8x8 (Morton) or 2x2 tiles (4x4): 35 texels, not exhaustive.
+	for layout in ([]Texture_Layout{.Morton, .Tiled_4x4}) {
+		span := layout_span(layout, 7, 5)
+		seen := make([]u8, span)
+		defer delete(seen)
+		for y in 0 ..< 5 {
+			for x in 0 ..< 7 {
+				idx := layout_index(layout, 7, 5, y, x)
+				testing.expectf(t, seen[idx] == 0, "%v index unique", layout)
+				seen[idx] = 1
+			}
+		}
+		count := 0
+		for value in seen {
+			count += int(value)
+		}
+		testing.expectf(t, count == 35, "%v covers 35 texels, got %d", layout, count)
+	}
+}
+
+@(test)
+test_mip_lod_of_unit_derivatives_matches_size :: proc(t: ^testing.T) {
+	d := Quad_Derivatives {
+		duv_dx = {1, 0},
+		duv_dy = {0, 1},
+	}
+	testing.expect_value(t, mip_lod(d, 256, 256), f32(8))
+	testing.expect_value(t, mip_lod(d, 64, 64), f32(6))
+}
+
+@(test)
+test_bilinear_blending_rounds_half_up_and_wraps :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := texture_init(2, 2, pixels)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	// blend(0, 255, 0.5) = 127.5 rounds to 128; blend at 0.25 gives 64.
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.5, 0.5, 0), u32(0xFF808080))
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.375, 0.5, 0), u32(0xFF404040))
+	// U wraps: 0.125 -> texel -0.25 (base -1 wraps to last column);
+	// 0.875 -> texel 1.25 (base + 1 wraps to column 0).
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.125, 0.5, 0), u32(0xFF404040))
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFBFBFBF))
+}
+
+@(test)
+test_srgb_transfer_functions_pin_reference_values :: proc(t: ^testing.T) {
+	testing.expect_value(t, srgb_to_linear(0), f32(0))
+	testing.expect(
+		t,
+		srgb_to_linear(0.04045) > 0.0031307 && srgb_to_linear(0.04045) < 0.0031309,
+		"toe",
+	)
+	testing.expect(
+		t,
+		srgb_to_linear(0.5) > 0.214040 && srgb_to_linear(0.5) < 0.214042,
+		"mid decode",
+	)
+	testing.expect_value(t, srgb_to_linear(1), f32(1))
+
+	testing.expect_value(t, linear_to_srgb(0), f32(0))
+	testing.expect(
+		t,
+		linear_to_srgb(0.0031308) > 0.04044 && linear_to_srgb(0.0031308) < 0.04046,
+		"toe encode",
+	)
+	testing.expect(t, linear_to_srgb(0.5) > 0.73535 && linear_to_srgb(0.5) < 0.73537, "mid encode")
+	testing.expect_value(t, linear_to_srgb(1), f32(1))
+	testing.expect_value(t, srgb_to_linear(-1), f32(0))
+	testing.expect_value(t, srgb_to_linear(2), f32(1))
+	testing.expect_value(t, linear_to_srgb(-1), f32(0))
+	testing.expect_value(t, linear_to_srgb(2), f32(1))
+}
+
+@(test)
+test_srgb_byte_lookup_matches_transfer_function :: proc(t: ^testing.T) {
+	for byte in u32(0) ..< 256 {
+		encoded := f32(byte) / 255
+		testing.expectf(t, srgb_byte_to_linear(byte) == srgb_to_linear(encoded), "byte %d", byte)
+	}
+}
+
+@(test)
+test_srgb_texture_filters_and_builds_mips_in_linear_light :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000}
+	legacy, legacy_err := texture_init(2, 2, pixels)
+	testing.expect_value(t, legacy_err, Texture_Error.None)
+	defer texture_destroy(&legacy)
+	srgb, srgb_err := texture_init(2, 2, pixels, .Row_Major, .Srgb)
+	testing.expect_value(t, srgb_err, Texture_Error.None)
+	defer texture_destroy(&srgb)
+
+	// Compatibility mode keeps the byte-space midpoint (128).
+	testing.expect_value(t, texture_sample_trilinear(&legacy, 0.5, 0.5, 0), u32(0xFF808080))
+	// sRGB averages in linear light: 0.5 linear -> ~0.7354 encoded -> 188.
+	testing.expect_value(t, texture_sample_trilinear(&srgb, 0.5, 0.5, 0), u32(0xFFBCBCBC))
+	lin := texture_sample_trilinear_linear(&srgb, 0.5, 0.5, 0)
+	testing.expect_value(t, lin.x, f32(0.5))
+	testing.expect_value(t, lin.y, f32(0.5))
+	testing.expect_value(t, lin.z, f32(0.5))
+
+	// Channel order: packed 0xAARRGGBB must come back as R,G,B,A.
+	color_order, co_err := texture_init(1, 1, []u32{0xFF204080}, .Row_Major, .Srgb)
+	testing.expect_value(t, co_err, Texture_Error.None)
+	defer texture_destroy(&color_order)
+	co := texture_sample_trilinear_linear(&color_order, 0.5, 0.5, 0)
+	testing.expect(t, co.z > co.y && co.y > co.x, "B > G > R ordering in linear R,G,B")
+	testing.expect_value(t, texture_sample_trilinear(&color_order, 0.5, 0.5, 0), u32(0xFF204080))
+
+	// Generated 1x1 mip averages in linear light and is stored as sRGB bytes.
+	testing.expect_value(t, texture_level_count(&srgb), 2)
+	testing.expect_value(t, srgb.levels[1].texels[0], u32(0xFFBCBCBC))
+	testing.expect_value(t, texture_sample_trilinear(&srgb, 0.5, 0.5, 1), u32(0xFFBCBCBC))
+	mip_lin := texture_sample_trilinear_linear(&srgb, 0.5, 0.5, 1)
+	testing.expect(t, mip_lin.x > 0.5 && mip_lin.x < 0.504, "mip red near 0.5 linear")
+	testing.expect(t, mip_lin.y > 0.5 && mip_lin.y < 0.504, "mip green near 0.5 linear")
+	testing.expect(t, mip_lin.z > 0.5 && mip_lin.z < 0.504, "mip blue near 0.5 linear")
+
+	// Alpha is linear data: 0/255 midpoint is 127.5 -> 128.
+	alpha, alpha_err := texture_init(2, 1, []u32{0x00000000, 0xFFFFFFFF}, .Row_Major, .Srgb)
+	testing.expect_value(t, alpha_err, Texture_Error.None)
+	defer texture_destroy(&alpha)
+	testing.expect_value(t, texture_sample_trilinear(&alpha, 0.5, 0.5, 0), u32(0x80BCBCBC))
+	testing.expect_value(t, texture_sample_trilinear_linear(&alpha, 0.5, 0.5, 0).w, f32(0.5))
+}
+
+@(test)
+test_mip_chain_reaches_1x1_and_nearest_wraps :: proc(t: ^testing.T) {
+	pixels := make([]u32, 16)
+	defer delete(pixels)
+	for index in 0 ..< 16 {
+		pixels[index] = index < 8 ? 0xFF000000 : 0xFFFFFFFF
+	}
+	tex, err := texture_init(4, 4, pixels)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	testing.expect_value(t, texture_level_count(&tex), 3)
+	testing.expect_value(t, tex.levels[0].width, 4)
+	testing.expect_value(t, tex.levels[1].width, 2)
+	testing.expect_value(t, tex.levels[2].width, 1)
+	testing.expect_value(t, tex.levels[2].height, 1)
+	testing.expect_value(t, texture_sample_nearest(&tex, 0.1, 0.1), u32(0xFF000000))
+	testing.expect_value(t, texture_sample_nearest(&tex, 1.1, -0.9), u32(0xFF000000))
+}
+
+@(test)
+test_quad_uv_derivatives_are_exact_for_axis_aligned_quad :: proc(t: ^testing.T) {
+	uv := [4]vmath.Vec2f{{0, 0}, {0.25, 0}, {0, 0.5}, {0.25, 0.5}}
+	d := quad_derivatives(uv)
+	testing.expect_value(t, d.duv_dx, vmath.Vec2f{0.25, 0})
+	testing.expect_value(t, d.duv_dy, vmath.Vec2f{0, 0.5})
+}
+
+@(test)
+test_invalid_inputs_are_rejected :: proc(t: ^testing.T) {
+	_, err := texture_init(0, 2, []u32{})
+	testing.expect_value(t, err, Texture_Error.Invalid_Dimensions)
+	_, err = texture_init(2, 2, []u32{0, 0, 0})
+	testing.expect_value(t, err, Texture_Error.Pixel_Count_Mismatch)
+}
+
+@(test)
+test_quad_trilinear_matches_four_scalar_samples :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000}
+	tex, err := texture_init(2, 2, pixels, .Row_Major, .Srgb)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	qu := [4]f32{0.125, 0.375, 0.625, 0.875}
+	qv := [4]f32{0.25, 0.5, 0.75, 1.25}
+	quad := texture_sample_trilinear_quad4(&tex, qu, qv, 0.5)
+	for lane in 0 ..< 4 {
+		testing.expect_value(
+			t,
+			quad[lane],
+			texture_sample_trilinear(&tex, qu[lane], qv[lane], 0.5),
+		)
+	}
+
+	// Uniform quad matches one scalar sample at the same point.
+	scalar := texture_sample_trilinear(&tex, 0.37, 0.82, 0.35)
+	uniform := texture_sample_trilinear_quad4(
+		&tex,
+		{0.37, 0.37, 0.37, 0.37},
+		{0.82, 0.82, 0.82, 0.82},
+		0.35,
+	)
+	testing.expect_value(t, uniform[0], scalar)
+}
