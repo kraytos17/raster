@@ -135,9 +135,8 @@ clear_tile :: proc(
 	end_x := min(start_x + TILE_SIZE, fb.width)
 	end_y := min(start_y + TILE_SIZE, fb.height)
 	for y in start_y ..< end_y {
-		for x in start_x ..< end_x {
-			fb.color[y * fb.width + x] = clear_color
-			fb.depth[y * fb.width + x] = clear_depth
-		}
+		row := y * fb.width
+		slice.fill(fb.color[row + start_x:row + end_x], clear_color)
+		slice.fill(fb.depth[row + start_x:row + end_x], clear_depth)
 	}
 }

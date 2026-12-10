@@ -264,3 +264,62 @@ test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_rgb_quad4_per_lane_lod_matches_scalar :: proc(t: ^testing.T) {
+	pixels := []u32 {
+		0xFF808080,
+		0xFF102030,
+		0x80FFFFFF,
+		0xFF000000,
+		0xFF40C0A0,
+		0xFF0A0B0C,
+		0x00123456,
+		0xFFFFFFFF,
+		0xFF7F7F7F,
+		0xFF101010,
+		0xFFE0E0E0,
+		0xFF203040,
+		0xFF506070,
+		0xFF8090A0,
+		0xFFB0C0D0,
+		0xFFD0E0F0,
+	}
+	for space in ([2]Texture_Color_Space{.Encoded_Bytes, .Srgb}) {
+		tex, err := texture_init(4, 4, pixels, .Tiled_4x4, space)
+		testing.expect_value(t, err, Texture_Error.None)
+		defer texture_destroy(&tex)
+
+		u := [4]f32{0.05, 0.31, 0.77, -0.6}
+		v := [4]f32{0.12, 0.5, 0.93, 1.4}
+
+		// Uniform LODs take the shared fast path.
+		for lod in ([3]f32{0, 0.4, 1.5}) {
+			fast := texture_sample_trilinear_rgb_quad4_per_lane_lod(
+				&tex,
+				u,
+				v,
+				[4]f32{lod, lod, lod, lod},
+			)
+			ref := texture_sample_trilinear_rgb_quad4(&tex, u, v, lod)
+			testing.expect_value(t, fast, ref)
+		}
+
+		// Divergent LODs match one scalar sample per lane, including a
+		// top-mip clamp and an exact-level (single) lane.
+		lods := [4]f32{0, 0.75, 10, 1}
+		quad := texture_sample_trilinear_rgb_quad4_per_lane_lod(&tex, u, v, lods)
+		for lane in 0 ..< 4 {
+			scalar := texture_sample_trilinear_linear(&tex, u[lane], v[lane], lods[lane])
+			testing.expectf(
+				t,
+				quad[lane] == vmath.Vec3f{scalar.x, scalar.y, scalar.z},
+				"lane %d space %v: got %v want %v",
+				lane,
+				space,
+				quad[lane],
+				scalar,
+			)
+		}
+	}
+}

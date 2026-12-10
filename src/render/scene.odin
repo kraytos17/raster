@@ -1,6 +1,7 @@
 package render
 
 import "core:math"
+import "core:slice"
 import "src:assets"
 import "src:memory"
 import "src:vmath"
@@ -29,13 +30,8 @@ render_scene_diffuse :: proc(
 	prepared: ^[dynamic]Prepared_Triangle,
 	shadows_enabled: bool,
 ) -> bool {
-	for &value in fb.color {
-		value = SCENE_CLEAR_COLOR
-	}
-	for &value in fb.depth {
-		value = 0
-	}
-
+	slice.fill(fb.color, SCENE_CLEAR_COLOR)
+	slice.fill(fb.depth, 0)
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
 	cosine_pitch := math.cos(camera.pitch)
 	direction := vmath.Vec3f {

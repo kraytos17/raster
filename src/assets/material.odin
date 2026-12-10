@@ -46,21 +46,8 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 }
 
 @(private = "file")
-is_material_space :: proc(r: u8) -> bool {
-	return r == ' ' || r == '\t' || r == '\r' || r == '\n'
-}
-
-@(private = "file")
 trim_material :: proc(text: string) -> string {
-	start := 0
-	end := len(text)
-	for start < end && is_material_space(text[start]) {
-		start += 1
-	}
-	for end > start && is_material_space(text[end - 1]) {
-		end -= 1
-	}
-	return text[start:end]
+	return strings.trim(text, " \t\r\n")
 }
 
 @(private = "file")

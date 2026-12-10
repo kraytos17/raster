@@ -1,0 +1,117 @@
+package render
+
+import "core:math"
+import "core:slice"
+import "src:assets"
+import "src:memory"
+import "src:pbr"
+import "src:vmath"
+
+// Bound PBR textures for one draw. Nil pointers leave that input unbound:
+// no MR map uses factors directly, no normal map skips perturbation, no
+// environment keeps the legacy ambient fill.
+Pbr_Scene_Textures :: struct {
+	base:               ^memory.Texture2D,
+	metallic_roughness: ^memory.Texture2D,
+	normal_map:         ^memory.Texture2D,
+	environment:        ^assets.Ibl_Environment,
+}
+
+// Renders `mesh` from `camera` with the floor shader in either shading mode.
+// Setup (clear values, free-look view, reverse-Z projection, sun, light
+// rig, shadow pass) matches render_scene_diffuse exactly; only the shader
+// uniforms and the mesh draw differ. Returns false on a clip error or when
+// a bound PBR texture has the wrong shape or color space.
+render_scene_pbr :: proc(
+	fb: ^memory.Framebuffer,
+	mesh: ^assets.Mesh,
+	textures: ^Pbr_Scene_Textures,
+	material: pbr.Material,
+	camera: FREE_LOOK_CAMERA,
+	shadow: ^Shadow_Map,
+	prepared: ^[dynamic]Prepared_Triangle,
+	shadows_enabled: bool,
+	shading: Floor_Shading,
+) -> bool {
+	if shading == .Pbr {
+		if len(textures.base.levels) == 0 || textures.base.color_space != .Srgb {
+			return false
+		}
+		if textures.metallic_roughness != nil &&
+		   (len(textures.metallic_roughness.levels) == 0 ||
+				   textures.metallic_roughness.color_space != .Encoded_Bytes) {
+			return false
+		}
+		if textures.normal_map != nil &&
+		   (len(textures.normal_map.levels) == 0 ||
+				   textures.normal_map.color_space != .Encoded_Bytes) {
+			return false
+		}
+		if textures.environment != nil &&
+		   (len(textures.environment.irradiance.levels) == 0 ||
+				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
+				   len(textures.environment.specular.levels) == 0 ||
+				   textures.environment.specular.color_space != .Encoded_Bytes) {
+			return false
+		}
+	}
+
+	slice.fill(fb.color, SCENE_CLEAR_COLOR)
+	slice.fill(fb.depth, 0)
+	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
+	cosine_pitch := math.cos(camera.pitch)
+	direction := vmath.Vec3f {
+		math.sin(camera.yaw) * cosine_pitch,
+		math.sin(camera.pitch),
+		-math.cos(camera.yaw) * cosine_pitch,
+	}
+
+	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
+	aspect := f32(fb.width) / f32(fb.height)
+	projection := vmath.perspective_reverse_z4f(SCENE_FOV_Y, aspect, SCENE_NEAR, SCENE_FAR)
+	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
+	light_eye := vmath.Vec3f {
+		sun.x * SHADOW_EYE_DISTANCE,
+		sun.y * SHADOW_EYE_DISTANCE,
+		sun.z * SHADOW_EYE_DISTANCE,
+	}
+
+	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
+	light_projection := vmath.ortho_reverse_z4f(
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		SHADOW_NEAR,
+		SHADOW_FAR,
+	)
+
+	light_view_projection := vmath.mul(light_projection, light_view)
+	shader := Floor_Shader {
+		model_view_projection      = vmath.mul(projection, view),
+		light_view_projection      = light_view_projection,
+		texture                    = textures.base,
+		sun_direction              = sun,
+		ambient                    = SCENE_AMBIENT,
+		sun_scale                  = SCENE_SUN_SCALE,
+		shadow_bias                = SHADOW_BIAS,
+		shadow_slope               = SHADOW_SLOPE,
+		shading                    = shading,
+		material                   = material,
+		metallic_roughness_texture = textures.metallic_roughness,
+		normal_map                 = textures.normal_map,
+		environment                = textures.environment,
+		eye_position               = camera.position,
+	}
+	if shadows_enabled {
+		if !render_shadow_map(shadow, light_view_projection, mesh, prepared) {
+			return false
+		}
+		shader.shadow_map = shadow
+	}
+	if shading == .Pbr {
+		return draw_pbr_mesh(fb, &shader, mesh)
+	}
+	return draw_floor_mesh(fb, &shader, mesh)
+}

@@ -632,3 +632,36 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 	}
 	return out
 }
+// Four-lane RGB trilinear with independently selected LODs, for
+// roughness-prefiltered specular IBL where each fragment's roughness picks
+// its own mip pair. Uniform LODs share one gather via the uniform path.
+texture_sample_trilinear_rgb_quad4_per_lane_lod :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	lods: [4]f32,
+) -> [4]vmath.Vec3f {
+	if lods[0] == lods[1] && lods[0] == lods[2] && lods[0] == lods[3] {
+		return texture_sample_trilinear_rgb_quad4(tex, u, v, lods[0])
+	}
+
+	out: [4]vmath.Vec3f
+	for lane in 0 ..< 4 {
+		clamped := clamp(lods[lane], 0, f32(len(tex.levels) - 1))
+		low_level := int(cm.floor(clamped))
+		high_level := min(low_level + 1, len(tex.levels) - 1)
+		fraction := clamped - f32(low_level)
+		low := sample_bilinear_rgb(tex, low_level, u[lane], v[lane])
+		if low_level == high_level {
+			out[lane] = {low[2], low[1], low[0]}
+			continue
+		}
+
+		high := sample_bilinear_rgb(tex, high_level, u[lane], v[lane])
+		mixed: [3]f32
+		for channel in 0 ..< 3 {
+			mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
+		}
+		out[lane] = {mixed[2], mixed[1], mixed[0]}
+	}
+	return out
+}

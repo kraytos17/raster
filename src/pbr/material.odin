@@ -12,30 +12,15 @@ Material_Parse_Error :: enum {
 }
 
 @(private = "file")
-is_material_space :: proc(r: u8) -> bool {
-	return r == ' ' || r == '\t' || r == '\r' || r == '\n'
-}
-
-@(private = "file")
 trim_material :: proc(text: string) -> string {
-	start := 0
-	end := len(text)
-	for start < end && is_material_space(text[start]) {
-		start += 1
-	}
-	for end > start && is_material_space(text[end - 1]) {
-		end -= 1
-	}
-	return text[start:end]
+	return strings.trim(text, " \t\r\n")
 }
 
 // Splits off the first space/tab-delimited token; `rest` is trimmed.
 @(private = "file")
 split_token :: proc(text: string) -> (token: string, rest: string) {
-	for index in 0 ..< len(text) {
-		if text[index] == ' ' || text[index] == '\t' {
-			return text[:index], trim_material(text[index + 1:])
-		}
+	if index := strings.index_any(text, " \t"); index >= 0 {
+		return text[:index], trim_material(text[index + 1:])
 	}
 	return text, ""
 }

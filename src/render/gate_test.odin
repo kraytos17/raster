@@ -4,7 +4,6 @@ import "core:testing"
 import "src:assets"
 import "src:memory"
 
-@(private = "file")
 gate_checksum :: proc(pixels: []u32) -> u64 {
 	hash: u64
 	for texel in pixels {

@@ -2,19 +2,32 @@ package render
 
 import "src:assets"
 import "src:memory"
+import "src:pbr"
 import "src:raster"
 import "src:vmath"
 
+Floor_Shading :: enum {
+	Diffuse,
+	Pbr,
+}
+
 Floor_Shader :: struct {
-	model_view_projection: vmath.Mat4f,
-	light_view_projection: vmath.Mat4f,
-	texture:               ^memory.Texture2D,
-	shadow_map:            ^Shadow_Map, // nil disables shadowing
-	sun_direction:         vmath.Vec3f, // unit, from surface toward the sun
-	ambient:               f32,
-	sun_scale:             f32,
-	shadow_bias:           f32,
-	shadow_slope:          f32,
+	model_view_projection:      vmath.Mat4f,
+	light_view_projection:      vmath.Mat4f,
+	texture:                    ^memory.Texture2D,
+	shadow_map:                 ^Shadow_Map, // nil disables shadowing
+	sun_direction:              vmath.Vec3f, // unit, from surface toward the sun
+	ambient:                    f32,
+	sun_scale:                  f32,
+	shadow_bias:                f32,
+	shadow_slope:               f32,
+	// PBR uniforms below; ignored on the diffuse path.
+	shading:                    Floor_Shading,
+	material:                   pbr.Material,
+	metallic_roughness_texture: ^memory.Texture2D, // nil disables the MR map
+	normal_map:                 ^memory.Texture2D, // nil disables normal mapping
+	environment:                ^assets.Ibl_Environment, // nil disables IBL
+	eye_position:               vmath.Vec3f,
 }
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
@@ -322,6 +335,490 @@ draw_floor_mesh :: proc(
 		for clipped in 0 ..< fan.count {
 			tri := fan.triangles[clipped]
 			draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2])
+		}
+	}
+	return true
+}
+
+// PBR interpolation: uv, normal, position, light clip, and tangent at
+// perspective weights a0..a2.
+Pbr_Sample :: struct {
+	uv:       vmath.Vec2f,
+	normal:   vmath.Vec3f,
+	position: vmath.Vec3f,
+	light:    vmath.Vec4f,
+	tangent:  vmath.Vec4f,
+}
+
+floor_interpolate_pbr :: proc(
+	a, b, c: raster.Clip_Vertex,
+	bary: raster.Pixel_Barycentrics,
+) -> Pbr_Sample {
+	wa := bary.a0
+	wb := bary.a1
+	wc := bary.a2
+	return Pbr_Sample {
+		uv = vmath.lerp3(
+			attr_vec2(a.attrs, ATTR_UV),
+			attr_vec2(b.attrs, ATTR_UV),
+			attr_vec2(c.attrs, ATTR_UV),
+			wa,
+			wb,
+			wc,
+		),
+		normal = vmath.lerp3(
+			attr_vec3(a.attrs, ATTR_NORMAL),
+			attr_vec3(b.attrs, ATTR_NORMAL),
+			attr_vec3(c.attrs, ATTR_NORMAL),
+			wa,
+			wb,
+			wc,
+		),
+		position = vmath.lerp3(
+			attr_vec3(a.attrs, ATTR_POSITION),
+			attr_vec3(b.attrs, ATTR_POSITION),
+			attr_vec3(c.attrs, ATTR_POSITION),
+			wa,
+			wb,
+			wc,
+		),
+		light = vmath.lerp3(
+			attr_vec4(a.attrs, ATTR_LIGHT),
+			attr_vec4(b.attrs, ATTR_LIGHT),
+			attr_vec4(c.attrs, ATTR_LIGHT),
+			wa,
+			wb,
+			wc,
+		),
+		tangent = vmath.lerp3(
+			attr_vec4(a.attrs, ATTR_TANGENT),
+			attr_vec4(b.attrs, ATTR_TANGENT),
+			attr_vec4(c.attrs, ATTR_TANGENT),
+			wa,
+			wb,
+			wc,
+		),
+	}
+}
+
+// Single-sample shadow test with an inner normalize, matching
+// FloorShader::shadow_lit. Used by the PBR quad path; the diffuse path
+// shares one normalize via shadow_lit_dot instead.
+shadow_lit :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4f, normal: vmath.Vec3f) -> bool {
+	if shader.shadow_map == nil || light_clip.w <= 0 {
+		return true
+	}
+
+	inv_w := 1 / light_clip.w
+	ndc_x := light_clip.x * inv_w
+	ndc_y := light_clip.y * inv_w
+	ndc_z := light_clip.z * inv_w
+	if !is_finite_f32(ndc_x) || !is_finite_f32(ndc_y) || !is_finite_f32(ndc_z) {
+		return true
+	}
+	if ndc_x < -1 || ndc_x > 1 || ndc_y < -1 || ndc_y > 1 || ndc_z < 0 || ndc_z > 1 {
+		return true
+	}
+
+	sample := raster.viewport_to_screen(ndc_x, ndc_y, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
+	size := f32(SHADOW_MAP_SIZE)
+	if sample.x < 0 || sample.y < 0 || sample.x >= size || sample.y >= size {
+		return true
+	}
+
+	ix := int(sample.x)
+	iy := int(sample.y)
+	texel := shader.shadow_map.depth[iy * SHADOW_MAP_SIZE + ix]
+	dot := vmath.dot(vmath.normalize(normal), shader.sun_direction)
+	slope := 1 - max(dot, 0)
+	bias := shader.shadow_bias + shader.shadow_slope * slope
+	return ndc_z + bias >= texel
+}
+
+// Perturbs an interpolated normal by a tangent-space normal-map sample
+// (linear 0..1 channels). With a flat (0.5, 0.5, 1.0) sample the result is
+// the input normal.
+perturb_normal :: proc(
+	normal: vmath.Vec3f,
+	tangent: vmath.Vec4f,
+	normal_sample: vmath.Vec3f,
+) -> vmath.Vec3f {
+	axis := vmath.normalize(vmath.Vec3f{tangent.x, tangent.y, tangent.z})
+	bitangent := vmath.cross(normal, axis) * tangent.w
+	return vmath.normalize(
+		vmath.Vec3f {
+			axis.x * normal_sample.x + bitangent.x * normal_sample.y + normal.x * normal_sample.z,
+			axis.y * normal_sample.x + bitangent.y * normal_sample.y + normal.y * normal_sample.z,
+			axis.z * normal_sample.x + bitangent.z * normal_sample.y + normal.z * normal_sample.z,
+		},
+	)
+}
+
+// Decodes one byte-domain normal texel to signed tangent space.
+decode_normal_sample :: proc(texel: u32) -> vmath.Vec3f {
+	return vmath.Vec3f {
+		f32((texel >> 16) & 0xFF) / 255 * 2 - 1,
+		f32((texel >> 8) & 0xFF) / 255 * 2 - 1,
+		f32(texel & 0xFF) / 255 * 2 - 1,
+	}
+}
+
+// Ambient plus one sun-lit Cook-Torrance lobe with split-sum IBL. The
+// irradiance fill replaces the flat ambient when an environment is bound;
+// with none bound the caller passes a uniform-ambient irradiance and zero
+// specular/coat, which keeps the legacy computation bit-identical.
+shade_pbr :: proc(
+	shader: ^Floor_Shader,
+	resolved: pbr.Material,
+	position, normal: vmath.Vec3f,
+	lit: bool,
+	irradiance, env_specular: vmath.Vec3f,
+	dfg: vmath.Vec2f,
+	coat_light: vmath.Vec3f,
+) -> vmath.Vec3f {
+	n := vmath.normalize(normal)
+	view := vmath.normalize(shader.eye_position - position)
+	sun_radiance := vmath.Vec3f{shader.sun_scale, shader.sun_scale, shader.sun_scale}
+	visibility := f32(1) if lit else f32(0)
+	direct := pbr.evaluate_direct(
+		resolved,
+		n,
+		view,
+		shader.sun_direction,
+		sun_radiance,
+		visibility,
+	)
+
+	dielectric := 1 - vmath.saturate(resolved.metallic)
+	diffuse := vmath.Vec3f {
+		resolved.base_color.x * (irradiance.x * dielectric),
+		resolved.base_color.y * (irradiance.y * dielectric),
+		resolved.base_color.z * (irradiance.z * dielectric),
+	}
+
+	parameters := pbr.make_metallic_roughness(
+		resolved.base_color,
+		resolved.metallic,
+		resolved.perceptual_roughness,
+	)
+	specular := pbr.apply_split_sum_specular(
+		env_specular,
+		parameters.f0,
+		dfg,
+		resolved.env_specular_scale,
+	)
+	return vmath.Vec3f {
+		direct.x + diffuse.x + specular.x + coat_light.x,
+		direct.y + diffuse.y + specular.y + coat_light.y,
+		direct.z + diffuse.z + specular.z + coat_light.z,
+	}
+}
+
+// Textured PBR store for one 2x2 quad. Lanes run the same scalar
+// arithmetic in the same order as the wide SIMD path in
+// detail::store_shaded_quad, so output is bit-identical: base/MR/normal
+// RGB gathers, tangent-space perturb, per-lane resolve and shadow test,
+// then IBL (irradiance, per-lane-LOD specular, coat lobe) and shade.
+store_pbr_quad :: proc(
+	color: []u32,
+	width: int,
+	shader: ^Floor_Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+	lod, mr_lod, normal_lod: f32,
+) {
+	u: [4]f32
+	v: [4]f32
+	for lane in 0 ..< 4 {
+		u[lane] = samples[lane].uv.x
+		v[lane] = samples[lane].uv.y
+	}
+
+	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, u, v, lod)
+	sampled_mr: [4]vmath.Vec3f
+	if shader.metallic_roughness_texture != nil {
+		sampled_mr = memory.texture_sample_trilinear_rgb_quad4(
+			shader.metallic_roughness_texture,
+			u,
+			v,
+			mr_lod,
+		)
+	}
+
+	sampled_normal: [4]vmath.Vec3f
+	use_normal_map := shader.normal_map != nil
+	if use_normal_map {
+		sampled_normal = memory.texture_sample_trilinear_rgb_quad4(
+			shader.normal_map,
+			u,
+			v,
+			normal_lod,
+		)
+	}
+
+	surf_normals: [4]vmath.Vec3f
+	resolved_quads: [4]pbr.Material
+	lit_quads: [4]bool
+	for lane in 0 ..< 4 {
+		if quad.visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+
+		surface_normal := samples[lane].normal
+		if use_normal_map {
+			decoded := sampled_normal[lane]
+			surface_normal = perturb_normal(
+				samples[lane].normal,
+				samples[lane].tangent,
+				vmath.Vec3f{decoded.x * 2 - 1, decoded.y * 2 - 1, decoded.z * 2 - 1},
+			)
+		}
+
+		surf_normals[lane] = surface_normal
+		resolved_quads[lane] = pbr.resolve_textured_material(
+			shader.material,
+			sampled_base[lane],
+			sampled_mr[lane],
+			shader.metallic_roughness_texture != nil,
+		)
+		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surface_normal)
+	}
+
+	ambient_irradiance := vmath.Vec3f{shader.ambient, shader.ambient, shader.ambient}
+	irradiance: [4]vmath.Vec3f
+	env_specular: [4]vmath.Vec3f
+	dfg: [4]vmath.Vec2f
+	coat_light: [4]vmath.Vec3f
+	for lane in 0 ..< 4 {
+		irradiance[lane] = ambient_irradiance
+	}
+	if shader.environment != nil {
+		ibl := shader.environment
+		shading_normal: [4]vmath.Vec3f
+		view_direction: [4]vmath.Vec3f
+		view_dot: [4]f32
+		rough: [4]f32
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+
+			sn := vmath.normalize(surf_normals[lane])
+			vd := vmath.normalize(shader.eye_position - samples[lane].position)
+			shading_normal[lane] = sn
+			view_direction[lane] = vd
+			view_dot[lane] = vmath.dot(sn, vd)
+			rough[lane] = resolved_quads[lane].perceptual_roughness
+		}
+
+		env_u, env_v: [4]f32
+		spec_u, spec_v: [4]f32
+		for lane in 0 ..< 4 {
+			dfg[lane] = pbr.integrate_brdf_approx(view_dot[lane], rough[lane])
+			twice := 2 * view_dot[lane]
+			reflection := shading_normal[lane] * twice - view_direction[lane]
+			irr_uv := pbr.octahedral_encode(shading_normal[lane])
+			spec_uv := pbr.octahedral_encode(reflection)
+			env_u[lane] = irr_uv.x
+			env_v[lane] = irr_uv.y
+			spec_u[lane] = spec_uv.x
+			spec_v[lane] = spec_uv.y
+		}
+
+		sampled_irradiance := memory.texture_sample_trilinear_rgb_quad4(
+			&ibl.irradiance,
+			env_u,
+			env_v,
+			0,
+		)
+
+		do_specular := shader.material.env_specular_scale != 0
+		spec_lods: [4]f32
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+
+			irradiance[lane] = sampled_irradiance[lane]
+			if do_specular {
+				spec_lods[lane] = pbr.env_specular_lod(
+					resolved_quads[lane].perceptual_roughness,
+					len(ibl.specular.levels),
+				)
+			}
+		}
+		if do_specular {
+			env_specular = memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
+				&ibl.specular,
+				spec_u,
+				spec_v,
+				spec_lods,
+			)
+		}
+
+		coat_factor := vmath.saturate(shader.material.clearcoat)
+		if coat_factor != 0 && do_specular {
+			coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
+			coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
+			sampled_coat := memory.texture_sample_trilinear_rgb_quad4(
+				&ibl.specular,
+				spec_u,
+				spec_v,
+				coat_lod,
+			)
+			for lane in 0 ..< 4 {
+				if quad.visible_mask & (1 << uint(lane)) == 0 {
+					continue
+				}
+
+				coat_dfg := pbr.integrate_brdf_approx(view_dot[lane], coat_roughness)
+				coat_light[lane] = pbr.apply_coat_specular_irradiance(
+					sampled_coat[lane],
+					coat_dfg,
+					coat_factor,
+					shader.material.env_specular_scale,
+				)
+			}
+		}
+	}
+	for lane in 0 ..< 4 {
+		if quad.visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+
+		shaded := shade_pbr(
+			shader,
+			resolved_quads[lane],
+			samples[lane].position,
+			surf_normals[lane],
+			lit_quads[lane],
+			irradiance[lane],
+			env_specular[lane],
+			dfg[lane],
+			coat_light[lane],
+		)
+		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = memory.pack_channels(
+			{
+				memory.linear_to_srgb(shaded.z) * 255,
+				memory.linear_to_srgb(shaded.y) * 255,
+				memory.linear_to_srgb(shaded.x) * 255,
+				255,
+			},
+		)
+	}
+}
+
+// Rasterizer user context for one PBR triangle's quads.
+@(private = "file")
+Pbr_Draw_Context :: struct {
+	color:   []u32,
+	width:   int,
+	shader:  ^Floor_Shader,
+	a, b, c: raster.Clip_Vertex,
+}
+
+@(private = "file")
+draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
+	ctx := (^Pbr_Draw_Context)(user)
+	samples: [4]Pbr_Sample
+	for lane in 0 ..< 4 {
+		samples[lane] = floor_interpolate_pbr(ctx.a, ctx.b, ctx.c, quad.lanes[lane])
+	}
+
+	u: [4]vmath.Vec2f
+	for lane in 0 ..< 4 {
+		u[lane] = samples[lane].uv
+	}
+
+	derivatives := memory.quad_derivatives(u)
+	lod := memory.mip_lod(
+		derivatives,
+		ctx.shader.texture.levels[0].width,
+		ctx.shader.texture.levels[0].height,
+	)
+
+	mr_lod := lod
+	if ctx.shader.metallic_roughness_texture != nil {
+		mr_lod = memory.mip_lod(
+			derivatives,
+			ctx.shader.metallic_roughness_texture.levels[0].width,
+			ctx.shader.metallic_roughness_texture.levels[0].height,
+		)
+	}
+
+	normal_lod := lod
+	if ctx.shader.normal_map != nil {
+		normal_lod = memory.mip_lod(
+			derivatives,
+			ctx.shader.normal_map.levels[0].width,
+			ctx.shader.normal_map.levels[0].height,
+		)
+	}
+	store_pbr_quad(
+		ctx.color,
+		ctx.width,
+		ctx.shader,
+		quad,
+		quad_x,
+		quad_y,
+		&samples,
+		lod,
+		mr_lod,
+		normal_lod,
+	)
+}
+
+// Rasterizes one clipped triangle with the PBR shader into the color and
+// depth planes of `fb`.
+draw_pbr_triangle :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	a, b, c: raster.Clip_Vertex,
+) {
+	inverse_w: [3]f32
+	reverse_z: [3]f32
+	screen: [3]raster.Screen_Point
+	verts := [3]raster.Clip_Vertex{a, b, c}
+	for corner in 0 ..< 3 {
+		clip := verts[corner].pos
+		inverse_w[corner] = 1 / clip.w
+		reverse_z[corner] = clip.z * inverse_w[corner]
+		screen[corner] = raster.viewport_to_screen(
+			clip.x * inverse_w[corner],
+			clip.y * inverse_w[corner],
+			fb.width,
+			fb.height,
+		)
+	}
+
+	setup, err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
+	if err != .None {
+		return
+	}
+
+	ctx := Pbr_Draw_Context {
+		color  = fb.color,
+		width  = fb.width,
+		shader = shader,
+		a      = a,
+		b      = b,
+		c      = c,
+	}
+	raster.rasterize_triangle_quads(setup, fb.width, fb.height, fb.depth, &ctx, draw_pbr_quad_emit)
+}
+
+// Serial draw of the whole mesh through the PBR path. Returns false on a
+// clip error.
+draw_pbr_mesh :: proc(fb: ^memory.Framebuffer, shader: ^Floor_Shader, mesh: ^assets.Mesh) -> bool {
+	for triangle_index in 0 ..< len(mesh.indices) / 3 {
+		fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1)
+		if !ok {
+			return false
+		}
+		for clipped in 0 ..< fan.count {
+			tri := fan.triangles[clipped]
+			draw_pbr_triangle(fb, shader, tri[0], tri[1], tri[2])
 		}
 	}
 	return true

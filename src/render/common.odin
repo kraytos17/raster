@@ -1,5 +1,6 @@
 package render
 
+import "core:slice"
 import "src:memory"
 
 Rgb :: struct {
@@ -32,9 +33,7 @@ shadow_map_destroy :: proc(shadow: ^Shadow_Map, allocator := context.allocator) 
 }
 
 shadow_map_clear :: proc(shadow: ^Shadow_Map) {
-	for &value in shadow.depth {
-		value = 0
-	}
+	slice.fill(shadow.depth, 0)
 }
 
 SHADOW_EYE_DISTANCE :: 30
