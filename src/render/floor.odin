@@ -281,6 +281,33 @@ draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Bar
 	store_diffuse_quad(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples, lod)
 }
 
+// Rasterizes one prepared triangle with the diffuse shader into the color
+// and depth planes of `fb`, restricted to `region`.
+rasterize_prepared_diffuse :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	tri: ^Prepared_Triangle,
+	region: raster.Raster_Region = raster.FULL_REGION,
+) {
+	ctx := Draw_Context {
+		color  = fb.color,
+		width  = fb.width,
+		shader = shader,
+		a      = tri.vertices[0],
+		b      = tri.vertices[1],
+		c      = tri.vertices[2],
+	}
+	raster.rasterize_triangle_quads(
+		tri.setup,
+		fb.width,
+		fb.height,
+		fb.depth,
+		&ctx,
+		draw_quad_emit,
+		region,
+	)
+}
+
 // Rasterizes one clipped triangle with the diffuse shader into the color
 // and depth planes of `fb`.
 draw_floor_triangle :: proc(
@@ -309,15 +336,11 @@ draw_floor_triangle :: proc(
 		return
 	}
 
-	ctx := Draw_Context {
-		color  = fb.color,
-		width  = fb.width,
-		shader = shader,
-		a      = a,
-		b      = b,
-		c      = c,
+	tri := Prepared_Triangle {
+		setup    = setup,
+		vertices = {a, b, c},
 	}
-	raster.rasterize_triangle_quads(setup, fb.width, fb.height, fb.depth, &ctx, draw_quad_emit)
+	rasterize_prepared_diffuse(fb, shader, &tri, raster.FULL_REGION)
 }
 
 // Serial draw of the whole mesh: clip each source triangle, then rasterize
@@ -769,6 +792,33 @@ draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad
 	)
 }
 
+// Rasterizes one prepared triangle with the PBR shader into the color and
+// depth planes of `fb`, restricted to `region`.
+rasterize_prepared_pbr :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	tri: ^Prepared_Triangle,
+	region: raster.Raster_Region = raster.FULL_REGION,
+) {
+	ctx := Pbr_Draw_Context {
+		color  = fb.color,
+		width  = fb.width,
+		shader = shader,
+		a      = tri.vertices[0],
+		b      = tri.vertices[1],
+		c      = tri.vertices[2],
+	}
+	raster.rasterize_triangle_quads(
+		tri.setup,
+		fb.width,
+		fb.height,
+		fb.depth,
+		&ctx,
+		draw_pbr_quad_emit,
+		region,
+	)
+}
+
 // Rasterizes one clipped triangle with the PBR shader into the color and
 // depth planes of `fb`.
 draw_pbr_triangle :: proc(
@@ -797,15 +847,11 @@ draw_pbr_triangle :: proc(
 		return
 	}
 
-	ctx := Pbr_Draw_Context {
-		color  = fb.color,
-		width  = fb.width,
-		shader = shader,
-		a      = a,
-		b      = b,
-		c      = c,
+	tri := Prepared_Triangle {
+		setup    = setup,
+		vertices = {a, b, c},
 	}
-	raster.rasterize_triangle_quads(setup, fb.width, fb.height, fb.depth, &ctx, draw_pbr_quad_emit)
+	rasterize_prepared_pbr(fb, shader, &tri, raster.FULL_REGION)
 }
 
 // Serial draw of the whole mesh through the PBR path. Returns false on a

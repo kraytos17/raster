@@ -23,6 +23,17 @@ depth_vertex :: proc(
 @(private)
 record_nothing :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {  }
 
+// Rasterizes one prepared triangle's depth into the plane, restricted to
+// `region`.
+rasterize_shadow_setup :: proc(
+	depth: []f32,
+	size: int,
+	tri: ^Prepared_Triangle,
+	region: raster.Raster_Region = raster.FULL_REGION,
+) {
+	raster.rasterize_triangle_quads(tri.setup, size, size, depth, nil, record_nothing, region)
+}
+
 // Rasterizes `mesh` from the light's point of view into `shadow`.
 // `light_view_projection` maps world space to shadow clip space. Returns
 // false if clipping rejects the geometry.
@@ -43,14 +54,7 @@ render_shadow_map :: proc(
 
 	shadow_map_clear(shadow)
 	for &triangle in prepared {
-		raster.rasterize_triangle_quads(
-			triangle.setup,
-			SHADOW_MAP_SIZE,
-			SHADOW_MAP_SIZE,
-			shadow.depth,
-			nil,
-			record_nothing,
-		)
+		rasterize_shadow_setup(shadow.depth, SHADOW_MAP_SIZE, &triangle)
 	}
 	return true
 }

@@ -298,3 +298,48 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, hits_after, hits_before)
 	testing.expect_value(t, c.covered, shaded_before)
 }
+
+@(test)
+test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
+	SIZE :: 64
+	tri, tri_err := make_screen_triangle(
+		Screen_Point{-10, -5},
+		Screen_Point{30, SIZE + 9},
+		Screen_Point{SIZE + 6, 20},
+	)
+	testing.expect_value(t, tri_err, Setup_Error.None)
+
+	full := coverage_make(SIZE, SIZE)
+	defer coverage_destroy(&full)
+	full_sink := record_sink(&full)
+	rasterize_triangle(tri, SIZE, SIZE, nil, &full_sink)
+	testing.expect(t, full.covered > 0, "triangle covers pixels")
+
+	half := SIZE / 2
+	regions := [4]Raster_Region {
+		{0, 0, half, half},
+		{half, 0, SIZE, half},
+		{0, half, half, SIZE},
+		{half, half, SIZE, SIZE},
+	}
+	merged := coverage_make(SIZE, SIZE)
+	defer coverage_destroy(&merged)
+	for region in regions {
+		part := coverage_make(SIZE, SIZE)
+		defer coverage_destroy(&part)
+		part_sink := record_sink(&part)
+		rasterize_triangle(tri, SIZE, SIZE, nil, &part_sink, region)
+		testing.expect(t, part.bary_ok, "region barycentrics valid")
+		for index in 0 ..< SIZE * SIZE {
+			merged.hits[index] += part.hits[index]
+		}
+	}
+	testing.expect(t, full.bary_ok, "full barycentrics valid")
+	mismatched := 0
+	for index in 0 ..< SIZE * SIZE {
+		if merged.hits[index] != full.hits[index] {
+			mismatched += 1
+		}
+	}
+	testing.expect_value(t, mismatched, 0)
+}

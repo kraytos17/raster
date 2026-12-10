@@ -2,6 +2,18 @@ package raster
 
 import "base:intrinsics"
 
+// Half-open pixel region restricting the quad walk. Tiles partition the
+// framebuffer into disjoint regions so workers never share a pixel; the
+// walk stays on the global even-quad grid, keeping helper-lane derivatives
+// identical across tile boundaries.
+Raster_Region :: struct {
+	min_x, min_y: int,
+	max_x, max_y: int,
+}
+
+// Unrestricted walk: clamped to the viewport below.
+FULL_REGION :: Raster_Region{0, 0, max(int), max(int)}
+
 // Called once per quad that has at least one visible lane.
 Quad_Emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics)
 
@@ -79,19 +91,21 @@ shade_covered_quad :: proc(
 	emit(user, quad_x, quad_y, &quad)
 }
 
-// Walks every quad overlapping the triangle's box clamped to the viewport.
-// depth, when non-nil, is a row-major reverse-Z plane of viewport_width.
+// Walks every quad overlapping the triangle's box clamped to the viewport
+// and `region`. depth, when non-nil, is a row-major reverse-Z plane of
+// viewport_width.
 rasterize_triangle_quads :: proc(
 	tri: Screen_Triangle,
 	viewport_width, viewport_height: int,
 	depth: []f32,
 	user: rawptr,
 	emit: Quad_Emit,
+	region: Raster_Region = FULL_REGION,
 ) {
-	x_begin := max(int(tri.min_x), 0)
-	y_begin := max(int(tri.min_y), 0)
-	x_end := min(int(tri.max_x), viewport_width)
-	y_end := min(int(tri.max_y), viewport_height)
+	x_begin := max(int(tri.min_x), 0, min(region.min_x, viewport_width))
+	y_begin := max(int(tri.min_y), 0, min(region.min_y, viewport_height))
+	x_end := min(int(tri.max_x), viewport_width, min(region.max_x, viewport_width))
+	y_end := min(int(tri.max_y), viewport_height, min(region.max_y, viewport_height))
 	if x_begin >= x_end || y_begin >= y_end {
 		return
 	}
@@ -187,6 +201,7 @@ rasterize_triangle :: proc(
 	viewport_width, viewport_height: int,
 	depth: []f32,
 	sink: ^Pixel_Sink,
+	region: Raster_Region = FULL_REGION,
 ) {
-	rasterize_triangle_quads(tri, viewport_width, viewport_height, depth, sink, pixel_adapter)
+	rasterize_triangle_quads(tri, viewport_width, viewport_height, depth, sink, pixel_adapter, region)
 }

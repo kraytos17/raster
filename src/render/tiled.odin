@@ -1,0 +1,337 @@
+package render
+
+import "base:runtime"
+import "core:sync"
+import "src:assets"
+import "src:memory"
+import "src:pbr"
+import "src:raster"
+import "src:vmath"
+
+// Persistent per-worker scratch plus the executor and bins, retained across
+// frames so steady-state rendering allocates nothing.
+Tile_Render_State :: struct {
+	executor:               Tile_Executor,
+	bins:                   Tile_Bins,
+	thread_prepared:        [dynamic][dynamic]Prepared_Triangle,
+	thread_shadow_prepared: [dynamic][dynamic]Prepared_Triangle,
+	shadow_map:             Shadow_Map,
+	allocator:              runtime.Allocator,
+}
+
+tile_render_state_init :: proc(
+	state: ^Tile_Render_State,
+	concurrency: int,
+	allocator := context.allocator,
+) -> bool {
+	state^ = Tile_Render_State {
+		allocator = allocator,
+	}
+	if !executor_init(&state.executor, concurrency, allocator) {
+		return false
+	}
+
+	state.shadow_map = shadow_map_init(allocator)
+	state.thread_prepared = make([dynamic][dynamic]Prepared_Triangle, allocator)
+	state.thread_shadow_prepared = make([dynamic][dynamic]Prepared_Triangle, allocator)
+	return true
+}
+
+tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
+	allocator := state.allocator
+	executor_destroy(&state.executor)
+	tile_bins_destroy(&state.bins)
+	for &chunk in state.thread_prepared {
+		delete(chunk)
+	}
+
+	delete(state.thread_prepared)
+	for &chunk in state.thread_shadow_prepared {
+		delete(chunk)
+	}
+
+	delete(state.thread_shadow_prepared)
+	shadow_map_destroy(&state.shadow_map, allocator)
+	state^ = Tile_Render_State {
+		allocator = allocator,
+	}
+}
+
+// Sizes per-worker scratch for a viewport and mesh. Reserve keeps capacity,
+// so repeat frames with the same sizes allocate nothing.
+tile_render_state_reserve :: proc(state: ^Tile_Render_State, width, height, triangle_count: int) {
+	worker_count := executor_concurrency(&state.executor)
+	tile_bins_reserve(&state.bins, width, height, tile_bin_count(&state.bins) * 8)
+	resize(&state.thread_prepared, worker_count)
+	resize(&state.thread_shadow_prepared, worker_count)
+	chunk_reserve := (triangle_count + worker_count - 1) / worker_count * 8 + 1
+	for &chunk in state.thread_prepared {
+		clear(&chunk)
+		reserve(&chunk, chunk_reserve)
+	}
+	for &chunk in state.thread_shadow_prepared {
+		clear(&chunk)
+		reserve(&chunk, chunk_reserve)
+	}
+}
+
+Tiled_Prepare_Ctx :: struct {
+	vertex_fn:    Vertex_Fn,
+	user:         rawptr,
+	mesh:         ^assets.Mesh,
+	width:        int,
+	height:       int,
+	guard_band:   f32,
+	work_count:   int,
+	worker_count: int,
+	out:          ^[dynamic][dynamic]Prepared_Triangle,
+	failed:       ^int, // atomic flag
+}
+
+@(private = "file")
+tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
+	c := (^Tiled_Prepare_Ctx)(ctx)
+	begin, end := partition_range(c.work_count, c.worker_count, worker)
+	chunk := &c.out[worker]
+	clear(chunk)
+	if !prepare_mesh_range(
+		c.vertex_fn,
+		c.user,
+		c.mesh,
+		c.width,
+		c.height,
+		c.guard_band,
+		begin,
+		end,
+		chunk,
+	) {
+		sync.atomic_store(c.failed, 1)
+	}
+}
+
+// Serial draw of the whole mesh through the tiled path: parallel prepare,
+// CSR binning, then one worker per tile rasterizing its bin with a tile
+// region. Per-tile lists are in global input order, and tiles are disjoint,
+// so output is bit-identical to the serial draw.
+draw_tiled_mesh :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	mesh: ^assets.Mesh,
+	guard_band: f32,
+	state: ^Tile_Render_State,
+	allow_allocation: bool,
+) -> bool {
+	width, height := fb.width, fb.height
+	triangle_count := len(mesh.indices) / 3
+	worker_count := executor_concurrency(&state.executor)
+	if allow_allocation {
+		tile_render_state_reserve(state, width, height, triangle_count)
+	}
+
+	failed := 0
+	prepare_ctx := Tiled_Prepare_Ctx {
+		vertex_fn    = floor_vertex,
+		user         = shader,
+		mesh         = mesh,
+		width        = width,
+		height       = height,
+		guard_band   = guard_band,
+		work_count   = triangle_count,
+		worker_count = worker_count,
+		out          = &state.thread_prepared,
+		failed       = &failed,
+	}
+
+	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)
+	if sync.atomic_load(&failed) != 0 {
+		return false
+	}
+
+	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
+	raster_ctx := Tiled_Raster_Ctx {
+		fb     = fb,
+		shader = shader,
+		state  = state,
+		pbr    = shader.shading == .Pbr,
+	}
+
+	executor_execute(
+		&state.executor,
+		tile_bin_count(&state.bins),
+		&raster_ctx,
+		tiled_raster_worker,
+	)
+	return true
+}
+
+Tiled_Raster_Ctx :: struct {
+	fb:     ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	state:  ^Tile_Render_State,
+	pbr:    bool,
+}
+
+@(private = "file")
+tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
+	c := (^Tiled_Raster_Ctx)(ctx)
+	bins := &c.state.bins
+	tile_x := tile % bins.columns
+	tile_y := tile / bins.columns
+	region := raster.Raster_Region {
+		min_x = tile_x * RASTER_TILE_SIZE,
+		min_y = tile_y * RASTER_TILE_SIZE,
+		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, c.fb.width),
+		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, c.fb.height),
+	}
+	for packed in tile_bin_indices(bins, tile) {
+		worker := unpack_triangle_worker(packed)
+		local := unpack_triangle_local(packed)
+		tri := &c.state.thread_prepared[worker][local]
+		if c.pbr {
+			rasterize_prepared_pbr(c.fb, c.shader, tri, region)
+		} else {
+			rasterize_prepared_diffuse(c.fb, c.shader, tri, region)
+		}
+	}
+}
+
+// Depth-only shadow pass over tiles: parallel prepare into per-worker
+// scratch, CSR binning, then one worker per shadow-map tile rasterizing
+// depth with a no-op fragment.
+render_shadow_map_tiled :: proc(
+	shadow: ^Shadow_Map,
+	light_view_projection: vmath.Mat4f,
+	mesh: ^assets.Mesh,
+	state: ^Tile_Render_State,
+) -> bool {
+	worker_count := executor_concurrency(&state.executor)
+	if len(state.thread_shadow_prepared) != worker_count {
+		resize(&state.thread_shadow_prepared, worker_count)
+	}
+
+	triangle_count := len(mesh.indices) / 3
+	chunk_reserve := (triangle_count + worker_count - 1) / worker_count * 8 + 1
+	for &chunk in state.thread_shadow_prepared {
+		clear(&chunk)
+		reserve(&chunk, chunk_reserve)
+	}
+
+	depth_shader := Depth_Shader {
+		model_view_projection = light_view_projection,
+	}
+
+	failed := 0
+	prepare_ctx := Tiled_Prepare_Ctx {
+		vertex_fn    = depth_vertex,
+		user         = &depth_shader,
+		mesh         = mesh,
+		width        = SHADOW_MAP_SIZE,
+		height       = SHADOW_MAP_SIZE,
+		guard_band   = 1,
+		work_count   = triangle_count,
+		worker_count = worker_count,
+		out          = &state.thread_shadow_prepared,
+		failed       = &failed,
+	}
+
+	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)
+	if sync.atomic_load(&failed) != 0 {
+		return false
+	}
+
+	bin_triangles(
+		&state.bins,
+		&state.thread_shadow_prepared,
+		SHADOW_MAP_SIZE,
+		SHADOW_MAP_SIZE,
+		&state.executor,
+	)
+	shadow_map_clear(shadow)
+	shadow_ctx := Tiled_Shadow_Ctx {
+		depth = shadow.depth,
+		size  = SHADOW_MAP_SIZE,
+		state = state,
+	}
+
+	executor_execute(
+		&state.executor,
+		tile_bin_count(&state.bins),
+		&shadow_ctx,
+		tiled_shadow_worker,
+	)
+	return true
+}
+
+Tiled_Shadow_Ctx :: struct {
+	depth: []f32,
+	size:  int,
+	state: ^Tile_Render_State,
+}
+
+@(private = "file")
+tiled_shadow_worker :: proc(ctx: rawptr, tile: int) {
+	c := (^Tiled_Shadow_Ctx)(ctx)
+	bins := &c.state.bins
+	tile_x := tile % bins.columns
+	tile_y := tile / bins.columns
+	region := raster.Raster_Region {
+		min_x = tile_x * RASTER_TILE_SIZE,
+		min_y = tile_y * RASTER_TILE_SIZE,
+		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, c.size),
+		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, c.size),
+	}
+	for packed in tile_bin_indices(bins, tile) {
+		worker := unpack_triangle_worker(packed)
+		local := unpack_triangle_local(packed)
+		tri := &c.state.thread_shadow_prepared[worker][local]
+		rasterize_shadow_setup(c.depth, c.size, tri, region)
+	}
+}
+
+// Serial-equivalent scene render through the tile state. Setup matches
+// render_scene_pbr exactly; only preparation and rasterization are tiled.
+render_scene_tiled :: proc(
+	fb: ^memory.Framebuffer,
+	mesh: ^assets.Mesh,
+	textures: ^Pbr_Scene_Textures,
+	material: pbr.Material,
+	camera: FREE_LOOK_CAMERA,
+	state: ^Tile_Render_State,
+	shadows_enabled: bool,
+	shading: Floor_Shading,
+) -> bool {
+	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
+	if !ok {
+		return false
+	}
+	if shadows_enabled {
+		if !render_shadow_map_tiled(
+			&state.shadow_map,
+			draw_state.light_view_projection,
+			mesh,
+			state,
+		) {
+			return false
+		}
+		draw_state.shader.shadow_map = &state.shadow_map
+	}
+	return draw_tiled_mesh(fb, &draw_state.shader, mesh, 1, state, true)
+}
+
+// Owns a Tile_Render_State with resolved worker concurrency.
+Tile_Renderer :: struct {
+	state: Tile_Render_State,
+}
+
+tile_renderer_init :: proc(
+	renderer: ^Tile_Renderer,
+	concurrency: int,
+	allocator := context.allocator,
+) -> bool {
+	workers := resolve_tile_workers(hardware_concurrency(), concurrency)
+	return tile_render_state_init(&renderer.state, workers, allocator)
+}
+
+tile_renderer_destroy :: proc(renderer: ^Tile_Renderer) {
+	tile_render_state_destroy(&renderer.state)
+}

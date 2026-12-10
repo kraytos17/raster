@@ -17,42 +17,44 @@ Pbr_Scene_Textures :: struct {
 	environment:        ^assets.Ibl_Environment,
 }
 
-// Renders `mesh` from `camera` with the floor shader in either shading mode.
-// Setup (clear values, free-look view, reverse-Z projection, sun, light
-// rig, shadow pass) matches render_scene_diffuse exactly; only the shader
-// uniforms and the mesh draw differ. Returns false on a clip error or when
-// a bound PBR texture has the wrong shape or color space.
-render_scene_pbr :: proc(
+// Validated draw state shared by the serial and tiled scene entries:
+// framebuffer cleared, camera and light rig built, shader uniforms filled
+// (no shadow map bound yet).
+Pbr_Draw_State :: struct {
+	shader:                Floor_Shader,
+	light_view_projection: vmath.Mat4f,
+}
+
+pbr_draw_state :: proc(
 	fb: ^memory.Framebuffer,
-	mesh: ^assets.Mesh,
 	textures: ^Pbr_Scene_Textures,
 	material: pbr.Material,
 	camera: FREE_LOOK_CAMERA,
-	shadow: ^Shadow_Map,
-	prepared: ^[dynamic]Prepared_Triangle,
-	shadows_enabled: bool,
 	shading: Floor_Shading,
-) -> bool {
+) -> (
+	state: Pbr_Draw_State,
+	ok: bool,
+) {
 	if shading == .Pbr {
 		if len(textures.base.levels) == 0 || textures.base.color_space != .Srgb {
-			return false
+			return {}, false
 		}
 		if textures.metallic_roughness != nil &&
 		   (len(textures.metallic_roughness.levels) == 0 ||
 				   textures.metallic_roughness.color_space != .Encoded_Bytes) {
-			return false
+			return {}, false
 		}
 		if textures.normal_map != nil &&
 		   (len(textures.normal_map.levels) == 0 ||
 				   textures.normal_map.color_space != .Encoded_Bytes) {
-			return false
+			return {}, false
 		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
 				   len(textures.environment.specular.levels) == 0 ||
 				   textures.environment.specular.color_space != .Encoded_Bytes) {
-			return false
+			return {}, false
 		}
 	}
 
@@ -87,10 +89,10 @@ render_scene_pbr :: proc(
 		SHADOW_FAR,
 	)
 
-	light_view_projection := vmath.mul(light_projection, light_view)
-	shader := Floor_Shader {
+	state.light_view_projection = vmath.mul(light_projection, light_view)
+	state.shader = Floor_Shader {
 		model_view_projection      = vmath.mul(projection, view),
-		light_view_projection      = light_view_projection,
+		light_view_projection      = state.light_view_projection,
 		texture                    = textures.base,
 		sun_direction              = sun,
 		ambient                    = SCENE_AMBIENT,
@@ -104,14 +106,37 @@ render_scene_pbr :: proc(
 		environment                = textures.environment,
 		eye_position               = camera.position,
 	}
+	return state, true
+}
+
+// Renders `mesh` from `camera` with the floor shader in either shading mode.
+// Setup (clear values, free-look view, reverse-Z projection, sun, light
+// rig, shadow pass) matches render_scene_diffuse exactly; only the shader
+// uniforms and the mesh draw differ. Returns false on a clip error or when
+// a bound PBR texture has the wrong shape or color space.
+render_scene_pbr :: proc(
+	fb: ^memory.Framebuffer,
+	mesh: ^assets.Mesh,
+	textures: ^Pbr_Scene_Textures,
+	material: pbr.Material,
+	camera: FREE_LOOK_CAMERA,
+	shadow: ^Shadow_Map,
+	prepared: ^[dynamic]Prepared_Triangle,
+	shadows_enabled: bool,
+	shading: Floor_Shading,
+) -> bool {
+	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
+	if !ok {
+		return false
+	}
 	if shadows_enabled {
-		if !render_shadow_map(shadow, light_view_projection, mesh, prepared) {
+		if !render_shadow_map(shadow, draw_state.light_view_projection, mesh, prepared) {
 			return false
 		}
-		shader.shadow_map = shadow
+		draw_state.shader.shadow_map = shadow
 	}
 	if shading == .Pbr {
-		return draw_pbr_mesh(fb, &shader, mesh)
+		return draw_pbr_mesh(fb, &draw_state.shader, mesh)
 	}
-	return draw_floor_mesh(fb, &shader, mesh)
+	return draw_floor_mesh(fb, &draw_state.shader, mesh)
 }

@@ -123,6 +123,45 @@ render_pbr_anchor :: proc(
 	return fb
 }
 
+// Renders the same scene through a 4-worker tiled renderer and expects
+// bit-identical color and depth to the serial frame.
+@(private = "file")
+expect_tiled_matches_serial :: proc(
+	t: ^testing.T,
+	mesh: ^assets.Mesh,
+	textures: ^Pbr_Scene_Textures,
+	material: pbr.Material,
+	width, height: int,
+	camera: FREE_LOOK_CAMERA,
+	shadows_enabled: bool,
+	shading: Floor_Shading,
+	serial: ^memory.Framebuffer,
+) {
+	renderer: Tile_Renderer
+	testing.expect(t, tile_renderer_init(&renderer, 4))
+	defer tile_renderer_destroy(&renderer)
+
+	tiled, tiled_err := memory.framebuffer_init(width, height)
+	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&tiled)
+	testing.expect(
+		t,
+		render_scene_tiled(
+			&tiled,
+			mesh,
+			textures,
+			material,
+			camera,
+			&renderer.state,
+			shadows_enabled,
+			shading,
+		),
+		"tiled render ok",
+	)
+	testing.expect(t, slice.equal(tiled.color, serial.color), "tiled color parity")
+	testing.expect(t, slice.equal(tiled.depth, serial.depth), "tiled depth parity")
+}
+
 @(test)
 test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
@@ -174,6 +213,18 @@ test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 	again := render_pbr_anchor(t, &mesh, &textures, coated, 96, 80, PBR_ANCHOR_CAMERA, true, .Pbr)
 	defer memory.framebuffer_destroy(&again)
 	testing.expect(t, slice.equal(again.color, coated_frame.color), "coat must be deterministic")
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&textures,
+		coated,
+		96,
+		80,
+		PBR_ANCHOR_CAMERA,
+		true,
+		.Pbr,
+		&coated_frame,
+	)
 }
 
 @(test)
@@ -235,6 +286,18 @@ test_pbr_coat_ibl_responds_to_coat_roughness :: proc(t: ^testing.T) {
 	again := render_pbr_anchor(t, &mesh, &textures, coated, 96, 80, PBR_ANCHOR_CAMERA, true, .Pbr)
 	defer memory.framebuffer_destroy(&again)
 	testing.expect(t, slice.equal(again.color, coated_frame.color), "coat must be deterministic")
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&textures,
+		coated,
+		96,
+		80,
+		PBR_ANCHOR_CAMERA,
+		true,
+		.Pbr,
+		&coated_frame,
+	)
 }
 
 @(test)
@@ -319,6 +382,18 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 		"rough 0 matches smooth metal",
 	)
 
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&metal_textures,
+		factors,
+		96,
+		80,
+		PBR_ANCHOR_CAMERA,
+		true,
+		.Pbr,
+		&serial_metal,
+	)
 	// Data textures must stay linear: an sRGB or empty mr map is rejected.
 	srgb_mr := make_pbr_test_texture(t, 0xFF0000FF, .Srgb)
 	defer memory.texture_destroy(&srgb_mr)
@@ -443,6 +518,18 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, changed > 20, "shadows must cover pixels")
+	expect_tiled_matches_serial(
+		t,
+		&shadow_scene,
+		&textures,
+		white_dielectric,
+		64,
+		64,
+		face_camera,
+		true,
+		.Pbr,
+		&with_shadows,
+	)
 }
 
 @(test)
@@ -473,6 +560,18 @@ test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 	mapped := render_pbr_anchor(t, &mesh, &mapped_textures, factors, 64, 64, camera, true, .Pbr)
 	defer memory.framebuffer_destroy(&mapped)
 	testing.expect(t, !slice.equal(mapped.color, plain.color), "tilted map must steer light")
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&mapped_textures,
+		factors,
+		64,
+		64,
+		camera,
+		true,
+		.Pbr,
+		&mapped,
+	)
 
 	// An sRGB or empty normal map is rejected, mirroring the mr contract.
 	srgb_normal := make_pbr_test_texture(t, 0xFFFF8080, .Srgb)
@@ -574,6 +673,18 @@ test_pbr_flat_environment_reproduces_unmapped :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&mapped)
 	testing.expect(t, slice.equal(mapped.color, plain.color), "flat env matches ambient fill")
 	testing.expect(t, slice.equal(mapped.depth, plain.depth), "flat env matches ambient fill")
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&mapped_textures,
+		factors,
+		64,
+		64,
+		camera,
+		true,
+		.Pbr,
+		&plain,
+	)
 }
 
 @(test)
@@ -616,4 +727,16 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&mapped)
 	testing.expect(t, slice.equal(mapped.color, plain.color), "flat map matches unmapped")
 	testing.expect(t, slice.equal(mapped.depth, plain.depth), "flat map matches unmapped")
+	expect_tiled_matches_serial(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &texture, normal_map = &normal_map},
+		{},
+		64,
+		64,
+		camera,
+		true,
+		.Diffuse,
+		&plain,
+	)
 }

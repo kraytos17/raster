@@ -75,18 +75,19 @@ clip_source_triangle :: proc(
 	return clipped, true
 }
 
-// Clips and sets up every source triangle. Triangles that are backfacing or
-// degenerate after projection are skipped. Returns false on a clip error.
-prepare_mesh :: proc(
+// Clips and sets up source triangles in [begin, end), skipping backfacing
+// and degenerate projections. Returns false on a clip error.
+prepare_mesh_range :: proc(
 	vertex_fn: Vertex_Fn,
 	user: rawptr,
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
+	begin, end: int,
 	prepared: ^[dynamic]Prepared_Triangle,
 ) -> bool {
 	clear(prepared)
-	for triangle_index in 0 ..< len(mesh.indices) / 3 {
+	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
 		fan, ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band)
 		if !ok {
 			return false
@@ -115,4 +116,26 @@ prepare_mesh :: proc(
 		}
 	}
 	return true
+}
+
+// Clips and sets up every source triangle. Returns false on a clip error.
+prepare_mesh :: proc(
+	vertex_fn: Vertex_Fn,
+	user: rawptr,
+	mesh: ^assets.Mesh,
+	width, height: int,
+	guard_band: f32,
+	prepared: ^[dynamic]Prepared_Triangle,
+) -> bool {
+	return prepare_mesh_range(
+		vertex_fn,
+		user,
+		mesh,
+		width,
+		height,
+		guard_band,
+		0,
+		len(mesh.indices) / 3,
+		prepared,
+	)
 }
