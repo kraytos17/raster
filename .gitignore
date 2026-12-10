@@ -25,3 +25,4 @@ plan/
 
 # Odin build outputs
 /raster
+/bench

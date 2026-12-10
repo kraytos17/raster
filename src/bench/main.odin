@@ -1,0 +1,432 @@
+package bench
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:slice"
+import "core:time"
+import "src:assets"
+import "src:memory"
+import "src:pbr"
+import "src:render"
+
+// One rendered configuration: optional PBR maps plus a diffuse control.
+Variant :: struct {
+	name:               string,
+	slug:               string,
+	base_encoded:       bool,
+	use_mr:             bool,
+	use_normal:         bool,
+	use_env:            bool,
+	env_specular_scale: f32,
+	shading:            render.Floor_Shading,
+}
+
+VARIANTS := [8]Variant {
+	{name = "direct only", slug = "direct-only", shading = .Pbr},
+	{
+		name = "metallic-roughness only",
+		slug = "metallic-roughness-only",
+		use_mr = true,
+		shading = .Pbr,
+	},
+	{name = "normal map only", slug = "normal-map-only", use_normal = true, shading = .Pbr},
+	{name = "diffuse IBL only", slug = "diffuse-ibl-only", use_env = true, shading = .Pbr},
+	{
+		name = "specular IBL only",
+		slug = "specular-ibl-only",
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+	},
+	{
+		name = "full material",
+		slug = "full-material",
+		use_mr = true,
+		use_normal = true,
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+	},
+	{
+		name = "diffuse baseline",
+		slug = "diffuse-baseline",
+		base_encoded = true,
+		shading = .Diffuse,
+	},
+	{name = "diffuse with sRGB base", slug = "diffuse-srgb", shading = .Diffuse},
+}
+
+VARIANT_KEYS := [9]string {
+	"all",
+	"direct",
+	"mr",
+	"normal",
+	"diffuse-ibl",
+	"specular-ibl",
+	"full",
+	"diffuse",
+	"diffuse-srgb",
+}
+
+matches_variant :: proc(key: string, variant: Variant) -> bool {
+	switch key {
+	case "all":
+		return true
+	case "direct":
+		return variant.name == "direct only"
+	case "mr":
+		return variant.name == "metallic-roughness only"
+	case "normal":
+		return variant.name == "normal map only"
+	case "diffuse-ibl":
+		return variant.name == "diffuse IBL only"
+	case "specular-ibl":
+		return variant.name == "specular IBL only"
+	case "full":
+		return variant.name == "full material"
+	case "diffuse":
+		return variant.name == "diffuse baseline"
+	case "diffuse-srgb":
+		return variant.name == "diffuse with sRGB base"
+	}
+	return false
+}
+
+// Positive decimal digits, else fallback; zero falls back like the C++
+// parse_extent.
+parse_extent :: proc(args: []string, index: int, fallback: int) -> int {
+	if index >= len(args) {
+		return fallback
+	}
+
+	value := 0
+	for byte in args[index] {
+		if byte < '0' || byte > '9' {
+			return fallback
+		}
+		value = value * 10 + int(byte - '0')
+	}
+	return value if value != 0 else fallback
+}
+
+variant_textures :: proc(
+	loaded: ^assets.Loaded_Pbr_Material,
+	encoded_base: ^memory.Texture2D,
+	variant: Variant,
+) -> (
+	textures: render.Pbr_Scene_Textures,
+	material: pbr.Material,
+) {
+	base := &loaded.base_color_texture
+	if variant.base_encoded {
+		base = encoded_base
+	}
+
+	textures = render.Pbr_Scene_Textures {
+		base = base,
+	}
+	if variant.use_mr {
+		textures.metallic_roughness = &loaded.metallic_roughness_texture
+	}
+	if variant.use_normal {
+		textures.normal_map = &loaded.normal_map_texture
+	}
+	if variant.use_env {
+		textures.environment = &loaded.environment
+	}
+
+	material = loaded.factors
+	material.env_specular_scale = variant.env_specular_scale
+	return textures, material
+}
+
+checksum_framebuffer :: proc(pixels: []u32) -> u64 {
+	hash: u64
+	for texel in pixels {
+		hash = hash * 0x100000001B3 + u64(texel)
+	}
+	return hash
+}
+
+// One render through either path. All scratch is caller-owned; the task
+// only borrows it for the duration of the benchmark.
+Render_Task :: struct {
+	fb:              ^memory.Framebuffer,
+	mesh:            ^assets.Mesh,
+	textures:        ^render.Pbr_Scene_Textures,
+	material:        pbr.Material,
+	camera:          render.FREE_LOOK_CAMERA,
+	shadow:          ^render.Shadow_Map,
+	prepared:        ^[dynamic]render.Prepared_Triangle,
+	renderer:        ^render.Tile_Renderer,
+	shadows_enabled: bool,
+	workers:         int,
+	shading:         render.Floor_Shading,
+}
+
+render_task_once :: proc(task: ^Render_Task) -> bool {
+	if task.workers == 0 {
+		return render.render_scene_pbr(
+			task.fb,
+			task.mesh,
+			task.textures,
+			task.material,
+			task.camera,
+			task.shadow,
+			task.prepared,
+			task.shadows_enabled,
+			task.shading,
+		)
+	}
+	return render.render_scene_tiled(
+		task.fb,
+		task.mesh,
+		task.textures,
+		task.material,
+		task.camera,
+		&task.renderer.state,
+		task.shadows_enabled,
+		task.shading,
+	)
+}
+
+usage :: proc() {
+	fmt.eprint(
+		"usage: bench pbr-profile [width [height [reps [variant [workers [wait]]]]]\n" +
+		"  variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb\n" +
+		"  workers: 0 renders serial, N renders tiled with N workers\n",
+	)
+}
+
+main :: proc() {
+	args := os.args
+	if len(args) < 2 || args[1] != "pbr-profile" {
+		usage()
+		os.exit(1)
+	}
+
+	width := parse_extent(args, 2, 640)
+	height := parse_extent(args, 3, 480)
+	repetitions := max(parse_extent(args, 4, 11), 3)
+	key := "all" if len(args) <= 5 else args[5]
+	workers := 0 if len(args) <= 6 else parse_extent(args, 6, 0)
+	wait_for_profiler := len(args) > 7 && args[7] == "wait"
+	valid_key := false
+	for candidate in VARIANT_KEYS {
+		if key == candidate {
+			valid_key = true
+			break
+		}
+	}
+	if !valid_key {
+		fmt.eprintf(
+			"pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, or diffuse-srgb\n",
+		)
+		os.exit(1)
+	}
+
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	if mesh_err != .None {
+		fmt.eprintln("could not load bundled clipping sphere OBJ")
+		os.exit(1)
+	}
+
+	defer assets.mesh_destroy(&mesh)
+	loaded, load_err := assets.load_pbr_material("assets/materials/pbr_demo.rmat")
+	if load_err != .None {
+		fmt.eprintln("could not load bundled PBR demo material")
+		os.exit(1)
+	}
+
+	defer assets.loaded_pbr_material_destroy(&loaded)
+	if !loaded.has_base_color_texture {
+		fmt.eprintln("pbr-profile requires a base-color texture")
+		os.exit(1)
+	}
+
+	// Encoded base: mip-0 texels of the sRGB base rearranged to row-major,
+	// re-encoded as byte-domain (mirrors the bench's encoded_base image).
+	base_level := loaded.base_color_texture.levels[0]
+	pixels := make([]u32, base_level.width * base_level.height, context.temp_allocator)
+	for row in 0 ..< base_level.height {
+		for col in 0 ..< base_level.width {
+			pixels[row * base_level.width + col] =
+				base_level.texels[memory.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col)]
+		}
+	}
+
+	encoded_base, encoded_err := memory.texture_init(
+		base_level.width,
+		base_level.height,
+		pixels,
+		.Tiled_4x4,
+		.Encoded_Bytes,
+	)
+	if encoded_err != .None {
+		fmt.eprintln("could not re-encode base texture")
+		os.exit(1)
+	}
+
+	defer memory.texture_destroy(&encoded_base)
+	_, no_shadow := os.lookup_env_alloc("RASTER_NO_SHADOW", context.temp_allocator)
+	shadows_enabled := !no_shadow
+	dump_directory := os.get_env_alloc("RASTER_PBR_DUMP_DIR", context.temp_allocator)
+	dump_frames := len(dump_directory) != 0
+	if dump_frames {
+		if err := os.make_directory_all(dump_directory); err != nil {
+			fmt.eprintf("pbr-profile: could not create dump directory '{}'\n", dump_directory)
+		}
+	}
+
+	camera := render.FREE_LOOK_CAMERA {
+		position = {0.1, -0.2, 3.5},
+		yaw      = 0.07,
+		pitch    = 0.03,
+	}
+
+	fb, fb_err := memory.framebuffer_init(width, height)
+	if fb_err != .None {
+		fmt.eprintln("could not allocate framebuffer")
+		os.exit(1)
+	}
+
+	defer memory.framebuffer_destroy(&fb)
+	execution := "serial" if workers == 0 else fmt.tprintf("tiled/%d workers", workers)
+	fmt.printf(
+		"pbr-profile: %d triangles at %dx%d, 2 warmups + %d measured, %s; variants isolate optional PBR maps and include diffuse controls\n",
+		len(mesh.indices) / 3,
+		width,
+		height,
+		repetitions,
+		execution,
+	)
+
+	renderer: render.Tile_Renderer
+	renderer_active := false
+	if workers > 0 {
+		if !render.tile_renderer_init(&renderer, workers) {
+			fmt.eprintln("could not start tile renderer")
+			os.exit(1)
+		}
+		renderer_active = true
+	}
+	defer if renderer_active {
+		render.tile_renderer_destroy(&renderer)
+	}
+	if renderer_active {
+		// Warm the shared pool once up front so early variants don't
+		// absorb thread ramp-up.
+		for variant in VARIANTS {
+			if !matches_variant(key, variant) {
+				continue
+			}
+
+			textures, material := variant_textures(&loaded, &encoded_base, variant)
+			task := Render_Task {
+				fb              = &fb,
+				mesh            = &mesh,
+				textures        = &textures,
+				material        = material,
+				camera          = camera,
+				renderer        = &renderer,
+				shadows_enabled = shadows_enabled,
+				workers         = workers,
+				shading         = variant.shading,
+			}
+			for _ in 0 ..< 5 {
+				if !render_task_once(&task) {
+					fmt.eprintln("PBR tiled warmup render failed")
+					os.exit(1)
+				}
+			}
+			break
+		}
+	}
+
+	shadow := render.shadow_map_init()
+	defer render.shadow_map_destroy(&shadow)
+	prepared: [dynamic]render.Prepared_Triangle
+	defer delete(prepared)
+	for variant in VARIANTS {
+		if !matches_variant(key, variant) {
+			continue
+		}
+
+		textures, material := variant_textures(&loaded, &encoded_base, variant)
+		task := Render_Task {
+			fb              = &fb,
+			mesh            = &mesh,
+			textures        = &textures,
+			material        = material,
+			camera          = camera,
+			shadow          = &shadow,
+			prepared        = &prepared,
+			renderer        = &renderer,
+			shadows_enabled = shadows_enabled,
+			workers         = workers,
+			shading         = variant.shading,
+		}
+		if wait_for_profiler {
+			for _ in 0 ..< 2 {
+				if !render_task_once(&task) {
+					fmt.eprintln("PBR profiler warmup render failed")
+					os.exit(1)
+				}
+			}
+
+			fmt.eprintf(
+				"pbr-profile ready: variant=%s (attach perf to this process, then send newline)\n",
+				key,
+			)
+			pause: [1]u8
+			_, _ = os.read(os.stdin, pause[:])
+		} else {
+			for _ in 0 ..< 2 {
+				if !render_task_once(&task) {
+					fmt.eprintln("PBR warmup render failed")
+					os.exit(1)
+				}
+			}
+		}
+
+		times := make([]f64, repetitions, context.temp_allocator)
+		for i in 0 ..< repetitions {
+			start := time.now()
+			if !render_task_once(&task) {
+				fmt.eprintln("PBR stage render failed")
+				os.exit(1)
+			}
+			times[i] = time.duration_milliseconds(time.since(start))
+		}
+
+		slice.sort(times)
+		checksum := checksum_framebuffer(fb.color)
+		fmt.printf(
+			"pbr-profile %s: median %.3f ms/frame, checksum=%016x\n",
+			variant.name,
+			times[len(times) / 2],
+			checksum,
+		)
+		if dump_frames {
+			path, join_err := filepath.join(
+				{dump_directory, fmt.tprintf("pbr-%s-%dx%d.tga", variant.slug, width, height)},
+				context.temp_allocator,
+			)
+			if join_err != nil {
+				fmt.eprintf("pbr-profile: failed to join dump path\n")
+				continue
+			}
+			frame := assets.Tga_Image {
+				width  = width,
+				height = height,
+				pixels = fb.color,
+			}
+			if err := assets.write_tga(path, frame); err != .None {
+				fmt.eprintf("pbr-profile: failed to dump '{}'\n", path)
+			} else {
+				fmt.eprintf("pbr-profile: dumped '{}'\n", path)
+			}
+		}
+	}
+}

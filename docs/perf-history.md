@@ -149,3 +149,76 @@ paired counters are cited as evidence.
 3. Keep legacy diffuse as the default; PBR stays opt-in.
 4. No `std::vector` in hot paths unless justified.
 5. Commit only when explicitly asked.
+
+## Odin port (M7): bit-identical checksums, first timings
+
+The Odin tree (`main`) reproduces all 8 `pbr-profile` checksums bit-for-bit
+through both its serial renderer and its threaded tiled renderer
+(`render_scene_tiled`, 1/2/4/8 workers). Parity is pinned by
+`test_m6_gate_tiled_matches_serial` (all 8 variants at 640x480) plus serial
+vs tiled frame equality in the scene tests.
+
+### Running it
+
+```sh
+just bench                                # builds ./bench
+./bench pbr-profile 640 480 11 all        # serial, all variants
+./bench pbr-profile 640 480 11 full 4     # tiled, 4 workers
+./bench pbr-profile 640 480 11 full 0 wait # perf attach point (reads a line from stdin to release)
+
+# Dump every rendered variant frame as TGA for visual inspection:
+RASTER_PBR_DUMP_DIR=/tmp/pbr-frames ./bench pbr-profile 640 480 3 all
+# Writes pbr-<variant>-<WxH>.tga files; the file's pixel FNV equals the
+# reported framebuffer checksum.
+```
+
+`RASTER_NO_SHADOW=1` disables the shadow pass, like the C++ bench.
+`RASTER_WORKERS` is honored by the library entry but the bench takes its
+worker count from the command line instead.
+
+### C++-vs-Odin checksum table (640x480)
+
+Every cell is the same framebuffer:
+
+| Variant | C++ | Odin serial | Odin tiled/4 |
+|---|---|---|---|
+| direct only | `fe23087f57cbf7ea` | `fe23087f57cbf7ea` | `fe23087f57cbf7ea` |
+| metallic-roughness only | `edc7cc941a2b1a3a` | `edc7cc941a2b1a3a` | `edc7cc941a2b1a3a` |
+| normal map only | `e236de371151c24c` | `e236de371151c24c` | `e236de371151c24c` |
+| diffuse IBL only | `06d88ad8d4a9f40a` | `06d88ad8d4a9f40a` | `06d88ad8d4a9f40a` |
+| specular IBL only | `94a34111999c22ce` | `94a34111999c22ce` | `94a34111999c22ce` |
+| full material | `9beff7c1d4f42477` | `9beff7c1d4f42477` | `9beff7c1d4f42477` |
+| diffuse baseline | `a67d2cd1c07d52a4` | `a67d2cd1c07d52a4` | `a67d2cd1c07d52a4` |
+| diffuse with sRGB base | `7cd70c3b974807f5` | `7cd70c3b974807f5` | `7cd70c3b974807f5` |
+
+### Odin timings (640x480, medians of 11, full material unless noted)
+
+Serial, all variants (same session as the table above):
+
+| Variant | Odin serial |
+|---|---|
+| direct only | ~38 ms |
+| metallic-roughness only | ~48 ms |
+| normal map only | ~50 ms |
+| diffuse IBL only | ~53 ms |
+| specular IBL only | ~66 ms |
+| full material | ~100 ms |
+| diffuse baseline | ~23 ms |
+| diffuse with sRGB base | ~32 ms |
+
+Threaded scaling is workload-identical to C++ (bit-identical frames), but
+absolute Odin serial is slower than C++ (~100 vs ~57 ms: scalar lanes,
+bounds checks on, no AVX2 paths yet — M7 perf follow-ups). The box was
+heavily loaded during measurement, so treat speedups as shape, not gospel:
+
+| Workers | Median | Speedup vs Odin serial |
+|---|---|---|
+| serial | ~94–100 ms | 1.0x |
+| tiled/1 | ~1.0x | 1.0x (no tiled overhead) |
+| tiled/2 | ~48 ms | ~2.0x |
+| tiled/4 | ~24–45 ms | ~2.2–4.1x |
+| tiled/8 | ~23–143 ms | noisy under load |
+
+Methodology for future Odin entries mirrors the C++ one (same-session
+binaries, `wait`-mode `perf stat` pairs, checksums with every claim), run
+against `./bench` instead of the C++ benchmark binary.

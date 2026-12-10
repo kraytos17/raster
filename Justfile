@@ -31,9 +31,19 @@ test:
     {{ odin }} test src/render {{ collection }}
     {{ odin }} test src/pbr {{ collection }}
 
+# Build the pbr-profile benchmark.
+bench:
+    {{ odin }} build src/bench {{ collection }} -out:bench -o:speed
+
+# Profile PBR variants (640x480 checksums by default):
+# `just pbr-profile`, `just pbr-profile 640 480 11 full`,
+# `just pbr-profile 640 480 11 all 4`.
+pbr-profile *args: bench
+    ./bench pbr-profile {{ args }}
+
 # Remove build outputs.
 clean:
-    rm -f raster
+    rm -f raster bench
 
 # Install the git pre-commit hook.
 hooks-install:

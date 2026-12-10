@@ -31,6 +31,8 @@ just doctor   # verify odin + SDL3 runtime
 just build    # builds ./raster (SDL shell, 60 frames, exits)
 just test     # runs all @(test) procedures
 just check    # type-checks the main package
+just bench    # builds ./bench (pbr-profile benchmark)
+just pbr-profile 640 480 11 all  # checksums + timings, all variants
 just clean    # removes build outputs
 ```
 
