@@ -14,10 +14,11 @@ doctor:
 build:
     {{ odin }} build src/main {{ collection }} -out:raster -o:speed
 
-# Parse and type-check every package (lib packages are covered by test
-# compilation; check only runs on the main package, which has an entry).
+# Parse and type-check every package with an entry point (lib packages are
+# covered by `odin test` compilation).
 check:
     {{ odin }} check src/main {{ collection }}
+    {{ odin }} check src/bench {{ collection }}
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
@@ -30,6 +31,7 @@ test:
     {{ odin }} test src/raster {{ collection }}
     {{ odin }} test src/render {{ collection }}
     {{ odin }} test src/pbr {{ collection }}
+    {{ odin }} test src/wide {{ collection }}
 
 # Build the pbr-profile benchmark.
 bench:

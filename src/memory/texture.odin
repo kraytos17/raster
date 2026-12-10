@@ -3,7 +3,9 @@ package memory
 import cm "core:math"
 import "core:math/bits"
 import "core:mem"
+import simd "core:simd"
 import "src:vmath"
+import "src:wide"
 
 Texture_Layout :: enum u8 {
 	Row_Major,
@@ -498,10 +500,97 @@ mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: in
 	return max(cm.log2(max(rho, 1)), 0)
 }
 
+// Four-lane packed trilinear. Blends run wide in the texture's filter domain
+// (bytes for EncodedBytes, linear light for sRGB); sRGB levels are encoded
+// per lane, matching the scalar path exactly.
 texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [4]u32 {
+	top := f32(len(tex.levels) - 1)
+	clamped_lod := clamp(lod, 0, top)
+	low_level := int(cm.floor(clamped_lod))
+	high_level := min(low_level + 1, len(tex.levels) - 1)
+	fraction := clamped_lod - f32(low_level)
+	srgb := tex.color_space == .Srgb
+	low := sample_bilinear_quad4(tex, low_level, u, v)
+	if low_level == high_level {
+		return quad4_pack(tex, low, srgb)
+	}
+
+	high := sample_bilinear_quad4(tex, high_level, u, v)
+	mixed: [4]simd.f32x4
+	for channel in 0 ..< 4 {
+		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], fraction)
+	}
+	return quad4_pack(tex, mixed, srgb)
+}
+
+// Four-lane RGBA bilinear at one mip level in the texture's filter domain:
+// raw bytes for EncodedBytes, linear light (RGB decoded, alpha linear) for
+// sRGB. Channel-major SoA, same order as the scalar lane loop.
+sample_bilinear_quad4 :: proc(
+	tex: ^Texture2D,
+	mip_index: int,
+	u, v: [4]f32,
+) -> [4]simd.f32x4 {
+	mip := tex.levels[mip_index]
+	srgb := tex.color_space == .Srgb
+	corners, fx, fy := quad4_gather(mip, u, v)
+
+	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
+		shift := u32(channel * 8)
+		byte := (texel >> shift) & 0xFF
+		if srgb {
+			if channel < 3 {
+				return srgb_byte_to_linear(byte)
+			}
+			return f32(byte) / 255
+		}
+		return f32(byte)
+	}
+
+	blended: [4]simd.f32x4
+	for channel in 0 ..< 4 {
+		d00, d10, d01, d11: [4]f32
+		for lane in 0 ..< 4 {
+			d00[lane] = decode(corners[lane][0], channel, srgb)
+			d10[lane] = decode(corners[lane][1], channel, srgb)
+			d01[lane] = decode(corners[lane][2], channel, srgb)
+			d11[lane] = decode(corners[lane][3], channel, srgb)
+		}
+		blended[channel] = wide.bilinear_blend4(
+			transmute(simd.f32x4)d00,
+			transmute(simd.f32x4)d10,
+			transmute(simd.f32x4)d01,
+			transmute(simd.f32x4)d11,
+			transmute(simd.f32x4)fx,
+			transmute(simd.f32x4)fy,
+		)
+	}
+	return blended
+}
+
+// Encodes one SoA level to packed texels: sRGB levels go through the
+// linear-to-sRGB curve per lane, EncodedBytes levels pack directly. Channel
+// order is packed order (B, G, R, A), matching sample_bilinear_channels.
+@(private = "file")
+quad4_pack :: proc(tex: ^Texture2D, levels: [4]simd.f32x4, srgb: bool) -> [4]u32 {
+	blue := transmute([4]f32)levels[0]
+	green := transmute([4]f32)levels[1]
+	red := transmute([4]f32)levels[2]
+	alpha := transmute([4]f32)levels[3]
 	out: [4]u32
 	for lane in 0 ..< 4 {
-		out[lane] = texture_sample_trilinear(tex, u[lane], v[lane], lod)
+		encoded: [4]f32
+		if srgb {
+			encoded = {
+				linear_to_srgb(blue[lane]) * 255,
+				linear_to_srgb(green[lane]) * 255,
+				linear_to_srgb(red[lane]) * 255,
+				alpha[lane] * 255,
+			}
+		} else {
+			encoded = {blue[lane], green[lane], red[lane], alpha[lane]}
+		}
+		out[lane] = pack_channels(encoded)
 	}
 	return out
 }
@@ -601,6 +690,73 @@ sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f3
 	return result
 }
 
+// Per-lane bilinear corners and fractions for one mip level of a quad.
+// Corner order per lane: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
+quad4_gather :: proc(
+	mip: Texture_Level,
+	u, v: [4]f32,
+) -> (
+	corners: [4][4]u32,
+	fx, fy: [4]f32,
+) {
+	uv := transmute(simd.f32x4)u
+	vv := transmute(simd.f32x4)v
+	base_x, base_y, frac_x, frac_y := wide.bilinear_coordinates4(uv, vv, mip.width_f, mip.height_f)
+	fx = transmute([4]f32)frac_x
+	fy = transmute([4]f32)frac_y
+	for lane in 0 ..< 4 {
+		// base is in [-1, extent - 1], so each wrap needs one side only.
+		x0 := int(base_x[lane] < 0 ? base_x[lane] + i32(mip.width) : base_x[lane])
+		y0 := int(base_y[lane] < 0 ? base_y[lane] + i32(mip.height) : base_y[lane])
+		next_x := base_x[lane] + 1
+		next_y := base_y[lane] + 1
+		x1 := int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
+		y1 := int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
+		corners[lane][0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
+		corners[lane][1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
+		corners[lane][2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
+		corners[lane][3] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x1)]
+	}
+	return corners, fx, fy
+}
+
+// Four-lane RGB bilinear, linear light, one mip level. Channel-major SoA
+// output blends the four lanes with the same order as the scalar lane loop.
+
+sample_bilinear_rgb_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32) -> [3]simd.f32x4 {
+	mip := tex.levels[mip_index]
+	srgb := tex.color_space == .Srgb
+	corners, fx, fy := quad4_gather(mip, u, v)
+
+	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
+		shift := u32(channel * 8)
+		if srgb {
+			return srgb_byte_to_linear((texel >> shift) & 0xFF)
+		}
+		return f32((texel >> shift) & 0xFF) / 255
+	}
+
+	blended: [3]simd.f32x4
+	for channel in 0 ..< 3 {
+		d00, d10, d01, d11: [4]f32
+		for lane in 0 ..< 4 {
+			d00[lane] = decode(corners[lane][0], channel, srgb)
+			d10[lane] = decode(corners[lane][1], channel, srgb)
+			d01[lane] = decode(corners[lane][2], channel, srgb)
+			d11[lane] = decode(corners[lane][3], channel, srgb)
+		}
+		blended[channel] = wide.bilinear_blend4(
+			transmute(simd.f32x4)d00,
+			transmute(simd.f32x4)d10,
+			transmute(simd.f32x4)d01,
+			transmute(simd.f32x4)d11,
+			transmute(simd.f32x4)fx,
+			transmute(simd.f32x4)fy,
+		)
+	}
+	return blended
+}
+
 // Four-lane RGB trilinear, linear light, uniform LOD. Lanes are independent,
 // so the per-lane arithmetic is the SIMD arithmetic in the same order. Output
 // is R,G,B per lane. Alpha is never sampled.
@@ -614,21 +770,28 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 	low_level := int(cm.floor(clamped_lod))
 	high_level := min(low_level + 1, len(tex.levels) - 1)
 	fraction := clamped_lod - f32(low_level)
+	low := sample_bilinear_rgb_quad4(tex, low_level, u, v)
+	if low_level == high_level {
+		return quad4_swizzle(low)
+	}
 
+	high := sample_bilinear_rgb_quad4(tex, high_level, u, v)
+	mixed: [3]simd.f32x4
+	for channel in 0 ..< 3 {
+		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], fraction)
+	}
+	return quad4_swizzle(mixed)
+}
+
+// SoA channels (B, G, R) to per-lane R,G,B vectors.
+@(private = "file")
+quad4_swizzle :: proc(levels: [3]simd.f32x4) -> [4]vmath.Vec3f {
+	red := transmute([4]f32)levels[2]
+	green := transmute([4]f32)levels[1]
+	blue := transmute([4]f32)levels[0]
 	out: [4]vmath.Vec3f
 	for lane in 0 ..< 4 {
-		low := sample_bilinear_rgb(tex, low_level, u[lane], v[lane])
-		if low_level == high_level {
-			out[lane] = {low[2], low[1], low[0]}
-			continue
-		}
-
-		high := sample_bilinear_rgb(tex, high_level, u[lane], v[lane])
-		mixed: [3]f32
-		for channel in 0 ..< 3 {
-			mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
-		}
-		out[lane] = {mixed[2], mixed[1], mixed[0]}
+		out[lane] = {red[lane], green[lane], blue[lane]}
 	}
 	return out
 }

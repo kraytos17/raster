@@ -222,3 +222,30 @@ heavily loaded during measurement, so treat speedups as shape, not gospel:
 Methodology for future Odin entries mirrors the C++ one (same-session
 binaries, `wait`-mode `perf stat` pairs, checksums with every claim), run
 against `./bench` instead of the C++ benchmark binary.
+
+## Odin SIMD pass (post-M7): vectorized quad lanes, still bit-identical
+
+`src/wide` holds four-lane helpers with the exact scalar operation order
+per lane (`core:simd` SSE2 baseline; the backend has no FMA there, so no
+fusion drift): bilinear blend, trilinear mix, bilinear coordinates,
+tangent-space perturb (zero-guarded), IBL reflection/octahedral/DFG
+(scalar libm `exp2` per lane, vector tail), diffuse light apply, and
+sRGB quantize-pack. Every helper has a scalar-vs-vector parity test; the
+8-checksum gate plus the full scene suite re-pin the call sites.
+
+Applied, in order, each gated by identical checksums:
+
+| Change | Measured effect |
+|---|---|
+| RGB quad4 gathers/blends/mix over lanes (base, MR, normal, irradiance, coat) | full material ~96 → ~80 ms (−16%), 3/3 interleaved rounds same direction |
+| PBR IBL block: perturb/DFG/reflection/octahedral/coat-DFG wide (same build as above) | included in the −16% |
+| Packed quad4 + diffuse light/pack wide | diffuse baseline ~21.9 → ~19.6 ms (−10%), 3/3 rounds; full material unchanged as expected |
+| Quad-level varyings interpolation (diffuse + PBR emit paths) | included above; no isolated regression (full −16% holds with it) |
+| `-no-bounds-check` trial build | only ~−4% (92 vs 96 ms); not adopted, default build keeps checks |
+
+Methodology: `taskset -c 7` pinned, interleaved scalar/vector binaries from
+the same session (`git worktree` scalar baseline vs worktree under test),
+11 measured reps, medians of medians; every number above carries identical
+checksums. Absolute serial now ~80 vs ~57 ms C++ (was ~100): remaining gap
+is the AVX2 rasterizer paths (M2-deferred wide-pair quads), gather
+factoring, and C++-side hoists — not taken up here.
