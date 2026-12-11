@@ -526,44 +526,70 @@ texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) 
 // Four-lane RGBA bilinear at one mip level in the texture's filter domain:
 // raw bytes for EncodedBytes, linear light (RGB decoded, alpha linear) for
 // sRGB. Channel-major SoA, same order as the scalar lane loop.
-sample_bilinear_quad4 :: proc(
-	tex: ^Texture2D,
-	mip_index: int,
-	u, v: [4]f32,
-) -> [4]simd.f32x4 {
+sample_bilinear_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32) -> [4]simd.f32x4 {
 	mip := tex.levels[mip_index]
-	srgb := tex.color_space == .Srgb
 	corners, fx, fy := quad4_gather(mip, u, v)
+	fxv := transmute(simd.f32x4)fx
+	fyv := transmute(simd.f32x4)fy
 
-	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
-		shift := u32(channel * 8)
-		byte := (texel >> shift) & 0xFF
-		if srgb {
-			if channel < 3 {
-				return srgb_byte_to_linear(byte)
-			}
-			return f32(byte) / 255
-		}
-		return f32(byte)
-	}
-
+	// Color space hoisted out of the texel loop: the sRGB loop decodes
+	// RGB through the LUT (alpha stays linear), the byte loop blends raw
+	// texels. Identical values, no per-texel branch.
 	blended: [4]simd.f32x4
-	for channel in 0 ..< 4 {
-		d00, d10, d01, d11: [4]f32
-		for lane in 0 ..< 4 {
-			d00[lane] = decode(corners[lane][0], channel, srgb)
-			d10[lane] = decode(corners[lane][1], channel, srgb)
-			d01[lane] = decode(corners[lane][2], channel, srgb)
-			d11[lane] = decode(corners[lane][3], channel, srgb)
+	if tex.color_space == .Srgb {
+		for channel in 0 ..< 3 {
+			shift := u32(channel * 8)
+			d00, d10, d01, d11: [4]f32
+			for lane in 0 ..< 4 {
+				d00[lane] = srgb_byte_to_linear((corners[lane][0] >> shift) & 0xFF)
+				d10[lane] = srgb_byte_to_linear((corners[lane][1] >> shift) & 0xFF)
+				d01[lane] = srgb_byte_to_linear((corners[lane][2] >> shift) & 0xFF)
+				d11[lane] = srgb_byte_to_linear((corners[lane][3] >> shift) & 0xFF)
+			}
+			blended[channel] = wide.bilinear_blend4(
+				transmute(simd.f32x4)d00,
+				transmute(simd.f32x4)d10,
+				transmute(simd.f32x4)d01,
+				transmute(simd.f32x4)d11,
+				fxv,
+				fyv,
+			)
 		}
-		blended[channel] = wide.bilinear_blend4(
-			transmute(simd.f32x4)d00,
-			transmute(simd.f32x4)d10,
-			transmute(simd.f32x4)d01,
-			transmute(simd.f32x4)d11,
-			transmute(simd.f32x4)fx,
-			transmute(simd.f32x4)fy,
+		shift := u32(3 * 8)
+		a00, a10, a01, a11: [4]f32
+		for lane in 0 ..< 4 {
+			a00[lane] = f32((corners[lane][0] >> shift) & 0xFF) / 255
+			a10[lane] = f32((corners[lane][1] >> shift) & 0xFF) / 255
+			a01[lane] = f32((corners[lane][2] >> shift) & 0xFF) / 255
+			a11[lane] = f32((corners[lane][3] >> shift) & 0xFF) / 255
+		}
+		blended[3] = wide.bilinear_blend4(
+			transmute(simd.f32x4)a00,
+			transmute(simd.f32x4)a10,
+			transmute(simd.f32x4)a01,
+			transmute(simd.f32x4)a11,
+			fxv,
+			fyv,
 		)
+	} else {
+		for channel in 0 ..< 4 {
+			shift := u32(channel * 8)
+			d00, d10, d01, d11: [4]f32
+			for lane in 0 ..< 4 {
+				d00[lane] = f32((corners[lane][0] >> shift) & 0xFF)
+				d10[lane] = f32((corners[lane][1] >> shift) & 0xFF)
+				d01[lane] = f32((corners[lane][2] >> shift) & 0xFF)
+				d11[lane] = f32((corners[lane][3] >> shift) & 0xFF)
+			}
+			blended[channel] = wide.bilinear_blend4(
+				transmute(simd.f32x4)d00,
+				transmute(simd.f32x4)d10,
+				transmute(simd.f32x4)d01,
+				transmute(simd.f32x4)d11,
+				fxv,
+				fyv,
+			)
+		}
 	}
 	return blended
 }
@@ -692,18 +718,14 @@ sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f3
 
 // Per-lane bilinear corners and fractions for one mip level of a quad.
 // Corner order per lane: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
-quad4_gather :: proc(
-	mip: Texture_Level,
-	u, v: [4]f32,
-) -> (
-	corners: [4][4]u32,
-	fx, fy: [4]f32,
-) {
+quad4_gather :: proc(mip: Texture_Level, u, v: [4]f32) -> (corners: [4][4]u32, fx, fy: [4]f32) {
 	uv := transmute(simd.f32x4)u
 	vv := transmute(simd.f32x4)v
 	base_x, base_y, frac_x, frac_y := wide.bilinear_coordinates4(uv, vv, mip.width_f, mip.height_f)
 	fx = transmute([4]f32)frac_x
 	fy = transmute([4]f32)frac_y
+	tiled := mip.layout == .Tiled_4x4
+	tile_span := ((mip.width + 3) / 4) * 16
 	for lane in 0 ..< 4 {
 		// base is in [-1, extent - 1], so each wrap needs one side only.
 		x0 := int(base_x[lane] < 0 ? base_x[lane] + i32(mip.width) : base_x[lane])
@@ -712,10 +734,24 @@ quad4_gather :: proc(
 		next_y := base_y[lane] + 1
 		x1 := int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
 		y1 := int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
-		corners[lane][0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
-		corners[lane][1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
-		corners[lane][2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
-		corners[lane][3] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x1)]
+		if tiled {
+			// Factored tiled offsets: per-axis tile math shared across
+			// the corners sharing that row or column. Identical sums to
+			// layout_index, without its per-texel tile multiply.
+			x_o0 := (x0 / 4) * 16 + x0 % 4
+			x_o1 := (x1 / 4) * 16 + x1 % 4
+			y_o0 := (y0 / 4) * tile_span + (y0 % 4) * 4
+			y_o1 := (y1 / 4) * tile_span + (y1 % 4) * 4
+			corners[lane][0] = mip.texels[y_o0 + x_o0]
+			corners[lane][1] = mip.texels[y_o0 + x_o1]
+			corners[lane][2] = mip.texels[y_o1 + x_o0]
+			corners[lane][3] = mip.texels[y_o1 + x_o1]
+		} else {
+			corners[lane][0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
+			corners[lane][1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
+			corners[lane][2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
+			corners[lane][3] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x1)]
+		}
 	}
 	return corners, fx, fy
 }
@@ -725,34 +761,51 @@ quad4_gather :: proc(
 
 sample_bilinear_rgb_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32) -> [3]simd.f32x4 {
 	mip := tex.levels[mip_index]
-	srgb := tex.color_space == .Srgb
 	corners, fx, fy := quad4_gather(mip, u, v)
+	fxv := transmute(simd.f32x4)fx
+	fyv := transmute(simd.f32x4)fy
 
-	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
-		shift := u32(channel * 8)
-		if srgb {
-			return srgb_byte_to_linear((texel >> shift) & 0xFF)
-		}
-		return f32((texel >> shift) & 0xFF) / 255
-	}
-
+	// Color space hoisted out of the texel loop, mirroring the C++
+	// if-constexpr decode_and_blend: identical values, no per-texel branch.
 	blended: [3]simd.f32x4
-	for channel in 0 ..< 3 {
-		d00, d10, d01, d11: [4]f32
-		for lane in 0 ..< 4 {
-			d00[lane] = decode(corners[lane][0], channel, srgb)
-			d10[lane] = decode(corners[lane][1], channel, srgb)
-			d01[lane] = decode(corners[lane][2], channel, srgb)
-			d11[lane] = decode(corners[lane][3], channel, srgb)
+	if tex.color_space == .Srgb {
+		for channel in 0 ..< 3 {
+			shift := u32(channel * 8)
+			d00, d10, d01, d11: [4]f32
+			for lane in 0 ..< 4 {
+				d00[lane] = srgb_byte_to_linear((corners[lane][0] >> shift) & 0xFF)
+				d10[lane] = srgb_byte_to_linear((corners[lane][1] >> shift) & 0xFF)
+				d01[lane] = srgb_byte_to_linear((corners[lane][2] >> shift) & 0xFF)
+				d11[lane] = srgb_byte_to_linear((corners[lane][3] >> shift) & 0xFF)
+			}
+			blended[channel] = wide.bilinear_blend4(
+				transmute(simd.f32x4)d00,
+				transmute(simd.f32x4)d10,
+				transmute(simd.f32x4)d01,
+				transmute(simd.f32x4)d11,
+				fxv,
+				fyv,
+			)
 		}
-		blended[channel] = wide.bilinear_blend4(
-			transmute(simd.f32x4)d00,
-			transmute(simd.f32x4)d10,
-			transmute(simd.f32x4)d01,
-			transmute(simd.f32x4)d11,
-			transmute(simd.f32x4)fx,
-			transmute(simd.f32x4)fy,
-		)
+	} else {
+		for channel in 0 ..< 3 {
+			shift := u32(channel * 8)
+			d00, d10, d01, d11: [4]f32
+			for lane in 0 ..< 4 {
+				d00[lane] = f32((corners[lane][0] >> shift) & 0xFF) / 255
+				d10[lane] = f32((corners[lane][1] >> shift) & 0xFF) / 255
+				d01[lane] = f32((corners[lane][2] >> shift) & 0xFF) / 255
+				d11[lane] = f32((corners[lane][3] >> shift) & 0xFF) / 255
+			}
+			blended[channel] = wide.bilinear_blend4(
+				transmute(simd.f32x4)d00,
+				transmute(simd.f32x4)d10,
+				transmute(simd.f32x4)d01,
+				transmute(simd.f32x4)d11,
+				fxv,
+				fyv,
+			)
+		}
 	}
 	return blended
 }

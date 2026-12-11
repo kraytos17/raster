@@ -1,6 +1,8 @@
 package raster
 
 import "base:intrinsics"
+import simd "core:simd"
+import "src:wide"
 
 // Half-open pixel region restricting the quad walk. Tiles partition the
 // framebuffer into disjoint regions so workers never share a pixel; the
@@ -112,6 +114,7 @@ rasterize_triangle_quads :: proc(
 
 	quad_x_begin := x_begin &~ 1
 	quad_y_begin := y_begin &~ 1
+	use_wide_pairs := wide.cpu_has_avx2()
 	// Advance the row accumulators from the box origin to the first aligned
 	// quad, so edges never need re-evaluation.
 	column_offset := i64(quad_x_begin - int(tri.min_x))
@@ -133,6 +136,123 @@ rasterize_triangle_quads :: proc(
 				corner_edges[1][edge] = quad_accumulator[edge] + tri.step_x[edge]
 				corner_edges[2][edge] = quad_accumulator[edge] + tri.step_y[edge]
 				corner_edges[3][edge] = corner_edges[1][edge] + tri.step_y[edge]
+			}
+			// AVX2 wide pair: two adjacent full quads share one 8-wide
+			// barycentric derivation, then re-enter the same per-quad
+			// shader. Gate mirrors the C++ path exactly.
+			if use_wide_pairs &&
+			   quad_width == 2 &&
+			   quad_height == 2 &&
+			   x_end - quad_x >= 4 &&
+			   quad_x >= x_begin &&
+			   quad_y >= y_begin {
+				b_edges: [4][3]i64
+				for edge in 0 ..< 3 {
+					base := quad_accumulator[edge] + 2 * tri.step_x[edge]
+					b_edges[0][edge] = base
+					b_edges[1][edge] = base + tri.step_x[edge]
+					b_edges[2][edge] = base + tri.step_y[edge]
+					b_edges[3][edge] = b_edges[1][edge] + tri.step_y[edge]
+				}
+
+				coverage_b: u32
+				if region_is_trivially_covered(
+					tri,
+					i32(quad_x + 2),
+					i32(quad_y),
+					i32(quad_x + 4),
+					i32(quad_y + 2),
+				) {
+					coverage_b = 0xF
+				} else {
+					if covers_pixel(b_edges[0], tri.bias) {
+						coverage_b |= 0x1
+					}
+					if covers_pixel(b_edges[1], tri.bias) {
+						coverage_b |= 0x2
+					}
+					if covers_pixel(b_edges[2], tri.bias) {
+						coverage_b |= 0x4
+					}
+					if covers_pixel(b_edges[3], tri.bias) {
+						coverage_b |= 0x8
+					}
+				}
+
+				e1, e2: [8]f32
+				for corner in 0 ..< 4 {
+					e1[corner] = f32(corner_edges[corner][1])
+					e2[corner] = f32(corner_edges[corner][2])
+					e1[corner + 4] = f32(b_edges[corner][1])
+					e2[corner + 4] = f32(b_edges[corner][2])
+				}
+
+				l0, l1, l2 := wide.barycentric_weights8(
+					transmute(simd.f32x8)e1,
+					transmute(simd.f32x8)e2,
+					tri.inv_area,
+				)
+				a0 := transmute([8]f32)l0
+				a1 := transmute([8]f32)l1
+				a2 := transmute([8]f32)l2
+				weights_a, weights_b: [4][3]f32
+				for corner in 0 ..< 4 {
+					weights_a[corner] = {a0[corner], a1[corner], a2[corner]}
+					weights_b[corner] = {a0[corner + 4], a1[corner + 4], a2[corner + 4]}
+				}
+
+				coverage_a: u32
+				if covers_pixel(corner_edges[0], tri.bias) {
+					coverage_a |= 0x1
+				}
+				if covers_pixel(corner_edges[1], tri.bias) {
+					coverage_a |= 0x2
+				}
+				if covers_pixel(corner_edges[2], tri.bias) {
+					coverage_a |= 0x4
+				}
+				if covers_pixel(corner_edges[3], tri.bias) {
+					coverage_a |= 0x8
+				}
+				if coverage_a == 0 && coverage_b == 0 {
+					for edge in 0 ..< 3 {
+						quad_accumulator[edge] += 4 * tri.step_x[edge]
+					}
+					quad_x += 2
+					continue
+				}
+				if coverage_a != 0 {
+					shade_covered_quad(
+						tri,
+						depth,
+						viewport_width,
+						quad_x,
+						quad_y,
+						&weights_a,
+						coverage_a,
+						user,
+						emit,
+					)
+				}
+				if coverage_b != 0 {
+					shade_covered_quad(
+						tri,
+						depth,
+						viewport_width,
+						quad_x + 2,
+						quad_y,
+						&weights_b,
+						coverage_b,
+						user,
+						emit,
+					)
+				}
+				for edge in 0 ..< 3 {
+					quad_accumulator[edge] += 4 * tri.step_x[edge]
+				}
+
+				quad_x += 2
+				continue
 			}
 
 			coverage: u32
@@ -203,5 +323,13 @@ rasterize_triangle :: proc(
 	sink: ^Pixel_Sink,
 	region: Raster_Region = FULL_REGION,
 ) {
-	rasterize_triangle_quads(tri, viewport_width, viewport_height, depth, sink, pixel_adapter, region)
+	rasterize_triangle_quads(
+		tri,
+		viewport_width,
+		viewport_height,
+		depth,
+		sink,
+		pixel_adapter,
+		region,
+	)
 }

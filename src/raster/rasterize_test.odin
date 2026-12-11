@@ -300,6 +300,79 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_odd_viewport_region_split_matches_full :: proc(t: ^testing.T) {
+	// Odd dimensions force scalar tails (1-wide right column); interior
+	// pairs take the wide path. Mirrors the C++ 33x19 partial-tile oracle.
+	W :: 33
+	H :: 19
+	tri, tri_err := make_screen_triangle(
+		Screen_Point{-5, -3},
+		Screen_Point{12, H + 2},
+		Screen_Point{W + 4, 10},
+	)
+	testing.expect_value(t, tri_err, Setup_Error.None)
+
+	full := coverage_make(W, H)
+	defer coverage_destroy(&full)
+	full_sink := record_sink(&full)
+	rasterize_triangle(tri, W, H, nil, &full_sink)
+	testing.expect(t, full.covered > 0, "triangle covers pixels")
+
+	// Split on an even boundary: regions are always even-aligned in real
+	// use (16px tiles); the odd width still forces scalar tails at x=32.
+	regions := [2]Raster_Region{{0, 0, 16, H}, {16, 0, W, H}}
+	merged := coverage_make(W, H)
+	defer coverage_destroy(&merged)
+	for region in regions {
+		part := coverage_make(W, H)
+		defer coverage_destroy(&part)
+		part_sink := record_sink(&part)
+		rasterize_triangle(tri, W, H, nil, &part_sink, region)
+		testing.expect(t, part.bary_ok, "region barycentrics valid")
+		for index in 0 ..< W * H {
+			merged.hits[index] += part.hits[index]
+		}
+	}
+	testing.expect(t, full.bary_ok, "full barycentrics valid")
+	mismatched := 0
+	for index in 0 ..< W * H {
+		if merged.hits[index] != full.hits[index] {
+			mismatched += 1
+		}
+	}
+	testing.expect_value(t, mismatched, 0)
+}
+
+@(test)
+test_fully_covered_viewport_covers_every_pixel_once :: proc(t: ^testing.T) {
+	// Oversized watertight quad: every interior pair takes the wide path.
+	SIZE :: 32
+	upper, upper_err := make_screen_triangle(
+		Screen_Point{-10, -10},
+		Screen_Point{SIZE + 10, SIZE + 10},
+		Screen_Point{SIZE + 10, -10},
+	)
+	testing.expect_value(t, upper_err, Setup_Error.None)
+	lower, lower_err := make_screen_triangle(
+		Screen_Point{-10, -10},
+		Screen_Point{-10, SIZE + 10},
+		Screen_Point{SIZE + 10, SIZE + 10},
+	)
+	testing.expect_value(t, lower_err, Setup_Error.None)
+
+	c := coverage_make(SIZE, SIZE)
+	defer coverage_destroy(&c)
+	sink := record_sink(&c)
+	rasterize_triangle(upper, SIZE, SIZE, nil, &sink)
+	rasterize_triangle(lower, SIZE, SIZE, nil, &sink)
+	testing.expect(t, c.bary_ok, "barycentrics valid")
+	testing.expect_value(t, c.covered, SIZE * SIZE)
+	for value in c.hits {
+		testing.expect_value(t, value, u32(1))
+	}
+}
+
+@(test)
 test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
 	SIZE :: 64
 	tri, tri_err := make_screen_triangle(

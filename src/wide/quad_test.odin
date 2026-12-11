@@ -1,8 +1,8 @@
 package wide
 
 import "core:math"
-import "core:testing"
 import simd "core:simd"
+import "core:testing"
 import "src:pbr"
 import "src:vmath"
 
@@ -16,7 +16,15 @@ expect_vec4 :: proc(t: ^testing.T, got, want: simd.f32x4, what: string) {
 	g := transmute([4]f32)got
 	w := transmute([4]f32)want
 	for lane in 0 ..< 4 {
-		testing.expectf(t, g[lane] == w[lane], "%s lane %d: got %v want %v", what, lane, g[lane], w[lane])
+		testing.expectf(
+			t,
+			g[lane] == w[lane],
+			"%s lane %d: got %v want %v",
+			what,
+			lane,
+			g[lane],
+			w[lane],
+		)
 	}
 }
 
@@ -81,6 +89,44 @@ test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
 		testing.expect_value(t, base_y[lane], i32(fy))
 		testing.expect_value(t, afx[lane], tx - fx)
 		testing.expect_value(t, afy[lane], ty - fy)
+	}
+}
+
+@(test)
+test_weights8_match_scalar :: proc(t: ^testing.T) {
+	if !cpu_has_avx2() {
+		return // mirrors the C++ SUCCEED-and-return gate
+	}
+
+	// Mirrors test_simd.cpp: LCG state, E1/E2 in [-1e7, 1e7],
+	// inv_area = (k%1000+1)*1e-6, exact == per lane.
+	state: u32 = 0x12345678
+	next_unit :: proc(state: ^u32) -> f32 {
+		state^ = state^ * 1664525 + 1013904223
+		return f32(state^ >> 8) / 16777216
+	}
+	for k in 0 ..< 256 {
+		e1, e2: [8]f32
+		for lane in 0 ..< 8 {
+			e1[lane] = next_unit(&state) * 20000000 - 10000000
+			e2[lane] = next_unit(&state) * 20000000 - 10000000
+		}
+		inv_area := f32(k % 1000 + 1) * 1e-6
+		w0, w1, w2 := barycentric_weights8(
+			transmute(simd.f32x8)e1,
+			transmute(simd.f32x8)e2,
+			inv_area,
+		)
+		a0 := transmute([8]f32)w0
+		a1 := transmute([8]f32)w1
+		a2 := transmute([8]f32)w2
+		for lane in 0 ..< 8 {
+			l0 := e1[lane] * inv_area
+			l1 := e2[lane] * inv_area
+			testing.expect_value(t, a0[lane], l0)
+			testing.expect_value(t, a1[lane], l1)
+			testing.expect_value(t, a2[lane], 1 - (l0 + l1))
+		}
 	}
 }
 
@@ -204,7 +250,7 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 	for lane in 0 ..< 4 {
 		quantize :: proc(value: f32) -> u32 {
 			clamped := clamp(value, 0, 1)
-			return (u32(clamped * 255 + 0.5) & 0xFF)
+			return u32(clamped * 255 + 0.5) & 0xFF
 		}
 		shift_r := quantize(alr[lane]) << 16
 		shift_g := quantize(alg[lane]) << 8

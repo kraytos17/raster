@@ -1,8 +1,38 @@
 package wide
 
 import simd "core:simd"
+import "core:sync"
+import "core:sys/info"
 
 foreign import libm "system:m"
+
+@(private)
+_avx2_once: sync.Once
+
+@(private)
+_avx2_cached: bool
+
+cpu_has_avx2 :: proc() -> bool {
+	when ODIN_ARCH != .amd64 {
+		return false
+	} else {
+		sync.once_do(&_avx2_once, proc() {
+			_avx2_cached = .avx2 in info.cpu_features()
+		})
+		return _avx2_cached
+	}
+}
+
+// Eight-lane barycentric weights: w0 = e1*inv, w1 = e2*inv,
+// w2 = 1-(w0+w1), the exact scalar op order per lane. Needs AVX2 at the
+// call site (see cpu_has_avx2); the SSE2 baseline cannot express f32x8.
+@(enable_target_feature = "avx2")
+barycentric_weights8 :: proc(e1, e2: simd.f32x8, inv_area: f32) -> (w0, w1, w2: simd.f32x8) {
+	w0 = e1 * inv_area
+	w1 = e2 * inv_area
+	w2 = 1 - (w0 + w1)
+	return w0, w1, w2
+}
 
 @(private = "file")
 foreign libm {

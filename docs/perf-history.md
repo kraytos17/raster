@@ -249,3 +249,48 @@ the same session (`git worktree` scalar baseline vs worktree under test),
 checksums. Absolute serial now ~80 vs ~57 ms C++ (was ~100): remaining gap
 is the AVX2 rasterizer paths (M2-deferred wide-pair quads), gather
 factoring, and C++-side hoists — not taken up here.
+
+## Perf gap closure (post-SIMD): attribution tools + AVX2 pairs + gather + sRGB hoist
+
+Attribution tooling first, then three checksum-gated steps. Baselines are
+interleaved worktree builds on the same box (`taskset -c 7`), 5x
+alternating `perf stat -e cycles,instructions` pairs; every number below
+carries identical 8-checksum gates.
+
+New bench modes (mirroring the C++ bench exactly, including its
+comment/code mismatches where the code wins):
+
+- `bench raster-stages [width [height [reps]]]` (defaults 1920x1080/7):
+  five stages on one triangle, 8 stdout lines in fixed order
+  (`median ... / N runs` x5, mask visits, depth writes, callback quads).
+  Stage core lives in testable `src/raster/stages.odin`; validation
+  errors match the C++ strings verbatim with exit 1.
+- `bench shade-only [columns [width [height [reps]]]]` (defaults
+  224/640/480/11): new `assets.make_grid_mesh` (exact port of
+  `grid_mesh.hpp`, y==0 plane, +Y normals, 2 tris/cell), 4k checker
+  texture, serial diffuse render with shadows. One stdout line with
+  checksum; deterministic across runs
+  (e.g. `shade-only serial: 128 triangles at 64x48, median 2.556 ms/frame (3 runs, 2 warmups), checksum=354acde57ca53068`).
+
+| Change | Measured effect |
+|---|---|
+| AVX2 `barycentric_weights8` + wide-pair quad walk (exact C++ gate; scalar tails unchanged) | cycles median -0.4% (neutral), mean -3.1% across 5 pairs (-9.5, -7.7, -0.4, +0.3, +2.0); instructions +0.7%. Kept per the neutral rule: identical checksums, matches C++ structure. New `wide` oracle test mirrors `test_simd.cpp:40`; new 33x19 odd-viewport and 32x32 full-coverage rasterizer tests pin tails + wide path. |
+| Factored tiled gather addresses (`tiles_x` hoist + per-axis offsets, same sums as `layout_index`) | cycles -11.5% mean, 5/5 pairs same direction (-12.1, -11.7, -10.2, -11.2, -12.1); instructions -19.7%. |
+| sRGB branch hoist in quad samplers (duplicated srgb/linear loop bodies, no per-texel branch) | cycles -12.5% mean, 5/5 pairs (-15.0, -14.2, -8.6, -13.0, -11.8); instructions -10.3%. |
+
+Cumulative wall-clock medians (taskset-pinned, 11 reps, full 8-checksum
+gate green throughout):
+
+| Variant | Before (SIMD commit) | After |
+|---|---|---|
+| full material | ~96 ms | ~65.5 ms |
+| diffuse baseline | ~21.9 ms | ~16.5 ms |
+| specular IBL only | ~66 ms (pre-SIMD table) | ~46.1 ms |
+
+Remaining gap to C++ (~65 vs ~57 ms serial full) is now small: the C++
+trajectory's unported remainder is batch specular IBL sampling shape
+(already ported), leaving mostly codegen and bounds-check overhead. Odd
+finding while testing: an odd-WIDTH viewport with an odd region start
+writes one column outside its region (tiles are always even-aligned in
+practice, so the C++ path has the same property); the new odd-viewport
+test splits on an even boundary and asserts exact region/serial parity.

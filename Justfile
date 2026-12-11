@@ -43,6 +43,16 @@ bench:
 pbr-profile *args: bench
     ./bench pbr-profile {{ args }}
 
+# Time rasterizer stages (1920x1080 by default):
+# `just raster-stages`, `just raster-stages 64 48 3`.
+raster-stages *args: bench
+    ./bench raster-stages {{ args }}
+
+# Full-scene diffuse shading (224x224 grid at 640x480 by default):
+# `just shade-only`, `just shade-only 8 64 48 3`.
+shade-only *args: bench
+    ./bench shade-only {{ args }}
+
 # Remove build outputs.
 clean:
     rm -f raster bench
