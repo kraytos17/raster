@@ -53,6 +53,22 @@ raster-stages *args: bench
 shade-only *args: bench
     ./bench shade-only {{ args }}
 
+# Raw texel fetch across layouts (defaults: all layouts, both orders).
+fetch *args: bench
+    ./bench {{ args }}
+
+# Layout comparison on the sphere scene (defaults: all layouts).
+scene *args: bench
+    ./bench scene {{ args }}
+
+# Serial vs tiled scaling on the sphere scene.
+scene-threads: bench
+    ./bench scene-threads
+
+# Serial vs tiled scaling on the procedural grid (defaults: 224 cols, 1920x1080).
+scene-stress *args: bench
+    ./bench scene-stress {{ args }}
+
 # Remove build outputs.
 clean:
     rm -f raster bench

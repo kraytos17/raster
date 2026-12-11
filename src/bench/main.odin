@@ -198,7 +198,11 @@ usage :: proc() {
 		"  variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb\n" +
 		"  workers: 0 renders serial, N renders tiled with N workers\n" +
 		"usage: bench raster-stages [width [height [reps]]]\n" +
-		"usage: bench shade-only [columns [width [height [reps]]]]\n",
+		"usage: bench shade-only [columns [width [height [reps]]]]\n" +
+		"usage: bench [row-major|tiled4x4|morton] [sequential|shuffled]\n" +
+		"usage: bench scene [row-major|tiled4x4|morton]\n" +
+		"usage: bench scene-threads\n" +
+		"usage: bench scene-stress [columns [width [height]]]\n",
 	)
 }
 
@@ -287,6 +291,391 @@ run_shade_only :: proc(args: []string) {
 bench_fail :: proc(message: string) {
 	fmt.eprintf("texture benchmark failed: %s\n", message)
 	os.exit(1)
+}
+
+bench_usage_error :: proc(message: string) {
+	fmt.eprintf("texture benchmark failed: %s\n", message)
+	os.exit(2)
+}
+
+Quad_Origin :: struct {
+	x, y: u32,
+}
+
+FETCH_WIDTH :: 4096
+FETCH_HEIGHT :: 4096
+FETCH_GRID :: 2048
+FETCH_QUADS :: FETCH_GRID * FETCH_GRID
+
+make_quad_order :: proc(randomized: bool, allocator := context.allocator) -> [dynamic]Quad_Origin {
+	order := make([dynamic]Quad_Origin, 0, FETCH_QUADS, allocator)
+	for y in 0 ..< FETCH_GRID {
+		for x in 0 ..< FETCH_GRID {
+			append(&order, Quad_Origin{u32(x * 2), u32(y * 2)})
+		}
+	}
+	if randomized {
+		state: u32 = 0x52415354
+		next_random :: proc(state: ^u32) -> u32 {
+			s := state^
+			s = s ~ (s << 13)
+			s = s ~ (s >> 17)
+			s = s ~ (s << 5)
+			state^ = s
+			return s
+		}
+
+		index := len(order)
+		for index > 1 {
+			swap_index := int(next_random(&state) % u32(index))
+			order[index - 1], order[swap_index] = order[swap_index], order[index - 1]
+			index -= 1
+		}
+	}
+	return order
+}
+
+run_fetch_pass :: proc(
+	layout: memory.Texture_Layout,
+	order: []Quad_Origin,
+	texels: []u32,
+	checksum: ^u64,
+) -> f64 {
+	start := time.now()
+	for quad in order {
+		x := int(quad.x)
+		y := int(quad.y)
+		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)])
+		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x + 1)])
+		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x)])
+		checksum^ += u64(
+			texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x + 1)],
+		)
+	}
+	return time.duration_milliseconds(time.since(start))
+}
+
+run_fetch_layout :: proc(name: string, layout: memory.Texture_Layout, order: []Quad_Origin) {
+	span := memory.layout_span(layout, FETCH_WIDTH, FETCH_HEIGHT)
+	storage := make([]u32, span, context.temp_allocator)
+	for y in 0 ..< FETCH_HEIGHT {
+		for x in 0 ..< FETCH_WIDTH {
+			storage[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)] =
+				u32(x * 17) ~ u32(y * 31)
+		}
+	}
+
+	checksum: u64
+	run_fetch_pass(layout, order, storage, &checksum)
+	times := make([]f64, 7, context.temp_allocator)
+	for i in 0 ..< 7 {
+		times[i] = run_fetch_pass(layout, order, storage, &checksum)
+	}
+
+	slice.sort(times)
+	median_ms := times[len(times) / 2]
+	fmt.printf(
+		"%s: median %.3f ms/pass, %.3f ns/quad (7 runs), checksum=%d\n",
+		name,
+		median_ms,
+		median_ms * 1e6 / f64(FETCH_QUADS),
+		checksum,
+	)
+}
+
+run_scene_layout :: proc(
+	name: string,
+	layout: memory.Texture_Layout,
+	checker: []u32,
+	mesh: ^assets.Mesh,
+	width, height: int,
+) -> f64 {
+	texture, tex_err := memory.texture_init(4096, 4096, checker, layout, .Encoded_Bytes)
+	if tex_err != .None {
+		bench_fail("scene texture build failed")
+	}
+	defer memory.texture_destroy(&texture)
+
+	camera := render.FREE_LOOK_CAMERA {
+		position = {0, 0, 3},
+	}
+	fb, fb_err := memory.framebuffer_init(width, height)
+	if fb_err != .None {
+		bench_fail("scene framebuffer build failed")
+	}
+	defer memory.framebuffer_destroy(&fb)
+	shadow := render.shadow_map_init()
+	defer render.shadow_map_destroy(&shadow)
+	prepared: [dynamic]render.Prepared_Triangle
+	defer delete(prepared)
+
+	render_once :: proc(
+		fb: ^memory.Framebuffer,
+		mesh: ^assets.Mesh,
+		texture: ^memory.Texture2D,
+		camera: render.FREE_LOOK_CAMERA,
+		shadow: ^render.Shadow_Map,
+		prepared: ^[dynamic]render.Prepared_Triangle,
+	) -> bool {
+		return render.render_scene_diffuse(fb, mesh, texture, camera, shadow, prepared, true)
+	}
+	for _ in 0 ..< 1 {
+		if !render_once(&fb, mesh, &texture, camera, &shadow, &prepared) {
+			bench_fail("scene benchmark warmup render failed")
+		}
+	}
+	times := make([]f64, 3, context.temp_allocator)
+	for i in 0 ..< 3 {
+		start := time.now()
+		if !render_once(&fb, mesh, &texture, camera, &shadow, &prepared) {
+			bench_fail("scene benchmark render failed")
+		}
+		times[i] = time.duration_milliseconds(time.since(start))
+	}
+	slice.sort(times)
+	median := times[len(times) / 2]
+	fmt.printf(
+		"%s: 4K texture + %d triangles at %dx%d, median %.3f ms/frame (3 runs)\n",
+		name,
+		len(mesh.indices) / 3,
+		width,
+		height,
+		median,
+	)
+	return median
+}
+
+run_scene :: proc(args: []string) {
+	filter := "" if len(args) < 1 else args[0]
+
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	if mesh_err != .None {
+		bench_fail("could not load bundled clipping sphere OBJ")
+	}
+	defer assets.mesh_destroy(&mesh)
+
+	checker := make_checker_4k(context.temp_allocator)
+
+	row_major_ms, tiled_ms, morton_ms := -1.0, -1.0, -1.0
+	if filter == "" || filter == "row-major" {
+		row_major_ms = run_scene_layout("layout_right scene", .Row_Major, checker, &mesh, 640, 480)
+	}
+	if filter == "" || filter == "tiled4x4" {
+		tiled_ms = run_scene_layout("tiled4x4 scene", .Tiled_4x4, checker, &mesh, 640, 480)
+	}
+	if filter == "" || filter == "morton" {
+		morton_ms = run_scene_layout("Morton scene", .Morton, checker, &mesh, 640, 480)
+	}
+	if filter == "" {
+		fmt.printf(
+			"scene relative to layout_right: tiled %.2f x, Morton %.2f x\n",
+			row_major_ms / tiled_ms,
+			row_major_ms / morton_ms,
+		)
+	}
+}
+
+run_thread_scaling :: proc(
+	label: string,
+	mesh: ^assets.Mesh,
+	texture: ^memory.Texture2D,
+	camera: render.FREE_LOOK_CAMERA,
+	width, height, warmups, measured: int,
+) {
+	serial_render :: proc(
+		fb: ^memory.Framebuffer,
+		mesh: ^assets.Mesh,
+		texture: ^memory.Texture2D,
+		camera: render.FREE_LOOK_CAMERA,
+	) -> bool {
+		shadow := render.shadow_map_init()
+		defer render.shadow_map_destroy(&shadow)
+		prepared: [dynamic]render.Prepared_Triangle
+		defer delete(prepared)
+		return render.render_scene_diffuse(fb, mesh, texture, camera, &shadow, &prepared, true)
+	}
+
+	fb, fb_err := memory.framebuffer_init(width, height)
+	if fb_err != .None {
+		bench_fail("thread scaling framebuffer build failed")
+	}
+	defer memory.framebuffer_destroy(&fb)
+	for _ in 0 ..< warmups {
+		if !serial_render(&fb, mesh, texture, camera) {
+			bench_fail("serial render failed")
+		}
+	}
+	times := make([]f64, measured, context.temp_allocator)
+	for i in 0 ..< measured {
+		start := time.now()
+		if !serial_render(&fb, mesh, texture, camera) {
+			bench_fail("serial render failed")
+		}
+		times[i] = time.duration_milliseconds(time.since(start))
+	}
+	slice.sort(times)
+	serial_median := times[len(times) / 2]
+	fmt.printf(
+		"serial %s: %d triangles at %dx%d, median %.3f ms/frame (%d runs)\n",
+		label,
+		len(mesh.indices) / 3,
+		width,
+		height,
+		serial_median,
+		measured,
+	)
+
+	concurrency_levels := [?]int{1, 2, 4, 8}
+	for concurrency in concurrency_levels {
+		renderer: render.Tile_Renderer
+		if !render.tile_renderer_init(&renderer, concurrency) {
+			bench_fail("threaded render failed")
+		}
+		defer render.tile_renderer_destroy(&renderer)
+
+		tiled_fb, tiled_err := memory.framebuffer_init(width, height)
+		if tiled_err != .None {
+			bench_fail("threaded render failed")
+		}
+		defer memory.framebuffer_destroy(&tiled_fb)
+
+		textures := render.Pbr_Scene_Textures {
+			base = texture,
+		}
+		tiled_render :: proc(
+			fb: ^memory.Framebuffer,
+			mesh: ^assets.Mesh,
+			textures: ^render.Pbr_Scene_Textures,
+			camera: render.FREE_LOOK_CAMERA,
+			renderer: ^render.Tile_Renderer,
+		) -> bool {
+			return render.render_scene_tiled(
+				fb,
+				mesh,
+				textures,
+				{},
+				camera,
+				&renderer.state,
+				true,
+				.Diffuse,
+			)
+		}
+		for _ in 0 ..< warmups {
+			if !tiled_render(&tiled_fb, mesh, &textures, camera, &renderer) {
+				bench_fail("threaded render failed")
+			}
+		}
+		tiled_times := make([]f64, measured, context.temp_allocator)
+		for i in 0 ..< measured {
+			start := time.now()
+			if !tiled_render(&tiled_fb, mesh, &textures, camera, &renderer) {
+				bench_fail("threaded render failed")
+			}
+			tiled_times[i] = time.duration_milliseconds(time.since(start))
+		}
+		slice.sort(tiled_times)
+		threaded_median := tiled_times[len(tiled_times) / 2]
+		fmt.printf(
+			"tile concurrency %d: median %.3f ms/frame, %.2fx serial (%d runs)\n",
+			concurrency,
+			threaded_median,
+			serial_median / threaded_median,
+			measured,
+		)
+	}
+}
+
+run_scene_threads :: proc() {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	if mesh_err != .None {
+		bench_fail("could not load bundled clipping sphere OBJ")
+	}
+	defer assets.mesh_destroy(&mesh)
+
+	checker := make_checker_4k(context.temp_allocator)
+	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	if tex_err != .None {
+		bench_fail("scene-threads texture build failed")
+	}
+	defer memory.texture_destroy(&texture)
+
+	camera := render.FREE_LOOK_CAMERA {
+		position = {0, 0, 3},
+	}
+	run_thread_scaling("tiled-layout baseline", &mesh, &texture, camera, 640, 480, 2, 7)
+}
+
+run_scene_stress :: proc(args: []string) {
+	columns := parse_extent(args, 2, 224)
+	width := parse_extent(args, 3, 1920)
+	height := parse_extent(args, 4, 1080)
+
+	mesh := assets.make_grid_mesh(columns, columns, 30, -0.5, -90, 8)
+	defer assets.mesh_destroy(&mesh)
+
+	checker := make_checker_4k(context.temp_allocator)
+	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	if tex_err != .None {
+		bench_fail("scene-stress texture build failed")
+	}
+	defer memory.texture_destroy(&texture)
+
+	camera := render.FREE_LOOK_CAMERA {
+		position = {0, 6, 6},
+		yaw      = 0,
+		pitch    = -0.19,
+	}
+	run_thread_scaling("grid stress", &mesh, &texture, camera, width, height, 1, 3)
+}
+
+run_fetch :: proc(args: []string) {
+	layout_key := "" if len(args) < 1 else args[0]
+	order_key := "" if len(args) < 2 else args[1]
+	if layout_key != "" &&
+	   layout_key != "row-major" &&
+	   layout_key != "tiled4x4" &&
+	   layout_key != "morton" {
+		bench_usage_error(
+			"usage: raster_texture_benchmark [scene] [row-major|tiled4x4|morton] [sequential|shuffled]",
+		)
+	}
+	if order_key != "" && order_key != "sequential" && order_key != "shuffled" {
+		bench_usage_error(
+			"usage: raster_texture_benchmark [scene] [row-major|tiled4x4|morton] [sequential|shuffled]",
+		)
+	}
+
+	fmt.printf(
+		"mode=fetch, %dx%d RGBA texture (64 MiB), 1 warmups, 7 measured passes; time.now median\n",
+		FETCH_WIDTH,
+		FETCH_HEIGHT,
+	)
+	sequential_order := make_quad_order(false, context.temp_allocator)
+	shuffled_order := make_quad_order(true, context.temp_allocator)
+	if layout_key == "" || layout_key == "row-major" {
+		if order_key == "" || order_key == "sequential" {
+			run_fetch_layout("layout_right sequential", .Row_Major, sequential_order[:])
+		}
+		if order_key == "" || order_key == "shuffled" {
+			run_fetch_layout("layout_right shuffled", .Row_Major, shuffled_order[:])
+		}
+	}
+	if layout_key == "" || layout_key == "tiled4x4" {
+		if order_key == "" || order_key == "sequential" {
+			run_fetch_layout("tiled4x4 sequential", .Tiled_4x4, sequential_order[:])
+		}
+		if order_key == "" || order_key == "shuffled" {
+			run_fetch_layout("tiled4x4 shuffled", .Tiled_4x4, shuffled_order[:])
+		}
+	}
+	if layout_key == "" || layout_key == "morton" {
+		if order_key == "" || order_key == "sequential" {
+			run_fetch_layout("morton sequential", .Morton, sequential_order[:])
+		}
+		if order_key == "" || order_key == "shuffled" {
+			run_fetch_layout("morton shuffled", .Morton, shuffled_order[:])
+		}
+	}
 }
 
 // One rasterizer stage: 2 untimed warmups, then timed repetitions with the
@@ -417,8 +806,8 @@ run_raster_stages :: proc(args: []string) {
 main :: proc() {
 	args := os.args
 	if len(args) < 2 {
-		usage()
-		os.exit(1)
+		run_fetch(args[1:])
+		return
 	}
 	switch args[1] {
 	case "raster-stages":
@@ -427,9 +816,14 @@ main :: proc() {
 		run_pbr_profile(args)
 	case "shade-only":
 		run_shade_only(args)
+	case "scene":
+		run_scene(args[2:])
+	case "scene-threads":
+		run_scene_threads()
+	case "scene-stress":
+		run_scene_stress(args)
 	case:
-		usage()
-		os.exit(1)
+		run_fetch(args[1:])
 	}
 }
 

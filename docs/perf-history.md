@@ -294,3 +294,41 @@ finding while testing: an odd-WIDTH viewport with an odd region start
 writes one column outside its region (tiles are always even-aligned in
 practice, so the C++ path has the same property); the new odd-viewport
 test splits on an even boundary and asserts exact region/serial parity.
+
+## Bench parity + gap assessment (post gap-closure)
+
+Four C++ bench modes ported with exact stdout/stderr/exit-code fidelity
+(`fetch` default with layout/order filters and the literal-`fetch` quirk,
+`scene` incl. the relative-layout line and invalid-filter silence,
+`scene-threads`, `scene-stress` incl. fresh renderer + framebuffer per
+concurrency level). New attribution commands:
+
+- `just raster-stages 64 48 3` — walk vs blit vs shade split
+  (e.g. `coverage+depth pass+count callback: median 0.015 ms/frame`).
+- `just shade-only 8 64 48 3` — `shade-only serial: 128 triangles at
+  64x48, median 3.753 ms/frame (3 runs, 2 warmups),
+  checksum=354acde57ca53068` (deterministic across runs).
+- `just fetch` — raw 4-texel fetch: row-major sequential 6.6 ns/quad,
+  tiled sequential 9.7 ns/quad, Morton sequential 81.6 ns/quad;
+  shuffled ~5x worse everywhere (cache misses); all six lines share
+  checksum 8661212069888 (same texel multiset, integer sum).
+- `just scene` / `just scene-threads` / `just scene-stress 8 64 48` —
+  full-scene serial + tiled scaling lines in C++ format.
+
+Attribution on the final tree (serial 640x480, taskset-pinned medians):
+direct 26.4, +mr 31.3, +normal 32.2, +diffuse-IBL 33.4,
++specular-IBL 41.5, full 59.6, diffuse baseline 14.1→16.5 ms post-pass.
+No single remaining chunk stands above measurement noise: the largest
+delta (specular IBL, +15 ms over direct) is a bundle of already-vectorized
+pieces plus scalar `exp2`/`pow` that the C++ path pays identically, and
+the per-lane divergent gather behind it has no clean vector form (lanes
+differ in both UV and mip level — grouping by level pair was evaluated
+and rejected as complexity without a clear win).
+
+`-no-bounds-check` on the final tree: ~2% (63.4→62.1, 62.5→61.9,
+63.2→61.4 ms, 3/3 pairs), down from ~4% pre-vectorization; kept off
+(deliberate safety posture, same call as the SIMD pass).
+Step 6 (further squeeze) skipped per the standing rule: no hotspot
+above noise, checksums outrank cycles. Residual gap to C++
+(~59.6 vs ~57 ms, ~4%) is bounds checks kept by decision plus backend
+codegen — no justified change remains.
