@@ -9,14 +9,17 @@ The C++ implementation lives on as the bit-exactness oracle on branch
 Every rendered pixel must match it bit-for-bit; the `pbr-profile`
 framebuffer checksums in `docs/perf-history.md` are the acceptance gate.
 
-## Status: M0 skeleton
+## Status: M0–M7 complete
 
-Working: `vmath` (fixed-point, vectors), `assets` (TGA load/save, float-parse
-gate), `memory` (aligned framebuffer), `raster` (triangle setup, coverage),
-SDL shell (presents the clear color, exits on its own). Everything else
-(rasterizer traversal, textures, scene, PBR, threading, benchmarks) is future
-milestones — see `~/.opencode/plan/raster-odin-port.md` (updated for the
-in-place branch port).
+The Odin port includes vector/matrix math, TGA/OBJ/material assets, textured
+memory, homogeneous clipping and quad rasterization, PBR shading, serial and
+tiled rendering with chunk culling, four-lane SIMD helpers, and benchmark
+modes. `docs/perf-history.md` records the port trajectory and measurements.
+Rendered output remains gated by bit-exact `pbr-profile` framebuffer
+checksums against the C++ oracle.
+
+Documented remaining C++ gaps: hierarchical-Z, tiled deferred shading, HDR,
+full glTF, and the heap-aging benchmark mode.
 
 ## Requirements
 
@@ -27,13 +30,20 @@ in-place branch port).
 ## Building & Running
 
 ```sh
-just doctor   # verify odin + SDL3 runtime
-just build    # builds ./raster (SDL shell, 60 frames, exits)
-just test     # runs all @(test) procedures
-just check    # type-checks the main package
-just bench    # builds ./bench (pbr-profile benchmark)
-just pbr-profile 640 480 11 all  # checksums + timings, all variants
-just clean    # removes build outputs
+just doctor
+just build
+just test
+just check
+just bench
+just pbr-profile 640 480 11 all
+just raster-stages 64 48 3
+just shade-only 8 64 48 3
+just fetch tiled4x4 sequential
+just scene
+just scene-threads
+just scene-stress 8 64 48
+just scene-cull 8 64 48 4
+just clean
 ```
 
 Run from the repo root so relative asset paths resolve. Override the
@@ -43,14 +53,18 @@ toolchain binary with `ODIN_BIN`.
 
 ```text
 src/
-  main/     SDL shell (package main, entry point)
-  vmath/    Vec2f/Vec3f/Vec4f as distinct fixed arrays + dot/cross/normalize
-  assets/   TGA load/save, float-parse differential gate
-  memory/   64-byte aligned framebuffer (resize, clear-tile)
-  raster/   screen-space triangle setup, coverage tests (traversal next)
+  main/     SDL3 application entry point
+  vmath/    fixed-point, vectors, matrices
+  assets/   TGA/OBJ/material loading and procedural grids
+  memory/   framebuffers and tiled/packed textures
+  raster/   homogeneous clipping, triangle setup and quad traversal
+  render/   serial/tiled scene rendering, shadows, chunks and executor
+  pbr/      PBR material and shading math
+  wide/     four-lane SIMD helpers
+  bench/    PBR, raster-stage, fetch and scene benchmarks
 assets/     shared textures, models, materials (also used by legacy-impl)
 scripts/    shared tooling (also used by legacy-impl)
-docs/       project history; checksums are the cross-language oracle
+docs/       port/performance history; checksums are the cross-language oracle
 ```
 
 ## Porting notes (binding decisions)
