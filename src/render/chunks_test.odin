@@ -22,7 +22,10 @@ is_finite_f32 :: proc(x: f32) -> bool {
 // displaced-mesh all-rejected case.
 
 @(private = "file")
-make_single_triangle_mesh :: proc(positions: [3]vmath.Vec3f, allocator := context.allocator) -> assets.Mesh {
+make_single_triangle_mesh :: proc(
+	positions: [3]vmath.Vec3f,
+	allocator := context.allocator,
+) -> assets.Mesh {
 	mesh := assets.Mesh {
 		positions = make([dynamic]vmath.Vec3f, 0, allocator),
 		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
@@ -67,7 +70,18 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	diagnostics: SceneRenderDiagnostics
 	testing.expect(
 		t,
-		render_scene_diffuse(&fb, &mesh, &texture, camera, &shadow, &prepared, false, &diagnostics, nil, {}),
+		render_scene_diffuse(
+			&fb,
+			&mesh,
+			&texture,
+			camera,
+			&shadow,
+			&prepared,
+			false,
+			&diagnostics,
+			nil,
+			{},
+		),
 		"serial offscreen render ok",
 	)
 	testing.expect_value(t, diagnostics.source_triangles, u64(1))
@@ -90,7 +104,19 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	}
 	testing.expect(
 		t,
-		render_scene_tiled(&fb, &mesh, &textures, {}, camera, &renderer.state, false, .Diffuse, &tiled_diagnostics, nil, {}),
+		render_scene_tiled(
+			&fb,
+			&mesh,
+			&textures,
+			{},
+			camera,
+			&renderer.state,
+			false,
+			.Diffuse,
+			&tiled_diagnostics,
+			nil,
+			{},
+		),
 		"tiled offscreen render ok",
 	)
 	testing.expect_value(t, tiled_diagnostics.source_triangles, u64(1))
@@ -121,14 +147,29 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 	diagnostics: SceneRenderDiagnostics
 	testing.expect(
 		t,
-		render_scene_diffuse(&fb, &mesh, &texture, camera, &shadow, &prepared, false, &diagnostics, nil, {}),
+		render_scene_diffuse(
+			&fb,
+			&mesh,
+			&texture,
+			camera,
+			&shadow,
+			&prepared,
+			false,
+			&diagnostics,
+			nil,
+			{},
+		),
 		"serial boundary render ok",
 	)
 	testing.expect_value(t, diagnostics.source_triangles, u64(1))
 	testing.expect_value(t, diagnostics.frustum_rejected_triangles, u64(0))
 	testing.expect_value(t, diagnostics.clipped_triangles, u64(1))
 	testing.expect(t, diagnostics.prepared_triangles > 0, "clipped fan prepares triangles")
-	testing.expect_value(t, diagnostics.prepared_triangles, diagnostics.rasterized_triangle_submissions)
+	testing.expect_value(
+		t,
+		diagnostics.prepared_triangles,
+		diagnostics.rasterized_triangle_submissions,
+	)
 
 	visible := 0
 	for pixel in fb.color {
@@ -160,7 +201,11 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		testing.expect(t, is_finite_f32(chunk.bounds_radius), "finite radius")
 		testing.expect_value(t, assets.chunk_distance_to(chunk, chunk.bounds_center), f32(0))
 	}
-	testing.expect(t, assets.valid_scene_chunks(chunks[:], len(mesh.indices) / 3), "chunks cover the mesh")
+	testing.expect(
+		t,
+		assets.valid_scene_chunks(chunks[:], len(mesh.indices) / 3),
+		"chunks cover the mesh",
+	)
 
 	render_serial :: proc(
 		t: ^testing.T,
@@ -168,7 +213,10 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		texture: ^memory.Texture2D,
 		camera: FREE_LOOK_CAMERA,
 		chunks: []assets.SceneChunk,
-	) -> (frame: memory.Framebuffer, diagnostics: SceneRenderDiagnostics) {
+	) -> (
+		frame: memory.Framebuffer,
+		diagnostics: SceneRenderDiagnostics,
+	) {
 		fb, fb_err := memory.framebuffer_init(80, 64)
 		testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 		shadow := shadow_map_init()
@@ -177,7 +225,18 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		defer delete(prepared)
 		testing.expect(
 			t,
-			render_scene_diffuse(&fb, mesh, texture, camera, &shadow, &prepared, true, &diagnostics, chunks, camera.position),
+			render_scene_diffuse(
+				&fb,
+				mesh,
+				texture,
+				camera,
+				&shadow,
+				&prepared,
+				true,
+				&diagnostics,
+				chunks,
+				camera.position,
+			),
 			"serial chunked render ok",
 		)
 		return fb, diagnostics
@@ -187,7 +246,11 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&whole_frame)
 	chunked_frame, chunked_stats := render_serial(t, &mesh, &texture, camera, chunks[:])
 	defer memory.framebuffer_destroy(&chunked_frame)
-	testing.expect(t, slice.equal(whole_frame.color, chunked_frame.color), "serial whole == serial chunked")
+	testing.expect(
+		t,
+		slice.equal(whole_frame.color, chunked_frame.color),
+		"serial whole == serial chunked",
+	)
 	testing.expect(t, slice.equal(whole_frame.depth, chunked_frame.depth), "depth matches too")
 	testing.expect_value(t, chunked_stats.source_chunks, u64(len(chunks)))
 	testing.expect_value(t, chunked_stats.frustum_rejected_chunks, u64(0))
@@ -210,7 +273,19 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 	}
 	testing.expect(
 		t,
-		render_scene_tiled(&tiled_frame, &mesh, &textures, {}, camera, &renderer.state, true, .Diffuse, &tiled_diagnostics, chunks[:], camera.position),
+		render_scene_tiled(
+			&tiled_frame,
+			&mesh,
+			&textures,
+			{},
+			camera,
+			&renderer.state,
+			true,
+			.Diffuse,
+			&tiled_diagnostics,
+			chunks[:],
+			camera.position,
+		),
 		"tiled render ok",
 	)
 	testing.expect(t, slice.equal(tiled_frame.color, whole_frame.color), "tiled matches serial")
@@ -247,7 +322,18 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	diagnostics: SceneRenderDiagnostics
 	testing.expect(
 		t,
-		render_scene_diffuse(&fb, &mesh, &texture, camera, &shadow, &prepared, false, &diagnostics, chunks[:], camera.position),
+		render_scene_diffuse(
+			&fb,
+			&mesh,
+			&texture,
+			camera,
+			&shadow,
+			&prepared,
+			false,
+			&diagnostics,
+			chunks[:],
+			camera.position,
+		),
 		"displaced render ok",
 	)
 	testing.expect_value(t, diagnostics.source_chunks, u64(len(chunks)))
@@ -266,11 +352,25 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	tiled_fb, tiled_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_fb)
-	textures := Pbr_Scene_Textures{base = &texture}
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
 	tiled_stats: SceneRenderDiagnostics
 	testing.expect(
 		t,
-		render_scene_tiled(&tiled_fb, &mesh, &textures, {}, camera, &renderer.state, true, .Diffuse, &tiled_stats, chunks[:], camera.position),
+		render_scene_tiled(
+			&tiled_fb,
+			&mesh,
+			&textures,
+			{},
+			camera,
+			&renderer.state,
+			true,
+			.Diffuse,
+			&tiled_stats,
+			chunks[:],
+			camera.position,
+		),
 		"displaced tiled render ok",
 	)
 	testing.expect_value(t, tiled_stats.source_chunks, u64(len(chunks)))

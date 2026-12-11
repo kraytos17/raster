@@ -351,3 +351,26 @@ Example behind-camera counters (128 triangles, 32 chunks):
 
 Chunked and unchunked facing output are bit-identical; chunking rejects all
 32 chunks in the behind-camera case for both serial and tiled renderers.
+
+## Triangle clipping and preparation
+
+The render hot path now uses `clip_triangle_into` and a caller-owned
+`Clip_Fan`; `clip_source_triangle` also writes its fan through an output
+pointer. This removes the large fixed-capacity fan from both nested return
+paths. The clipper returns the common-outcode reject flag from the same
+outcode pass, so diagnostics no longer recompute three vertex outcodes for
+rejected triangles. The value-returning clip API remains as a convenience
+wrapper for existing callers.
+
+A tangent-fallback hoist was measured and reverted; it did not improve the
+pinned scene-cull result consistently. The retained change preserves all
+render diagnostics and output checksums (`pbr-profile full` remains
+`9beff7c1d4f42477`; full test gate green).
+
+Directional micro-benchmark: `scene-cull 128 640 480 128 facing-chunked 4 1`,
+four CPUs pinned, five frame samples per invocation. Across three early
+pairs the median moved from 12.10 to 10.17 ms/frame; five later pairs had
+host-contention outliers but aggregate medians 12.30→10.94 ms/frame (~11%).
+Treat this as a scaled tiled-path signal, not a full-resolution claim. Serial
+results were within noise. The prior 500×500 full-resolution baseline was
+not rerun.

@@ -27,19 +27,16 @@ tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
 	return {1, 0, 0, 1}
 }
 
-// Vertex fetch, finite check, and clip for one source triangle. Returns the
-// clipped fan; ok is false only on a clipper error (matching the C++ bool).
+// Vertex fetch, finite check, and clip for one source triangle.
 clip_source_triangle :: proc(
 	vertex_fn: Vertex_Fn,
 	user: rawptr,
 	mesh: ^assets.Mesh,
 	triangle_index: int,
 	guard_band: f32,
+	fan: ^raster.Clip_Fan,
 	stats: ^SceneRenderDiagnostics_Local = nil,
-) -> (
-	fan: raster.Clip_Fan,
-	ok: bool,
-) {
+) -> bool {
 	base := triangle_index * 3
 	ia := int(mesh.indices[base])
 	ib := int(mesh.indices[base + 1])
@@ -69,18 +66,19 @@ clip_source_triangle :: proc(
 		stats.source_triangles += 1
 	}
 
-	clipped, err := raster.clip_triangle(a, b, c, guard_band)
+	shared_reject := false
+	err := raster.clip_triangle_into(a, b, c, guard_band, fan, &shared_reject)
 	if err != .None {
-		return {}, false
+		return false
 	}
 	if stats != nil {
-		if clipped.count == 0 && raster.clip_shared_outcode_reject(a, b, c, guard_band) {
+		if shared_reject {
 			stats.frustum_rejected_triangles += 1
 		} else {
 			stats.clipped_triangles += 1
 		}
 	}
-	return clipped, true
+	return true
 }
 
 // Core prepare with an explicit counter record: no merge happens here.
@@ -100,7 +98,8 @@ prepare_mesh_range_tracked :: proc(
 		clear(prepared)
 	}
 	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
-		fan, ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band, local)
+		fan: raster.Clip_Fan
+		ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band, &fan, local)
 		if !ok {
 			return false
 		}

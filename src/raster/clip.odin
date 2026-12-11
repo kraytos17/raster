@@ -95,16 +95,6 @@ clip_outcode :: proc(point: vmath.Vec4f, guard_band: f32 = 1) -> u8 {
 	return code
 }
 
-clip_shared_outcode_reject :: proc(a, b, c: Clip_Vertex, guard_band: f32 = 1) -> bool {
-	all_planes := u8((1 << CLIP_PLANE_COUNT) - 1)
-	common :=
-		all_planes &
-		clip_outcode(a.pos, guard_band) &
-		clip_outcode(b.pos, guard_band) &
-		clip_outcode(c.pos, guard_band)
-	return common != 0
-}
-
 @(private)
 intersection_t :: proc(distance_a, distance_b: f32) -> f32 {
 	return distance_a / (distance_a - distance_b)
@@ -157,8 +147,8 @@ interpolate_edge :: proc(a, b: Clip_Vertex, t: f32) -> Clip_Vertex {
 	return result
 }
 
-// Clips triangle (a, b, c). A fully outside triangle yields an empty fan
-// with no error; a fully inside one yields itself as a single triangle.
+// Value-returning convenience wrapper. The render hot path uses the output
+// form below so the large fixed-capacity fan is not copied through returns.
 clip_triangle :: proc(
 	a, b, c: Clip_Vertex,
 	guard_band: f32 = 1,
@@ -166,11 +156,30 @@ clip_triangle :: proc(
 	fan: Clip_Fan,
 	err: Clip_Error,
 ) {
+	err = clip_triangle_into(a, b, c, guard_band, &fan)
+	if err != .None {
+		return {}, err
+	}
+	return fan, err
+}
+
+// Clips into caller-owned storage. On error, only `fan.count` is reset; the
+// unused triangle slots are intentionally left untouched.
+clip_triangle_into :: proc(
+	a, b, c: Clip_Vertex,
+	guard_band: f32,
+	fan: ^Clip_Fan,
+	shared_reject: ^bool = nil,
+) -> Clip_Error {
+	fan.count = 0
+	if shared_reject != nil {
+		shared_reject^ = false
+	}
 	if !is_finite_f32(guard_band) || guard_band < 1 {
-		return {}, .Invalid_Guard_Band
+		return .Invalid_Guard_Band
 	}
 	if !is_finite_vec4(a.pos) || !is_finite_vec4(b.pos) || !is_finite_vec4(c.pos) {
-		return {}, .Non_Finite_Vertex
+		return .Non_Finite_Vertex
 	}
 
 	code_a := clip_outcode(a.pos, guard_band)
@@ -180,16 +189,19 @@ clip_triangle :: proc(
 	common := all_planes & code_a & code_b & code_c
 	combined := code_a | code_b | code_c
 	if common != 0 {
-		return {}, .None // trivial reject
+		if shared_reject != nil {
+			shared_reject^ = true
+		}
+		return .None // trivial reject
 	}
 	if combined == 0 {
 		if a.pos.w <= 0 || b.pos.w <= 0 || c.pos.w <= 0 {
-			return {}, .Invalid_Survivor_W
+			return .Invalid_Survivor_W
 		}
 
 		fan.triangles[0] = {a, b, c}
 		fan.count = 1
-		return fan, .None // trivial accept
+		return .None // trivial accept
 	}
 
 	input: Clip_Polygon
@@ -213,12 +225,12 @@ clip_triangle :: proc(
 			current_inside := current_distance >= 0
 			if current_inside != previous_inside {
 				if output.size >= CLIP_POLYGON_CAPACITY {
-					return {}, .Polygon_Capacity_Exceeded
+					return .Polygon_Capacity_Exceeded
 				}
 
 				t := intersection_t(previous_distance, current_distance)
 				if !is_finite_f32(t) || t < 0 || t > 1 {
-					return {}, .Invalid_Intersection
+					return .Invalid_Intersection
 				}
 
 				crossing := interpolate_edge(previous, current, t)
@@ -228,7 +240,7 @@ clip_triangle :: proc(
 			}
 			if current_inside {
 				if output.size >= CLIP_POLYGON_CAPACITY {
-					return {}, .Polygon_Capacity_Exceeded
+					return .Polygon_Capacity_Exceeded
 				}
 
 				output.vertices[output.size] = current
@@ -244,22 +256,22 @@ clip_triangle :: proc(
 	for index in 0 ..< input.size {
 		point := input.vertices[index].pos
 		if !is_finite_vec4(point) || point.w <= 0 {
-			return {}, .Invalid_Survivor_W
+			return .Invalid_Survivor_W
 		}
 
 		canonical := point
 		if !snap_roundoff_to_interval(&canonical.x, -guard_band * point.w, guard_band * point.w) ||
 		   !snap_roundoff_to_interval(&canonical.y, -guard_band * point.w, guard_band * point.w) ||
 		   !snap_roundoff_to_interval(&canonical.z, 0, point.w) {
-			return {}, .Invalid_Survivor_W
+			return .Invalid_Survivor_W
 		}
 		input.vertices[index].pos = canonical
 	}
 	if input.size < 3 {
-		return fan, .None
+		return .None
 	}
 	if input.size - 2 > CLIPPED_TRIANGLE_CAPACITY {
-		return {}, .Polygon_Capacity_Exceeded
+		return .Polygon_Capacity_Exceeded
 	}
 	// Triangle fan around vertex 0.
 	for index in 1 ..< input.size - 1 {
@@ -270,5 +282,5 @@ clip_triangle :: proc(
 		}
 		fan.count += 1
 	}
-	return fan, .None
+	return .None
 }

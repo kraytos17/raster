@@ -86,16 +86,21 @@ test_tiled_grid_and_chunks :: proc(t: ^testing.T) {
 
 	// A small chunk around the origin survives identity; a far-away one is
 	// rejected; NaN radius keeps the chunk conservatively.
-	identity := vmath.Mat4f{
-		{1, 0, 0, 0},
-		{0, 1, 0, 0},
-		{0, 0, 1, 0},
-		{0, 0, 0, 1},
+	identity := vmath.Mat4f{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
+	near_chunk := SceneChunk {
+		first_triangle = 0,
+		triangle_count = 1,
+		bounds_center  = {0, 0, 0.5},
+		bounds_radius  = 1,
 	}
-	near_chunk := SceneChunk{first_triangle = 0, triangle_count = 1, bounds_center = {0, 0, 0.5}, bounds_radius = 1}
 	testing.expect(t, !chunk_outside_clip_frustum(identity, near_chunk), "near chunk kept")
 
-	far_chunk := SceneChunk{first_triangle = 0, triangle_count = 1, bounds_center = {10000, 0, 0}, bounds_radius = 1}
+	far_chunk := SceneChunk {
+		first_triangle = 0,
+		triangle_count = 1,
+		bounds_center  = {10000, 0, 0},
+		bounds_radius  = 1,
+	}
 	testing.expect(t, chunk_outside_clip_frustum(identity, far_chunk), "far chunk rejected")
 
 	bad := near_chunk

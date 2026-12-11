@@ -464,7 +464,8 @@ draw_floor_triangle_indexed :: proc(
 	triangle_index: int,
 	stats: ^SceneRenderDiagnostics_Local,
 ) -> bool {
-	fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, stats)
+	fan: raster.Clip_Fan
+	ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
 	if !ok {
 		return false
 	}
@@ -1144,7 +1145,8 @@ draw_pbr_triangle_indexed :: proc(
 	triangle_index: int,
 	stats: ^SceneRenderDiagnostics_Local,
 ) -> bool {
-	fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, stats)
+	fan: raster.Clip_Fan
+	ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
 	if !ok {
 		return false
 	}

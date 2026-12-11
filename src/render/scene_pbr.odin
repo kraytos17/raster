@@ -134,18 +134,25 @@ render_scene_pbr :: proc(
 	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
 		return false
 	}
-	
+
 	lod_point := lod
 	if lod_point == (vmath.Vec3f{}) {
 		lod_point = camera.position
 	}
-	
+
 	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
 	if !ok {
 		return false
 	}
 	if shadows_enabled {
-		if !render_shadow_map(shadow, draw_state.light_view_projection, mesh, prepared, chunks, lod_point) {
+		if !render_shadow_map(
+			shadow,
+			draw_state.light_view_projection,
+			mesh,
+			prepared,
+			chunks,
+			lod_point,
+		) {
 			return false
 		}
 		draw_state.shader.shadow_map = shadow
