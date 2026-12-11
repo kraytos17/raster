@@ -1,6 +1,7 @@
 package bench
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -605,6 +606,298 @@ run_scene_threads :: proc() {
 	run_thread_scaling("tiled-layout baseline", &mesh, &texture, camera, 640, 480, 2, 7)
 }
 
+CULL_WARMUP_DEFAULT :: 1
+CULL_MEASURED :: 5
+
+run_scene_cull_config :: proc(
+	label: string,
+	mesh: ^assets.Mesh,
+	texture: ^memory.Texture2D,
+	camera: render.FREE_LOOK_CAMERA,
+	chunks: []assets.SceneChunk,
+	threads: int,
+	width, height, warmups: int,
+	diagnostics: ^render.SceneRenderDiagnostics,
+) -> f64 {
+	fb, fb_err := memory.framebuffer_init(width, height)
+	if fb_err != .None {
+		bench_fail("scene-cull framebuffer build failed")
+	}
+
+	defer memory.framebuffer_destroy(&fb)
+	if threads == 0 {
+		shadow := render.shadow_map_init()
+		defer render.shadow_map_destroy(&shadow)
+		prepared: [dynamic]render.Prepared_Triangle
+		defer delete(prepared)
+		run_once :: proc(
+			fb: ^memory.Framebuffer,
+			mesh: ^assets.Mesh,
+			texture: ^memory.Texture2D,
+			camera: render.FREE_LOOK_CAMERA,
+			shadow: ^render.Shadow_Map,
+			prepared: ^[dynamic]render.Prepared_Triangle,
+			diagnostics: ^render.SceneRenderDiagnostics,
+			chunks: []assets.SceneChunk,
+		) -> bool {
+			return render.render_scene_diffuse(
+				fb,
+				mesh,
+				texture,
+				camera,
+				shadow,
+				prepared,
+				true,
+				diagnostics,
+				chunks,
+				camera.position,
+			)
+		}
+		for _ in 0 ..< warmups {
+			if !run_once(&fb, mesh, texture, camera, &shadow, &prepared, diagnostics, chunks) {
+				bench_fail("scene-cull render failed")
+			}
+		}
+
+		times := make([]f64, CULL_MEASURED, context.temp_allocator)
+		for i in 0 ..< CULL_MEASURED {
+			start := time.now()
+			if !run_once(&fb, mesh, texture, camera, &shadow, &prepared, diagnostics, chunks) {
+				bench_fail("scene-cull render failed")
+			}
+			times[i] = time.duration_milliseconds(time.since(start))
+		}
+
+		slice.sort(times)
+		median := times[len(times) / 2]
+		fmt.printf(
+			"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d]\n",
+			label,
+			median,
+			CULL_MEASURED,
+			diagnostics.source_triangles,
+			diagnostics.frustum_rejected_triangles,
+			diagnostics.clipped_triangles,
+			diagnostics.prepared_triangles,
+			diagnostics.rasterized_triangle_submissions,
+			diagnostics.source_chunks,
+			diagnostics.frustum_rejected_chunks,
+		)
+		return median
+	}
+
+	renderer: render.Tile_Renderer
+	if !render.tile_renderer_init(&renderer, threads) {
+		bench_fail("scene-cull render failed")
+	}
+
+	defer render.tile_renderer_destroy(&renderer)
+	textures := render.Pbr_Scene_Textures {
+		base = texture,
+	}
+
+	run_once := proc(
+		fb: ^memory.Framebuffer,
+		mesh: ^assets.Mesh,
+		textures: ^render.Pbr_Scene_Textures,
+		camera: render.FREE_LOOK_CAMERA,
+		renderer: ^render.Tile_Renderer,
+		diagnostics: ^render.SceneRenderDiagnostics,
+		chunks: []assets.SceneChunk,
+	) -> bool {
+		return render.render_scene_tiled(
+			fb,
+			mesh,
+			textures,
+			{},
+			camera,
+			&renderer.state,
+			true,
+			.Diffuse,
+			diagnostics,
+			chunks,
+			camera.position,
+		)
+	}
+	for _ in 0 ..< warmups {
+		if !run_once(&fb, mesh, &textures, camera, &renderer, diagnostics, chunks) {
+			bench_fail("scene-cull render failed")
+		}
+	}
+
+	times := make([]f64, CULL_MEASURED, context.temp_allocator)
+	for i in 0 ..< CULL_MEASURED {
+		start := time.now()
+		if !run_once(&fb, mesh, &textures, camera, &renderer, diagnostics, chunks) {
+			bench_fail("scene-cull render failed")
+		}
+		times[i] = time.duration_milliseconds(time.since(start))
+	}
+
+	slice.sort(times)
+	median := times[len(times) / 2]
+	fmt.printf(
+		"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d]\n",
+		label,
+		median,
+		CULL_MEASURED,
+		diagnostics.source_triangles,
+		diagnostics.frustum_rejected_triangles,
+		diagnostics.clipped_triangles,
+		diagnostics.prepared_triangles,
+		diagnostics.rasterized_triangle_submissions,
+		diagnostics.source_chunks,
+		diagnostics.frustum_rejected_chunks,
+	)
+	return median
+}
+
+run_scene_cull :: proc(args: []string) {
+	columns := parse_extent(args, 2, 500)
+	width := parse_extent(args, 3, 1920)
+	height := parse_extent(args, 4, 1080)
+	triangles_per_chunk := parse_extent(args, 5, 128)
+	only := "" if len(args) <= 6 else args[6]
+	threads := 0 if len(args) <= 7 else parse_extent(args, 7, 0)
+	warmups := 1 if len(args) <= 8 else parse_extent(args, 8, 1)
+	checker := make_checker_4k(context.temp_allocator)
+	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	if tex_err != .None {
+		bench_fail("scene-cull texture build failed")
+	}
+
+	defer memory.texture_destroy(&texture)
+	mesh := assets.make_grid_mesh_tiled(columns, columns, 30, -0.5, -90, 8, 8)
+	defer assets.mesh_destroy(&mesh)
+	chunks := assets.make_scene_chunks(&mesh, triangles_per_chunk)
+	defer delete(chunks)
+
+	triangle_count := len(mesh.indices) / 3
+	fmt.printf(
+		"scene-cull: %d triangles in %d chunks at %dx%d\n",
+		triangle_count,
+		len(chunks),
+		width,
+		height,
+	)
+
+	facing_camera := render.FREE_LOOK_CAMERA {
+		position = {0, 6, 6},
+		yaw      = 0,
+		pitch    = -0.19,
+	}
+	behind_camera := render.FREE_LOOK_CAMERA {
+		position = {0, 6, 6},
+		yaw      = math.PI,
+		pitch    = -0.19,
+	}
+
+	empty_mesh := assets.Mesh{}
+	defer assets.mesh_destroy(&empty_mesh)
+
+	run_config :: proc(
+		label: string,
+		mesh: ^assets.Mesh,
+		chunks: []assets.SceneChunk,
+		camera: render.FREE_LOOK_CAMERA,
+		threads, width, height, warmups: int,
+		texture: ^memory.Texture2D,
+	) -> f64 {
+		diagnostics: render.SceneRenderDiagnostics
+		return run_scene_cull_config(
+			label,
+			mesh,
+			texture,
+			camera,
+			chunks,
+			threads,
+			width,
+			height,
+			warmups,
+			&diagnostics,
+		)
+	}
+
+	runs_config :: proc(only, name: string) -> bool {
+		return len(only) == 0 || only == name
+	}
+
+	clear_median, behind_plain, behind_chunked := -1.0, -1.0, -1.0
+	if runs_config(only, "clear-only") {
+		clear_median = run_config(
+			"clear-only baseline",
+			&empty_mesh,
+			nil,
+			facing_camera,
+			threads,
+			width,
+			height,
+			warmups,
+			&texture,
+		)
+	}
+	if runs_config(only, "facing") {
+		run_config(
+			"facing unchunked",
+			&mesh,
+			nil,
+			facing_camera,
+			threads,
+			width,
+			height,
+			warmups,
+			&texture,
+		)
+	}
+	if runs_config(only, "facing-chunked") {
+		run_config(
+			"facing chunked",
+			&mesh,
+			chunks[:],
+			facing_camera,
+			threads,
+			width,
+			height,
+			warmups,
+			&texture,
+		)
+	}
+	if runs_config(only, "behind") {
+		behind_plain = run_config(
+			"behind-camera unchunked",
+			&mesh,
+			nil,
+			behind_camera,
+			threads,
+			width,
+			height,
+			warmups,
+			&texture,
+		)
+	}
+	if runs_config(only, "behind-chunked") {
+		behind_chunked = run_config(
+			"behind-camera chunked",
+			&mesh,
+			chunks[:],
+			behind_camera,
+			threads,
+			width,
+			height,
+			warmups,
+			&texture,
+		)
+	}
+	if len(only) == 0 {
+		fmt.printf(
+			"scene-cull culled-away cost: unchunked %.2fx clear, chunked %.2fx clear (%d runs)\n",
+			behind_plain / clear_median,
+			behind_chunked / clear_median,
+			CULL_MEASURED,
+		)
+	}
+}
+
 run_scene_stress :: proc(args: []string) {
 	columns := parse_extent(args, 2, 224)
 	width := parse_extent(args, 3, 1920)
@@ -618,8 +911,8 @@ run_scene_stress :: proc(args: []string) {
 	if tex_err != .None {
 		bench_fail("scene-stress texture build failed")
 	}
-	defer memory.texture_destroy(&texture)
 
+	defer memory.texture_destroy(&texture)
 	camera := render.FREE_LOOK_CAMERA {
 		position = {0, 6, 6},
 		yaw      = 0,
@@ -822,6 +1115,8 @@ main :: proc() {
 		run_scene_threads()
 	case "scene-stress":
 		run_scene_stress(args)
+	case "scene-cull":
+		run_scene_cull(args)
 	case:
 		run_fetch(args[1:])
 	}

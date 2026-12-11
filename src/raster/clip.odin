@@ -95,6 +95,16 @@ clip_outcode :: proc(point: vmath.Vec4f, guard_band: f32 = 1) -> u8 {
 	return code
 }
 
+clip_shared_outcode_reject :: proc(a, b, c: Clip_Vertex, guard_band: f32 = 1) -> bool {
+	all_planes := u8((1 << CLIP_PLANE_COUNT) - 1)
+	common :=
+		all_planes &
+		clip_outcode(a.pos, guard_band) &
+		clip_outcode(b.pos, guard_band) &
+		clip_outcode(c.pos, guard_band)
+	return common != 0
+}
+
 @(private)
 intersection_t :: proc(distance_a, distance_b: f32) -> f32 {
 	return distance_a / (distance_a - distance_b)

@@ -29,7 +29,22 @@ render_scene_diffuse :: proc(
 	shadow: ^Shadow_Map,
 	prepared: ^[dynamic]Prepared_Triangle,
 	shadows_enabled: bool,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3f = {},
 ) -> bool {
+	if diagnostics != nil {
+		diagnostics_reset(diagnostics)
+	}
+	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
+		return false
+	}
+
+	lod_point := lod
+	if lod_point == (vmath.Vec3f{}) {
+		lod_point = camera.position
+	}
+
 	slice.fill(fb.color, SCENE_CLEAR_COLOR)
 	slice.fill(fb.depth, 0)
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
@@ -73,12 +88,12 @@ render_scene_diffuse :: proc(
 		shadow_slope          = SHADOW_SLOPE,
 	}
 	if shadows_enabled {
-		if !render_shadow_map(shadow, light_view_projection, mesh, prepared) {
+		if !render_shadow_map(shadow, light_view_projection, mesh, prepared, chunks, lod_point) {
 			return false
 		}
 		shader.shadow_map = shadow
 	}
-	return draw_floor_mesh(fb, &shader, mesh)
+	return draw_floor_mesh(fb, &shader, mesh, diagnostics, chunks, lod_point)
 }
 
 // Movement speed grows with distance from the origin, clamped to [2.5, 20]

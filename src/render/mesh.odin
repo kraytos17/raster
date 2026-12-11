@@ -35,6 +35,7 @@ clip_source_triangle :: proc(
 	mesh: ^assets.Mesh,
 	triangle_index: int,
 	guard_band: f32,
+	stats: ^SceneRenderDiagnostics_Local = nil,
 ) -> (
 	fan: raster.Clip_Fan,
 	ok: bool,
@@ -43,7 +44,6 @@ clip_source_triangle :: proc(
 	ia := int(mesh.indices[base])
 	ib := int(mesh.indices[base + 1])
 	ic := int(mesh.indices[base + 2])
-
 	a := vertex_fn(
 		user,
 		mesh.positions[ia],
@@ -65,19 +65,27 @@ clip_source_triangle :: proc(
 		mesh.normals[ic],
 		tangent_or_default(mesh, ic),
 	)
+	if stats != nil {
+		stats.source_triangles += 1
+	}
 
-	// The clipper handles the finite check, shared-outcode rejection, and the
-	// guard band; a non-finite vertex or survivor is a hard error here.
 	clipped, err := raster.clip_triangle(a, b, c, guard_band)
 	if err != .None {
 		return {}, false
 	}
+	if stats != nil {
+		if clipped.count == 0 && raster.clip_shared_outcode_reject(a, b, c, guard_band) {
+			stats.frustum_rejected_triangles += 1
+		} else {
+			stats.clipped_triangles += 1
+		}
+	}
 	return clipped, true
 }
 
-// Clips and sets up source triangles in [begin, end), skipping backfacing
-// and degenerate projections. Returns false on a clip error.
-prepare_mesh_range :: proc(
+// Core prepare with an explicit counter record: no merge happens here.
+// Callers merge `local` into their diagnostics exactly once.
+prepare_mesh_range_tracked :: proc(
 	vertex_fn: Vertex_Fn,
 	user: rawptr,
 	mesh: ^assets.Mesh,
@@ -85,10 +93,14 @@ prepare_mesh_range :: proc(
 	guard_band: f32,
 	begin, end: int,
 	prepared: ^[dynamic]Prepared_Triangle,
+	local: ^SceneRenderDiagnostics_Local,
+	clear_first: bool = true,
 ) -> bool {
-	clear(prepared)
+	if clear_first {
+		clear(prepared)
+	}
 	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
-		fan, ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band)
+		fan, ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band, local)
 		if !ok {
 			return false
 		}
@@ -111,10 +123,91 @@ prepare_mesh_range :: proc(
 
 			setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 			if setup_err == .None {
+				local.prepared_triangles += 1
+				local.rasterized_triangle_submissions += 1
 				append(prepared, Prepared_Triangle{setup = setup, vertices = vertices})
 			}
 		}
 	}
+	return true
+}
+
+// Clips and sets up source triangles in [begin, end), merging per-triangle
+// counters into `diagnostics`. Returns false on a clip error.
+prepare_mesh_range :: proc(
+	vertex_fn: Vertex_Fn,
+	user: rawptr,
+	mesh: ^assets.Mesh,
+	width, height: int,
+	guard_band: f32,
+	begin, end: int,
+	prepared: ^[dynamic]Prepared_Triangle,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+) -> bool {
+	local: SceneRenderDiagnostics_Local
+	ok := prepare_mesh_range_tracked(
+		vertex_fn,
+		user,
+		mesh,
+		width,
+		height,
+		guard_band,
+		begin,
+		end,
+		prepared,
+		&local,
+		true,
+	)
+
+	diagnostics_merge(&local, diagnostics)
+	return ok
+}
+
+// Chunked prepare: per-chunk frustum test in the given MVP, then the
+// surviving triangles in ascending global order. Appends into `prepared`.
+prepare_mesh_chunked :: proc(
+	vertex_fn: Vertex_Fn,
+	user: rawptr,
+	mesh: ^assets.Mesh,
+	width, height: int,
+	guard_band: f32,
+	model_view_projection: vmath.Mat4f,
+	chunks: []assets.SceneChunk,
+	lod: vmath.Vec3f,
+	prepared: ^[dynamic]Prepared_Triangle,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+) -> bool {
+	clear(prepared)
+	local: SceneRenderDiagnostics_Local
+	triangle_count := len(mesh.indices) / 3
+	for chunk in chunks {
+		local.source_chunks += 1
+		if assets.chunk_outside_clip_frustum(model_view_projection, chunk, guard_band) {
+			local.frustum_rejected_chunks += 1
+			continue
+		}
+
+		_ = assets.chunk_distance_to(chunk, lod)
+		end := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
+		if !prepare_mesh_range_tracked(
+			vertex_fn,
+			user,
+			mesh,
+			width,
+			height,
+			guard_band,
+			chunk.first_triangle,
+			end,
+			prepared,
+			&local,
+			false,
+		) {
+			diagnostics_merge(&local, diagnostics)
+			return false
+		}
+	}
+
+	diagnostics_merge(&local, diagnostics)
 	return true
 }
 
@@ -126,6 +219,7 @@ prepare_mesh :: proc(
 	width, height: int,
 	guard_band: f32,
 	prepared: ^[dynamic]Prepared_Triangle,
+	diagnostics: ^SceneRenderDiagnostics = nil,
 ) -> bool {
 	return prepare_mesh_range(
 		vertex_fn,
@@ -137,5 +231,6 @@ prepare_mesh :: proc(
 		0,
 		len(mesh.indices) / 3,
 		prepared,
+		diagnostics,
 	)
 }

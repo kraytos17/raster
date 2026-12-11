@@ -69,6 +69,10 @@ scene-threads: bench
 scene-stress *args: bench
     ./bench scene-stress {{ args }}
 
+# Chunk culling timing and diagnostics (defaults: 500 cols, 1920x1080).
+scene-cull *args: bench
+    ./bench scene-cull {{ args }}
+
 # Remove build outputs.
 clean:
     rm -f raster bench

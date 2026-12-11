@@ -36,12 +36,16 @@ Floor_Shader :: struct {
 // (uv, normal, position, light_clip, tangent).
 @(private = "file")
 ATTR_UV :: 0
+
 @(private = "file")
 ATTR_NORMAL :: 2
+
 @(private = "file")
 ATTR_POSITION :: 5
+
 @(private = "file")
 ATTR_LIGHT :: 8
+
 @(private = "file")
 ATTR_TANGENT :: 12
 
@@ -122,19 +126,79 @@ floor_interpolate_diffuse_quad :: proc(
 	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
 		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
 	}
+
 	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
 	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
-	ny := lerp4(a.attrs[ATTR_NORMAL + 1], b.attrs[ATTR_NORMAL + 1], c.attrs[ATTR_NORMAL + 1], w0, w1, w2)
-	nz := lerp4(a.attrs[ATTR_NORMAL + 2], b.attrs[ATTR_NORMAL + 2], c.attrs[ATTR_NORMAL + 2], w0, w1, w2)
+	ny := lerp4(
+		a.attrs[ATTR_NORMAL + 1],
+		b.attrs[ATTR_NORMAL + 1],
+		c.attrs[ATTR_NORMAL + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nz := lerp4(
+		a.attrs[ATTR_NORMAL + 2],
+		b.attrs[ATTR_NORMAL + 2],
+		c.attrs[ATTR_NORMAL + 2],
+		w0,
+		w1,
+		w2,
+	)
+
 	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
-	ly := lerp4(a.attrs[ATTR_LIGHT + 1], b.attrs[ATTR_LIGHT + 1], c.attrs[ATTR_LIGHT + 1], w0, w1, w2)
-	lz := lerp4(a.attrs[ATTR_LIGHT + 2], b.attrs[ATTR_LIGHT + 2], c.attrs[ATTR_LIGHT + 2], w0, w1, w2)
-	lw := lerp4(a.attrs[ATTR_LIGHT + 3], b.attrs[ATTR_LIGHT + 3], c.attrs[ATTR_LIGHT + 3], w0, w1, w2)
+	ly := lerp4(
+		a.attrs[ATTR_LIGHT + 1],
+		b.attrs[ATTR_LIGHT + 1],
+		c.attrs[ATTR_LIGHT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	lz := lerp4(
+		a.attrs[ATTR_LIGHT + 2],
+		b.attrs[ATTR_LIGHT + 2],
+		c.attrs[ATTR_LIGHT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	lw := lerp4(
+		a.attrs[ATTR_LIGHT + 3],
+		b.attrs[ATTR_LIGHT + 3],
+		c.attrs[ATTR_LIGHT + 3],
+		w0,
+		w1,
+		w2,
+	)
+
 	tx := lerp4(a.attrs[ATTR_TANGENT], b.attrs[ATTR_TANGENT], c.attrs[ATTR_TANGENT], w0, w1, w2)
-	ty := lerp4(a.attrs[ATTR_TANGENT + 1], b.attrs[ATTR_TANGENT + 1], c.attrs[ATTR_TANGENT + 1], w0, w1, w2)
-	tz := lerp4(a.attrs[ATTR_TANGENT + 2], b.attrs[ATTR_TANGENT + 2], c.attrs[ATTR_TANGENT + 2], w0, w1, w2)
-	tw := lerp4(a.attrs[ATTR_TANGENT + 3], b.attrs[ATTR_TANGENT + 3], c.attrs[ATTR_TANGENT + 3], w0, w1, w2)
+	ty := lerp4(
+		a.attrs[ATTR_TANGENT + 1],
+		b.attrs[ATTR_TANGENT + 1],
+		c.attrs[ATTR_TANGENT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	tz := lerp4(
+		a.attrs[ATTR_TANGENT + 2],
+		b.attrs[ATTR_TANGENT + 2],
+		c.attrs[ATTR_TANGENT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	tw := lerp4(
+		a.attrs[ATTR_TANGENT + 3],
+		b.attrs[ATTR_TANGENT + 3],
+		c.attrs[ATTR_TANGENT + 3],
+		w0,
+		w1,
+		w2,
+	)
+
 	out: [4]Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -239,6 +303,7 @@ store_diffuse_quad :: proc(
 		shader.ambient,
 		transmute(simd.f32x4)lane_sun,
 	)
+
 	lit_pixels := wide.quantize_pack4(lit_red, lit_green, lit_blue)
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
@@ -262,7 +327,6 @@ Draw_Context :: struct {
 draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Draw_Context)(user)
 	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-
 	u: [4]vmath.Vec2f
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -310,6 +374,7 @@ draw_floor_triangle :: proc(
 	fb: ^memory.Framebuffer,
 	shader: ^Floor_Shader,
 	a, b, c: raster.Clip_Vertex,
+	stats: ^SceneRenderDiagnostics_Local = nil,
 ) {
 	inverse_w: [3]f32
 	reverse_z: [3]f32
@@ -331,30 +396,81 @@ draw_floor_triangle :: proc(
 	if err != .None {
 		return
 	}
+	if stats != nil {
+		stats.prepared_triangles += 1
+	}
 
 	tri := Prepared_Triangle {
 		setup    = setup,
 		vertices = {a, b, c},
 	}
+
 	rasterize_prepared_diffuse(fb, shader, &tri, raster.FULL_REGION)
+	if stats != nil {
+		stats.rasterized_triangle_submissions += 1
+	}
 }
 
-// Serial draw of the whole mesh: clip each source triangle, then rasterize
-// every surviving clipped triangle. Returns false on a clip error.
+// Serial draw of the whole mesh. With chunks, only chunks surviving the
+// frustum test are drawn, in order; without chunks the loop below is the
+// exact legacy path. `lod` binds upstream; it is only used for the
+// (discarded) per-chunk distance, mirroring the C++ future-LOD hook.
 draw_floor_mesh :: proc(
 	fb: ^memory.Framebuffer,
 	shader: ^Floor_Shader,
 	mesh: ^assets.Mesh,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3f = {},
 ) -> bool {
-	for triangle_index in 0 ..< len(mesh.indices) / 3 {
-		fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1)
-		if !ok {
-			return false
+	local: SceneRenderDiagnostics_Local
+	triangle_count := len(mesh.indices) / 3
+	if len(chunks) == 0 {
+		for triangle_index in 0 ..< triangle_count {
+			if !draw_floor_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
+				diagnostics_merge(&local, diagnostics)
+				return false
+			}
 		}
-		for clipped in 0 ..< fan.count {
-			tri := fan.triangles[clipped]
-			draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2])
+
+		diagnostics_merge(&local, diagnostics)
+		return true
+	}
+	for chunk in chunks {
+		local.source_chunks += 1
+		if assets.chunk_outside_clip_frustum(shader.model_view_projection, chunk, 1.0) {
+			local.frustum_rejected_chunks += 1
+			continue
 		}
+
+		_ = assets.chunk_distance_to(chunk, lod)
+		for triangle_index in chunk.first_triangle ..< min(chunk.first_triangle + chunk.triangle_count, triangle_count) {
+			if !draw_floor_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
+				diagnostics_merge(&local, diagnostics)
+				return false
+			}
+		}
+	}
+
+	diagnostics_merge(&local, diagnostics)
+	return true
+}
+
+@(private = "file")
+draw_floor_triangle_indexed :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	mesh: ^assets.Mesh,
+	triangle_index: int,
+	stats: ^SceneRenderDiagnostics_Local,
+) -> bool {
+	fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, stats)
+	if !ok {
+		return false
+	}
+	for clipped in 0 ..< fan.count {
+		tri := fan.triangles[clipped]
+		draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2], stats)
 	}
 	return true
 }
@@ -381,22 +497,97 @@ floor_interpolate_pbr_quad :: proc(
 	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
 		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
 	}
+
 	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
 	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
-	ny := lerp4(a.attrs[ATTR_NORMAL + 1], b.attrs[ATTR_NORMAL + 1], c.attrs[ATTR_NORMAL + 1], w0, w1, w2)
-	nz := lerp4(a.attrs[ATTR_NORMAL + 2], b.attrs[ATTR_NORMAL + 2], c.attrs[ATTR_NORMAL + 2], w0, w1, w2)
+	ny := lerp4(
+		a.attrs[ATTR_NORMAL + 1],
+		b.attrs[ATTR_NORMAL + 1],
+		c.attrs[ATTR_NORMAL + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nz := lerp4(
+		a.attrs[ATTR_NORMAL + 2],
+		b.attrs[ATTR_NORMAL + 2],
+		c.attrs[ATTR_NORMAL + 2],
+		w0,
+		w1,
+		w2,
+	)
+
 	px := lerp4(a.attrs[ATTR_POSITION], b.attrs[ATTR_POSITION], c.attrs[ATTR_POSITION], w0, w1, w2)
-	py := lerp4(a.attrs[ATTR_POSITION + 1], b.attrs[ATTR_POSITION + 1], c.attrs[ATTR_POSITION + 1], w0, w1, w2)
-	pz := lerp4(a.attrs[ATTR_POSITION + 2], b.attrs[ATTR_POSITION + 2], c.attrs[ATTR_POSITION + 2], w0, w1, w2)
+	py := lerp4(
+		a.attrs[ATTR_POSITION + 1],
+		b.attrs[ATTR_POSITION + 1],
+		c.attrs[ATTR_POSITION + 1],
+		w0,
+		w1,
+		w2,
+	)
+	pz := lerp4(
+		a.attrs[ATTR_POSITION + 2],
+		b.attrs[ATTR_POSITION + 2],
+		c.attrs[ATTR_POSITION + 2],
+		w0,
+		w1,
+		w2,
+	)
+
 	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
-	ly := lerp4(a.attrs[ATTR_LIGHT + 1], b.attrs[ATTR_LIGHT + 1], c.attrs[ATTR_LIGHT + 1], w0, w1, w2)
-	lz := lerp4(a.attrs[ATTR_LIGHT + 2], b.attrs[ATTR_LIGHT + 2], c.attrs[ATTR_LIGHT + 2], w0, w1, w2)
-	lw := lerp4(a.attrs[ATTR_LIGHT + 3], b.attrs[ATTR_LIGHT + 3], c.attrs[ATTR_LIGHT + 3], w0, w1, w2)
+	ly := lerp4(
+		a.attrs[ATTR_LIGHT + 1],
+		b.attrs[ATTR_LIGHT + 1],
+		c.attrs[ATTR_LIGHT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	lz := lerp4(
+		a.attrs[ATTR_LIGHT + 2],
+		b.attrs[ATTR_LIGHT + 2],
+		c.attrs[ATTR_LIGHT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	lw := lerp4(
+		a.attrs[ATTR_LIGHT + 3],
+		b.attrs[ATTR_LIGHT + 3],
+		c.attrs[ATTR_LIGHT + 3],
+		w0,
+		w1,
+		w2,
+	)
+
 	tx := lerp4(a.attrs[ATTR_TANGENT], b.attrs[ATTR_TANGENT], c.attrs[ATTR_TANGENT], w0, w1, w2)
-	ty := lerp4(a.attrs[ATTR_TANGENT + 1], b.attrs[ATTR_TANGENT + 1], c.attrs[ATTR_TANGENT + 1], w0, w1, w2)
-	tz := lerp4(a.attrs[ATTR_TANGENT + 2], b.attrs[ATTR_TANGENT + 2], c.attrs[ATTR_TANGENT + 2], w0, w1, w2)
-	tw := lerp4(a.attrs[ATTR_TANGENT + 3], b.attrs[ATTR_TANGENT + 3], c.attrs[ATTR_TANGENT + 3], w0, w1, w2)
+	ty := lerp4(
+		a.attrs[ATTR_TANGENT + 1],
+		b.attrs[ATTR_TANGENT + 1],
+		c.attrs[ATTR_TANGENT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	tz := lerp4(
+		a.attrs[ATTR_TANGENT + 2],
+		b.attrs[ATTR_TANGENT + 2],
+		c.attrs[ATTR_TANGENT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	tw := lerp4(
+		a.attrs[ATTR_TANGENT + 3],
+		b.attrs[ATTR_TANGENT + 3],
+		c.attrs[ATTR_TANGENT + 3],
+		w0,
+		w1,
+		w2,
+	)
+
 	out: [4]Pbr_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -594,6 +785,7 @@ store_pbr_quad :: proc(
 			transmute(simd.f32x4)pmy,
 			transmute(simd.f32x4)pmz,
 		)
+
 		ox := transmute([4]f32)pox
 		oy := transmute([4]f32)poy
 		oz := transmute([4]f32)poz
@@ -787,7 +979,6 @@ Pbr_Draw_Context :: struct {
 draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Pbr_Draw_Context)(user)
 	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-
 	u: [4]vmath.Vec2f
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -864,6 +1055,7 @@ draw_pbr_triangle :: proc(
 	fb: ^memory.Framebuffer,
 	shader: ^Floor_Shader,
 	a, b, c: raster.Clip_Vertex,
+	stats: ^SceneRenderDiagnostics_Local = nil,
 ) {
 	inverse_w: [3]f32
 	reverse_z: [3]f32
@@ -890,21 +1082,75 @@ draw_pbr_triangle :: proc(
 		setup    = setup,
 		vertices = {a, b, c},
 	}
+	if stats != nil {
+		stats.prepared_triangles += 1
+	}
+
 	rasterize_prepared_pbr(fb, shader, &tri, raster.FULL_REGION)
+	if stats != nil {
+		stats.rasterized_triangle_submissions += 1
+	}
 }
 
-// Serial draw of the whole mesh through the PBR path. Returns false on a
-// clip error.
-draw_pbr_mesh :: proc(fb: ^memory.Framebuffer, shader: ^Floor_Shader, mesh: ^assets.Mesh) -> bool {
-	for triangle_index in 0 ..< len(mesh.indices) / 3 {
-		fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1)
-		if !ok {
-			return false
+// Serial draw of the whole mesh through the PBR path. With chunks, only
+// chunks surviving the frustum test are drawn, in order; without chunks
+// the loop below is the exact legacy path. Returns false on a clip error.
+draw_pbr_mesh :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	mesh: ^assets.Mesh,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3f = {},
+) -> bool {
+	local: SceneRenderDiagnostics_Local
+	triangle_count := len(mesh.indices) / 3
+	if len(chunks) == 0 {
+		for triangle_index in 0 ..< triangle_count {
+			if !draw_pbr_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
+				diagnostics_merge(&local, diagnostics)
+				return false
+			}
 		}
-		for clipped in 0 ..< fan.count {
-			tri := fan.triangles[clipped]
-			draw_pbr_triangle(fb, shader, tri[0], tri[1], tri[2])
+
+		diagnostics_merge(&local, diagnostics)
+		return true
+	}
+	for chunk in chunks {
+		local.source_chunks += 1
+		if assets.chunk_outside_clip_frustum(shader.model_view_projection, chunk, 1.0) {
+			local.frustum_rejected_chunks += 1
+			continue
 		}
+
+		_ = assets.chunk_distance_to(chunk, lod)
+		for triangle_index in chunk.first_triangle ..< min(chunk.first_triangle + chunk.triangle_count, triangle_count) {
+			if !draw_pbr_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
+				diagnostics_merge(&local, diagnostics)
+				return false
+			}
+		}
+	}
+
+	diagnostics_merge(&local, diagnostics)
+	return true
+}
+
+@(private = "file")
+draw_pbr_triangle_indexed :: proc(
+	fb: ^memory.Framebuffer,
+	shader: ^Floor_Shader,
+	mesh: ^assets.Mesh,
+	triangle_index: int,
+	stats: ^SceneRenderDiagnostics_Local,
+) -> bool {
+	fan, ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, stats)
+	if !ok {
+		return false
+	}
+	for clipped in 0 ..< fan.count {
+		tri := fan.triangles[clipped]
+		draw_pbr_triangle(fb, shader, tri[0], tri[1], tri[2], stats)
 	}
 	return true
 }

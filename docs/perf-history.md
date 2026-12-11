@@ -332,3 +332,22 @@ Step 6 (further squeeze) skipped per the standing rule: no hotspot
 above noise, checksums outrank cycles. Residual gap to C++
 (~59.6 vs ~57 ms, ~4%) is bounds checks kept by decision plus backend
 codegen — no justified change remains.
+
+## Chunk culling parity
+
+Ported `SceneChunk` bounds, spatial tiled-grid generation, serial and tiled
+chunk culling (camera and shadow passes), plus C++-shaped
+`SceneRenderDiagnostics`. Tiled workers partition chunks in mesh order and
+append surviving triangles in that order; per-worker diagnostics merge after
+prepare. This fixed the prior tiled path's unused `chunks`/`lod` parameters.
+
+`just scene-cull 8 64 48 4` exercises all five configurations at small scale.
+Example behind-camera counters (128 triangles, 32 chunks):
+
+- Serial unchunked: `src=128 rej_tri=128 ... src_chunks=0 rej_chunks=0`.
+- Serial chunked: `src=0 rej_tri=0 ... src_chunks=32 rej_chunks=32`.
+- Tiled unchunked: `src=128 rej_tri=128 ... src_chunks=0 rej_chunks=0`.
+- Tiled chunked: `src=0 rej_tri=0 ... src_chunks=32 rej_chunks=32`.
+
+Chunked and unchunked facing output are bit-identical; chunking rejects all
+32 chunks in the behind-camera case for both serial and tiled renderers.

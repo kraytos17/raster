@@ -124,19 +124,34 @@ render_scene_pbr :: proc(
 	prepared: ^[dynamic]Prepared_Triangle,
 	shadows_enabled: bool,
 	shading: Floor_Shading,
+	diagnostics: ^SceneRenderDiagnostics = nil,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3f = {},
 ) -> bool {
+	if diagnostics != nil {
+		diagnostics_reset(diagnostics)
+	}
+	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
+		return false
+	}
+	
+	lod_point := lod
+	if lod_point == (vmath.Vec3f{}) {
+		lod_point = camera.position
+	}
+	
 	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
 	if !ok {
 		return false
 	}
 	if shadows_enabled {
-		if !render_shadow_map(shadow, draw_state.light_view_projection, mesh, prepared) {
+		if !render_shadow_map(shadow, draw_state.light_view_projection, mesh, prepared, chunks, lod_point) {
 			return false
 		}
 		draw_state.shader.shadow_map = shadow
 	}
 	if shading == .Pbr {
-		return draw_pbr_mesh(fb, &draw_state.shader, mesh)
+		return draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 	}
-	return draw_floor_mesh(fb, &draw_state.shader, mesh)
+	return draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 }
