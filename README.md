@@ -18,8 +18,10 @@ modes. `docs/perf-history.md` records the port trajectory and measurements.
 Rendered output remains gated by bit-exact `pbr-profile` framebuffer
 checksums against the C++ oracle.
 
-Documented remaining C++ gaps: hierarchical-Z, tiled deferred shading, HDR,
-full glTF, and the heap-aging benchmark mode.
+The tiled renderer also has a conservative hierarchical-Z camera pass (new
+work with no C++ counterpart; see `docs/perf-history.md`). Documented
+remaining C++ gaps: tiled deferred shading, HDR, full glTF, and the
+heap-aging benchmark mode.
 
 ## Requirements
 

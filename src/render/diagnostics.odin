@@ -12,6 +12,7 @@ SceneRenderDiagnostics :: struct {
 	rasterized_triangle_submissions: u64,
 	source_chunks:                   u64,
 	frustum_rejected_chunks:         u64,
+	hiz_culled_camera_submissions:   u64,
 }
 
 diagnostics_reset :: proc(diagnostics: ^SceneRenderDiagnostics) {

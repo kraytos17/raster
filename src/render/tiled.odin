@@ -17,6 +17,7 @@ Tile_Render_State :: struct {
 	thread_shadow_prepared: [dynamic][dynamic]Prepared_Triangle,
 	thread_diagnostics:     [dynamic]SceneRenderDiagnostics_Local,
 	shadow_map:             Shadow_Map,
+	use_hierarchical_z:     bool,
 	allocator:              runtime.Allocator,
 }
 
@@ -26,7 +27,8 @@ tile_render_state_init :: proc(
 	allocator := context.allocator,
 ) -> bool {
 	state^ = Tile_Render_State {
-		allocator = allocator,
+		allocator          = allocator,
+		use_hierarchical_z = true,
 	}
 	if !executor_init(&state.executor, concurrency, allocator) {
 		return false
@@ -221,11 +223,17 @@ draw_tiled_mesh :: proc(
 	}
 
 	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
+	hiz_culled := 0
+	hiz_culled_ptr: ^int = nil
+	if state.use_hierarchical_z && diagnostics != nil {
+		hiz_culled_ptr = &hiz_culled
+	}
 	raster_ctx := Tiled_Raster_Ctx {
-		fb     = fb,
-		shader = shader,
-		state  = state,
-		pbr    = shader.shading == .Pbr,
+		fb         = fb,
+		shader     = shader,
+		state      = state,
+		pbr        = shader.shading == .Pbr,
+		hiz_culled = hiz_culled_ptr,
 	}
 
 	executor_execute(
@@ -234,14 +242,18 @@ draw_tiled_mesh :: proc(
 		&raster_ctx,
 		tiled_raster_worker,
 	)
+	if hiz_culled_ptr != nil {
+		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
+	}
 	return true
 }
 
 Tiled_Raster_Ctx :: struct {
-	fb:     ^memory.Framebuffer,
-	shader: ^Floor_Shader,
-	state:  ^Tile_Render_State,
-	pbr:    bool,
+	fb:         ^memory.Framebuffer,
+	shader:     ^Floor_Shader,
+	state:      ^Tile_Render_State,
+	pbr:        bool,
+	hiz_culled: ^int,
 }
 
 @(private = "file")
@@ -256,14 +268,27 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, c.fb.width),
 		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, c.fb.height),
 	}
+
+	hiz: raster.HiZ_Pyramid
+	hiz_ptr: ^raster.HiZ_Pyramid = nil
+	if c.state.use_hierarchical_z {
+		raster.depth_hierarchy_build(&hiz, c.fb.depth, c.fb.width, region)
+		hiz_ptr = &hiz
+	}
 	for packed in tile_bin_indices(bins, tile) {
 		worker := unpack_triangle_worker(packed)
 		local := unpack_triangle_local(packed)
 		tri := &c.state.thread_prepared[worker][local]
+		if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
+			if c.hiz_culled != nil {
+				sync.atomic_add(c.hiz_culled, 1)
+			}
+			continue
+		}
 		if c.pbr {
-			rasterize_prepared_pbr(c.fb, c.shader, tri, region)
+			rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
 		} else {
-			rasterize_prepared_diffuse(c.fb, c.shader, tri, region)
+			rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
 		}
 	}
 }

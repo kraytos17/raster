@@ -12,6 +12,12 @@ import "src:pbr"
 import "src:raster"
 import "src:render"
 
+@(private = "file")
+bench_hierarchical_z_enabled :: proc() -> bool {
+	_, disabled := os.lookup_env_alloc("RASTER_NO_HIZ", context.temp_allocator)
+	return !disabled
+}
+
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant :: struct {
 	name:               string,
@@ -532,17 +538,19 @@ run_thread_scaling :: proc(
 		if !render.tile_renderer_init(&renderer, concurrency) {
 			bench_fail("threaded render failed")
 		}
-		defer render.tile_renderer_destroy(&renderer)
 
+		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+		defer render.tile_renderer_destroy(&renderer)
 		tiled_fb, tiled_err := memory.framebuffer_init(width, height)
 		if tiled_err != .None {
 			bench_fail("threaded render failed")
 		}
-		defer memory.framebuffer_destroy(&tiled_fb)
 
+		defer memory.framebuffer_destroy(&tiled_fb)
 		textures := render.Pbr_Scene_Textures {
 			base = texture,
 		}
+
 		tiled_render :: proc(
 			fb: ^memory.Framebuffer,
 			mesh: ^assets.Mesh,
@@ -566,6 +574,7 @@ run_thread_scaling :: proc(
 				bench_fail("threaded render failed")
 			}
 		}
+
 		tiled_times := make([]f64, measured, context.temp_allocator)
 		for i in 0 ..< measured {
 			start := time.now()
@@ -574,6 +583,7 @@ run_thread_scaling :: proc(
 			}
 			tiled_times[i] = time.duration_milliseconds(time.since(start))
 		}
+
 		slice.sort(tiled_times)
 		threaded_median := tiled_times[len(tiled_times) / 2]
 		fmt.printf(
@@ -591,15 +601,15 @@ run_scene_threads :: proc() {
 	if mesh_err != .None {
 		bench_fail("could not load bundled clipping sphere OBJ")
 	}
-	defer assets.mesh_destroy(&mesh)
 
+	defer assets.mesh_destroy(&mesh)
 	checker := make_checker_4k(context.temp_allocator)
 	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("scene-threads texture build failed")
 	}
-	defer memory.texture_destroy(&texture)
 
+	defer memory.texture_destroy(&texture)
 	camera := render.FREE_LOOK_CAMERA {
 		position = {0, 0, 3},
 	}
@@ -671,7 +681,7 @@ run_scene_cull_config :: proc(
 		slice.sort(times)
 		median := times[len(times) / 2]
 		fmt.printf(
-			"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d]\n",
+			"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d hiz_cam=%d]\n",
 			label,
 			median,
 			CULL_MEASURED,
@@ -682,6 +692,7 @@ run_scene_cull_config :: proc(
 			diagnostics.rasterized_triangle_submissions,
 			diagnostics.source_chunks,
 			diagnostics.frustum_rejected_chunks,
+			diagnostics.hiz_culled_camera_submissions,
 		)
 		return median
 	}
@@ -691,6 +702,7 @@ run_scene_cull_config :: proc(
 		bench_fail("scene-cull render failed")
 	}
 
+	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	defer render.tile_renderer_destroy(&renderer)
 	textures := render.Pbr_Scene_Textures {
 		base = texture,
@@ -737,7 +749,7 @@ run_scene_cull_config :: proc(
 	slice.sort(times)
 	median := times[len(times) / 2]
 	fmt.printf(
-		"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d]\n",
+		"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d hiz_cam=%d]\n",
 		label,
 		median,
 		CULL_MEASURED,
@@ -748,6 +760,7 @@ run_scene_cull_config :: proc(
 		diagnostics.rasterized_triangle_submissions,
 		diagnostics.source_chunks,
 		diagnostics.frustum_rejected_chunks,
+		diagnostics.hiz_culled_camera_submissions,
 	)
 	return median
 }
@@ -1226,6 +1239,8 @@ run_pbr_profile :: proc(args: []string) {
 			fmt.eprintln("could not start tile renderer")
 			os.exit(1)
 		}
+
+		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 		renderer_active = true
 	}
 	defer if renderer_active {

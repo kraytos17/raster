@@ -374,3 +374,48 @@ host-contention outliers but aggregate medians 12.30→10.94 ms/frame (~11%).
 Treat this as a scaled tiled-path signal, not a full-resolution claim. Serial
 results were within noise. The prior 500×500 full-resolution baseline was
 not rerun.
+
+## Tiled hierarchical-Z (camera pass)
+
+New work with no C++ counterpart (`legacy-impl` has no Hi-Z oracle), so the
+acceptance gate is output preservation rather than cross-language parity.
+Each tiled camera tile builds a fixed 16x16 reverse-Z minimum-depth pyramid
+(`src/raster/hiz.odin`: 341 `f32` nodes, no heap) from its current depth
+plane, skips binned triangles whose whole screen-space box is provably
+behind stored depth, and folds every passing depth write back into the
+pyramid. The triangle bound is `max(z_ndc) + 32 * eps * max(1, |z| sum)`;
+non-finite or uncertain queries never cull. Serial and tiled shadow paths
+are untouched; `Tile_Render_State.use_hierarchical_z` defaults to `true`.
+
+- `RASTER_NO_HIZ=1` (presence, any value) disables it in bench renderers,
+  matching `RASTER_NO_SHADOW` semantics; the render library reads no
+  environment itself.
+- Every `scene-cull` row gained an `hiz_cam=` counter
+  (`SceneRenderDiagnostics.hiz_culled_camera_submissions`).
+- `src/render/hiz_test.odin` renders one near quad plus three identical
+  farther layers with Hi-Z on and off: colors and depths match exactly and
+  the enabled run reports skips (`hiz_culled_camera_submissions > 0`).
+
+Bit-exactness holds: all eight `pbr-profile` checksums at 640x480 are
+identical with Hi-Z on and off (and equal to the pinned table above).
+Overhead on no-occlusion scenes is the pyramid build plus one box query per
+binned triangle, with no culled work to pay for it — same-session
+`bench pbr-profile 640 480 3 all` medians, Hi-Z on vs `RASTER_NO_HIZ=1`:
+
+| Variant | Hi-Z on | Hi-Z off |
+|---|---|---|
+| direct only | 27.4 ms | 26.4 ms |
+| metallic-roughness only | 31.9 ms | 31.6 ms |
+| normal map only | 33.4 ms | 32.5 ms |
+| diffuse IBL only | 34.6 ms | 34.4 ms |
+| specular IBL only | 43.8 ms | 42.9 ms |
+| full material | 62.7 ms | 61.7 ms |
+| diffuse baseline | 14.8 ms | 14.3 ms |
+| diffuse with sRGB base | 21.0 ms | 20.3 ms |
+
+Roughly 1–3% slower across the board here; the `scene-cull 8 64 48 4`
+smoke scene reports `hiz_cam=0` in both modes (nothing fully occluded at
+that scale), so it measures the same query/build cost, not savings. Hi-Z
+only pays off on overdraw-heavy scenes where whole boxes hide behind stored
+depth; the default stays on because the cost is small and bounded, and any
+regression risk is covered by the checksum gate plus the layered-quad test.

@@ -35,8 +35,11 @@ shade_covered_quad :: proc(
 	coverage: u32,
 	user: rawptr,
 	emit: Quad_Emit,
+	hiz: ^HiZ_Pyramid = nil,
 ) {
 	visible := coverage
+	depth_write_mask: u32
+	depth_write_values: [4]f32
 	if depth != nil {
 		// Reverse-Z early depth: nearer (larger) wins; losing corners are hidden.
 		for corner in 0 ..< 4 {
@@ -53,8 +56,23 @@ shade_covered_quad :: proc(
 			index := corner_y * viewport_width + corner_x
 			if z_pixel > depth[index] {
 				depth[index] = z_pixel
+				depth_write_mask |= 1 << uint(corner)
+				depth_write_values[corner] = z_pixel
 			} else {
 				visible &= ~(1 << uint(corner))
+			}
+		}
+		if hiz != nil {
+			for corner in 0 ..< 4 {
+				if depth_write_mask & (1 << uint(corner)) == 0 {
+					continue
+				}
+				depth_hierarchy_update_pixel(
+					hiz,
+					quad_x + (corner & 1),
+					quad_y + (corner >> 1),
+					depth_write_values[corner],
+				)
 			}
 		}
 		if visible == 0 {
@@ -103,6 +121,7 @@ rasterize_triangle_quads :: proc(
 	user: rawptr,
 	emit: Quad_Emit,
 	region: Raster_Region = FULL_REGION,
+	hiz: ^HiZ_Pyramid = nil,
 ) {
 	x_begin := max(int(tri.min_x), 0, min(region.min_x, viewport_width))
 	y_begin := max(int(tri.min_y), 0, min(region.min_y, viewport_height))
@@ -232,6 +251,7 @@ rasterize_triangle_quads :: proc(
 						coverage_a,
 						user,
 						emit,
+						hiz,
 					)
 				}
 				if coverage_b != 0 {
@@ -245,6 +265,7 @@ rasterize_triangle_quads :: proc(
 						coverage_b,
 						user,
 						emit,
+						hiz,
 					)
 				}
 				for edge in 0 ..< 3 {
@@ -293,6 +314,7 @@ rasterize_triangle_quads :: proc(
 				coverage,
 				user,
 				emit,
+				hiz,
 			)
 			for edge in 0 ..< 3 {
 				quad_accumulator[edge] += 2 * tri.step_x[edge]

@@ -348,6 +348,7 @@ rasterize_prepared_diffuse :: proc(
 	shader: ^Floor_Shader,
 	tri: ^Prepared_Triangle,
 	region: raster.Raster_Region = raster.FULL_REGION,
+	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
 	ctx := Draw_Context {
 		color  = fb.color,
@@ -365,6 +366,7 @@ rasterize_prepared_diffuse :: proc(
 		&ctx,
 		draw_quad_emit,
 		region,
+		hiz,
 	)
 }
 
@@ -1030,6 +1032,7 @@ rasterize_prepared_pbr :: proc(
 	shader: ^Floor_Shader,
 	tri: ^Prepared_Triangle,
 	region: raster.Raster_Region = raster.FULL_REGION,
+	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
 	ctx := Pbr_Draw_Context {
 		color  = fb.color,
@@ -1047,6 +1050,7 @@ rasterize_prepared_pbr :: proc(
 		&ctx,
 		draw_pbr_quad_emit,
 		region,
+		hiz,
 	)
 }
 
