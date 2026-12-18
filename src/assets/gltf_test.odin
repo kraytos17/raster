@@ -1,0 +1,425 @@
+package assets
+
+import base64 "core:encoding/base64"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "src:pbr"
+import "src:vmath"
+
+@(private = "file")
+TEST_PNG_1X1_B64 :: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJRU5ErkJggg=="
+
+@(private = "file")
+put_u32_le :: proc(dst: []byte, offset: int, value: u32) {
+	dst[offset] = u8(value)
+	dst[offset + 1] = u8(value >> 8)
+	dst[offset + 2] = u8(value >> 16)
+	dst[offset + 3] = u8(value >> 24)
+}
+
+@(private = "file")
+put_f32s :: proc(dst: []byte, offset: int, values: []f32) {
+	mem.copy(&dst[offset], raw_data(values), len(values) * size_of(f32))
+}
+
+@(private = "file")
+put_u16s :: proc(dst: []byte, offset: int, values: []u16) {
+	mem.copy(&dst[offset], raw_data(values), len(values) * size_of(u16))
+}
+
+@(private = "file")
+build_glb :: proc(json_text: string, bin: []byte) -> []u8 {
+	json_padded := (len(json_text) + 3) / 4 * 4
+	bin_padded := (len(bin) + 3) / 4 * 4
+	total := 12 + 8 + json_padded + 8 + bin_padded
+	out := make([]u8, total)
+	copy(out[0:4], "glTF")
+	put_u32_le(out, 4, 2)
+	put_u32_le(out, 8, u32(total))
+	put_u32_le(out, 12, u32(json_padded))
+	put_u32_le(out, 16, 0x4E4F534A)
+	copy(out[20:20 + len(json_text)], json_text)
+	for index in 20 + len(json_text) ..< 20 + json_padded {
+		out[index] = ' '
+	}
+	bin_header := 20 + json_padded
+	put_u32_le(out, bin_header, u32(bin_padded))
+	put_u32_le(out, bin_header + 4, 0x004E4942)
+	copy(out[bin_header + 8:bin_header + 8 + len(bin)], bin)
+	return out
+}
+
+// Triangle geometry (36 B positions, 36 B normals, 24 B uvs, 6 B indices)
+// followed by the optional PNG payload.
+@(private = "file")
+triangle_bin :: proc(png: []byte) -> []byte {
+	bin := make([]byte, 102 + len(png))
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{0, 1, 2})
+	copy(bin[102:], png)
+	return bin
+}
+
+@(private = "file")
+triangle_json :: proc(
+	bin_length: int,
+	png_length: int,
+	node_extra: string,
+	primitive_extra: string,
+) -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,`,
+			`"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0`,
+			node_extra,
+			`}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0`,
+			primitive_extra,
+			`}]}],`,
+			`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,1],"metallicFactor":0.25,"roughnessFactor":0.5,"baseColorTexture":{"index":0}}}],`,
+			`"textures":[{"source":0}],`,
+			`"images":[{"bufferView":4,"mimeType":"image/png"}],`,
+			`"buffers":[{"byteLength":`,
+			fmt.tprintf("%d", bin_length),
+			`}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":102,"byteLength":`,
+			fmt.tprintf("%d", png_length),
+			`}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(private = "file")
+test_png_bytes :: proc(t: ^testing.T) -> []byte {
+	decoded, err := base64.decode(TEST_PNG_1X1_B64)
+	testing.expect(t, err == nil, "1x1 png base64 decodes")
+	return decoded
+}
+
+@(test)
+test_gltf_glb_triangle_with_texture :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	glb := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
+	defer delete(glb)
+
+	mesh, material, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+
+	testing.expect_value(t, len(mesh.positions), 3)
+	testing.expect_value(t, len(mesh.indices), 3)
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
+	testing.expect_value(t, mesh.normals[0], vmath.Vec3f{0, 0, 1})
+	testing.expect_value(t, mesh.uvs[2], vmath.Vec2f{0, 1})
+	testing.expect_value(t, mesh.indices[2], u32(2))
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, material.factors.metallic, f32(0.25))
+	testing.expect_value(t, material.factors.perceptual_roughness, f32(0.5))
+	testing.expect(t, material.has_base_color_texture, "base texture loaded")
+	testing.expect_value(t, material.base_color_texture.levels[0].width, 1)
+	testing.expect_value(t, material.base_color_texture.levels[0].height, 1)
+	testing.expect_value(t, len(mesh.tangents), 3)
+	for tangent in mesh.tangents {
+		testing.expect_value(t, tangent, vmath.Vec4f{1, 0, 0, 1})
+	}
+}
+
+@(test)
+test_gltf_node_translation_scale :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	glb := build_glb(
+		triangle_json(len(bin), len(png), `,"translation":[10,0,0],"scale":[2,2,2]`, ""),
+		bin,
+	)
+	defer delete(glb)
+
+	mesh, material, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{10, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{12, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{10, 2, 0})
+	testing.expect_value(t, mesh.normals[0], vmath.Vec3f{0, 0, 1})
+}
+
+@(test)
+test_gltf_node_quaternion :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	glb := build_glb(
+		triangle_json(len(bin), len(png), `,"rotation":[0,0,0.7071068,0.7071068]`, ""),
+		bin,
+	)
+	defer delete(glb)
+
+	mesh, material, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+	testing.expect(
+		t,
+		abs(mesh.positions[1].x) < 1e-5 && abs(mesh.positions[1].y - 1) < 1e-5,
+		"+X rotates to +Y under 90 degree Z quaternion",
+	)
+}
+
+@(test)
+test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
+	// Per-vertex position+normal pairs, stride 24, no indices/material/uvs.
+	bin := make([]byte, 72)
+	interleaved := [18]f32{
+		0, 0, 0, 0, 0, 1,
+		1, 0, 0, 0, 0, 1,
+		0, 1, 0, 0, 0, 1,
+	}
+	put_f32s(bin, 0, interleaved[:])
+	defer delete(bin)
+	json_text := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
+		`"nodes":[{"mesh":0}],` +
+		`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],` +
+		`"buffers":[{"byteLength":72}],` +
+		`"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":72,"byteStride":24}],` +
+		`"accessors":[` +
+		`{"bufferView":0,"byteOffset":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+		`{"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}]}`
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	mesh, material, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
+	testing.expect_value(t, mesh.normals[2], vmath.Vec3f{0, 0, 1})
+	testing.expect_value(t, mesh.uvs[1], vmath.Vec2f{0, 0})
+	testing.expect_value(t, mesh.indices[2], u32(2))
+	testing.expect_value(t, material.factors, pbr.material_default())
+}
+
+@(test)
+test_gltf_missing_normals_computed :: proc(t: ^testing.T) {
+	bin := make([]byte, 36)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	defer delete(bin)
+	json_text := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
+		`"nodes":[{"mesh":0}],` +
+		`"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],` +
+		`"buffers":[{"byteLength":36}],` +
+		`"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],` +
+		`"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}`
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	mesh, material, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+	for normal in mesh.normals {
+		testing.expect_value(t, normal, vmath.Vec3f{0, 0, 1})
+	}
+}
+
+@(test)
+test_gltf_error_cases :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	expect_err :: proc(t: ^testing.T, glb: []u8, want: Asset_Error, label: string) {
+		_, _, err := parse_gltf_bytes(glb, ".")
+		testing.expect(t, err == want, label)
+	}
+
+	// Bad magic: falls through to JSON parsing and fails there.
+	bad_magic := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
+	defer delete(bad_magic)
+	bad_magic[0] = 'X'
+	expect_err(t, bad_magic, .MalformedGltf, "bad magic")
+
+	mutated :: proc(
+		t: ^testing.T,
+		bin: []byte,
+		png_length: int,
+		json_text: string,
+		want: Asset_Error,
+		label: string,
+	) {
+		glb := build_glb(json_text, bin)
+		defer delete(glb)
+		_, _, err := parse_gltf_bytes(glb, ".")
+		testing.expect(t, err == want, label)
+		_ = png_length
+	}
+
+	base := triangle_json(len(bin), len(png), "", "")
+	mutated(t, bin, len(png), strings_replace(base, `"count":3,"type":"VEC3"},{"bufferView":1`, `"count":4,"type":"VEC3"},{"bufferView":1`), .MalformedGltf, "accessor overrun")
+	mutated(t, bin, len(png), strings_replace(base, `"count":3,"type":"VEC3"},{"bufferView":1`, `"count":4000000000,"type":"VEC3"},{"bufferView":1`), .MalformedGltf, "huge accessor count")
+	mutated(t, bin, len(png), triangle_json(len(bin), len(png), "", `,"mode":1`), .UnsupportedGltf, "line primitive mode")
+	mutated(
+		t,
+		bin,
+		len(png),
+		strings_replace(
+			base,
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}`,
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":3}}}`,
+		),
+		.UnsupportedGltf,
+		"sparse accessor",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		strings_replace(base, `"asset":{"version":"2.0"}`, `"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`),
+		.UnsupportedGltf,
+		"required extension",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		strings_replace(base, `"POSITION":0,`, ``),
+		.MalformedGltf,
+		"missing POSITION",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[]}],"buffers":[{"byteLength":0}]}`,
+		.EmptyMesh,
+		"empty scene",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"children":[1]},{"children":[0]}],"buffers":[{"byteLength":0}]}`,
+		.MalformedGltf,
+		"node cycle",
+	)
+	// Two primitives referencing different materials.
+	two_materials := strings_replace(
+		base,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]`,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0},{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":1}]`,
+	)
+	two_materials = strings_replace(
+		two_materials,
+		`"roughnessFactor":0.5,"baseColorTexture":{"index":0}}}],`,
+		`"roughnessFactor":0.5,"baseColorTexture":{"index":0}}},{"pbrMetallicRoughness":{"metallicFactor":0.5}}],`,
+	)
+	mutated(t, bin, len(png), two_materials, .UnsupportedGltf, "multi material")
+}
+
+@(private = "file")
+strings_replace :: proc(source, old, new: string) -> string {
+	parts := make([dynamic]string, 0, 4, context.temp_allocator)
+	rest := source
+	for {
+		index := index_of(rest, old)
+		if index < 0 {
+			append(&parts, rest)
+			break
+		}
+		append(&parts, rest[:index], new)
+		rest = rest[index + len(old):]
+	}
+	return strings.concatenate(parts[:], context.temp_allocator)
+}
+
+@(private = "file")
+index_of :: proc(text, needle: string) -> int {
+	if len(needle) == 0 || len(text) < len(needle) {
+		return -1
+	}
+	for index in 0 ..= len(text) - len(needle) {
+		if text[index:index + len(needle)] == needle {
+			return index
+		}
+	}
+	return -1
+}
+
+@(test)
+test_gltf_external_files :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(nil)
+	defer delete(bin)
+
+	bin_path := "gltf_test_tmp.bin"
+	png_path := "gltf_test_tmp.png"
+	json_path := "gltf_test_tmp.gltf"
+	defer os.remove(bin_path)
+	defer os.remove(png_path)
+	defer os.remove(json_path)
+	testing.expect(t, os.write_entire_file(bin_path, bin) == nil, "write bin")
+	testing.expect(t, os.write_entire_file(png_path, png) == nil, "write png")
+	geometry_length := 102
+	json_text := strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],`,
+			`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,1],"metallicFactor":0.25,"roughnessFactor":0.5,"baseColorTexture":{"index":0}}}],`,
+			`"textures":[{"source":0}],`,
+			`"images":[{"uri":"gltf_test_tmp.png","mimeType":"image/png"}],`,
+			`"buffers":[{"uri":"gltf_test_tmp.bin","byteLength":`,
+			fmt.tprintf("%d", geometry_length),
+			`}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+	json_bytes := make([]byte, len(json_text))
+	defer delete(json_bytes)
+	copy(json_bytes, json_text)
+	testing.expect(t, os.write_entire_file(json_path, json_bytes) == nil, "write json")
+
+	mesh, material, err := load_gltf(json_path)
+	testing.expect_value(t, err, Asset_Error.None)
+	defer mesh_destroy(&mesh)
+	defer loaded_pbr_material_destroy(&material)
+	testing.expect_value(t, len(mesh.positions), 3)
+	testing.expect(t, material.has_base_color_texture, "external png texture loaded")
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+}

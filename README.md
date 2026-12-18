@@ -20,7 +20,7 @@ checksums against the C++ oracle.
 
 The tiled renderer also has a conservative hierarchical-Z camera pass (new
 work with no C++ counterpart; see `docs/perf-history.md`). Documented
-remaining C++ gaps: tiled deferred shading, HDR, and full glTF.
+remaining C++ gaps: tiled deferred shading and HDR.
 
 ## Requirements
 

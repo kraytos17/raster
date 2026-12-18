@@ -1527,6 +1527,117 @@ run_heap_aging :: proc(args: []string) {
 	)
 }
 
+run_gltf :: proc(args: []string) {
+	if len(args) < 3 {
+		bench_fail("gltf path required")
+	}
+	path := args[2]
+	mesh, material, load_err := assets.load_gltf(path)
+	if load_err != .None {
+		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
+	}
+	defer assets.mesh_destroy(&mesh)
+	defer assets.loaded_pbr_material_destroy(&material)
+
+	fmt.printf(
+		"gltf %s: %d vertices, %d triangles, base=(%.3f %.3f %.3f) metallic=%.3f roughness=%.3f textured=%s\n",
+		path,
+		len(mesh.positions),
+		len(mesh.indices) / 3,
+		material.factors.base_color.x,
+		material.factors.base_color.y,
+		material.factors.base_color.z,
+		material.factors.metallic,
+		material.factors.perceptual_roughness,
+		"yes" if material.has_base_color_texture else "no",
+	)
+
+	mins := mesh.positions[0]
+	maxs := mesh.positions[0]
+	for position in mesh.positions {
+		mins.x = min(mins.x, position.x)
+		mins.y = min(mins.y, position.y)
+		mins.z = min(mins.z, position.z)
+		maxs.x = max(maxs.x, position.x)
+		maxs.y = max(maxs.y, position.y)
+		maxs.z = max(maxs.z, position.z)
+	}
+	center := (mins + maxs) * 0.5
+	radius_squared: f32 = 0
+	for position in mesh.positions {
+		offset := position - center
+		radius_squared = max(radius_squared, offset.x * offset.x + offset.y * offset.y + offset.z * offset.z)
+	}
+	radius := math.sqrt(radius_squared)
+	dist: f32 = 1
+	if radius > 0 {
+		dist = radius * 2.5 + 0.01
+	}
+	camera := render.FREE_LOOK_CAMERA {
+		position = {center.x, center.y, center.z + dist},
+	}
+
+	fb, fb_err := memory.framebuffer_init(640, 480)
+	if fb_err != .None {
+		bench_fail("gltf framebuffer build failed")
+	}
+	defer memory.framebuffer_destroy(&fb)
+
+	renderer: render.Tile_Renderer
+	if !render.tile_renderer_init(&renderer, 4) {
+		bench_fail("gltf render failed")
+	}
+	defer render.tile_renderer_destroy(&renderer)
+	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+
+	textures := render.Pbr_Scene_Textures{}
+	white: memory.Texture2D
+	if material.has_base_color_texture {
+		textures.base = &material.base_color_texture
+	} else {
+		white_tex, tex_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+		if tex_err != .None {
+			bench_fail("gltf texture build failed")
+		}
+		white = white_tex
+		textures.base = &white
+	}
+	defer if !material.has_base_color_texture { memory.texture_destroy(&white) }
+
+	render_once := proc(
+		fb: ^memory.Framebuffer,
+		mesh: ^assets.Mesh,
+		textures: ^render.Pbr_Scene_Textures,
+		camera: render.FREE_LOOK_CAMERA,
+		renderer: ^render.Tile_Renderer,
+	) -> bool {
+		return render.render_scene_tiled(
+			fb,
+			mesh,
+			textures,
+			{},
+			camera,
+			&renderer.state,
+			true,
+			.Diffuse,
+		)
+	}
+	for _ in 0 ..< 2 {
+		if !render_once(&fb, &mesh, &textures, camera, &renderer) {
+			bench_fail("gltf render failed")
+		}
+	}
+	start := time.now()
+	if !render_once(&fb, &mesh, &textures, camera, &renderer) {
+		bench_fail("gltf render failed")
+	}
+	fmt.printf(
+		"gltf render: %.3f ms/frame, checksum=%016x\n",
+		time.duration_milliseconds(time.since(start)),
+		checksum_framebuffer(fb.color),
+	)
+}
+
 main :: proc() {
 	args := os.args
 	if len(args) < 2 {
@@ -1550,6 +1661,8 @@ main :: proc() {
 		run_scene_cull(args)
 	case "heap-aging":
 		run_heap_aging(args)
+	case "gltf":
+		run_gltf(args)
 	case:
 		run_fetch(args[1:])
 	}

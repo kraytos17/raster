@@ -131,12 +131,12 @@ trim_obj :: proc(text: string) -> string {
 	return strings.trim(text, " \t\r\n")
 }
 
-@(private = "file")
+@(private)
 Tangent_Pair :: struct {
 	direction, bitangent: vmath.Vec3f,
 }
 
-@(private = "file")
+@(private)
 triangle_tangents :: proc(p0, p1, p2: vmath.Vec3f, uv0, uv1, uv2: vmath.Vec2f) -> Tangent_Pair {
 	edge1 := p1 - p0
 	edge2 := p2 - p0
@@ -162,13 +162,13 @@ triangle_tangents :: proc(p0, p1, p2: vmath.Vec3f, uv0, uv1, uv2: vmath.Vec2f) -
 	}
 }
 
-@(private = "file")
+@(private)
 fallback_tangent :: proc(normal: vmath.Vec3f) -> vmath.Vec3f {
 	helper: vmath.Vec3f = abs(normal.y) < 0.99 ? {0, 1, 0} : {1, 0, 0}
 	return vmath.normalize(vmath.cross(helper, normal))
 }
 
-@(private = "file")
+@(private)
 compute_tangent_frames :: proc(mesh: ^Mesh) {
 	vertex_count := len(mesh.positions)
 	acc_tan := make([]vmath.Vec3f, vertex_count, context.temp_allocator)

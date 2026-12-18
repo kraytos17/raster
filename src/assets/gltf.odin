@@ -1,0 +1,1504 @@
+package assets
+
+import "base:runtime"
+import "core:encoding/base64"
+import json "core:encoding/json"
+import "core:image"
+import "core:image/jpeg"
+import "core:image/png"
+import cm "core:math"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "src:memory"
+import "src:pbr"
+import "src:vmath"
+
+// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
+// existing Mesh + Loaded_Pbr_Material types. Anything outside the subset is
+// a typed Asset_Error, never a partial mesh.
+
+@(private = "file")
+Gltf_Buffer_Data :: struct {
+	data:  []byte,
+	owned: bool,
+}
+
+@(private = "file")
+Gltf_Doc :: struct {
+	root:           json.Object,
+	buffers:        [dynamic]Gltf_Buffer_Data,
+	base_directory: string,
+	allocator:      runtime.Allocator,
+	is_glb:         bool,
+}
+
+gltf_doc_destroy :: proc(doc: ^Gltf_Doc) {
+	for index in 0 ..< len(doc.buffers) {
+		if doc.buffers[index].owned {
+			delete(doc.buffers[index].data, doc.allocator)
+		}
+	}
+	delete(doc.buffers)
+}
+
+@(private = "file")
+gltf_field :: proc(obj: json.Object, key: string) -> (json.Value, bool) {
+	value, ok := obj[key]
+	return value, ok
+}
+
+@(private = "file")
+gltf_as_object :: proc(value: json.Value) -> (json.Object, bool) {
+	#partial switch entry in value {
+	case json.Object:
+		return entry, true
+	}
+	return {}, false
+}
+
+@(private = "file")
+gltf_as_array :: proc(value: json.Value) -> (json.Array, bool) {
+	#partial switch entry in value {
+	case json.Array:
+		return entry, true
+	}
+	return {}, false
+}
+
+@(private = "file")
+gltf_float :: proc(value: json.Value) -> (f64, bool) {
+	#partial switch entry in value {
+	case json.Integer:
+		return f64(entry), true
+	case json.Float:
+		return entry, true
+	}
+	return 0, false
+}
+
+@(private = "file")
+gltf_int :: proc(value: json.Value) -> (int, bool) {
+	#partial switch entry in value {
+	case json.Integer:
+		return int(entry), true
+	case json.Float:
+		rounded := int(entry)
+		if f64(rounded) == entry && entry >= -2147483648 && entry <= 4294967295 {
+			return rounded, true
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+gltf_int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, Asset_Error) {
+	value, present := gltf_field(obj, key)
+	if !present {
+		return fallback, .None
+	}
+
+	parsed, ok := gltf_int(value)
+	if !ok {
+		return 0, .MalformedGltf
+	}
+	return parsed, .None
+}
+
+@(private = "file")
+gltf_array_field :: proc(obj: json.Object, key: string) -> (json.Array, Asset_Error) {
+	value, present := gltf_field(obj, key)
+	if !present {
+		return {}, .None
+	}
+
+	arr, ok := gltf_as_array(value)
+	if !ok {
+		return {}, .MalformedGltf
+	}
+	return arr, .None
+}
+
+@(private = "file")
+gltf_object_at :: proc(arr: json.Array, index: int) -> (json.Object, Asset_Error) {
+	if index < 0 || index >= len(arr) {
+		return {}, .MalformedGltf
+	}
+
+	obj, ok := gltf_as_object(arr[index])
+	if !ok {
+		return {}, .MalformedGltf
+	}
+	return obj, .None
+}
+
+@(private = "file")
+gltf_read_u16 :: proc(data: []byte, offset: int) -> u16 {
+	return u16(data[offset]) | u16(data[offset + 1]) << 8
+}
+
+@(private = "file")
+gltf_read_u32 :: proc(data: []byte, offset: int) -> u32 {
+	return u32(gltf_read_u16(data, offset)) | u32(gltf_read_u16(data, offset + 2)) << 16
+}
+
+@(private = "file")
+gltf_read_f32 :: proc(data: []byte, offset: int) -> f32 {
+	return transmute(f32)gltf_read_u32(data, offset)
+}
+
+@(private = "file")
+gltf_decode_data_uri :: proc(uri: string, allocator: runtime.Allocator) -> ([]byte, Asset_Error) {
+	comma := strings.index_byte(uri, ',')
+	if comma < 0 {
+		return nil, .MalformedGltf
+	}
+
+	decoded, err := base64.decode(uri[comma + 1:], allocator = allocator)
+	if err != nil {
+		if _, is_alloc := err.(runtime.Allocator_Error); is_alloc {
+			return nil, .AllocationFailed
+		}
+		return nil, .MalformedGltf
+	}
+	return decoded, .None
+}
+
+@(private = "file")
+gltf_join_relative :: proc(doc: ^Gltf_Doc, relative: string) -> (path: string, err: Asset_Error) {
+	if strings.contains(relative, "://") || strings.has_prefix(relative, "/") {
+		return "", .UnsupportedGltf
+	}
+
+	joined, join_err := filepath.join({doc.base_directory, relative}, doc.allocator)
+	if join_err != nil {
+		return "", .AllocationFailed
+	}
+	return joined, .None
+}
+
+@(private = "file")
+gltf_resolve_buffers :: proc(doc: ^Gltf_Doc, bin_data: []byte) -> Asset_Error {
+	arr, arr_err := gltf_array_field(doc.root, "buffers")
+	if arr_err != .None {
+		return arr_err
+	}
+
+	doc.buffers = make([dynamic]Gltf_Buffer_Data, 0, len(arr), doc.allocator)
+	for index in 0 ..< len(arr) {
+		entry, obj_err := gltf_object_at(arr, index)
+		if obj_err != .None {
+			return obj_err
+		}
+
+		buffer_data: Gltf_Buffer_Data
+		uri_value, has_uri := gltf_field(entry, "uri")
+		if !has_uri {
+			if !doc.is_glb || index != 0 {
+				return .MalformedGltf
+			}
+			buffer_data = {
+				data  = bin_data,
+				owned = false,
+			}
+		} else {
+			uri, is_string := uri_value.(json.String)
+			if !is_string {
+				return .MalformedGltf
+			}
+			if strings.has_prefix(string(uri), "data:") {
+				decoded, dec_err := gltf_decode_data_uri(string(uri), doc.allocator)
+				if dec_err != .None {
+					return dec_err
+				}
+				buffer_data = {
+					data  = decoded,
+					owned = true,
+				}
+			} else {
+				path, path_err := gltf_join_relative(doc, string(uri))
+				if path_err != .None {
+					return path_err
+				}
+
+				defer delete(path, doc.allocator)
+				contents, read_err := os.read_entire_file(path, doc.allocator)
+				if read_err != nil {
+					return .FileNotFound
+				}
+				buffer_data = {
+					data  = contents,
+					owned = true,
+				}
+			}
+		}
+
+		byte_length, length_err := gltf_int_field(entry, "byteLength", -1)
+		if length_err != .None {
+			if buffer_data.owned {
+				delete(buffer_data.data, doc.allocator)
+			}
+			return length_err
+		}
+		if byte_length > len(buffer_data.data) {
+			if buffer_data.owned {
+				delete(buffer_data.data, doc.allocator)
+			}
+			return .MalformedGltf
+		}
+		append(&doc.buffers, buffer_data)
+	}
+	return .None
+}
+
+@(private = "file")
+Gltf_Accessor_Info :: struct {
+	buffer_index:   int,
+	offset:         int,
+	stride:         int,
+	component_type: int,
+	component_size: int,
+	components:     int,
+	count:          int,
+	normalized:     bool,
+}
+
+@(private = "file")
+gltf_component_size :: proc(component_type: int) -> (int, bool) {
+	switch component_type {
+	case 5120, 5121:
+		return 1, true
+	case 5122, 5123:
+		return 2, true
+	case 5125, 5126:
+		return 4, true
+	}
+	return 0, false
+}
+
+@(private = "file")
+gltf_component_count :: proc(type_name: string) -> (int, Asset_Error) {
+	switch type_name {
+	case "SCALAR":
+		return 1, .None
+	case "VEC2":
+		return 2, .None
+	case "VEC3":
+		return 3, .None
+	case "VEC4":
+		return 4, .None
+	}
+	if strings.has_prefix(type_name, "MAT") {
+		return 0, .UnsupportedGltf
+	}
+	return 0, .MalformedGltf
+}
+
+@(private = "file")
+gltf_accessor_info :: proc(doc: ^Gltf_Doc, index: int) -> (Gltf_Accessor_Info, Asset_Error) {
+	arr, arr_err := gltf_array_field(doc.root, "accessors")
+	if arr_err != .None {
+		return {}, arr_err
+	}
+
+	accessor, obj_err := gltf_object_at(arr, index)
+	if obj_err != .None {
+		return {}, obj_err
+	}
+	if _, present := gltf_field(accessor, "sparse"); present {
+		return {}, .UnsupportedGltf
+	}
+
+	info: Gltf_Accessor_Info
+	component_type, ct_err := gltf_int_field(accessor, "componentType", -1)
+	if ct_err != .None {
+		return {}, ct_err
+	}
+
+	component_size, size_ok := gltf_component_size(component_type)
+	if !size_ok {
+		if component_type == 5124 {
+			return {}, .UnsupportedGltf
+		}
+		return {}, .MalformedGltf
+	}
+
+	info.component_type = component_type
+	info.component_size = component_size
+	type_value, has_type := gltf_field(accessor, "type")
+	if !has_type {
+		return {}, .MalformedGltf
+	}
+
+	type_name, is_string := type_value.(json.String)
+	if !is_string {
+		return {}, .MalformedGltf
+	}
+
+	components, comp_err := gltf_component_count(string(type_name))
+	if comp_err != .None {
+		return {}, comp_err
+	}
+
+	info.components = components
+	count, count_err := gltf_int_field(accessor, "count", -1)
+	if count_err != .None {
+		return {}, count_err
+	}
+	if count < 1 {
+		return {}, .MalformedGltf
+	}
+
+	info.count = count
+	view_index, view_err := gltf_int_field(accessor, "bufferView", -1)
+	if view_err != .None {
+		return {}, view_err
+	}
+	if view_index < 0 {
+		return {}, .MalformedGltf
+	}
+
+	views, views_err := gltf_array_field(doc.root, "bufferViews")
+	if views_err != .None {
+		return {}, views_err
+	}
+
+	view, view_obj_err := gltf_object_at(views, view_index)
+	if view_obj_err != .None {
+		return {}, view_obj_err
+	}
+
+	buffer_index, buffer_err := gltf_int_field(view, "buffer", -1)
+	if buffer_err != .None {
+		return {}, buffer_err
+	}
+	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
+		return {}, .MalformedGltf
+	}
+
+	info.buffer_index = buffer_index
+	view_offset, _ := gltf_int_field(view, "byteOffset", 0)
+	accessor_offset, _ := gltf_int_field(accessor, "byteOffset", 0)
+	info.offset = view_offset + accessor_offset
+	stride_value, has_stride := gltf_field(view, "byteStride")
+	if has_stride {
+		stride, stride_ok := gltf_int(stride_value)
+		if !stride_ok || stride <= 0 {
+			return {}, .MalformedGltf
+		}
+		info.stride = stride
+	} else {
+		info.stride = component_size * components
+	}
+
+	if normalized_value, present := gltf_field(accessor, "normalized"); present {
+		normalized, is_bool := normalized_value.(json.Boolean)
+		if !is_bool {
+			return {}, .MalformedGltf
+		}
+		info.normalized = bool(normalized)
+	}
+	return info, .None
+}
+
+@(private = "file")
+gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_Info) -> f32 {
+	switch info.component_type {
+	case 5126:
+		return gltf_read_f32(data, offset)
+	case 5121:
+		return f32(data[offset]) / 255
+	case 5123:
+		return f32(gltf_read_u16(data, offset)) / 65535
+	case 5125:
+		return f32(gltf_read_u32(data, offset)) / 4294967295
+	case 5120:
+		value := i8(data[offset])
+		return max(f32(value) / 127, -1)
+	case 5122:
+		value := i16(gltf_read_u16(data, offset))
+		return max(f32(value) / 32767, -1)
+	}
+	return 0
+}
+
+@(private = "file")
+gltf_accessor_f32 :: proc(
+	doc: ^Gltf_Doc,
+	index: int,
+) -> (
+	values: []f32,
+	count: int,
+	components: int,
+	err: Asset_Error,
+) {
+	info, info_err := gltf_accessor_info(doc, index)
+	if info_err != .None {
+		return nil, 0, 0, info_err
+	}
+	if info.component_type != 5126 && !info.normalized {
+		return nil, 0, 0, .UnsupportedGltf
+	}
+
+	buffer := doc.buffers[info.buffer_index].data
+	packed := info.component_size * info.components
+	if info.offset < 0 {
+		return nil, 0, 0, .MalformedGltf
+	}
+	end := u64(info.offset) + u64(info.count - 1) * u64(info.stride) + u64(packed)
+	if end > u64(len(buffer)) {
+		return nil, 0, 0, .MalformedGltf
+	}
+
+	values = make([]f32, info.count * info.components, doc.allocator)
+	for element in 0 ..< info.count {
+		base := info.offset + element * info.stride
+		if base < 0 || base + packed > len(buffer) {
+			delete(values, doc.allocator)
+			return nil, 0, 0, .MalformedGltf
+		}
+		for component in 0 ..< info.components {
+			values[element * info.components + component] = gltf_read_component_f32(
+				buffer,
+				base + component * info.component_size,
+				info,
+			)
+		}
+	}
+	return values, info.count, info.components, .None
+}
+
+@(private = "file")
+gltf_accessor_indices :: proc(doc: ^Gltf_Doc, index: int) -> (values: []u32, err: Asset_Error) {
+	info, info_err := gltf_accessor_info(doc, index)
+	if info_err != .None {
+		return nil, info_err
+	}
+	if info.components != 1 {
+		return nil, .UnsupportedGltf
+	}
+	switch info.component_type {
+	case 5121, 5123, 5125:
+	case:
+		return nil, .UnsupportedGltf
+	}
+	if info.normalized {
+		return nil, .MalformedGltf
+	}
+
+	buffer := doc.buffers[info.buffer_index].data
+	if info.offset < 0 {
+		return nil, .MalformedGltf
+	}
+	end := u64(info.offset) + u64(info.count - 1) * u64(info.stride) + u64(info.component_size)
+	if end > u64(len(buffer)) {
+		return nil, .MalformedGltf
+	}
+
+	values = make([]u32, info.count, doc.allocator)
+	for element in 0 ..< info.count {
+		base := info.offset + element * info.stride
+		if base < 0 || base + info.component_size > len(buffer) {
+			delete(values, doc.allocator)
+			return nil, .MalformedGltf
+		}
+		switch info.component_type {
+		case 5121:
+			values[element] = u32(buffer[base])
+		case 5123:
+			values[element] = u32(gltf_read_u16(buffer, base))
+		case 5125:
+			values[element] = gltf_read_u32(buffer, base)
+		}
+	}
+	return values, .None
+}
+
+@(private = "file")
+gltf_number_array :: proc(
+	obj: json.Object,
+	key: string,
+	expected: int,
+	fallback: []f64,
+) -> (
+	values: []f64,
+	err: Asset_Error,
+) {
+	// Values are returned in a temp-allocator slice owned by the caller frame;
+	// all callers are within one parse_gltf_bytes call.
+	value, present := gltf_field(obj, key)
+	if !present {
+		return fallback, .None
+	}
+
+	arr, ok := gltf_as_array(value)
+	if !ok || len(arr) != expected {
+		return nil, .MalformedGltf
+	}
+
+	values = make([]f64, expected, context.temp_allocator)
+	for index in 0 ..< expected {
+		number, num_ok := gltf_float(arr[index])
+		if !num_ok {
+			return nil, .MalformedGltf
+		}
+		values[index] = number
+	}
+	return values, .None
+}
+
+@(private = "file")
+gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4f {
+	length_squared := x * x + y * y + z * z + w * w
+	if length_squared == 0 {
+		return vmath.identity4f()
+	}
+
+	inv := 1 / cm.sqrt(length_squared)
+	nx, ny, nz, nw := x * inv, y * inv, z * inv, w * inv
+	xx, yy, zz := nx * nx, ny * ny, nz * nz
+	xy, xz, yz := nx * ny, nx * nz, ny * nz
+	xw, yw, zw := nx * nw, ny * nw, nz * nw
+	// Column-major: m[col] holds the image of basis vector col.
+	return vmath.Mat4f {
+		{1 - 2 * (yy + zz), 2 * (xy + zw), 2 * (xz - yw), 0},
+		{2 * (xy - zw), 1 - 2 * (xx + zz), 2 * (yz + xw), 0},
+		{2 * (xz + yw), 2 * (yz - xw), 1 - 2 * (xx + yy), 0},
+		{0, 0, 0, 1},
+	}
+}
+
+@(private = "file")
+gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4f, Asset_Error) {
+	if matrix_value, present := gltf_field(node, "matrix"); present {
+		arr, ok := gltf_as_array(matrix_value)
+		if !ok || len(arr) != 16 {
+			return {}, .MalformedGltf
+		}
+
+		result: vmath.Mat4f
+		for column in 0 ..< 4 {
+			for row in 0 ..< 4 {
+				number, num_ok := gltf_float(arr[column * 4 + row])
+				if !num_ok {
+					return {}, .MalformedGltf
+				}
+				result[column][row] = f32(number)
+			}
+		}
+		return result, .None
+	}
+
+	translation, t_err := gltf_number_array(node, "translation", 3, {0, 0, 0})
+	if t_err != .None {
+		return {}, t_err
+	}
+
+	rotation, r_err := gltf_number_array(node, "rotation", 4, {0, 0, 0, 1})
+	if r_err != .None {
+		return {}, r_err
+	}
+
+	scale, s_err := gltf_number_array(node, "scale", 3, {1, 1, 1})
+	if s_err != .None {
+		return {}, s_err
+	}
+
+	rot := gltf_quat_matrix(f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3]))
+	scale_mat := vmath.Mat4f {
+		{f32(scale[0]), 0, 0, 0},
+		{0, f32(scale[1]), 0, 0},
+		{0, 0, f32(scale[2]), 0},
+		{0, 0, 0, 1},
+	}
+	return vmath.mul_mat_mat(
+			vmath.translation4f({f32(translation[0]), f32(translation[1]), f32(translation[2])}),
+			vmath.mul_mat_mat(rot, scale_mat),
+		),
+		.None
+}
+
+// Inverse-transpose of the upper 3x3, returned as rows, plus determinant.
+@(private = "file")
+gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determinant: f32) {
+	a00 := vmath.at(world, 0, 0)
+	a01 := vmath.at(world, 0, 1)
+	a02 := vmath.at(world, 0, 2)
+	a10 := vmath.at(world, 1, 0)
+	a11 := vmath.at(world, 1, 1)
+	a12 := vmath.at(world, 1, 2)
+	a20 := vmath.at(world, 2, 0)
+	a21 := vmath.at(world, 2, 1)
+	a22 := vmath.at(world, 2, 2)
+	// Cofactor matrix scaled by 1/determinant is the inverse-transpose.
+	c00 := a11 * a22 - a12 * a21
+	c01 := -(a10 * a22 - a12 * a20)
+	c02 := a10 * a21 - a11 * a20
+	c10 := -(a01 * a22 - a02 * a21)
+	c11 := a00 * a22 - a02 * a20
+	c12 := -(a00 * a21 - a01 * a20)
+	c20 := a01 * a12 - a02 * a11
+	c21 := -(a00 * a12 - a02 * a10)
+	c22 := a00 * a11 - a01 * a10
+	determinant = a00 * c00 + a01 * c01 + a02 * c02
+	if determinant != 0 {
+		inv := 1 / determinant
+		c00 *= inv; c01 *= inv; c02 *= inv
+		c10 *= inv; c11 *= inv; c12 *= inv
+		c20 *= inv; c21 *= inv; c22 *= inv
+	}
+
+	rows = {{c00, c01, c02}, {c10, c11, c12}, {c20, c21, c22}}
+	return rows, determinant
+}
+
+@(private = "file")
+Gltf_Build_State :: struct {
+	doc:                 ^Gltf_Doc,
+	mesh:                Mesh,
+	material_index:      int,
+	multiple_materials:  bool,
+	needs_normals:       [dynamic][2]int,
+	path:                [dynamic]int,
+	any_tangent_missing: bool,
+}
+
+@(private = "file")
+gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
+	mesh_destroy(&state.mesh)
+	delete(state.needs_normals)
+	delete(state.path)
+}
+
+@(private = "file")
+gltf_append_primitive :: proc(
+	state: ^Gltf_Build_State,
+	primitive: json.Object,
+	world: vmath.Mat4f,
+) -> Asset_Error {
+	doc := state.doc
+	if mode_value, present := gltf_field(primitive, "mode"); present {
+		mode, mode_ok := gltf_int(mode_value)
+		if !mode_ok {
+			return .MalformedGltf
+		}
+		if mode != 4 {
+			return .UnsupportedGltf
+		}
+	}
+
+	attributes_value, has_attributes := gltf_field(primitive, "attributes")
+	if !has_attributes {
+		return .MalformedGltf
+	}
+
+	attributes, attrs_ok := gltf_as_object(attributes_value)
+	if !attrs_ok {
+		return .MalformedGltf
+	}
+
+	pos_index, pos_ok := gltf_int_field(attributes, "POSITION", -1)
+	if pos_ok != .None || pos_index < 0 {
+		return .MalformedGltf
+	}
+
+	positions, vertex_count, pos_components, pos_err := gltf_accessor_f32(doc, pos_index)
+	if pos_err != .None {
+		return pos_err
+	}
+
+	defer delete(positions, doc.allocator)
+	if pos_components != 3 {
+		return .MalformedGltf
+	}
+
+	get_optional :: proc(
+		state: ^Gltf_Build_State,
+		attributes: json.Object,
+		name: string,
+		components: int,
+	) -> (
+		values: []f32,
+		present: bool,
+		err: Asset_Error,
+	) {
+		index, index_err := gltf_int_field(attributes, name, -1)
+		if index_err != .None {
+			return nil, false, index_err
+		}
+		if index < 0 {
+			return nil, false, .None
+		}
+
+		vals, _, comps, acc_err := gltf_accessor_f32(state.doc, index)
+		if acc_err != .None {
+			return nil, false, acc_err
+		}
+		if comps != components {
+			delete(vals, state.doc.allocator)
+			return nil, false, .MalformedGltf
+		}
+		return vals, true, .None
+	}
+
+	normals, has_normals, normals_err := get_optional(state, attributes, "NORMAL", 3)
+	if normals_err != .None {
+		return normals_err
+	}
+	defer if has_normals { delete(normals, doc.allocator) }
+
+	uvs, has_uvs, uvs_err := get_optional(state, attributes, "TEXCOORD_0", 2)
+	if uvs_err != .None {
+		return uvs_err
+	}
+	defer if has_uvs { delete(uvs, doc.allocator) }
+
+	tangents, has_tangents, tangents_err := get_optional(state, attributes, "TANGENT", 4)
+	if tangents_err != .None {
+		return tangents_err
+	}
+	defer if has_tangents { delete(tangents, doc.allocator) }
+	if has_normals && len(normals) != vertex_count * 3 {
+		return .MalformedGltf
+	}
+	if has_uvs && len(uvs) != vertex_count * 2 {
+		return .MalformedGltf
+	}
+	if has_tangents && len(tangents) != vertex_count * 4 {
+		return .MalformedGltf
+	}
+
+	normal_rows, determinant := gltf_normal_matrix(world)
+	if determinant == 0 {
+		return .UnsupportedGltf
+	}
+
+	base := len(state.mesh.positions)
+	for vertex in 0 ..< vertex_count {
+		src := vertex * 3
+		p := vmath.mul_mat_vec(world, {positions[src], positions[src + 1], positions[src + 2], 1})
+		append(&state.mesh.positions, vmath.Vec3f{p.x, p.y, p.z})
+		if has_uvs {
+			append(&state.mesh.uvs, vmath.Vec2f{uvs[vertex * 2], uvs[vertex * 2 + 1]})
+		} else {
+			append(&state.mesh.uvs, vmath.Vec2f{0, 0})
+		}
+		if has_normals {
+			n := vmath.Vec3f{normals[src], normals[src + 1], normals[src + 2]}
+			transformed := vmath.Vec3f {
+				vmath.dot(normal_rows[0], n),
+				vmath.dot(normal_rows[1], n),
+				vmath.dot(normal_rows[2], n),
+			}
+			append(&state.mesh.normals, vmath.normalize(transformed))
+		} else {
+			append(&state.mesh.normals, vmath.Vec3f{0, 0, 1})
+		}
+		if has_tangents {
+			t_src := vertex * 4
+			tangent := vmath.Vec3f{tangents[t_src], tangents[t_src + 1], tangents[t_src + 2]}
+			transformed := vmath.mul_mat_vec(world, {tangent.x, tangent.y, tangent.z, 0})
+			handedness := tangents[t_src + 3]
+			if determinant < 0 {
+				handedness = -handedness
+			}
+
+			nt := vmath.normalize(vmath.Vec3f{transformed.x, transformed.y, transformed.z})
+			append(&state.mesh.tangents, vmath.Vec4f{nt.x, nt.y, nt.z, handedness})
+		}
+	}
+	if !has_normals {
+		append(&state.needs_normals, [2]int{base, base + vertex_count})
+	}
+	if !has_tangents {
+		state.any_tangent_missing = true
+	}
+	if indices_value, has_indices := gltf_field(primitive, "indices"); has_indices {
+		indices_index, indices_ok := gltf_int(indices_value)
+		if !indices_ok {
+			return .MalformedGltf
+		}
+
+		indices, indices_err := gltf_accessor_indices(doc, indices_index)
+		if indices_err != .None {
+			return indices_err
+		}
+
+		defer delete(indices, doc.allocator)
+		for index in indices {
+			if int(index) >= vertex_count {
+				return .MalformedGltf
+			}
+			append(&state.mesh.indices, u32(base) + index)
+		}
+	} else {
+		for vertex in 0 ..< vertex_count {
+			append(&state.mesh.indices, u32(base + vertex))
+		}
+	}
+
+	material_index, material_err := gltf_int_field(primitive, "material", -1)
+	if material_err != .None {
+		return material_err
+	}
+	if state.material_index == -1 {
+		state.material_index = material_index
+	} else if material_index != -1 && material_index != state.material_index {
+		state.multiple_materials = true
+	} else if material_index == -1 && state.material_index != -1 {
+		// Mixed absent/present material is two distinct materials.
+		state.multiple_materials = true
+	}
+	return .None
+}
+
+@(private = "file")
+gltf_visit_node :: proc(
+	state: ^Gltf_Build_State,
+	node_index: int,
+	parent_world: vmath.Mat4f,
+	depth: int,
+) -> Asset_Error {
+	if depth > 128 {
+		return .MalformedGltf
+	}
+	for ancestor in state.path {
+		if ancestor == node_index {
+			return .MalformedGltf
+		}
+	}
+	append(&state.path, node_index)
+	defer pop(&state.path)
+	return gltf_visit_node_inner(state, node_index, parent_world, depth)
+}
+
+@(private = "file")
+gltf_visit_node_inner :: proc(
+	state: ^Gltf_Build_State,
+	node_index: int,
+	parent_world: vmath.Mat4f,
+	depth: int,
+) -> Asset_Error {
+	if depth > 128 {
+		return .MalformedGltf
+	}
+
+	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	if nodes_err != .None {
+		return nodes_err
+	}
+
+	node, node_err := gltf_object_at(nodes, node_index)
+	if node_err != .None {
+		return node_err
+	}
+
+	local, matrix_err := gltf_node_matrix(node)
+	if matrix_err != .None {
+		return matrix_err
+	}
+
+	world := vmath.mul_mat_mat(parent_world, local)
+	if mesh_value, present := gltf_field(node, "mesh"); present {
+		mesh_index, mesh_ok := gltf_int(mesh_value)
+		if !mesh_ok {
+			return .MalformedGltf
+		}
+
+		meshes, meshes_err := gltf_array_field(state.doc.root, "meshes")
+		if meshes_err != .None {
+			return meshes_err
+		}
+
+		gltf_mesh, mesh_obj_err := gltf_object_at(meshes, mesh_index)
+		if mesh_obj_err != .None {
+			return mesh_obj_err
+		}
+
+		primitives, prim_err := gltf_array_field(gltf_mesh, "primitives")
+		if prim_err != .None {
+			return prim_err
+		}
+		for primitive_value in primitives {
+			primitive, prim_ok := gltf_as_object(primitive_value)
+			if !prim_ok {
+				return .MalformedGltf
+			}
+
+			prim_err_code := gltf_append_primitive(state, primitive, world)
+			if prim_err_code != .None {
+				return prim_err_code
+			}
+		}
+	}
+	if children_value, present := gltf_field(node, "children"); present {
+		children, children_ok := gltf_as_array(children_value)
+		if !children_ok {
+			return .MalformedGltf
+		}
+		for child_value in children {
+			child_index, child_ok := gltf_int(child_value)
+			if !child_ok {
+				return .MalformedGltf
+			}
+
+			child_err := gltf_visit_node(state, child_index, world, depth + 1)
+			if child_err != .None {
+				return child_err
+			}
+		}
+	}
+	return .None
+}
+
+@(private = "file")
+gltf_fill_missing_normals :: proc(state: ^Gltf_Build_State) {
+	mesh := &state.mesh
+	accumulated := make([]vmath.Vec3f, len(mesh.positions), context.temp_allocator)
+	for base := 0; base + 3 <= len(mesh.indices); base += 3 {
+		i0 := int(mesh.indices[base])
+		i1 := int(mesh.indices[base + 1])
+		i2 := int(mesh.indices[base + 2])
+		face := vmath.cross(
+			mesh.positions[i1] - mesh.positions[i0],
+			mesh.positions[i2] - mesh.positions[i0],
+		)
+
+		accumulated[i0] = accumulated[i0] + face
+		accumulated[i1] = accumulated[i1] + face
+		accumulated[i2] = accumulated[i2] + face
+	}
+	for range_pair in state.needs_normals {
+		for vertex in range_pair[0] ..< range_pair[1] {
+			if vmath.length_squared(accumulated[vertex]) == 0 {
+				mesh.normals[vertex] = {0, 0, 1}
+			} else {
+				mesh.normals[vertex] = vmath.normalize(accumulated[vertex])
+			}
+		}
+	}
+}
+
+@(private = "file")
+gltf_image_bytes :: proc(
+	doc: ^Gltf_Doc,
+	image_index: int,
+) -> (
+	data: []byte,
+	owned: bool,
+	err: Asset_Error,
+) {
+	images, images_err := gltf_array_field(doc.root, "images")
+	if images_err != .None {
+		return nil, false, images_err
+	}
+
+	image_obj, obj_err := gltf_object_at(images, image_index)
+	if obj_err != .None {
+		return nil, false, obj_err
+	}
+	if view_value, present := gltf_field(image_obj, "bufferView"); present {
+		view_index, view_ok := gltf_int(view_value)
+		if !view_ok {
+			return nil, false, .MalformedGltf
+		}
+
+		views, views_err := gltf_array_field(doc.root, "bufferViews")
+		if views_err != .None {
+			return nil, false, views_err
+		}
+
+		view, view_obj_err := gltf_object_at(views, view_index)
+		if view_obj_err != .None {
+			return nil, false, view_obj_err
+		}
+
+		buffer_index, buffer_err := gltf_int_field(view, "buffer", -1)
+		if buffer_err != .None || buffer_index < 0 || buffer_index >= len(doc.buffers) {
+			return nil, false, .MalformedGltf
+		}
+
+		offset, _ := gltf_int_field(view, "byteOffset", 0)
+		length, length_err := gltf_int_field(view, "byteLength", -1)
+		if length_err != .None || length < 0 {
+			return nil, false, .MalformedGltf
+		}
+
+		buffer := doc.buffers[buffer_index].data
+		if offset < 0 || offset + length > len(buffer) {
+			return nil, false, .MalformedGltf
+		}
+		return buffer[offset:offset + length], false, .None
+	}
+
+	uri_value, has_uri := gltf_field(image_obj, "uri")
+	if !has_uri {
+		return nil, false, .MalformedGltf
+	}
+
+	uri, is_string := uri_value.(json.String)
+	if !is_string {
+		return nil, false, .MalformedGltf
+	}
+	if strings.has_prefix(string(uri), "data:") {
+		decoded, dec_err := gltf_decode_data_uri(string(uri), doc.allocator)
+		if dec_err != .None {
+			return nil, false, dec_err
+		}
+		return decoded, true, .None
+	}
+
+	path, path_err := gltf_join_relative(doc, string(uri))
+	if path_err != .None {
+		return nil, false, path_err
+	}
+
+	defer delete(path, doc.allocator)
+	contents, read_err := os.read_entire_file(path, doc.allocator)
+	if read_err != nil {
+		return nil, false, .FileNotFound
+	}
+	return contents, true, .None
+}
+
+@(private = "file")
+gltf_load_texture :: proc(
+	doc: ^Gltf_Doc,
+	texture_info: json.Object,
+	color_space: memory.Texture_Color_Space,
+) -> (
+	memory.Texture2D,
+	Asset_Error,
+) {
+	texture_index, index_err := gltf_int_field(texture_info, "index", -1)
+	if index_err != .None || texture_index < 0 {
+		return {}, .MalformedGltf
+	}
+
+	textures, textures_err := gltf_array_field(doc.root, "textures")
+	if textures_err != .None {
+		return {}, textures_err
+	}
+
+	texture_obj, tex_obj_err := gltf_object_at(textures, texture_index)
+	if tex_obj_err != .None {
+		return {}, tex_obj_err
+	}
+
+	source_index, source_err := gltf_int_field(texture_obj, "source", -1)
+	if source_err != .None || source_index < 0 {
+		return {}, .MalformedGltf
+	}
+
+	data, owned, bytes_err := gltf_image_bytes(doc, source_index)
+	if bytes_err != .None {
+		return {}, bytes_err
+	}
+	defer if owned { delete(data, doc.allocator) }
+
+	is_png :=
+		len(data) >= 4 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
+	is_jpeg := len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8
+	if is_png {
+		if len(data) < 24 {
+			return {}, .MalformedImage
+		}
+		png_width :=
+			u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
+		png_height :=
+			u32(data[20]) << 24 | u32(data[21]) << 16 | u32(data[22]) << 8 | u32(data[23])
+		if png_width == 0 ||
+		   png_height == 0 ||
+		   png_width > 16384 ||
+		   png_height > 16384 ||
+		   u64(png_width) * u64(png_height) > 64_000_000 {
+			return {}, .UnsupportedGltf
+		}
+	}
+	// The slice-stream decoders treat their input as a mutable window;
+	// decode from a copy so owned/source bytes stay intact.
+	decode_storage := make([]byte, len(data) + 8192, doc.allocator)
+	defer delete(decode_storage, doc.allocator)
+	decode_data := decode_storage[:len(data)]
+	copy(decode_data, data)
+	img: ^image.Image
+	img_err: image.Error
+	if is_png {
+		img, img_err = png.load_from_bytes(decode_data, {.alpha_add_if_missing}, doc.allocator)
+	} else if is_jpeg {
+		img, img_err = jpeg.load_from_bytes(decode_data, {.alpha_add_if_missing}, doc.allocator)
+	} else {
+		return {}, .UnsupportedGltf
+	}
+	if img_err != nil || img == nil {
+		if img != nil {
+			if is_png {
+				png.destroy(img)
+			} else {
+				jpeg.destroy(img)
+			}
+		}
+		return {}, .MalformedImage
+	}
+	defer if is_png { png.destroy(img) } else { jpeg.destroy(img) }
+	if img.channels != 4 || img.depth != 8 {
+		return {}, .UnsupportedGltf
+	}
+	// load_from_bytes can leave img.width unset; the PNG header in the
+	// metadata always carries the coded dimensions.
+	width := img.width
+	height := img.height
+	if is_png {
+		if info, ok := img.metadata.(^image.PNG_Info); ok && info != nil {
+			if width == 0 {
+				width = int(u32(info.header.width))
+			}
+			if height == 0 {
+				height = int(u32(info.header.height))
+			}
+		}
+	}
+	if width <= 0 || height <= 0 || len(img.pixels) != width * height * 4 {
+		return {}, .UnsupportedGltf
+	}
+
+	pixels := make([]u32, width * height, doc.allocator)
+	defer delete(pixels, doc.allocator)
+	for index in 0 ..< width * height {
+		src := index * 4
+		pixels[index] =
+			u32(img.pixels[src + 3]) << 24 |
+			u32(img.pixels[src]) << 16 |
+			u32(img.pixels[src + 1]) << 8 |
+			u32(img.pixels[src + 2])
+	}
+
+	tex, tex_err := memory.texture_init(
+		width,
+		height,
+		pixels,
+		.Tiled_4x4,
+		color_space,
+		doc.allocator,
+	)
+	if tex_err != .None {
+		return {}, map_authored_error(tex_err)
+	}
+	return tex, .None
+}
+
+@(private = "file")
+gltf_factor_number :: proc(obj: json.Object, key: string, fallback: f64) -> (f64, Asset_Error) {
+	value, present := gltf_field(obj, key)
+	if !present {
+		return fallback, .None
+	}
+
+	number, ok := gltf_float(value)
+	if !ok {
+		return 0, .MalformedGltf
+	}
+	return number, .None
+}
+
+@(private = "file")
+gltf_decode_material :: proc(
+	doc: ^Gltf_Doc,
+	material_index: int,
+) -> (
+	material: Loaded_Pbr_Material,
+	err: Asset_Error,
+) {
+	material.factors = pbr.material_default()
+	if material_index < 0 {
+		return material, .None
+	}
+
+	materials, materials_err := gltf_array_field(doc.root, "materials")
+	if materials_err != .None {
+		return {}, materials_err
+	}
+
+	mat_obj, mat_obj_err := gltf_object_at(materials, material_index)
+	if mat_obj_err != .None {
+		return {}, mat_obj_err
+	}
+
+	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
+	if !has_pbr {
+		return material, .None
+	}
+
+	pbr_obj, pbr_ok := gltf_as_object(pbr_value)
+	if !pbr_ok {
+		return {}, .MalformedGltf
+	}
+	if factor_value, present := gltf_field(pbr_obj, "baseColorFactor"); present {
+		factor, factor_ok := gltf_as_array(factor_value)
+		if !factor_ok || len(factor) > 4 {
+			return {}, .MalformedGltf
+		}
+
+		channels: [3]f64 = {1, 1, 1}
+		for index in 0 ..< min(len(factor), 3) {
+			number, num_ok := gltf_float(factor[index])
+			if !num_ok {
+				return {}, .MalformedGltf
+			}
+			channels[index] = number
+		}
+		material.factors.base_color = {
+			vmath.saturate(f32(channels[0])),
+			vmath.saturate(f32(channels[1])),
+			vmath.saturate(f32(channels[2])),
+		}
+	}
+
+	metallic, metallic_err := gltf_factor_number(pbr_obj, "metallicFactor", 1)
+	if metallic_err != .None {
+		return {}, metallic_err
+	}
+
+	material.factors.metallic = vmath.saturate(f32(metallic))
+	roughness, roughness_err := gltf_factor_number(pbr_obj, "roughnessFactor", 1)
+	if roughness_err != .None {
+		return {}, roughness_err
+	}
+
+	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
+
+	Texture_Slot :: struct {
+		key:         string,
+		color_space: memory.Texture_Color_Space,
+	}
+
+	slots := [3]Texture_Slot {
+		{"baseColorTexture", .Srgb},
+		{"metallicRoughnessTexture", .Encoded_Bytes},
+		{"normalTexture", .Encoded_Bytes},
+	}
+	for slot, slot_index in slots {
+		info_value, present := gltf_field(pbr_obj, slot.key)
+		if !present {
+			continue
+		}
+
+		info, info_ok := gltf_as_object(info_value)
+		if !info_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+
+		tex, tex_err := gltf_load_texture(doc, info, slot.color_space)
+		if tex_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tex_err
+		}
+		switch slot_index {
+		case 0:
+			material.base_color_texture = tex
+			material.has_base_color_texture = true
+		case 1:
+			material.metallic_roughness_texture = tex
+			material.has_metallic_roughness_texture = true
+		case 2:
+			material.normal_map_texture = tex
+			material.has_normal_map_texture = true
+		}
+	}
+	return material, .None
+}
+
+parse_gltf_bytes :: proc(
+	data: []byte,
+	base_directory: string,
+	allocator := context.allocator,
+) -> (
+	mesh: Mesh,
+	material: Loaded_Pbr_Material,
+	err: Asset_Error,
+) {
+	json_data := data
+	bin_data: []byte
+	is_glb := false
+	if len(data) >= 4 && data[0] == 'g' && data[1] == 'l' && data[2] == 'T' && data[3] == 'F' {
+		is_glb = true
+		if len(data) < 12 {
+			return {}, {}, .MalformedGltf
+		}
+
+		version := gltf_read_u32(data, 4)
+		length := gltf_read_u32(data, 8)
+		if version != 2 || length < 12 || int(length) > len(data) {
+			return {}, {}, .MalformedGltf
+		}
+
+		end := int(length)
+		offset := 12
+		seen_json := false
+		for offset < end {
+			if offset + 8 > end {
+				return {}, {}, .MalformedGltf
+			}
+
+			chunk_length := int(gltf_read_u32(data, offset))
+			chunk_type := gltf_read_u32(data, offset + 4)
+			if chunk_length < 0 || offset + 8 + chunk_length > end {
+				return {}, {}, .MalformedGltf
+			}
+
+			chunk := data[offset + 8:offset + 8 + chunk_length]
+			if !seen_json {
+				if chunk_type != 0x4E4F534A {
+					return {}, {}, .MalformedGltf
+				}
+
+				json_data = chunk
+				seen_json = true
+			} else if chunk_type == 0x004E4942 && bin_data == nil {
+				bin_data = chunk
+			}
+			offset += 8 + chunk_length
+		}
+		if !seen_json {
+			return {}, {}, .MalformedGltf
+		}
+	}
+
+	root_value, parse_err := json.parse_bytes(json_data, .JSON, false, allocator)
+	if parse_err != nil {
+		return {}, {}, .MalformedGltf
+	}
+
+	defer json.destroy_value(root_value, allocator)
+	root, root_ok := gltf_as_object(root_value)
+	if !root_ok {
+		return {}, {}, .MalformedGltf
+	}
+
+	doc := Gltf_Doc {
+		root           = root,
+		base_directory = base_directory,
+		allocator      = allocator,
+		is_glb         = is_glb,
+	}
+
+	defer gltf_doc_destroy(&doc)
+	if required_value, present := gltf_field(root, "extensionsRequired"); present {
+		required, required_ok := gltf_as_array(required_value)
+		if !required_ok {
+			return {}, {}, .MalformedGltf
+		}
+		if len(required) > 0 {
+			return {}, {}, .UnsupportedGltf
+		}
+	}
+
+	buffers_err := gltf_resolve_buffers(&doc, bin_data)
+	if buffers_err != .None {
+		return {}, {}, buffers_err
+	}
+
+	state := Gltf_Build_State {
+		doc            = &doc,
+		material_index = -1,
+	}
+
+	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
+	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
+	state.path = make([dynamic]int, 0, 16, allocator)
+	scene_index, scene_err := gltf_int_field(root, "scene", 0)
+	if scene_err != .None {
+		gltf_build_destroy(&state)
+		return {}, {}, scene_err
+	}
+
+	scenes, scenes_err := gltf_array_field(root, "scenes")
+	if scenes_err != .None {
+		gltf_build_destroy(&state)
+		return {}, {}, scenes_err
+	}
+	if len(scenes) == 0 {
+		gltf_build_destroy(&state)
+		return {}, {}, .MalformedGltf
+	}
+
+	scene_obj, scene_obj_err := gltf_object_at(scenes, scene_index)
+	if scene_obj_err != .None {
+		gltf_build_destroy(&state)
+		return {}, {}, scene_obj_err
+	}
+
+	roots, roots_err := gltf_array_field(scene_obj, "nodes")
+	if roots_err != .None {
+		gltf_build_destroy(&state)
+		return {}, {}, roots_err
+	}
+	for root_value in roots {
+		root_index, root_ok := gltf_int(root_value)
+		if !root_ok {
+			gltf_build_destroy(&state)
+			return {}, {}, .MalformedGltf
+		}
+
+		visit_err := gltf_visit_node(&state, root_index, vmath.identity4f(), 0)
+		if visit_err != .None {
+			gltf_build_destroy(&state)
+			return {}, {}, visit_err
+		}
+	}
+	if state.multiple_materials {
+		gltf_build_destroy(&state)
+		return {}, {}, .UnsupportedGltf
+	}
+	if len(state.mesh.indices) == 0 {
+		gltf_build_destroy(&state)
+		return {}, {}, .EmptyMesh
+	}
+	if len(state.needs_normals) > 0 {
+		gltf_fill_missing_normals(&state)
+	}
+	if state.any_tangent_missing {
+		if len(state.mesh.tangents) > 0 {
+			clear(&state.mesh.tangents)
+		}
+
+		state.any_tangent_missing = false
+		compute_tangent_frames(&state.mesh)
+	}
+
+	delete(state.needs_normals)
+	decoded_material, material_err := gltf_decode_material(&doc, state.material_index)
+	if material_err != .None {
+		gltf_build_destroy(&state)
+		return {}, {}, material_err
+	}
+
+	delete(state.path)
+	mesh = state.mesh
+	material = decoded_material
+	return mesh, material, .None
+}
+
+load_gltf :: proc(
+	path: string,
+	allocator := context.allocator,
+) -> (
+	mesh: Mesh,
+	material: Loaded_Pbr_Material,
+	err: Asset_Error,
+) {
+	data, read_err := os.read_entire_file(path, allocator)
+	if read_err != nil {
+		return {}, {}, .FileNotFound
+	}
+
+	defer delete(data, allocator)
+	directory := filepath.dir(path)
+	if len(directory) == 0 {
+		directory = "."
+	}
+	return parse_gltf_bytes(data, directory, allocator)
+}

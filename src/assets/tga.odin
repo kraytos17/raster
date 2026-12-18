@@ -27,6 +27,8 @@ Asset_Error :: enum {
 	EmptyMesh,
 	MalformedMaterial,
 	InvalidMaterialPath,
+	MalformedGltf,
+	UnsupportedGltf,
 }
 
 parse_tga_buffer :: proc(data: []byte) -> (image: Tga_Image, err: Asset_Error) {
