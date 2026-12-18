@@ -1103,8 +1103,8 @@ gltf_load_texture :: proc(
 		if len(data) < 24 {
 			return {}, .MalformedImage
 		}
-		png_width :=
-			u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
+
+		png_width := u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
 		png_height :=
 			u32(data[20]) << 24 | u32(data[21]) << 16 | u32(data[22]) << 8 | u32(data[23])
 		if png_width == 0 ||
@@ -1436,9 +1436,9 @@ parse_gltf_bytes :: proc(
 		gltf_build_destroy(&state)
 		return {}, {}, roots_err
 	}
-	for root_value in roots {
-		root_index, root_ok := gltf_int(root_value)
-		if !root_ok {
+	for rv in roots {
+		root_index, rok := gltf_int(rv)
+		if !rok {
 			gltf_build_destroy(&state)
 			return {}, {}, .MalformedGltf
 		}
