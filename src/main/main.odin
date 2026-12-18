@@ -18,8 +18,12 @@ MAX_FRAME_DT :: 0.25
 
 main :: proc() {
 	frame_limit := 0
+	term_mode := false
 	args := os.args[1:]
 	for index := 0; index < len(args); index += 1 {
+		if args[index] == "--terminal" {
+			term_mode = true
+		}
 		if args[index] == "--frames" && index + 1 < len(args) {
 			if parsed, ok := strconv.parse_int(args[index + 1]); ok {
 				frame_limit = parsed
@@ -61,6 +65,12 @@ main :: proc() {
 
 	prepared: [dynamic]render.Prepared_Triangle
 	defer delete(prepared)
+
+	if term_mode {
+		run_terminal(&fb, &mesh, &tex, &shadow, &prepared, frame_limit)
+		return
+	}
+
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
 		return

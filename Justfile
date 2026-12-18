@@ -32,6 +32,7 @@ test:
     {{ odin }} test src/render {{ collection }}
     {{ odin }} test src/pbr {{ collection }}
     {{ odin }} test src/wide {{ collection }}
+    {{ odin }} test src/terminal {{ collection }}
 
 # Build the pbr-profile benchmark.
 bench:
