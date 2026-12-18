@@ -135,3 +135,73 @@ test_depth_hierarchy_culling_is_conservative :: proc(t: ^testing.T) {
 		"non-finite depth never culls",
 	)
 }
+
+@(test)
+test_depth_hierarchy_min_rect_matches_brute_force_exhaustively :: proc(t: ^testing.T) {
+	WIDTH :: 33
+	HEIGHT :: 19
+	depth := make([]f32, WIDTH * HEIGHT)
+	defer delete(depth)
+	for y in 0 ..< HEIGHT {
+		for x in 0 ..< WIDTH {
+			depth[y * WIDTH + x] = f32((x * 13 + y * 7) % 97 + 1) / 100
+		}
+	}
+
+	region := Raster_Region{16, 16, 32, 19}
+	hiz: HiZ_Pyramid
+	depth_hierarchy_build(&hiz, depth, WIDTH, region)
+	for y0 in 14 ..< 20 {
+		for y1 in y0 ..< 21 {
+			for x0 in 14 ..< 33 {
+				for x1 in x0 ..< 35 {
+					query := Raster_Region{x0, y0, x1, y1}
+					actual, valid := depth_hierarchy_min_rect(&hiz, query)
+					cx0 := max(x0, region.min_x)
+					cy0 := max(y0, region.min_y)
+					cx1 := min(x1, region.max_x)
+					cy1 := min(y1, region.max_y)
+					expected_valid := cx0 < cx1 && cy0 < cy1
+					testing.expect_value(t, valid, expected_valid)
+					if expected_valid {
+						minimum: f32 = 1e30
+						for y in cy0 ..< cy1 {
+							for x in cx0 ..< cx1 {
+								minimum = min(minimum, depth[y * WIDTH + x])
+							}
+						}
+						testing.expect_value(t, actual, minimum)
+					}
+				}
+			}
+		}
+	}
+
+	// Full-tile constant depth: covers maximal aligned cells.
+	full_depth := make([]f32, 16 * 16)
+	defer delete(full_depth)
+	for index in 0 ..< len(full_depth) {
+		full_depth[index] = 0.5
+	}
+	full_region := Raster_Region{0, 0, 16, 16}
+	depth_hierarchy_build(&hiz, full_depth, 16, full_region)
+	for y0 in -1 ..< 17 {
+		for y1 in y0 ..< 18 {
+			for x0 in -1 ..< 17 {
+				for x1 in x0 ..< 18 {
+					query := Raster_Region{x0, y0, x1, y1}
+					actual, valid := depth_hierarchy_min_rect(&hiz, query)
+					cx0 := max(x0, 0)
+					cy0 := max(y0, 0)
+					cx1 := min(x1, 16)
+					cy1 := min(y1, 16)
+					expected_valid := cx0 < cx1 && cy0 < cy1
+					testing.expect_value(t, valid, expected_valid)
+					if expected_valid {
+						testing.expect_value(t, actual, f32(0.5))
+					}
+				}
+			}
+		}
+	}
+}

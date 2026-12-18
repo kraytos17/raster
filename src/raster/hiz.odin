@@ -130,16 +130,44 @@ depth_hierarchy_min_rect :: proc(
 		return 0, false
 	}
 
-	minimum = hiz_min_node(
-		hiz,
-		HIZ_LEVEL_COUNT - 1,
-		0,
-		0,
-		x0 - hiz.region.min_x,
-		y0 - hiz.region.min_y,
-		x1 - hiz.region.min_x,
-		y1 - hiz.region.min_y,
-	)
+	lx0 := x0 - hiz.region.min_x
+	ly0 := y0 - hiz.region.min_y
+	lx1 := x1 - hiz.region.min_x
+	ly1 := y1 - hiz.region.min_y
+
+	minimum = HIZ_EMPTY_MIN
+	level_offsets := HIZ_LEVEL_OFFSETS
+	y := ly0
+	for y < ly1 {
+		x := lx0
+		row_size := 0
+		for x < lx1 {
+			bound := memory.TILE_SIZE
+			if x != 0 {
+				bound = min(bound, x & -x)
+			}
+			if y != 0 {
+				bound = min(bound, y & -y)
+			}
+
+			remaining := min(lx1 - x, ly1 - y)
+			size := 1
+			level := 0
+			for size * 2 <= bound && size * 2 <= remaining {
+				size *= 2
+				level += 1
+			}
+
+			level_width := memory.TILE_SIZE >> uint(level)
+			node_index := level_offsets[level] + (y / size) * level_width + x / size
+			minimum = min(minimum, hiz.min_depth[node_index])
+			if row_size == 0 {
+				row_size = size
+			}
+			x += size
+		}
+		y += row_size
+	}
 	return minimum, true
 }
 
@@ -173,51 +201,4 @@ depth_hierarchy_culls_triangle :: proc(hiz: ^HiZ_Pyramid, tri: Screen_Triangle) 
 @(private = "file")
 depth_hierarchy_finite :: proc(value: f32) -> bool {
 	return !cm.is_nan(value) && !cm.is_inf(value)
-}
-
-@(private = "file")
-hiz_min_node :: proc(
-	hiz: ^HiZ_Pyramid,
-	level: int,
-	node_x, node_y: int,
-	query_x0, query_y0, query_x1, query_y1: int,
-) -> f32 {
-	node_size := 1 << uint(level)
-	node_x0 := node_x * node_size
-	node_y0 := node_y * node_size
-	node_x1 := node_x0 + node_size
-	node_y1 := node_y0 + node_size
-	if node_x0 >= query_x1 || node_y0 >= query_y1 || node_x1 <= query_x0 || node_y1 <= query_y0 {
-		return HIZ_EMPTY_MIN
-	}
-
-	level_width := memory.TILE_SIZE >> uint(level)
-	level_offsets := HIZ_LEVEL_OFFSETS
-	node_index := level_offsets[level] + node_y * level_width + node_x
-	if query_x0 <= node_x0 && node_x1 <= query_x1 && query_y0 <= node_y0 && node_y1 <= query_y1 {
-		return hiz.min_depth[node_index]
-	}
-	if level == 0 {
-		return hiz.min_depth[node_index]
-	}
-
-	minimum := HIZ_EMPTY_MIN
-	for dy in 0 ..< 2 {
-		for dx in 0 ..< 2 {
-			minimum = min(
-				minimum,
-				hiz_min_node(
-					hiz,
-					level - 1,
-					node_x * 2 + dx,
-					node_y * 2 + dy,
-					query_x0,
-					query_y0,
-					query_x1,
-					query_y1,
-				),
-			)
-		}
-	}
-	return minimum
 }

@@ -419,3 +419,18 @@ that scale), so it measures the same query/build cost, not savings. Hi-Z
 only pays off on overdraw-heavy scenes where whole boxes hide behind stored
 depth; the default stays on because the cost is small and bounded, and any
 regression risk is covered by the checksum gate plus the layered-quad test.
+
+Iterative query follow-up: `depth_hierarchy_min_rect` now decomposes the
+clamped tile-local rectangle into aligned pyramid cells in a row sweep
+instead of recursing from the root (`hiz_min_node` deleted). Equivalence is
+proven against brute force over ~38k rectangles (partial-tile pattern plus
+full-tile constant) in `src/raster/hiz_test.odin`; all eight `pbr-profile`
+checksums and `scene-cull` bracket counters are unchanged. Same-session
+A/B (`taskset -c 2-5`, `pbr-profile 640 480 11 full 4`, 5 interleaved
+rounds, medians): pre-edit HZ-on minus HZ-off was +1.25/+6.22(outlier)/
++1.17 ms; post-edit +16.11(outlier)/+0.59/+0.72/+1.15/+0.94 ms. Typical gap
+narrowed from ~+1.2 ms to ~+0.9 ms against a ~17–18 ms frame — inside
+session-to-session noise, so no absolute claim beyond removing the
+per-node call overhead. `scene-cull 128 640 480 128 facing-chunked 4 5`
+bracket fields are byte-identical pre/post (`hiz_cam=0` at this size, so
+counter equivalence there is vacuous; checksums carry the gate).
