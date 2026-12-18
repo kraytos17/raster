@@ -73,6 +73,10 @@ scene-stress *args: bench
 scene-cull *args: bench
     ./bench scene-cull {{ args }}
 
+# Heap-aging diagnostic (defaults: 640x480, 65536 nodes, seed 681681).
+heap-aging *args: bench
+    ./bench heap-aging {{ args }}
+
 # Remove build outputs.
 clean:
     rm -f raster bench
