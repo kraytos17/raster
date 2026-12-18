@@ -19,6 +19,12 @@ bench_hierarchical_z_enabled :: proc() -> bool {
 	return !disabled
 }
 
+@(private = "file")
+bench_deferred_enabled :: proc() -> bool {
+	_, disabled := os.lookup_env_alloc("RASTER_NO_DEFERRED", context.temp_allocator)
+	return !disabled
+}
+
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant :: struct {
 	name:               string,
@@ -541,6 +547,7 @@ run_thread_scaling :: proc(
 		}
 
 		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+		renderer.state.use_deferred_shading = bench_deferred_enabled()
 		defer render.tile_renderer_destroy(&renderer)
 		tiled_fb, tiled_err := memory.framebuffer_init(width, height)
 		if tiled_err != .None {
@@ -704,6 +711,7 @@ run_scene_cull_config :: proc(
 	}
 
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+	renderer.state.use_deferred_shading = bench_deferred_enabled()
 	defer render.tile_renderer_destroy(&renderer)
 	textures := render.Pbr_Scene_Textures {
 		base = texture,
@@ -1179,11 +1187,7 @@ scan_heap_chain_scattered :: proc(nodes: [dynamic]^Heap_Node, repetitions: int) 
 HEAP_CHURN_SIZES :: [5]int{32, 64, 256, 1024, 4096}
 HEAP_CHURN_BLOCKS :: 2048
 
-heap_churn_append_block :: proc(
-	gen: rand.Generator,
-	ballast: ^[dynamic][]u8,
-	live_bytes: ^int,
-) {
+heap_churn_append_block :: proc(gen: rand.Generator, ballast: ^[dynamic][]u8, live_bytes: ^int) {
 	sizes := HEAP_CHURN_SIZES
 	block_size := sizes[rand.uint64(gen) % 5]
 	block := make([]byte, block_size, context.allocator)
@@ -1311,6 +1315,7 @@ aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool 
 	}
 
 	aging.renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+	aging.renderer.state.use_deferred_shading = bench_deferred_enabled()
 	return true
 }
 
@@ -1566,7 +1571,10 @@ run_gltf :: proc(args: []string) {
 	radius_squared: f32 = 0
 	for position in mesh.positions {
 		offset := position - center
-		radius_squared = max(radius_squared, offset.x * offset.x + offset.y * offset.y + offset.z * offset.z)
+		radius_squared = max(
+			radius_squared,
+			offset.x * offset.x + offset.y * offset.y + offset.z * offset.z,
+		)
 	}
 	radius := math.sqrt(radius_squared)
 	dist: f32 = 1
@@ -1589,6 +1597,7 @@ run_gltf :: proc(args: []string) {
 	}
 	defer render.tile_renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+	renderer.state.use_deferred_shading = bench_deferred_enabled()
 
 	textures := render.Pbr_Scene_Textures{}
 	white: memory.Texture2D
@@ -1774,6 +1783,7 @@ run_pbr_profile :: proc(args: []string) {
 		}
 
 		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
+		renderer.state.use_deferred_shading = bench_deferred_enabled()
 		renderer_active = true
 	}
 	defer if renderer_active {

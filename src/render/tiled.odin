@@ -18,6 +18,7 @@ Tile_Render_State :: struct {
 	thread_diagnostics:     [dynamic]SceneRenderDiagnostics_Local,
 	shadow_map:             Shadow_Map,
 	use_hierarchical_z:     bool,
+	use_deferred_shading:   bool,
 	allocator:              runtime.Allocator,
 }
 
@@ -27,8 +28,9 @@ tile_render_state_init :: proc(
 	allocator := context.allocator,
 ) -> bool {
 	state^ = Tile_Render_State {
-		allocator          = allocator,
-		use_hierarchical_z = true,
+		allocator            = allocator,
+		use_hierarchical_z   = true,
+		use_deferred_shading = true,
 	}
 	if !executor_init(&state.executor, concurrency, allocator) {
 		return false
@@ -110,7 +112,6 @@ tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
 	if c.diagnostics != nil {
 		local = &c.diagnostics[worker]
 	}
-
 	if len(c.chunks) == 0 {
 		if !prepare_mesh_range_tracked(
 			c.vertex_fn,
@@ -138,6 +139,7 @@ tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
 			local.frustum_rejected_chunks += 1
 			continue
 		}
+
 		_ = assets.chunk_distance_to(chunk, c.lod)
 		last := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
 		if !prepare_mesh_range_tracked(
@@ -275,20 +277,52 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 		raster.depth_hierarchy_build(&hiz, c.fb.depth, c.fb.width, region)
 		hiz_ptr = &hiz
 	}
-	for packed in tile_bin_indices(bins, tile) {
-		worker := unpack_triangle_worker(packed)
-		local := unpack_triangle_local(packed)
-		tri := &c.state.thread_prepared[worker][local]
-		if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
-			if c.hiz_culled != nil {
-				sync.atomic_add(c.hiz_culled, 1)
+	if c.state.use_deferred_shading && c.pbr {
+		buffer: Deferred_Pbr_Buffer
+		for packed in tile_bin_indices(bins, tile) {
+			worker := unpack_triangle_worker(packed)
+			local := unpack_triangle_local(packed)
+			tri := &c.state.thread_prepared[worker][local]
+			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
+				if c.hiz_culled != nil {
+					sync.atomic_add(c.hiz_culled, 1)
+				}
+				continue
 			}
-			continue
+			rasterize_prepared_deferred_pbr(c.fb, tri, region, hiz_ptr, &buffer)
 		}
-		if c.pbr {
-			rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
-		} else {
-			rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
+		shade_deferred_pbr_tile(c.fb, c.shader, region, &buffer)
+	} else if c.state.use_deferred_shading {
+		buffer: Deferred_Diffuse_Buffer
+		for packed in tile_bin_indices(bins, tile) {
+			worker := unpack_triangle_worker(packed)
+			local := unpack_triangle_local(packed)
+			tri := &c.state.thread_prepared[worker][local]
+			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
+				if c.hiz_culled != nil {
+					sync.atomic_add(c.hiz_culled, 1)
+				}
+				continue
+			}
+			rasterize_prepared_deferred_diffuse(c.fb, tri, region, hiz_ptr, &buffer)
+		}
+		shade_deferred_diffuse_tile(c.fb, c.shader, region, &buffer)
+	} else {
+		for packed in tile_bin_indices(bins, tile) {
+			worker := unpack_triangle_worker(packed)
+			local := unpack_triangle_local(packed)
+			tri := &c.state.thread_prepared[worker][local]
+			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
+				if c.hiz_culled != nil {
+					sync.atomic_add(c.hiz_culled, 1)
+				}
+				continue
+			}
+			if c.pbr {
+				rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
+			} else {
+				rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
+			}
 		}
 	}
 }
@@ -315,7 +349,6 @@ render_shadow_map_tiled :: proc(
 		clear(&chunk)
 		reserve(&chunk, chunk_reserve)
 	}
-
 	depth_shader := Depth_Shader {
 		model_view_projection = light_view_projection,
 	}
@@ -349,6 +382,7 @@ render_shadow_map_tiled :: proc(
 		SHADOW_MAP_SIZE,
 		&state.executor,
 	)
+
 	shadow_map_clear(shadow)
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = shadow.depth,

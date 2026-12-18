@@ -323,22 +323,36 @@ Draw_Context :: struct {
 	a, b, c: raster.Clip_Vertex,
 }
 
-@(private = "file")
-draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Draw_Context)(user)
-	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+diffuse_quad_lod :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2f) -> f32 {
+	derivatives := memory.quad_derivatives(u)
+	return memory.mip_lod(
+		derivatives,
+		shader.texture.levels[0].width,
+		shader.texture.levels[0].height,
+	)
+}
+
+store_diffuse_samples :: proc(
+	color: []u32,
+	width: int,
+	shader: ^Floor_Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Diffuse_Sample,
+) {
 	u: [4]vmath.Vec2f
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
 
-	derivatives := memory.quad_derivatives(u)
-	lod := memory.mip_lod(
-		derivatives,
-		ctx.shader.texture.levels[0].width,
-		ctx.shader.texture.levels[0].height,
-	)
-	store_diffuse_quad(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples, lod)
+	store_diffuse_quad(color, width, shader, quad, quad_x, quad_y, samples, diffuse_quad_lod(shader, u))
+}
+
+@(private = "file")
+draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
+	ctx := (^Draw_Context)(user)
+	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	store_diffuse_samples(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
 
 // Rasterizes one prepared triangle with the diffuse shader into the color
@@ -978,51 +992,67 @@ Pbr_Draw_Context :: struct {
 	a, b, c: raster.Clip_Vertex,
 }
 
-@(private = "file")
-draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Pbr_Draw_Context)(user)
-	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+pbr_quad_lods :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2f) -> (lod, mr_lod, normal_lod: f32) {
+	derivatives := memory.quad_derivatives(u)
+	lod = memory.mip_lod(
+		derivatives,
+		shader.texture.levels[0].width,
+		shader.texture.levels[0].height,
+	)
+
+	mr_lod = lod
+	if shader.metallic_roughness_texture != nil {
+		mr_lod = memory.mip_lod(
+			derivatives,
+			shader.metallic_roughness_texture.levels[0].width,
+			shader.metallic_roughness_texture.levels[0].height,
+		)
+	}
+
+	normal_lod = lod
+	if shader.normal_map != nil {
+		normal_lod = memory.mip_lod(
+			derivatives,
+			shader.normal_map.levels[0].width,
+			shader.normal_map.levels[0].height,
+		)
+	}
+	return lod, mr_lod, normal_lod
+}
+
+store_pbr_samples :: proc(
+	color: []u32,
+	width: int,
+	shader: ^Floor_Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+) {
 	u: [4]vmath.Vec2f
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
 
-	derivatives := memory.quad_derivatives(u)
-	lod := memory.mip_lod(
-		derivatives,
-		ctx.shader.texture.levels[0].width,
-		ctx.shader.texture.levels[0].height,
-	)
-
-	mr_lod := lod
-	if ctx.shader.metallic_roughness_texture != nil {
-		mr_lod = memory.mip_lod(
-			derivatives,
-			ctx.shader.metallic_roughness_texture.levels[0].width,
-			ctx.shader.metallic_roughness_texture.levels[0].height,
-		)
-	}
-
-	normal_lod := lod
-	if ctx.shader.normal_map != nil {
-		normal_lod = memory.mip_lod(
-			derivatives,
-			ctx.shader.normal_map.levels[0].width,
-			ctx.shader.normal_map.levels[0].height,
-		)
-	}
+	lod, mr_lod, normal_lod := pbr_quad_lods(shader, u)
 	store_pbr_quad(
-		ctx.color,
-		ctx.width,
-		ctx.shader,
+		color,
+		width,
+		shader,
 		quad,
 		quad_x,
 		quad_y,
-		&samples,
+		samples,
 		lod,
 		mr_lod,
 		normal_lod,
 	)
+}
+
+@(private = "file")
+draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
+	ctx := (^Pbr_Draw_Context)(user)
+	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	store_pbr_samples(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
 
 // Rasterizes one prepared triangle with the PBR shader into the color and

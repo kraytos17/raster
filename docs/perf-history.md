@@ -434,3 +434,28 @@ session-to-session noise, so no absolute claim beyond removing the
 per-node call overhead. `scene-cull 128 640 480 128 facing-chunked 4 5`
 bracket fields are byte-identical pre/post (`hiz_cam=0` at this size, so
 counter equivalence there is vacuous; checksums carry the gate).
+
+## Tiled deferred shading
+
+New mode in the tiled path (`Tile_Render_State.use_deferred_shading`,
+default on; `RASTER_NO_DEFERRED=1` disables in bench renderers). Geometry
+pass reuses the forward rasterizer/depth/Hi-Z sequence and scatters
+interpolated attributes into a tile-local G-buffer; the shade pass runs
+the existing store kernels over covered quads. Mip LODs are derived from
+each winner quad's stored UVs (per-lane singular calls for mixed-winner
+quads) so derivatives match forward shading exactly — a first version
+that gathered per-pixel UVs drifted on mipmapped textures and was caught
+by the tiled-vs-serial gates. All eight `pbr-profile` checksums are
+identical with deferred on and off, `scene-cull` bracket counters are
+unchanged, and deferred-vs-forward framebuffer equality is unit-tested
+for diffuse, PBR (with shadow sampling), and partial edge tiles.
+
+Same-session A/B (`taskset -c 2-5`, `pbr-profile 640 480 11 full 4`,
+3 interleaved rounds, deferred on vs `RASTER_NO_DEFERRED=1`): deferred
+26.37/26.52/26.64 ms vs forward 23.34/22.55/22.73 ms — consistently
+~15–17% slower on full material (G-buffer write+read traffic plus
+per-lane calls on mixed quads). Deferred stays default-on because the
+milestone is the shading architecture, not speed; forward remains one
+env var away. (Absolute ms drift between sessions on this machine is
+large — forward medians were 16.5–18.4 ms in earlier sessions — so only
+same-session ratios are meaningful.)
