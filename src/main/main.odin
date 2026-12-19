@@ -69,19 +69,22 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh) -> render.FREE_LOOK_CAMERA {
 	}
 
 	center := (mins + maxs) * 0.5
-	radius_squared: f32 = 0
-	for position in mesh.positions {
-		offset := position - center
-		radius_squared = max(
-			radius_squared,
-			offset.x * offset.x + offset.y * offset.y + offset.z * offset.z,
-		)
-	}
-
-	radius := math.sqrt(radius_squared)
-	dist: f32 = 1
-	if radius > 0 {
-		dist = radius * 2.5 + 0.01
+	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
+	tan_half_x := tan_half_y * (f32(WIDTH) / f32(HEIGHT))
+	xs := [2]f32{mins.x, maxs.x}
+	ys := [2]f32{mins.y, maxs.y}
+	zs := [2]f32{mins.z, maxs.z}
+	dist: f32 = 0.01
+	for corner_x in xs {
+		for corner_y in ys {
+			for corner_z in zs {
+				dx := abs(corner_x - center.x)
+				dy := abs(corner_y - center.y)
+				dz := corner_z - center.z
+				need := max(dz + dx / (0.85 * tan_half_x), dz + dy / (0.85 * tan_half_y))
+				dist = max(dist, need)
+			}
+		}
 	}
 	return {position = {center.x, center.y, center.z + dist}}
 }

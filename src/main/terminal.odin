@@ -55,6 +55,10 @@ run_terminal :: proc(
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
 
+	presenter := terminal.presenter_init()
+	defer terminal.presenter_destroy(&presenter)
+	dirty := true
+
 	cols, rows := 80, 24
 	if w, h, ok := cterm.get_terminal_size(); ok {
 		cols, rows = w, h
@@ -70,6 +74,7 @@ run_terminal :: proc(
 		}
 
 		frame_start := time.now()
+		before_move := camera.position
 		input: [64]byte
 		for {
 			n, read_err := os.read(os.stdin, input[:])
@@ -130,10 +135,22 @@ run_terminal :: proc(
 			break
 		}
 
+		if camera.position != before_move {
+			dirty = true
+		}
+
 		resized := false
 		if w, h, ok := cterm.get_terminal_size(); ok && (w != cols || h != rows) {
 			cols, rows = w, h
 			resized = true
+			dirty = true
+		}
+		if !dirty {
+			elapsed := time.since(frame_start)
+			if elapsed < 33 * time.Millisecond {
+				time.sleep(33 * time.Millisecond - elapsed)
+			}
+			continue
 		}
 		if !render_app_scene(scene, fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
@@ -148,9 +165,12 @@ run_terminal :: proc(
 		}
 
 		memory.present_tonemap(fb)
-		terminal.encode_frame(fb, cols, rows, &builder)
-		os.write(os.stdout, transmute([]byte)strings.to_string(builder))
+		terminal.encode_frame(&presenter, fb, cols, rows, &builder)
+		if len(strings.to_string(builder)) > 0 {
+			os.write(os.stdout, transmute([]byte)strings.to_string(builder))
+		}
 		presented += 1
+		dirty = false
 		elapsed := time.since(frame_start)
 		if elapsed < 33 * time.Millisecond {
 			time.sleep(33 * time.Millisecond - elapsed)

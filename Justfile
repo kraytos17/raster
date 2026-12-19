@@ -112,6 +112,11 @@ heap-aging *args: bench
 gltf *args: bench
 	./bench gltf {{ args }}
 
+# Download sample glTF models into assets/models/samples (gitignored,
+# SHA-256 verified; see docs/sample-models.md).
+fetch-models:
+	sh scripts/fetch-sample-models.sh
+
 # Remove build outputs.
 clean:
 	rm -f raster bench

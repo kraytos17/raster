@@ -26,3 +26,6 @@ plan/
 # Odin build outputs
 /raster
 /bench
+
+# Downloaded sample models (see docs/sample-models.md)
+/assets/models/*.glb
