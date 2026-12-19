@@ -98,6 +98,7 @@ Tiled_Prepare_Ctx :: struct {
 	chunks:       []assets.SceneChunk,
 	mvp:          vmath.Mat4f,
 	lod:          vmath.Vec3f,
+	double_sided: bool,
 }
 
 @(private = "file")
@@ -125,6 +126,7 @@ tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
 			prepared,
 			local,
 			false,
+			c.double_sided,
 		) {
 			sync.atomic_store(c.failed, 1)
 		}
@@ -154,6 +156,7 @@ tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
 			prepared,
 			local,
 			false,
+			c.double_sided,
 		) {
 			sync.atomic_store(c.failed, 1)
 			return
@@ -212,6 +215,7 @@ draw_tiled_mesh :: proc(
 		chunks       = chunks,
 		mvp          = shader.model_view_projection,
 		lod          = lod,
+		double_sided = shader.material.double_sided,
 	}
 
 	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)

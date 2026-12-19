@@ -2157,6 +2157,14 @@ gltf_decode_material :: proc(
 		material.occlusion_texture = tex
 		material.has_occlusion_texture = true
 	}
+	if ds_value, present := gltf_field(mat_obj, "doubleSided"); present {
+		ds, ds_ok := ds_value.(json.Boolean)
+		if !ds_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+		material.factors.double_sided = bool(ds)
+	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {

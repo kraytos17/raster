@@ -107,6 +107,39 @@ clip_source_triangle :: proc(
 	return true
 }
 
+// Double-sided fixup: a back-facing triangle (positive shoelace area in
+// y-down screen space, mirroring make_screen_triangle_points) is swapped
+// to front-facing and its normals/tangents negated so shading faces the
+// viewer. No-op when single-sided or already front-facing.
+fixup_backfacing :: proc(
+	vertices: ^[3]raster.Clip_Vertex,
+	screen: ^[3]raster.Screen_Point,
+	inverse_w, reverse_z: ^[3]f32,
+	double_sided: bool,
+) {
+	if !double_sided {
+		return
+	}
+	
+	area :=
+		(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
+		(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+	if area <= 0 {
+		return
+	}
+	
+	vertices[1], vertices[2] = vertices[2], vertices[1]
+	screen[1], screen[2] = screen[2], screen[1]
+	inverse_w[1], inverse_w[2] = inverse_w[2], inverse_w[1]
+	reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
+	for corner in 0 ..< 3 {
+		for c in 0 ..< 3 {
+			vertices[corner].attrs[ATTR_NORMAL + c] = -vertices[corner].attrs[ATTR_NORMAL + c]
+			vertices[corner].attrs[ATTR_TANGENT + c] = -vertices[corner].attrs[ATTR_TANGENT + c]
+		}
+	}
+}
+
 // Core prepare with an explicit counter record: no merge happens here.
 // Callers merge `local` into their diagnostics exactly once.
 prepare_mesh_range_tracked :: proc(
@@ -119,6 +152,7 @@ prepare_mesh_range_tracked :: proc(
 	prepared: ^[dynamic]Prepared_Triangle,
 	local: ^SceneRenderDiagnostics_Local,
 	clear_first: bool = true,
+	double_sided: bool = false,
 ) -> bool {
 	if clear_first {
 		clear(prepared)
@@ -146,6 +180,7 @@ prepare_mesh_range_tracked :: proc(
 				)
 			}
 
+			fixup_backfacing(&vertices, &screen, &inverse_w, &reverse_z, double_sided)
 			setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 			if setup_err == .None {
 				local.prepared_triangles += 1
@@ -168,6 +203,7 @@ prepare_mesh_range :: proc(
 	begin, end: int,
 	prepared: ^[dynamic]Prepared_Triangle,
 	diagnostics: ^SceneRenderDiagnostics = nil,
+	double_sided: bool = false,
 ) -> bool {
 	local: SceneRenderDiagnostics_Local
 	ok := prepare_mesh_range_tracked(
@@ -182,6 +218,7 @@ prepare_mesh_range :: proc(
 		prepared,
 		&local,
 		true,
+		double_sided,
 	)
 
 	diagnostics_merge(&local, diagnostics)
@@ -201,6 +238,7 @@ prepare_mesh_chunked :: proc(
 	lod: vmath.Vec3f,
 	prepared: ^[dynamic]Prepared_Triangle,
 	diagnostics: ^SceneRenderDiagnostics = nil,
+	double_sided: bool = false,
 ) -> bool {
 	clear(prepared)
 	local: SceneRenderDiagnostics_Local
@@ -226,6 +264,7 @@ prepare_mesh_chunked :: proc(
 			prepared,
 			&local,
 			false,
+			double_sided,
 		) {
 			diagnostics_merge(&local, diagnostics)
 			return false
@@ -245,6 +284,7 @@ prepare_mesh :: proc(
 	guard_band: f32,
 	prepared: ^[dynamic]Prepared_Triangle,
 	diagnostics: ^SceneRenderDiagnostics = nil,
+	double_sided: bool = false,
 ) -> bool {
 	return prepare_mesh_range(
 		vertex_fn,
@@ -257,5 +297,6 @@ prepare_mesh :: proc(
 		len(mesh.indices) / 3,
 		prepared,
 		diagnostics,
+		double_sided,
 	)
 }

@@ -534,6 +534,7 @@ draw_floor_triangle :: proc(
 		)
 	}
 
+	fixup_backfacing(&verts, &screen, &inverse_w, &reverse_z, shader.material.double_sided)
 	setup, err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 	if err != .None {
 		return
@@ -543,7 +544,7 @@ draw_floor_triangle :: proc(
 	}
 	tri := Prepared_Triangle {
 		setup    = setup,
-		vertices = {a, b, c},
+		vertices = verts,
 	}
 
 	rasterize_prepared_diffuse(fb, shader, &tri, raster.FULL_REGION)
@@ -1344,6 +1345,7 @@ draw_pbr_triangle :: proc(
 		)
 	}
 
+	fixup_backfacing(&verts, &screen, &inverse_w, &reverse_z, shader.material.double_sided)
 	setup, err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 	if err != .None {
 		return
@@ -1351,7 +1353,7 @@ draw_pbr_triangle :: proc(
 
 	tri := Prepared_Triangle {
 		setup    = setup,
-		vertices = {a, b, c},
+		vertices = verts,
 	}
 	if stats != nil {
 		stats.prepared_triangles += 1

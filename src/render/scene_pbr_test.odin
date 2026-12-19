@@ -1008,3 +1008,71 @@ test_free_look_movement_speed_scales_with_focus :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, cam.position.z > 0.005, "held W does not tunnel through subject")
 }
+
+@(test)
+test_double_sided_renders_backface :: proc(t: ^testing.T) {
+	front_mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&front_mesh)
+	back_mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&back_mesh)
+	resize(&back_mesh.indices, 3)
+	back_mesh.indices[0] = 0
+	back_mesh.indices[1] = 2
+	back_mesh.indices[2] = 1
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+	double_sided := plain
+	double_sided.double_sided = true
+
+	single := render_pbr_anchor(
+		t,
+		&back_mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&single)
+	double_frame := render_pbr_anchor(
+		t,
+		&back_mesh,
+		&textures,
+		double_sided,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&double_frame)
+	front := render_pbr_anchor(
+		t,
+		&front_mesh,
+		&textures,
+		double_sided,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&front)
+
+	single_pixel := single.color[32 * 64 + 32]
+	double_pixel := double_frame.color[32 * 64 + 32]
+	front_pixel := front.color[32 * 64 + 32]
+	testing.expect_value(t, single_pixel, SCENE_CLEAR_COLOR)
+	testing.expect(t, double_pixel != SCENE_CLEAR_COLOR, "double-sided renders backface")
+	testing.expect(t, double_pixel != front_pixel, "flipped normal shades differently")
+}

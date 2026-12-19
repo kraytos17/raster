@@ -930,3 +930,54 @@ test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	_, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.MalformedGltf)
 }
+
+@(test)
+test_gltf_double_sided :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	parse_ds :: proc(
+		t: ^testing.T,
+		bin: []byte,
+		png: []byte,
+		extra: string,
+	) -> (
+		bool,
+		Asset_Error,
+	) {
+		extra_part := strings.concatenate([]string{",", extra}, context.temp_allocator)
+		if extra == "" {
+			extra_part = ""
+		}
+		json_text := strings_replace(
+			triangle_json(len(bin), len(png), "", ""),
+			`"baseColorTexture":{"index":0}}}]`,
+			strings.concatenate(
+				[]string{`"baseColorTexture":{"index":0}}`, extra_part, `}]`},
+				context.temp_allocator,
+			),
+		)
+		glb := build_glb(json_text, bin)
+		defer delete(glb)
+		submeshes, err := parse_gltf_bytes(glb, ".")
+		if err != .None {
+			return false, err
+		}
+		defer gltf_submeshes_destroy(&submeshes)
+		testing.expect_value(t, len(submeshes), 1)
+		return submeshes[0].material.factors.double_sided, .None
+	}
+
+	ds_true, err_true := parse_ds(t, bin, png, `"doubleSided":true`)
+	testing.expect_value(t, err_true, Asset_Error.None)
+	testing.expect(t, ds_true, "doubleSided true parsed")
+
+	ds_default, err_default := parse_ds(t, bin, png, "")
+	testing.expect_value(t, err_default, Asset_Error.None)
+	testing.expect(t, !ds_default, "doubleSided defaults false")
+
+	_, err_bad := parse_ds(t, bin, png, `"doubleSided":5`)
+	testing.expect_value(t, err_bad, Asset_Error.MalformedGltf)
+}
