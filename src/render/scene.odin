@@ -9,6 +9,8 @@ import "src:vmath"
 FREE_LOOK_CAMERA :: struct {
 	position:   vmath.Vec3f,
 	yaw, pitch: f32,
+	focus:      vmath.Vec3f,
+	has_focus:  bool,
 }
 
 SCENE_CLEAR_COLOR :: 0xFF101018
@@ -97,8 +99,14 @@ render_scene_diffuse :: proc(
 	return draw_floor_mesh(fb, &shader, mesh, diagnostics, chunks, lod_point)
 }
 
-// Movement speed grows with distance from the origin, clamped to [2.5, 20]
-// so zoom stays responsive (mirrors free_look_movement_speed).
-free_look_movement_speed :: proc(position: vmath.Vec3f) -> f32 {
-	return clamp(vmath.length(position) * 0.8, 2.5, 20)
+// Movement speed. With a focus point (framed cameras), speed is proportional
+// to the distance to the subject, so a frame's step is always a small
+// fraction of the remaining distance at any model scale (sub-unit models
+// cannot be tunneled through in a few frames). Without a focus, the legacy
+// origin-based clamp applies (curated default pose, test cameras).
+free_look_movement_speed :: proc(camera: FREE_LOOK_CAMERA) -> f32 {
+	if camera.has_focus {
+		return vmath.length(camera.position - camera.focus) * 0.8
+	}
+	return clamp(vmath.length(camera.position) * 0.8, 2.5, 20)
 }

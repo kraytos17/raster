@@ -194,7 +194,7 @@ run_terminal :: proc(
 		}
 
 		terminal.input_tick(&parser, &keys)
-		step := render.free_look_movement_speed(camera.position) * (1.0 / 30.0)
+		step := render.free_look_movement_speed(camera) * (1.0 / 30.0)
 		forward := vmath.Vec3f{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 		right := vmath.Vec3f{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
 		for key in keys {
@@ -210,9 +210,9 @@ run_terminal :: proc(
 			case .Right:
 				camera.position += right * step
 			case .Rise:
-				camera.position.y += VERTICAL_SPEED * (1.0 / 30.0)
+				camera.position.y += step
 			case .Fall:
-				camera.position.y -= VERTICAL_SPEED * (1.0 / 30.0)
+				camera.position.y -= step
 			case .Wheel_Forward:
 				camera.position += forward * step * 2
 			case .Wheel_Back:

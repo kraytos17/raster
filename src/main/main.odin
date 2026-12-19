@@ -14,7 +14,6 @@ import "vendor:sdl3"
 WIDTH :: 640
 HEIGHT :: 480
 MOUSE_SENSITIVITY :: 0.0025
-VERTICAL_SPEED :: 2.0
 MAX_FRAME_DT :: 0.25
 
 App_Scene :: struct {
@@ -110,7 +109,11 @@ framed_camera_from_bounds :: proc(
 			}
 		}
 	}
-	return {position = {center.x, center.y, center.z + dist}}
+	return {
+		position = {center.x, center.y, center.z + dist},
+		focus = center,
+		has_focus = true,
+	}
 }
 
 gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
@@ -378,7 +381,7 @@ main :: proc() {
 		keys := sdl3.GetKeyboardState(nil)
 		forward := vmath.Vec3f{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 		right := vmath.Vec3f{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
-		speed := render.free_look_movement_speed(camera.position) * frame_dt
+		speed := render.free_look_movement_speed(camera) * frame_dt
 		if keys[int(sdl3.Scancode.W)] {
 			camera.position = camera.position + forward * speed
 		}
@@ -392,10 +395,10 @@ main :: proc() {
 			camera.position = camera.position - right * speed
 		}
 		if keys[int(sdl3.Scancode.E)] {
-			camera.position.y += VERTICAL_SPEED * frame_dt
+			camera.position.y += speed
 		}
 		if keys[int(sdl3.Scancode.Q)] {
-			camera.position.y -= VERTICAL_SPEED * frame_dt
+			camera.position.y -= speed
 		}
 		if !render_app_scene(&scene, &fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
