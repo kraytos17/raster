@@ -122,10 +122,12 @@ test_gltf_glb_triangle_with_texture :: proc(t: ^testing.T) {
 	glb := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
 	defer delete(glb)
 
-	mesh, material, err := parse_gltf_bytes(glb, ".")
+	submeshes, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	material := &submeshes[0].material
 
 	testing.expect_value(t, len(mesh.positions), 3)
 	testing.expect_value(t, len(mesh.indices), 3)
@@ -157,10 +159,11 @@ test_gltf_node_translation_scale :: proc(t: ^testing.T) {
 	)
 	defer delete(glb)
 
-	mesh, material, err := parse_gltf_bytes(glb, ".")
+	submeshes, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
 	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{10, 0, 0})
 	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{12, 0, 0})
 	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{10, 2, 0})
@@ -179,10 +182,11 @@ test_gltf_node_quaternion :: proc(t: ^testing.T) {
 	)
 	defer delete(glb)
 
-	mesh, material, err := parse_gltf_bytes(glb, ".")
+	submeshes, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
 	testing.expect(
 		t,
 		abs(mesh.positions[1].x) < 1e-5 && abs(mesh.positions[1].y - 1) < 1e-5,
@@ -194,14 +198,11 @@ test_gltf_node_quaternion :: proc(t: ^testing.T) {
 test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
 	// Per-vertex position+normal pairs, stride 24, no indices/material/uvs.
 	bin := make([]byte, 72)
-	interleaved := [18]f32{
-		0, 0, 0, 0, 0, 1,
-		1, 0, 0, 0, 0, 1,
-		0, 1, 0, 0, 0, 1,
-	}
+	interleaved := [18]f32{0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1}
 	put_f32s(bin, 0, interleaved[:])
 	defer delete(bin)
-	json_text := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
+	json_text :=
+		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
 		`"nodes":[{"mesh":0}],` +
 		`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],` +
 		`"buffers":[{"byteLength":72}],` +
@@ -212,10 +213,12 @@ test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	mesh, material, err := parse_gltf_bytes(glb, ".")
+	submeshes, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	material := &submeshes[0].material
 	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
 	testing.expect_value(t, mesh.normals[2], vmath.Vec3f{0, 0, 1})
 	testing.expect_value(t, mesh.uvs[1], vmath.Vec2f{0, 0})
@@ -228,7 +231,8 @@ test_gltf_missing_normals_computed :: proc(t: ^testing.T) {
 	bin := make([]byte, 36)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
 	defer delete(bin)
-	json_text := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
+	json_text :=
+		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
 		`"nodes":[{"mesh":0}],` +
 		`"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],` +
 		`"buffers":[{"byteLength":36}],` +
@@ -237,10 +241,11 @@ test_gltf_missing_normals_computed :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	mesh, material, err := parse_gltf_bytes(glb, ".")
+	submeshes, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
 	for normal in mesh.normals {
 		testing.expect_value(t, normal, vmath.Vec3f{0, 0, 1})
 	}
@@ -254,7 +259,7 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	defer delete(bin)
 
 	expect_err :: proc(t: ^testing.T, glb: []u8, want: Asset_Error, label: string) {
-		_, _, err := parse_gltf_bytes(glb, ".")
+		_, err := parse_gltf_bytes(glb, ".")
 		testing.expect(t, err == want, label)
 	}
 
@@ -274,15 +279,44 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	) {
 		glb := build_glb(json_text, bin)
 		defer delete(glb)
-		_, _, err := parse_gltf_bytes(glb, ".")
+		_, err := parse_gltf_bytes(glb, ".")
 		testing.expect(t, err == want, label)
 		_ = png_length
 	}
 
 	base := triangle_json(len(bin), len(png), "", "")
-	mutated(t, bin, len(png), strings_replace(base, `"count":3,"type":"VEC3"},{"bufferView":1`, `"count":4,"type":"VEC3"},{"bufferView":1`), .MalformedGltf, "accessor overrun")
-	mutated(t, bin, len(png), strings_replace(base, `"count":3,"type":"VEC3"},{"bufferView":1`, `"count":4000000000,"type":"VEC3"},{"bufferView":1`), .MalformedGltf, "huge accessor count")
-	mutated(t, bin, len(png), triangle_json(len(bin), len(png), "", `,"mode":1`), .UnsupportedGltf, "line primitive mode")
+	mutated(
+		t,
+		bin,
+		len(png),
+		strings_replace(
+			base,
+			`"count":3,"type":"VEC3"},{"bufferView":1`,
+			`"count":4,"type":"VEC3"},{"bufferView":1`,
+		),
+		.MalformedGltf,
+		"accessor overrun",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		strings_replace(
+			base,
+			`"count":3,"type":"VEC3"},{"bufferView":1`,
+			`"count":4000000000,"type":"VEC3"},{"bufferView":1`,
+		),
+		.MalformedGltf,
+		"huge accessor count",
+	)
+	mutated(
+		t,
+		bin,
+		len(png),
+		triangle_json(len(bin), len(png), "", `,"mode":1`),
+		.UnsupportedGltf,
+		"line primitive mode",
+	)
 	mutated(
 		t,
 		bin,
@@ -299,7 +333,11 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 		t,
 		bin,
 		len(png),
-		strings_replace(base, `"asset":{"version":"2.0"}`, `"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`),
+		strings_replace(
+			base,
+			`"asset":{"version":"2.0"}`,
+			`"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`,
+		),
 		.UnsupportedGltf,
 		"required extension",
 	)
@@ -338,7 +376,35 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 		`"roughnessFactor":0.5,"baseColorTexture":{"index":0}}}],`,
 		`"roughnessFactor":0.5,"baseColorTexture":{"index":0}}},{"pbrMetallicRoughness":{"metallicFactor":0.5}}],`,
 	)
-	mutated(t, bin, len(png), two_materials, .UnsupportedGltf, "multi material")
+	two_glb := build_glb(two_materials, bin)
+	defer delete(two_glb)
+	multi_subs, multi_err := parse_gltf_bytes(two_glb, ".")
+	testing.expect_value(t, multi_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&multi_subs)
+	testing.expect_value(t, len(multi_subs), 2)
+	testing.expect_value(t, multi_subs[0].material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, multi_subs[1].material.factors.metallic, f32(0.5))
+	testing.expect_value(t, len(multi_subs[0].mesh.indices) + len(multi_subs[1].mesh.indices), 6)
+	testing.expect_value(t, multi_subs[1].mesh.positions[1], vmath.Vec3f{1, 0, 0})
+
+	// Mixed absent/present material: material-0 bucket plus default bucket.
+	mixed_defaults := strings_replace(
+		base,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]`,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0},{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]`,
+	)
+	mixed_glb := build_glb(mixed_defaults, bin)
+	defer delete(mixed_glb)
+	mixed_subs, mixed_err := parse_gltf_bytes(mixed_glb, ".")
+	testing.expect_value(t, mixed_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&mixed_subs)
+	testing.expect_value(t, len(mixed_subs), 2)
+	testing.expect_value(t, mixed_subs[1].material.factors, pbr.material_default())
+	testing.expect(
+		t,
+		!mixed_subs[1].material.has_base_color_texture,
+		"default bucket has no textures",
+	)
 }
 
 @(private = "file")
@@ -415,10 +481,12 @@ test_gltf_external_files :: proc(t: ^testing.T) {
 	copy(json_bytes, json_text)
 	testing.expect(t, os.write_entire_file(json_path, json_bytes) == nil, "write json")
 
-	mesh, material, err := load_gltf(json_path)
+	submeshes, err := load_gltf(json_path)
 	testing.expect_value(t, err, Asset_Error.None)
-	defer mesh_destroy(&mesh)
-	defer loaded_pbr_material_destroy(&material)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	material := &submeshes[0].material
 	testing.expect_value(t, len(mesh.positions), 3)
 	testing.expect(t, material.has_base_color_texture, "external png texture loaded")
 	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})

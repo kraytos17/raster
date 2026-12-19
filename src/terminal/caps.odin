@@ -38,8 +38,8 @@ term_protocol_from_env :: proc(
 	forced: bool,
 ) {
 	if value, ok := lookup("RASTER_TERM_PROTOCOL"); ok {
-		if _, _ = term_protocol_from_override(value); forced {
-			return protocol, true
+		if p2, f2 := term_protocol_from_override(value); f2 {
+			return p2, true
 		}
 	}
 	if program, ok := lookup("TERM_PROGRAM"); ok {

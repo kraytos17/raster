@@ -1542,37 +1542,49 @@ run_gltf :: proc(args: []string) {
 	if len(args) < 3 {
 		bench_fail("gltf path required")
 	}
+
 	path := args[2]
-	mesh, material, load_err := assets.load_gltf(path)
+	submeshes, load_err := assets.load_gltf(path)
 	if load_err != .None {
 		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
 	}
-	defer assets.mesh_destroy(&mesh)
-	defer assets.loaded_pbr_material_destroy(&material)
 
+	defer assets.gltf_submeshes_destroy(&submeshes)
+	total_vertices := 0
+	total_triangles := 0
+	for i in 0 ..< len(submeshes) {
+		total_vertices += len(submeshes[i].mesh.positions)
+		total_triangles += len(submeshes[i].mesh.indices) / 3
+	}
+
+	first_material := submeshes[0].material
 	fmt.printf(
-		"gltf %s: %d vertices, %d triangles, base=(%.3f %.3f %.3f) metallic=%.3f roughness=%.3f textured=%s\n",
+		"gltf %s: %d vertices, %d triangles, %d submeshes, base=(%.3f %.3f %.3f) metallic=%.3f roughness=%.3f textured=%s\n",
 		path,
-		len(mesh.positions),
-		len(mesh.indices) / 3,
-		material.factors.base_color.x,
-		material.factors.base_color.y,
-		material.factors.base_color.z,
-		material.factors.metallic,
-		material.factors.perceptual_roughness,
-		"yes" if material.has_base_color_texture else "no",
+		total_vertices,
+		total_triangles,
+		len(submeshes),
+		first_material.factors.base_color.x,
+		first_material.factors.base_color.y,
+		first_material.factors.base_color.z,
+		first_material.factors.metallic,
+		first_material.factors.perceptual_roughness,
+		"yes" if first_material.has_base_color_texture else "no",
 	)
 
-	mins := mesh.positions[0]
-	maxs := mesh.positions[0]
-	for position in mesh.positions {
-		mins.x = min(mins.x, position.x)
-		mins.y = min(mins.y, position.y)
-		mins.z = min(mins.z, position.z)
-		maxs.x = max(maxs.x, position.x)
-		maxs.y = max(maxs.y, position.y)
-		maxs.z = max(maxs.z, position.z)
+	mins := submeshes[0].mesh.positions[0]
+	maxs := mins
+	for i in 0 ..< len(submeshes) {
+		for position in submeshes[i].mesh.positions {
+			mins.x = min(mins.x, position.x)
+			mins.y = min(mins.y, position.y)
+			mins.z = min(mins.z, position.z)
+			maxs.x = max(maxs.x, position.x)
+			maxs.y = max(maxs.y, position.y)
+			maxs.z = max(maxs.z, position.z)
+		}
 	}
+
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * (f32(640) / f32(480))
@@ -1599,55 +1611,66 @@ run_gltf :: proc(args: []string) {
 	if fb_err != .None {
 		bench_fail("gltf framebuffer build failed")
 	}
-	defer memory.framebuffer_destroy(&fb)
 
+	defer memory.framebuffer_destroy(&fb)
 	renderer: render.Tile_Renderer
 	if !render.tile_renderer_init(&renderer, 4) {
 		bench_fail("gltf render failed")
 	}
+
 	defer render.tile_renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
-
-	textures := render.Pbr_Scene_Textures{}
-	white: memory.Texture2D
-	if material.has_base_color_texture {
-		textures.base = &material.base_color_texture
-	} else {
-		white_tex, tex_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
-		if tex_err != .None {
-			bench_fail("gltf texture build failed")
-		}
-		white = white_tex
-		textures.base = &white
+	white_tex, tex_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	if tex_err != .None {
+		bench_fail("gltf texture build failed")
 	}
-	defer if !material.has_base_color_texture { memory.texture_destroy(&white) }
 
-	render_once := proc(
+	white := white_tex
+	defer memory.texture_destroy(&white)
+
+	render_all := proc(
 		fb: ^memory.Framebuffer,
-		mesh: ^assets.Mesh,
-		textures: ^render.Pbr_Scene_Textures,
+		submeshes: ^[dynamic]assets.Gltf_Submesh,
+		white: ^memory.Texture2D,
 		camera: render.FREE_LOOK_CAMERA,
 		renderer: ^render.Tile_Renderer,
 	) -> bool {
-		return render.render_scene_tiled(
-			fb,
-			mesh,
-			textures,
-			{},
-			camera,
-			&renderer.state,
-			true,
-			.Diffuse,
-		)
+		for i in 0 ..< len(submeshes^) {
+			sub := &submeshes^[i]
+			textures := render.Pbr_Scene_Textures{}
+			if sub.material.has_base_color_texture {
+				textures.base = &sub.material.base_color_texture
+			} else {
+				textures.base = white
+			}
+			if !render.render_scene_tiled(
+				fb,
+				&sub.mesh,
+				&textures,
+				{},
+				camera,
+				&renderer.state,
+				true,
+				.Diffuse,
+				nil,
+				nil,
+				{},
+				i == 0,
+			) {
+				return false
+			}
+		}
+		return true
 	}
 	for _ in 0 ..< 2 {
-		if !render_once(&fb, &mesh, &textures, camera, &renderer) {
+		if !render_all(&fb, &submeshes, &white, camera, &renderer) {
 			bench_fail("gltf render failed")
 		}
 	}
+
 	start := time.now()
-	if !render_once(&fb, &mesh, &textures, camera, &renderer) {
+	if !render_all(&fb, &submeshes, &white, camera, &renderer) {
 		bench_fail("gltf render failed")
 	}
 	fmt.printf(

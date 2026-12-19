@@ -30,12 +30,14 @@ checksums — app output differs by design (PBR).
 | Duck | `Duck.glb` | 120,484 | `65bf938f54d6` | 2,399 | 4,212 | `29b9105ffa60f9db` | ✓ presented | Classic rubber duck; metallicFactor 0. Fastest load/render smoke test. |
 | Lantern | `Lantern.glb` | 9,872,848 | `2d7ea69e1f4b` | 4,145 | 5,394 | `f7ed9f7adc6cf46a` | ✓ presented | Lantern with emissive part — emissive is ignored by the loader (renders lit only). Good HDR range check. |
 | Avocado | `Avocado.glb` | 8,328,156 | `85ae91e60ed5` | 406 | 682 | `7dd85f6989f18370` | ✓ presented | Low-poly avocado; factors default (metallic/roughness 1.0 printed by bench). Framing regression case: whole fruit must sit inside the frame with margin (previously cropped). |
-| BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | — | — | — (load fails) | ✗ `UnsupportedGltf` | Expected-fail fixture: outside the scoped subset (exact reason undiagnosed — multi-material and/or required extension). Keep as the negative test. |
+| BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | 34,159 | 61,666 | `79f8494cc6b87125` | ✓ presented (59 submeshes) | 59 primitives × 59 plain-factor materials, no textures. Renders as bind-pose T-pose figure (JOINTS/WEIGHTS ignored — skinning not implemented); per-part colors distinct. Bench render ~73 ms (59 shadow renders, one per submesh). |
 
-Loader subset reminder: single material for the whole scene, static
-geometry (skinning/animation ignored), no required extensions, PNG/JPEG
-textures. Models needing more fail with `UnsupportedGltf` before any
-pixels are drawn — that is the designed behavior, not a crash.
+Loader subset reminder: multi-material scenes load as per-material
+submeshes rendered through the tiled PBR path (serial PBR remains
+single-material); static geometry only (skinning/animation ignored —
+bind pose), no required extensions, PNG/JPEG textures. Models needing
+more fail with `UnsupportedGltf` before any pixels are drawn — that is
+the designed behavior, not a crash.
 
 ## Run them
 
@@ -114,9 +116,9 @@ Per model — SDL window first, then terminal spot-check:
   inside the frame with margin (framing regression case), green skin
   gradient, brown pit. If the pit fills the screen, the framing fix
   has regressed.
-- **BrainStem** (`./raster --gltf assets/models/BrainStem.glb`): must
-  print `could not load ...: UnsupportedGltf` to stderr and exit
-  cleanly — no window, no hang, no partial frame.
+- **BrainStem** (`./raster --gltf assets/models/BrainStem.glb`): sculptural
+  humanoid figure in T-pose (bind pose; skinning ignored) with distinct
+  per-part colors (teal/gold/grey). Arms fully outstretched is expected.
 
 Glyph modes: `--glyphs quad` (default) or `--glyphs half`
 (`./raster --terminal --glyphs half`, `just run-terminal --glyphs half`).

@@ -652,12 +652,22 @@ gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determi
 	return rows, determinant
 }
 
+Gltf_Submesh :: struct {
+	mesh:     Mesh,
+	material: Loaded_Pbr_Material,
+}
+
 @(private = "file")
+Gltf_Prim_Record :: struct {
+	vert_start, vert_count:   int,
+	index_start, index_count: int,
+	material_index:           int,
+}
+
 Gltf_Build_State :: struct {
 	doc:                 ^Gltf_Doc,
 	mesh:                Mesh,
-	material_index:      int,
-	multiple_materials:  bool,
+	records:             [dynamic]Gltf_Prim_Record,
 	needs_normals:       [dynamic][2]int,
 	path:                [dynamic]int,
 	any_tangent_missing: bool,
@@ -668,6 +678,7 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 	mesh_destroy(&state.mesh)
 	delete(state.needs_normals)
 	delete(state.path)
+	delete(state.records)
 }
 
 @(private = "file")
@@ -813,6 +824,8 @@ gltf_append_primitive :: proc(
 	if !has_tangents {
 		state.any_tangent_missing = true
 	}
+
+	index_start := len(state.mesh.indices)
 	if indices_value, has_indices := gltf_field(primitive, "indices"); has_indices {
 		indices_index, indices_ok := gltf_int(indices_value)
 		if !indices_ok {
@@ -841,14 +854,16 @@ gltf_append_primitive :: proc(
 	if material_err != .None {
 		return material_err
 	}
-	if state.material_index == -1 {
-		state.material_index = material_index
-	} else if material_index != -1 && material_index != state.material_index {
-		state.multiple_materials = true
-	} else if material_index == -1 && state.material_index != -1 {
-		// Mixed absent/present material is two distinct materials.
-		state.multiple_materials = true
-	}
+	append(
+		&state.records,
+		Gltf_Prim_Record {
+			vert_start = base,
+			vert_count = vertex_count,
+			index_start = index_start,
+			index_count = len(state.mesh.indices) - index_start,
+			material_index = material_index,
+		},
+	)
 	return .None
 }
 
@@ -867,6 +882,7 @@ gltf_visit_node :: proc(
 			return .MalformedGltf
 		}
 	}
+
 	append(&state.path, node_index)
 	defer pop(&state.path)
 	return gltf_visit_node_inner(state, node_index, parent_world, depth)
@@ -1144,6 +1160,7 @@ gltf_load_texture :: proc(
 	if img.channels != 4 || img.depth != 8 {
 		return {}, .UnsupportedGltf
 	}
+
 	// load_from_bytes can leave img.width unset; the PNG header in the
 	// metadata always carries the coded dimensions.
 	width := img.width
@@ -1314,8 +1331,7 @@ parse_gltf_bytes :: proc(
 	base_directory: string,
 	allocator := context.allocator,
 ) -> (
-	mesh: Mesh,
-	material: Loaded_Pbr_Material,
+	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
 ) {
 	json_data := data
@@ -1324,13 +1340,13 @@ parse_gltf_bytes :: proc(
 	if len(data) >= 4 && data[0] == 'g' && data[1] == 'l' && data[2] == 'T' && data[3] == 'F' {
 		is_glb = true
 		if len(data) < 12 {
-			return {}, {}, .MalformedGltf
+			return {}, .MalformedGltf
 		}
 
 		version := gltf_read_u32(data, 4)
 		length := gltf_read_u32(data, 8)
 		if version != 2 || length < 12 || int(length) > len(data) {
-			return {}, {}, .MalformedGltf
+			return {}, .MalformedGltf
 		}
 
 		end := int(length)
@@ -1338,19 +1354,19 @@ parse_gltf_bytes :: proc(
 		seen_json := false
 		for offset < end {
 			if offset + 8 > end {
-				return {}, {}, .MalformedGltf
+				return {}, .MalformedGltf
 			}
 
 			chunk_length := int(gltf_read_u32(data, offset))
 			chunk_type := gltf_read_u32(data, offset + 4)
 			if chunk_length < 0 || offset + 8 + chunk_length > end {
-				return {}, {}, .MalformedGltf
+				return {}, .MalformedGltf
 			}
 
 			chunk := data[offset + 8:offset + 8 + chunk_length]
 			if !seen_json {
 				if chunk_type != 0x4E4F534A {
-					return {}, {}, .MalformedGltf
+					return {}, .MalformedGltf
 				}
 
 				json_data = chunk
@@ -1361,19 +1377,19 @@ parse_gltf_bytes :: proc(
 			offset += 8 + chunk_length
 		}
 		if !seen_json {
-			return {}, {}, .MalformedGltf
+			return {}, .MalformedGltf
 		}
 	}
 
 	root_value, parse_err := json.parse_bytes(json_data, .JSON, false, allocator)
 	if parse_err != nil {
-		return {}, {}, .MalformedGltf
+		return {}, .MalformedGltf
 	}
 
 	defer json.destroy_value(root_value, allocator)
 	root, root_ok := gltf_as_object(root_value)
 	if !root_ok {
-		return {}, {}, .MalformedGltf
+		return {}, .MalformedGltf
 	}
 
 	doc := Gltf_Doc {
@@ -1387,21 +1403,20 @@ parse_gltf_bytes :: proc(
 	if required_value, present := gltf_field(root, "extensionsRequired"); present {
 		required, required_ok := gltf_as_array(required_value)
 		if !required_ok {
-			return {}, {}, .MalformedGltf
+			return {}, .MalformedGltf
 		}
 		if len(required) > 0 {
-			return {}, {}, .UnsupportedGltf
+			return {}, .UnsupportedGltf
 		}
 	}
 
 	buffers_err := gltf_resolve_buffers(&doc, bin_data)
 	if buffers_err != .None {
-		return {}, {}, buffers_err
+		return {}, buffers_err
 	}
 
 	state := Gltf_Build_State {
-		doc            = &doc,
-		material_index = -1,
+		doc = &doc,
 	}
 
 	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
@@ -1409,53 +1424,50 @@ parse_gltf_bytes :: proc(
 	state.mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
 	state.path = make([dynamic]int, 0, 16, allocator)
+	state.records = make([dynamic]Gltf_Prim_Record, 0, 16, allocator)
 	scene_index, scene_err := gltf_int_field(root, "scene", 0)
 	if scene_err != .None {
 		gltf_build_destroy(&state)
-		return {}, {}, scene_err
+		return {}, scene_err
 	}
 
 	scenes, scenes_err := gltf_array_field(root, "scenes")
 	if scenes_err != .None {
 		gltf_build_destroy(&state)
-		return {}, {}, scenes_err
+		return {}, scenes_err
 	}
 	if len(scenes) == 0 {
 		gltf_build_destroy(&state)
-		return {}, {}, .MalformedGltf
+		return {}, .MalformedGltf
 	}
 
 	scene_obj, scene_obj_err := gltf_object_at(scenes, scene_index)
 	if scene_obj_err != .None {
 		gltf_build_destroy(&state)
-		return {}, {}, scene_obj_err
+		return {}, scene_obj_err
 	}
 
 	roots, roots_err := gltf_array_field(scene_obj, "nodes")
 	if roots_err != .None {
 		gltf_build_destroy(&state)
-		return {}, {}, roots_err
+		return {}, roots_err
 	}
 	for rv in roots {
 		root_index, rok := gltf_int(rv)
 		if !rok {
 			gltf_build_destroy(&state)
-			return {}, {}, .MalformedGltf
+			return {}, .MalformedGltf
 		}
 
 		visit_err := gltf_visit_node(&state, root_index, vmath.identity4f(), 0)
 		if visit_err != .None {
 			gltf_build_destroy(&state)
-			return {}, {}, visit_err
+			return {}, visit_err
 		}
-	}
-	if state.multiple_materials {
-		gltf_build_destroy(&state)
-		return {}, {}, .UnsupportedGltf
 	}
 	if len(state.mesh.indices) == 0 {
 		gltf_build_destroy(&state)
-		return {}, {}, .EmptyMesh
+		return {}, .EmptyMesh
 	}
 	if len(state.needs_normals) > 0 {
 		gltf_fill_missing_normals(&state)
@@ -1470,29 +1482,82 @@ parse_gltf_bytes :: proc(
 	}
 
 	delete(state.needs_normals)
-	decoded_material, material_err := gltf_decode_material(&doc, state.material_index)
-	if material_err != .None {
-		gltf_build_destroy(&state)
-		return {}, {}, material_err
+	delete(state.path)
+	sub_list := make([dynamic]Gltf_Submesh, 0, 4, allocator)
+	bucket_materials := make([dynamic]int, 0, 4, allocator)
+	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
+	for record in state.records {
+		bucket := -1
+		for bi in 0 ..< len(bucket_materials) {
+			if bucket_materials[bi] == record.material_index {
+				bucket = bi
+				break
+			}
+		}
+		if bucket < 0 {
+			bucket = len(bucket_materials)
+			append(&bucket_materials, record.material_index)
+			append(&sub_list, Gltf_Submesh{})
+			new_mesh := &sub_list[bucket].mesh
+			new_mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			new_mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			new_mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
+			new_mesh.tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
+		}
+
+		bucket_mesh := &sub_list[bucket].mesh
+		new_base := len(bucket_mesh.positions)
+		append(
+			&bucket_mesh.positions,
+			..state.mesh.positions[record.vert_start:record.vert_start + record.vert_count],
+		)
+		append(
+			&bucket_mesh.normals,
+			..state.mesh.normals[record.vert_start:record.vert_start + record.vert_count],
+		)
+		append(
+			&bucket_mesh.uvs,
+			..state.mesh.uvs[record.vert_start:record.vert_start + record.vert_count],
+		)
+		if has_tangents {
+			append(
+				&bucket_mesh.tangents,
+				..state.mesh.tangents[record.vert_start:record.vert_start + record.vert_count],
+			)
+		}
+		for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
+			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
+		}
+	}
+	for bi in 0 ..< len(sub_list) {
+		decoded, material_err := gltf_decode_material(&doc, bucket_materials[bi])
+		if material_err != .None {
+			gltf_submeshes_destroy(&sub_list)
+			delete(state.records)
+			delete(bucket_materials)
+			mesh_destroy(&state.mesh)
+			return {}, material_err
+		}
+		sub_list[bi].material = decoded
 	}
 
-	delete(state.path)
-	mesh = state.mesh
-	material = decoded_material
-	return mesh, material, .None
+	delete(state.records)
+	delete(bucket_materials)
+	mesh_destroy(&state.mesh)
+	return sub_list, .None
 }
 
 load_gltf :: proc(
 	path: string,
 	allocator := context.allocator,
 ) -> (
-	mesh: Mesh,
-	material: Loaded_Pbr_Material,
+	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
 ) {
 	data, read_err := os.read_entire_file(path, allocator)
 	if read_err != nil {
-		return {}, {}, .FileNotFound
+		return {}, .FileNotFound
 	}
 
 	defer delete(data, allocator)
@@ -1501,4 +1566,12 @@ load_gltf :: proc(
 		directory = "."
 	}
 	return parse_gltf_bytes(data, directory, allocator)
+}
+
+gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {
+	for i in 0 ..< len(submeshes^) {
+		mesh_destroy(&submeshes^[i].mesh)
+		loaded_pbr_material_destroy(&submeshes^[i].material)
+	}
+	delete(submeshes^)
 }

@@ -441,6 +441,7 @@ render_scene_tiled :: proc(
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
+	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
 		diagnostics_reset(diagnostics)
@@ -449,7 +450,7 @@ render_scene_tiled :: proc(
 		return false
 	}
 
-	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
+	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading, clear_framebuffer)
 	if !ok {
 		return false
 	}

@@ -31,6 +31,7 @@ pbr_draw_state :: proc(
 	material: pbr.Material,
 	camera: FREE_LOOK_CAMERA,
 	shading: Floor_Shading,
+	clear_framebuffer := true,
 ) -> (
 	state: Pbr_Draw_State,
 	ok: bool,
@@ -57,10 +58,12 @@ pbr_draw_state :: proc(
 			return {}, false
 		}
 	}
+	if clear_framebuffer {
+		slice.fill(fb.color, SCENE_CLEAR_COLOR)
+		memory.framebuffer_clear_hdr(fb, SCENE_CLEAR_COLOR)
+		slice.fill(fb.depth, 0)
+	}
 
-	slice.fill(fb.color, SCENE_CLEAR_COLOR)
-	memory.framebuffer_clear_hdr(fb, SCENE_CLEAR_COLOR)
-	slice.fill(fb.depth, 0)
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
 	cosine_pitch := math.cos(camera.pitch)
 	direction := vmath.Vec3f {

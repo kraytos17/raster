@@ -42,6 +42,9 @@ write_all_string :: proc(text: string) {
 // centered with margin for any mesh (including the OBJ "clipping sphere",
 // whose curated SDL pose deliberately crosses the viewport edge).
 camera_for_aspect :: proc(scene: ^App_Scene, aspect: f32) -> render.FREE_LOOK_CAMERA {
+	if scene.use_gltf {
+		return gltf_scene_framed_camera(scene.submeshes, aspect)
+	}
 	return gltf_framed_camera(scene.mesh, aspect)
 }
 

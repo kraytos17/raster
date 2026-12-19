@@ -6,7 +6,6 @@ import "core:os"
 import "core:strconv"
 import "src:assets"
 import "src:memory"
-import "src:pbr"
 import "src:render"
 import "src:terminal"
 import "src:vmath"
@@ -21,8 +20,8 @@ MAX_FRAME_DT :: 0.25
 App_Scene :: struct {
 	mesh:          ^assets.Mesh,
 	tex:           ^memory.Texture2D,
-	textures:      render.Pbr_Scene_Textures,
-	material:      pbr.Material,
+	submeshes:     ^[dynamic]assets.Gltf_Submesh,
+	white:         ^memory.Texture2D,
 	tile_renderer: ^render.Tile_Renderer,
 	shadow:        ^render.Shadow_Map,
 	prepared:      ^[dynamic]render.Prepared_Triangle,
@@ -35,16 +34,41 @@ render_app_scene :: proc(
 	camera: render.FREE_LOOK_CAMERA,
 ) -> bool {
 	if scene.use_gltf {
-		return render.render_scene_tiled(
-			fb,
-			scene.mesh,
-			&scene.textures,
-			scene.material,
-			camera,
-			&scene.tile_renderer.state,
-			true,
-			.Pbr,
-		)
+		for i in 0 ..< len(scene.submeshes^) {
+			sub := &scene.submeshes^[i]
+			textures := render.Pbr_Scene_Textures{}
+			if sub.material.has_base_color_texture {
+				textures.base = &sub.material.base_color_texture
+			} else {
+				textures.base = scene.white
+			}
+			if sub.material.has_metallic_roughness_texture {
+				textures.metallic_roughness = &sub.material.metallic_roughness_texture
+			}
+			if sub.material.has_normal_map_texture {
+				textures.normal_map = &sub.material.normal_map_texture
+			}
+			if sub.material.has_environment {
+				textures.environment = &sub.material.environment
+			}
+			if !render.render_scene_tiled(
+				fb,
+				&sub.mesh,
+				&textures,
+				sub.material.factors,
+				camera,
+				&scene.tile_renderer.state,
+				true,
+				.Pbr,
+				nil,
+				nil,
+				{},
+				i == 0,
+			) {
+				return false
+			}
+		}
+		return true
 	}
 	return render.render_scene_diffuse(
 		fb,
@@ -57,18 +81,10 @@ render_app_scene :: proc(
 	)
 }
 
-gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
-	mins := mesh.positions[0]
-	maxs := mesh.positions[0]
-	for position in mesh.positions {
-		mins.x = min(mins.x, position.x)
-		mins.y = min(mins.y, position.y)
-		mins.z = min(mins.z, position.z)
-		maxs.x = max(maxs.x, position.x)
-		maxs.y = max(maxs.y, position.y)
-		maxs.z = max(maxs.z, position.z)
-	}
-
+framed_camera_from_bounds :: proc(
+	mins, maxs: vmath.Vec3f,
+	aspect: f32,
+) -> render.FREE_LOOK_CAMERA {
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * aspect
@@ -88,6 +104,39 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_
 		}
 	}
 	return {position = {center.x, center.y, center.z + dist}}
+}
+
+gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
+	mins := mesh.positions[0]
+	maxs := mins
+	for position in mesh.positions {
+		mins.x = min(mins.x, position.x)
+		mins.y = min(mins.y, position.y)
+		mins.z = min(mins.z, position.z)
+		maxs.x = max(maxs.x, position.x)
+		maxs.y = max(maxs.y, position.y)
+		maxs.z = max(maxs.z, position.z)
+	}
+	return framed_camera_from_bounds(mins, maxs, aspect)
+}
+
+gltf_scene_framed_camera :: proc(
+	submeshes: ^[dynamic]assets.Gltf_Submesh,
+	aspect: f32,
+) -> render.FREE_LOOK_CAMERA {
+	mins := submeshes[0].mesh.positions[0]
+	maxs := mins
+	for i in 0 ..< len(submeshes^) {
+		for position in submeshes^[i].mesh.positions {
+			mins.x = min(mins.x, position.x)
+			mins.y = min(mins.y, position.y)
+			mins.z = min(mins.z, position.z)
+			maxs.x = max(maxs.x, position.x)
+			maxs.y = max(maxs.y, position.y)
+			maxs.z = max(maxs.z, position.z)
+		}
+	}
+	return framed_camera_from_bounds(mins, maxs, aspect)
 }
 
 main :: proc() {
@@ -155,11 +204,10 @@ main :: proc() {
 	}
 
 	mesh: assets.Mesh
-	material: assets.Loaded_Pbr_Material
+	submeshes: [dynamic]assets.Gltf_Submesh
 	tex: memory.Texture2D
 	white: memory.Texture2D
 	image_pixels: []u32
-	textures: render.Pbr_Scene_Textures
 	tile_renderer: render.Tile_Renderer
 	camera := render.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
@@ -167,40 +215,25 @@ main :: proc() {
 		pitch    = 0.03,
 	}
 	if gltf_path != "" {
-		loaded_mesh, loaded_material, load_err := assets.load_gltf(gltf_path)
+		loaded_subs, load_err := assets.load_gltf(gltf_path)
 		if load_err != .None {
 			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
 			return
 		}
 
-		mesh = loaded_mesh
-		material = loaded_material
-		if material.has_base_color_texture {
-			textures.base = &material.base_color_texture
-		} else {
-			white_tex, white_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
-			if white_err != .None {
-				fmt.eprintln("raster-odin: texture setup failed:", white_err)
-				return
-			}
+		submeshes = loaded_subs
+		white_tex, white_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+		if white_err != .None {
+			fmt.eprintln("raster-odin: texture setup failed:", white_err)
+			return
+		}
 
-			white = white_tex
-			textures.base = &white
-		}
-		if material.has_metallic_roughness_texture {
-			textures.metallic_roughness = &material.metallic_roughness_texture
-		}
-		if material.has_normal_map_texture {
-			textures.normal_map = &material.normal_map_texture
-		}
-		if material.has_environment {
-			textures.environment = &material.environment
-		}
+		white = white_tex
 		if !render.tile_renderer_init(&tile_renderer, 4) {
 			fmt.eprintln("raster-odin: tile renderer setup failed")
 			return
 		}
-		camera = gltf_framed_camera(&mesh, f32(WIDTH) / f32(HEIGHT))
+		camera = gltf_scene_framed_camera(&submeshes, f32(WIDTH) / f32(HEIGHT))
 	} else {
 		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		if mesh_err != .None {
@@ -233,15 +266,14 @@ main :: proc() {
 		tex = loaded_tex
 	}
 	defer if gltf_path != "" {
-		assets.mesh_destroy(&mesh)
-		assets.loaded_pbr_material_destroy(&material)
+		assets.gltf_submeshes_destroy(&submeshes)
 		render.tile_renderer_destroy(&tile_renderer)
 	}
 	defer if gltf_path == "" {
 		assets.mesh_destroy(&mesh)
 		memory.texture_destroy(&tex)
 	}
-	defer if gltf_path != "" && !material.has_base_color_texture {
+	defer if gltf_path != "" {
 		memory.texture_destroy(&white)
 	}
 
@@ -261,8 +293,8 @@ main :: proc() {
 	scene := App_Scene {
 		mesh          = &mesh,
 		tex           = &tex,
-		textures      = textures,
-		material      = material.factors,
+		submeshes     = &submeshes,
+		white         = &white,
 		tile_renderer = &tile_renderer,
 		shadow        = &shadow,
 		prepared      = &prepared,

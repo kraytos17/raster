@@ -68,10 +68,7 @@ test_term_protocol_resolution :: proc(t: ^testing.T) {
 		testing.expect_value(t, forced, c.forced)
 		clear_test_env()
 	}
-}
 
-@(test)
-test_term_sync_supported :: proc(t: ^testing.T) {
 	positives := [][][2]string {
 		{{"TERM_PROGRAM", "WezTerm"}},
 		{{"TERM_PROGRAM", "ghostty"}},
