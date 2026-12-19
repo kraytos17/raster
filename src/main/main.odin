@@ -51,6 +51,9 @@ render_app_scene :: proc(
 			if sub.material.has_emissive_texture {
 				textures.emissive = &sub.material.emissive_texture
 			}
+			if sub.material.has_occlusion_texture {
+				textures.occlusion = &sub.material.occlusion_texture
+			}
 			if sub.material.has_environment {
 				textures.environment = &sub.material.environment
 			}

@@ -904,3 +904,68 @@ test_emissive_factor_adds_red :: proc(t: ^testing.T) {
 	testing.expect_value(t, (emissive_pixel >> 8) & 0xFF, (control_pixel >> 8) & 0xFF)
 	testing.expect_value(t, emissive_pixel & 0xFF, control_pixel & 0xFF)
 }
+
+@(test)
+test_occlusion_darkens_indirect :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	occlusion := make_pbr_test_texture(t, 0xFF000000, .Encoded_Bytes)
+	defer memory.texture_destroy(&occlusion)
+
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+	occluded := plain
+	occluded.occlusion_strength = 1
+
+	control := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &texture},
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&control)
+	ao_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &texture, occlusion = &occlusion},
+		occluded,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&ao_frame)
+	zero_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &texture, occlusion = &occlusion},
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&zero_frame)
+
+	control_pixel := control.color[32 * 64 + 32]
+	ao_pixel := ao_frame.color[32 * 64 + 32]
+	zero_pixel := zero_frame.color[32 * 64 + 32]
+	testing.expect(
+		t,
+		((ao_pixel >> 8) & 0xFF) < ((control_pixel >> 8) & 0xFF),
+		"occlusion darkens indirect green channel",
+	)
+	testing.expect_value(t, zero_pixel, control_pixel)
+}

@@ -1306,6 +1306,29 @@ gltf_decode_material :: proc(
 		material.emissive_texture = tex
 		material.has_emissive_texture = true
 	}
+	if info_value, present := gltf_field(mat_obj, "occlusionTexture"); present {
+		info, info_ok := gltf_as_object(info_value)
+		if !info_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+
+		strength, strength_err := gltf_factor_number(info, "strength", 1)
+		if strength_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, strength_err
+		}
+
+		material.factors.occlusion_strength = vmath.saturate(f32(strength))
+		tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+		if tex_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tex_err
+		}
+
+		material.occlusion_texture = tex
+		material.has_occlusion_texture = true
+	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {

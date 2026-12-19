@@ -706,3 +706,69 @@ test_gltf_emissive_factor_too_many_components :: proc(t: ^testing.T) {
 	_, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.MalformedGltf)
 }
+
+@(test)
+test_gltf_occlusion_texture_with_strength :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0,"strength":0.5}}]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.occlusion_strength, f32(0.5))
+	testing.expect(t, material.has_occlusion_texture, "occlusion texture loaded")
+	testing.expect_value(t, material.occlusion_texture.levels[0].width, 1)
+	testing.expect_value(t, material.occlusion_texture.levels[0].height, 1)
+}
+
+@(test)
+test_gltf_occlusion_default_strength :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0}}]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.occlusion_strength, f32(1))
+	testing.expect(t, material.has_occlusion_texture, "occlusion texture loaded")
+}
+
+@(test)
+test_gltf_occlusion_texture_not_object :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"occlusionTexture":5}]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
+}

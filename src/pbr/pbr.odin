@@ -23,6 +23,7 @@ Material :: struct {
 	clearcoat:            f32,
 	clearcoat_roughness:  f32,
 	emissive:             vmath.Vec3f,
+	occlusion_strength:   f32,
 }
 
 // Default material: white base, metallic 0, roughness 1 (C++ defaults).
@@ -293,5 +294,6 @@ resolve_textured_material :: proc(
 		clearcoat = vmath.saturate(factors.clearcoat),
 		clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness),
 		emissive = factors.emissive,
+		occlusion_strength = vmath.saturate(factors.occlusion_strength),
 	}
 }

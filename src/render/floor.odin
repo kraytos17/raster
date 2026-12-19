@@ -29,6 +29,7 @@ Floor_Shader :: struct {
 	metallic_roughness_texture: ^memory.Texture2D, // nil disables the MR map
 	normal_map:                 ^memory.Texture2D, // nil disables normal mapping
 	emissive_texture:           ^memory.Texture2D, // nil = factor only
+	occlusion_texture:          ^memory.Texture2D, // nil = no occlusion
 	environment:                ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:               vmath.Vec3f,
 }
@@ -877,6 +878,7 @@ shade_pbr :: proc(
 	irradiance, env_specular: vmath.Vec3f,
 	dfg: vmath.Vec2f,
 	coat_light: vmath.Vec3f,
+	ambient_occlusion: f32,
 ) -> vmath.Vec3f {
 	n := vmath.normalize(normal)
 	view := vmath.normalize(shader.eye_position - position)
@@ -893,9 +895,9 @@ shade_pbr :: proc(
 
 	dielectric := 1 - vmath.saturate(resolved.metallic)
 	diffuse := vmath.Vec3f {
-		resolved.base_color.x * (irradiance.x * dielectric),
-		resolved.base_color.y * (irradiance.y * dielectric),
-		resolved.base_color.z * (irradiance.z * dielectric),
+		resolved.base_color.x * (irradiance.x * dielectric) * ambient_occlusion,
+		resolved.base_color.y * (irradiance.y * dielectric) * ambient_occlusion,
+		resolved.base_color.z * (irradiance.z * dielectric) * ambient_occlusion,
 	}
 
 	parameters := pbr.make_metallic_roughness(
@@ -909,6 +911,10 @@ shade_pbr :: proc(
 		dfg,
 		resolved.env_specular_scale,
 	)
+
+	specular.x *= ambient_occlusion
+	specular.y *= ambient_occlusion
+	specular.z *= ambient_occlusion
 	return vmath.Vec3f {
 		direct.x + diffuse.x + specular.x + coat_light.x + resolved.emissive.x,
 		direct.y + diffuse.y + specular.y + coat_light.y + resolved.emissive.y,
@@ -964,6 +970,16 @@ store_pbr_quad :: proc(
 	if shader.emissive_texture != nil {
 		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4(
 			shader.emissive_texture,
+			u,
+			v,
+			lod,
+		)
+	}
+
+	sampled_occlusion: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	if shader.occlusion_texture != nil {
+		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4(
+			shader.occlusion_texture,
 			u,
 			v,
 			lod,
@@ -1177,6 +1193,9 @@ store_pbr_quad :: proc(
 			env_specular[lane],
 			dfg[lane],
 			coat_light[lane],
+			vmath.saturate(
+				1 + (sampled_occlusion[lane].x - 1) * resolved_quads[lane].occlusion_strength,
+			),
 		)
 		if hdr != nil {
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
