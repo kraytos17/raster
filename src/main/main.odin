@@ -97,6 +97,8 @@ main :: proc() {
 	gltf_missing := false
 	glyphs := terminal.Glyph_Mode.Quadrant
 	glyphs_invalid := false
+	term_protocol := ""
+	term_protocol_missing := false
 	args := os.args[1:]
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--terminal" {
@@ -115,11 +117,21 @@ main :: proc() {
 				glyphs = .Half
 			} else if index + 1 < len(args) && args[index + 1] == "quad" {
 				glyphs = .Quadrant
+			} else if index + 1 < len(args) && args[index + 1] == "braille" {
+				glyphs = .Braille
 			} else {
 				glyphs_invalid = true
 			}
 			if index + 1 < len(args) {
 				index += 1
+			}
+		}
+		if args[index] == "--term-protocol" {
+			if index + 1 < len(args) {
+				term_protocol = args[index + 1]
+				index += 1
+			} else {
+				term_protocol_missing = true
 			}
 		}
 		if args[index] == "--frames" && index + 1 < len(args) {
@@ -134,7 +146,11 @@ main :: proc() {
 		return
 	}
 	if glyphs_invalid {
-		fmt.eprintln("raster-odin: --glyphs requires 'quad' or 'half'")
+		fmt.eprintln("raster-odin: --glyphs requires 'quad', 'half', or 'braille'")
+		return
+	}
+	if term_protocol_missing {
+		fmt.eprintln("raster-odin: --term-protocol requires a value")
 		return
 	}
 
@@ -253,7 +269,7 @@ main :: proc() {
 		use_gltf      = gltf_path != "",
 	}
 	if term_mode {
-		run_terminal(&fb, &scene, camera, frame_limit, glyphs)
+		run_terminal(&fb, &scene, camera, frame_limit, glyphs, term_protocol)
 		return
 	}
 	if !sdl3.Init({.VIDEO}) {

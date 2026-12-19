@@ -19,10 +19,25 @@ CANDIDATE_MASKS := [8]int{0, 3, 5, 1, 2, 4, 6, 7}
 
 // Glyph repertoire. Quadrant doubles horizontal detail; Half uses only
 // space and the upper half block (safest on terminals that render block
-// glyphs from fonts with imperfect cell alignment).
+// glyphs from fonts with imperfect cell alignment); Braille gives 2x4
+// dotted subpixels (highest glyph resolution, dotted look). Sextant
+// glyphs are deliberately not offered: font coverage is poor.
 Glyph_Mode :: enum {
 	Quadrant,
 	Half,
+	Braille,
+}
+
+sub_dims :: proc(mode: Glyph_Mode) -> (sub_w, sub_h: int) {
+	switch mode {
+	case .Half:
+		return 1, 2
+	case .Quadrant:
+		return 2, 2
+	case .Braille:
+		return 2, 4
+	}
+	return 2, 2
 }
 
 // Upper bound on render pixels so huge terminals stay interactive.
@@ -99,6 +114,31 @@ presenter_render_size :: proc(cols, rows: int, cell_aspect: f32) -> (width, heig
 	return width, height
 }
 
+// Aspect fit of a fb_w x fb_h framebuffer into the effective cell grid at
+// sub_w x sub_h subpixels per cell, in subpixel units. Pass raw terminal
+// cols/rows (the bottom-row reserve is applied internally via
+// presenter_grid). For image protocols use sub_w = sub_h = 1, where the
+// returned units are cells.
+presenter_fit :: proc(
+	fb_w, fb_h: int,
+	cols, rows: int,
+	cell_aspect: f32,
+	sub_w, sub_h: int,
+) -> (
+	origin_x, origin_y, used_w, used_h: int,
+) {
+	ncols, nrows := presenter_grid(cols, rows)
+	r := cell_aspect > 0 ? cell_aspect : 2
+	sw := ncols * sub_w
+	sh := nrows * sub_h
+	scale := min(f32(ncols) / f32(fb_w), f32(nrows) * r / f32(fb_h))
+	used_w = clamp(int(math.round(f32(fb_w) * scale * f32(sub_w))), 1, sw)
+	used_h = clamp(int(math.round(f32(fb_h) * scale * f32(sub_h) / r)), 1, sh)
+	origin_x = (sw - used_w) / 2
+	origin_y = (sh - used_h) / 2
+	return origin_x, origin_y, used_w, used_h
+}
+
 @(private = "file")
 unpack_rgb :: proc(color: u32) -> [3]int {
 	return {int((color >> 16) & 0xFF), int((color >> 8) & 0xFF), int(color & 0xFF)}
@@ -110,10 +150,10 @@ pack_rgb :: proc(rgb: [3]int) -> u32 {
 }
 
 @(private = "file")
-mean_rgb :: proc(colors: [4][3]int, mask: int, want: bool) -> ([3]int, int) {
+mean_rgb :: proc(colors: [8][3]int, n: int, mask: int, want: bool) -> ([3]int, int) {
 	sum: [3]int
 	count := 0
-	for i in 0 ..< 4 {
+	for i in 0 ..< n {
 		in_mask := (mask >> uint(i)) & 1 == 1
 		if in_mask != want {
 			continue
@@ -138,27 +178,100 @@ square_error :: proc(a, b: [3]int) -> int {
 	dr := a[0] - b[0]
 	dg := a[1] - b[1]
 	db := a[2] - b[2]
-	return dr * dr + dg * dg + db * db
+	return 30 * dr * dr + 59 * dg * dg + 11 * db * db
 }
 
-// Picks the glyph mask and fg/bg colors minimizing squared error for one
-// 2x2 subpixel block (TL, TR, BL, BR).
+// Picks the glyph mask and fg/bg colors minimizing weighted squared error
+// for one cell's subpixels (row-major). Returns mode-specific mask bits:
+// Half/Quadrant use quadrant-mask space (Half: 0 or 3), Braille returns
+// the dot mask (bit i = subpixel i in row-major order).
 @(private = "file")
-choose_cell :: proc(colors: [4][3]int, mode: Glyph_Mode) -> (mask: int, fg, bg: u32) {
+choose_cell :: proc(
+	colors: [8][3]int,
+	sub_w, sub_h: int,
+	mode: Glyph_Mode,
+) -> (
+	bits: int,
+	fg, bg: u32,
+) {
+	n := sub_w * sub_h
+	if mode == .Braille {
+		lum: [8]int
+		total_lum := 0
+		for i in 0 ..< n {
+			lum[i] = 299 * colors[i][0] + 587 * colors[i][1] + 114 * colors[i][2]
+			total_lum += lum[i]
+		}
+
+		mask := 0
+		for i in 0 ..< n {
+			if lum[i] * n >= total_lum {
+				mask |= 1 << uint(i)
+			}
+		}
+
+		fg_mean, fg_count := mean_rgb(colors, n, mask, true)
+		bg_mean, bg_count := mean_rgb(colors, n, mask, false)
+		if fg_count == 0 {
+			fg_mean = bg_mean
+		}
+		if bg_count == 0 {
+			bg_mean = fg_mean
+		}
+
+		dot_bits := 0
+		dot_map := [8]int{0, 3, 1, 4, 2, 5, 6, 7}
+		for i in 0 ..< n {
+			if (mask >> uint(i)) & 1 == 1 {
+				dot_bits |= 1 << uint(dot_map[i])
+			}
+		}
+		return dot_bits, pack_rgb(fg_mean), pack_rgb(bg_mean)
+	}
+
+	candidates := CANDIDATE_MASKS[:]
+	candidate_count := len(candidates)
+	if mode == .Half {
+		// Two-subpixel space: uniform (0) and top-only (1), mapped to
+		// quadrant-mask values 0 and 3 for glyph-table indexing.
+		half_candidates := [2]int{0, 1}
+		best_error := max(int)
+		best_bit := 0
+		best_fg: [3]int
+		best_bg: [3]int
+		for candidate in half_candidates {
+			fg_mean, _ := mean_rgb(colors, n, candidate, true)
+			bg_mean, _ := mean_rgb(colors, n, candidate, false)
+			total := 0
+			for i in 0 ..< n {
+				if (candidate >> uint(i)) & 1 == 1 {
+					total += square_error(colors[i], fg_mean)
+				} else {
+					total += square_error(colors[i], bg_mean)
+				}
+			}
+			if total < best_error {
+				best_error = total
+				best_bit = candidate
+				best_fg = fg_mean
+				best_bg = bg_mean
+			}
+		}
+		if best_bit == 0 {
+			return 0, 0, pack_rgb(best_bg)
+		}
+		return 3, pack_rgb(best_fg), pack_rgb(best_bg)
+	}
+
 	best_error := max(int)
 	best_mask := 0
 	best_fg: [3]int
 	best_bg: [3]int
-	candidates := CANDIDATE_MASKS
-	count := len(candidates)
-	if mode == .Half {
-		count = 2 // uniform and upper-half only
-	}
-	for candidate in candidates[:count] {
-		fg_mean, _ := mean_rgb(colors, candidate, true)
-		bg_mean, _ := mean_rgb(colors, candidate, false)
+	for candidate in candidates[:candidate_count] {
+		fg_mean, _ := mean_rgb(colors, n, candidate, true)
+		bg_mean, _ := mean_rgb(colors, n, candidate, false)
 		total := 0
-		for i in 0 ..< 4 {
+		for i in 0 ..< n {
 			if (candidate >> uint(i)) & 1 == 1 {
 				total += square_error(colors[i], fg_mean)
 			} else {
@@ -178,26 +291,44 @@ choose_cell :: proc(colors: [4][3]int, mode: Glyph_Mode) -> (mask: int, fg, bg: 
 	return best_mask, pack_rgb(best_fg), pack_rgb(best_bg)
 }
 
-// Averages the source rectangle in linear light (gamma-correct), returning
-// the sRGB byte triple packed as 0x00RRGGBB.
-@(private = "file")
-box_average :: proc(fb: ^memory.Framebuffer, sx0, sy0, sx1, sy1: int) -> u32 {
-	count := (sx1 - sx0) * (sy1 - sy0)
-	if count == 1 {
-		return fb.color[sy0 * fb.width + sx0] & 0x00FF_FFFF
+// Averages the source rectangle in linear light (gamma-correct) with exact
+// fractional pixel coverage weights, returning the sRGB byte triple packed
+// as 0x00RRGGBB. Rectangles are clamped to the framebuffer; empty results
+// sample the clamped corner pixel.
+@(private)
+box_average_frac :: proc(fb: ^memory.Framebuffer, fx0, fy0, fx1, fy1: f32) -> u32 {
+	x0 := max(fx0, 0)
+	y0 := max(fy0, 0)
+	x1 := min(fx1, f32(fb.width))
+	y1 := min(fy1, f32(fb.height))
+	if x1 <= x0 || y1 <= y0 {
+		cx := clamp(int(fx0), 0, fb.width - 1)
+		cy := clamp(int(fy0), 0, fb.height - 1)
+		return fb.color[cy * fb.width + cx] & 0x00FF_FFFF
 	}
 
-	sum_r, sum_g, sum_b: f32
-	for sy in sy0 ..< sy1 {
-		for sx in sx0 ..< sx1 {
+	sum_r, sum_g, sum_b, total: f32
+	for sy in int(y0) ..< int(math.ceil(y1)) {
+		wy := min(fy1, f32(sy + 1)) - max(fy0, f32(sy))
+		if wy <= 0 {
+			continue
+		}
+		for sx in int(x0) ..< int(math.ceil(x1)) {
+			wx := min(fx1, f32(sx + 1)) - max(fx0, f32(sx))
+			if wx <= 0 {
+				continue
+			}
+
+			w := wx * wy
 			pixel := fb.color[sy * fb.width + sx]
-			sum_r += memory.srgb_byte_to_linear((pixel >> 16) & 0xFF)
-			sum_g += memory.srgb_byte_to_linear((pixel >> 8) & 0xFF)
-			sum_b += memory.srgb_byte_to_linear(pixel & 0xFF)
+			sum_r += memory.srgb_byte_to_linear((pixel >> 16) & 0xFF) * w
+			sum_g += memory.srgb_byte_to_linear((pixel >> 8) & 0xFF) * w
+			sum_b += memory.srgb_byte_to_linear(pixel & 0xFF) * w
+			total += w
 		}
 	}
 
-	inv := 1 / f32(count)
+	inv := 1 / total
 	r := memory.quantize_channel(memory.linear_to_srgb(sum_r * inv) * 255)
 	g := memory.quantize_channel(memory.linear_to_srgb(sum_g * inv) * 255)
 	b := memory.quantize_channel(memory.linear_to_srgb(sum_b * inv) * 255)
@@ -240,8 +371,9 @@ encode_frame :: proc(
 		p.rows = nrows
 	}
 
-	sw := ncols * 2
-	sh := nrows * 2
+	sub_w, sub_h := sub_dims(mode)
+	sw := ncols * sub_w
+	sh := nrows * sub_h
 	if len(p.sub) < sw * sh {
 		if p.sub != nil {
 			delete(p.sub, p.allocator)
@@ -249,13 +381,16 @@ encode_frame :: proc(
 		p.sub = make([]u32, sw * sh, p.allocator)
 	}
 
-	// Aspect fit in cell-width units: grid is ncols wide and nrows*r tall;
-	// a quadrant subpixel is 0.5 wide and r/2 tall.
-	scale := min(f32(ncols) / f32(fb.width), f32(nrows) * r / f32(fb.height))
-	used_w := clamp(int(math.round(f32(fb.width) * scale * 2)), 1, sw)
-	used_h := clamp(int(math.round(f32(fb.height) * scale * 2 / r)), 1, sh)
-	origin_x := (sw - used_w) / 2
-	origin_y := (sh - used_h) / 2
+	origin_x, origin_y, used_w, used_h := presenter_fit(
+		fb.width,
+		fb.height,
+		cols,
+		rows,
+		r,
+		sub_w,
+		sub_h,
+	)
+
 	bar := fb.color[0] & 0x00FF_FFFF
 	for gy in 0 ..< sh {
 		for gx in 0 ..< sw {
@@ -269,11 +404,11 @@ encode_frame :: proc(
 
 			rel_x := gx - origin_x
 			rel_y := gy - origin_y
-			sx0 := rel_x * fb.width / used_w
-			sx1 := min(max(sx0 + 1, (rel_x + 1) * fb.width / used_w), fb.width)
-			sy0 := rel_y * fb.height / used_h
-			sy1 := min(max(sy0 + 1, (rel_y + 1) * fb.height / used_h), fb.height)
-			p.sub[gy * sw + gx] = box_average(fb, sx0, sy0, sx1, sy1)
+			fx0 := f32(rel_x) * f32(fb.width) / f32(used_w)
+			fx1 := f32(rel_x + 1) * f32(fb.width) / f32(used_w)
+			fy0 := f32(rel_y) * f32(fb.height) / f32(used_h)
+			fy1 := f32(rel_y + 1) * f32(fb.height) / f32(used_h)
+			p.sub[gy * sw + gx] = box_average_frac(fb, fx0, fy0, fx1, fy1)
 		}
 	}
 
@@ -282,17 +417,17 @@ encode_frame :: proc(
 	last_bg: u32 = 0x100_0000
 	for cy in 0 ..< nrows {
 		for cx in 0 ..< ncols {
-			top := (cy * 2) * sw + cx * 2
-			bottom := top + sw
-			colors := [4][3]int {
-				unpack_rgb(p.sub[top]),
-				unpack_rgb(p.sub[top + 1]),
-				unpack_rgb(p.sub[bottom]),
-				unpack_rgb(p.sub[bottom + 1]),
+			colors_all: [8][3]int
+			for sy in 0 ..< sub_h {
+				for sx in 0 ..< sub_w {
+					colors_all[sy * sub_w + sx] = unpack_rgb(
+						p.sub[(cy * sub_h + sy) * sw + cx * sub_w + sx],
+					)
+				}
 			}
 
-			mask, fg, bg := choose_cell(colors, mode)
-			key := u64(1) << 63 | u64(mask) << 48 | u64(fg) << 24 | u64(bg)
+			bits, fg, bg := choose_cell(colors_all, sub_w, sub_h, mode)
+			key := u64(1) << 63 | u64(bits) << 48 | u64(fg) << 24 | u64(bg)
 			index := cy * ncols + cx
 			if p.prev[index] == key {
 				continue
@@ -303,7 +438,7 @@ encode_frame :: proc(
 				fmt.sbprintf(builder, "\x1b[%d;%dH", cy + 1, cx + 1)
 				cur_x, cur_y = cx, cy
 			}
-			if mask != 0 && fg != last_fg {
+			if bits != 0 && fg != last_fg {
 				fmt.sbprintf(
 					builder,
 					"\x1b[38;2;%d;%d;%dm",
@@ -323,8 +458,13 @@ encode_frame :: proc(
 				)
 				last_bg = bg
 			}
+			if mode == .Braille {
+				rune_buf := [3]byte{0xE2, u8(0xA0 + ((bits >> 6) & 0x3)), u8(0x80 + (bits & 0x3F))}
+				strings.write_bytes(builder, rune_buf[:])
+			} else {
+				strings.write_string(builder, QUADRANT_GLYPHS[bits])
+			}
 
-			strings.write_string(builder, QUADRANT_GLYPHS[mask])
 			cur_x += 1
 			if cur_x >= ncols {
 				cur_x = -1

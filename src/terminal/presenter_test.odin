@@ -201,3 +201,22 @@ test_presenter_render_size_fills_grid_and_caps_pixels :: proc(t: ^testing.T) {
 	tiny_w, tiny_h := presenter_render_size(1, 1, 2)
 	testing.expect(t, tiny_w >= 32 && tiny_h >= 24, "minimum size enforced")
 }
+
+@(test)
+test_encode_frame_braille_full_block :: proc(t: ^testing.T) {
+	fb := make_test_fb(t, 2, 4)
+	defer memory.framebuffer_destroy(&fb)
+	for index in 0 ..< len(fb.color) {
+		fb.color[index] = 0xFFFF0000
+	}
+
+	p := presenter_init()
+	defer presenter_destroy(&p)
+	builder := strings.builder_make()
+	defer strings.builder_destroy(&builder)
+	encode_frame(&p, &fb, 1, 2, 2, .Braille, &builder)
+	encoded := strings.to_string(builder)
+	// Single effective cell, all subpixels red: full braille block.
+	testing.expect(t, strings.contains(encoded, "⣿"), "full braille glyph emitted")
+	testing.expect(t, strings.contains(encoded, "\x1b[38;2;255;0;0m"), "red fg emitted")
+}

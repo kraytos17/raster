@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Pty regression check for the terminal presenter.
 
-Runs `./raster --terminal [--gltf MODEL]` inside a real pty and verifies:
-  * a full frame is written (no torn/truncated output on large writes),
+Runs `./raster --terminal [--gltf MODEL]` inside a real pty per protocol
+scenario (unicode fallback, kitty, sixel, iterm2 — forced via
+RASTER_TERM_PROTOCOL) and verifies:
+  * protocol framing bytes are emitted (APC image / DCS sixel / OSC 1337),
+    and glyph cells are absent in image modes,
   * wheel/arrow storms (SS3, CSI, SGR mouse) and split ESC [ A never quit,
   * resize triggers a full clear + redraw at the new grid size,
   * idle frames emit nothing,
@@ -46,68 +49,100 @@ def drain(fd, seconds):
 
 
 def alive(pid):
-    done, _ = os.waitpid(pid, os.WNOHANG)
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return False
     return done == 0
+
+
+def run_scenario(label, protocol, model, results):
+    def check(name, ok):
+        results.append((f"{label}: {name}", bool(ok)))
+
+    args = ["./raster", "--terminal"] + (["--gltf", model] if model else [])
+    os.environ["RASTER_TERM_PROTOCOL"] = protocol
+    try:
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execv(args[0], args)
+        set_size(fd, 40, 120, 1200, 800)
+
+        startup = drain(fd, 2.0)
+        check("alt screen + mouse reporting enabled", b"\x1b[?1049h" in startup and b"\x1b[?1006h" in startup)
+        if protocol == "unicode":
+            text = startup.decode("utf-8", "replace")
+            cells, rows, cols = parse(text)
+            check(f"full 120x39 cell frame written (got {cols}x{rows})", rows == 39 and cols == 120)
+            check("every cell of the grid drawn", len(cells) == 120 * 39)
+        elif protocol == "kitty":
+            check("kitty APC image emitted", b"\x1b_Ga=T" in startup)
+            check("no glyph cells in kitty mode", "▀".encode() not in startup and "▘".encode() not in startup)
+        elif protocol == "sixel":
+            check("sixel DCS emitted", b"\x1bPq" in startup and b";2;" in startup)
+            check("no glyph cells in sixel mode", "▀".encode() not in startup)
+        elif protocol == "iterm2":
+            check("iterm2 OSC image emitted", b"\x1b]1337;File=" in startup)
+            check("no glyph cells in iterm2 mode", "▀".encode() not in startup)
+
+        # What scrolling produces: SS3 arrows, CSI arrows, SGR wheel events.
+        os.write(
+            fd,
+            b"\x1bOA" * 6 + b"\x1bOB" * 3 + b"\x1b[A" * 2 + b"\x1b[<64;5;5M" * 4 + b"\x1b[<65;5;5M" * 2,
+        )
+        moved = drain(fd, 1.0)
+        check("alive after wheel/arrow storm", alive(pid))
+        check("redrew after movement", len(moved) > 0)
+
+        os.write(fd, b"\x1b")
+        time.sleep(0.02)
+        os.write(fd, b"[A")
+        drain(fd, 0.3)
+        check("alive after split ESC [ A", alive(pid))
+
+        if protocol == "unicode":
+            os.write(fd, b"g")
+            toggled = drain(fd, 0.6)
+            check("glyph toggle redraws without quitting", alive(pid) and len(toggled) > 0)
+            os.write(fd, b"g")
+            drain(fd, 0.4)
+
+        set_size(fd, 30, 80, 640, 540)
+        resized = drain(fd, 1.0)
+        check("resize clears the screen", b"\x1b[2J" in resized)
+        if protocol == "unicode":
+            _, rrows, rcols = parse(resized.decode("utf-8", "replace"))
+            check(f"resize redraws full 80x29 grid (got {rcols}x{rrows})", rrows == 29 and rcols == 80)
+        elif protocol == "kitty":
+            check("resize redraws kitty image", b"\x1b_Ga=T" in resized)
+        elif protocol == "sixel":
+            check("resize redraws sixel image", b"\x1bPq" in resized)
+        elif protocol == "iterm2":
+            check("resize redraws iterm2 image", b"\x1b]1337;File=" in resized)
+        check("alive after resize", alive(pid))
+
+        idle = drain(fd, 1.0)
+        check(f"idle emits nothing (got {len(idle)} bytes)", len(idle) == 0)
+
+        os.write(fd, b"\x1b")
+        tail = drain(fd, 1.5)
+        check("lone ESC exits", not alive(pid))
+        restored = b"\x1b[?1049l" in tail and b"\x1b[?25h" in tail and b"\x1b[?1006l" in tail
+        if protocol == "kitty":
+            restored = restored and b"\x1b_Ga=d" in tail
+        check("terminal state restored on exit", restored)
+        if alive(pid):
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+    finally:
+        del os.environ["RASTER_TERM_PROTOCOL"]
 
 
 def main():
     model = sys.argv[1] if len(sys.argv) > 1 else None
-    args = ["./raster", "--terminal"] + (["--gltf", model] if model else [])
-
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execv(args[0], args)
-    set_size(fd, 40, 120, 1200, 800)
-
     results = []
-
-    def check(name, ok):
-        results.append((name, bool(ok)))
-
-    startup = drain(fd, 2.0)
-    check("alt screen + mouse reporting enabled", b"\x1b[?1049h" in startup and b"\x1b[?1006h" in startup)
-    cells, rows, cols = parse(startup.decode("utf-8", "replace"))
-    check(f"full 120x39 cell frame written (got {cols}x{rows})", rows == 39 and cols == 120)
-    check("every cell of the grid drawn", len(cells) == 120 * 39)
-
-    # What scrolling produces: SS3 arrows, CSI arrows, SGR wheel events.
-    os.write(
-        fd,
-        b"\x1bOA" * 6 + b"\x1bOB" * 3 + b"\x1b[A" * 2 + b"\x1b[<64;5;5M" * 4 + b"\x1b[<65;5;5M" * 2,
-    )
-    moved = drain(fd, 1.0)
-    check("alive after wheel/arrow storm", alive(pid))
-    check("redrew after movement", len(moved) > 0)
-
-    os.write(fd, b"\x1b")
-    time.sleep(0.02)
-    os.write(fd, b"[A")
-    drain(fd, 0.3)
-    check("alive after split ESC [ A", alive(pid))
-
-    os.write(fd, b"g")
-    toggled = drain(fd, 0.6)
-    check("glyph toggle redraws without quitting", alive(pid) and len(toggled) > 0)
-    os.write(fd, b"g")
-    drain(fd, 0.4)
-
-    set_size(fd, 30, 80, 640, 540)
-    resized = drain(fd, 1.0)
-    check("resize clears the screen", b"\x1b[2J" in resized)
-    _, rrows, rcols = parse(resized.decode("utf-8", "replace"))
-    check(f"resize redraws full 80x29 grid (got {rcols}x{rrows})", rrows == 29 and rcols == 80)
-    check("alive after resize", alive(pid))
-
-    idle = drain(fd, 1.0)
-    check(f"idle emits nothing (got {len(idle)} bytes)", len(idle) == 0)
-
-    os.write(fd, b"\x1b")
-    tail = drain(fd, 1.5)
-    check("lone ESC exits", not alive(pid))
-    check(
-        "terminal state restored on exit",
-        b"\x1b[?1049l" in tail and b"\x1b[?25h" in tail and b"\x1b[?1006l" in tail,
-    )
+    for protocol in ("unicode", "kitty", "sixel", "iterm2"):
+        run_scenario(protocol, protocol, model, results)
 
     failed = 0
     for name, ok in results:
