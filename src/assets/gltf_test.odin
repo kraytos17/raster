@@ -772,3 +772,81 @@ test_gltf_occlusion_texture_not_object :: proc(t: ^testing.T) {
 	_, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.MalformedGltf)
 }
+
+@(private = "file")
+skin_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 266)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+skin_triangle_json :: proc(with_weights: bool) -> string {
+	weights_attr := `,"WEIGHTS_0":3` if with_weights else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2`,
+			weights_attr,
+			`},"indices":4}]}],`,
+			`"buffers":[{"byteLength":266}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
+	bin := skin_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(skin_triangle_json(true), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, len(mesh.positions), 3)
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{10, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{6, 10, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 21, 0})
+	for normal in mesh.normals {
+		testing.expect_value(t, normal, vmath.Vec3f{0, 0, 1})
+	}
+}
+
+@(test)
+test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
+	bin := skin_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(skin_triangle_json(false), bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
+}
