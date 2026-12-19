@@ -14,6 +14,11 @@ PI :: f32(math.PI)
 MINIMUM_ALPHA :: f32(0.045)
 MINIMUM_COSINE :: f32(1.0e-6)
 
+Alpha_Mode :: enum {
+	Opaque,
+	Mask,
+}
+
 Material :: struct {
 	base_color:           vmath.Vec3f, // linear-light RGB
 	metallic:             f32,
@@ -25,11 +30,19 @@ Material :: struct {
 	emissive:             vmath.Vec3f,
 	occlusion_strength:   f32,
 	double_sided:         bool,
+	alpha:                f32,
+	alpha_cutoff:         f32,
+	alpha_mode:           Alpha_Mode,
 }
 
 // Default material: white base, metallic 0, roughness 1 (C++ defaults).
 material_default :: proc() -> Material {
-	return Material{base_color = {1, 1, 1}, perceptual_roughness = 1}
+	return Material {
+		base_color = {1, 1, 1},
+		perceptual_roughness = 1,
+		alpha = 1,
+		alpha_cutoff = 0.5,
+	}
 }
 
 Parameters :: struct {
@@ -297,5 +310,8 @@ resolve_textured_material :: proc(
 		emissive = factors.emissive,
 		occlusion_strength = vmath.saturate(factors.occlusion_strength),
 		double_sided = factors.double_sided,
+		alpha = factors.alpha,
+		alpha_cutoff = vmath.saturate(factors.alpha_cutoff),
+		alpha_mode = factors.alpha_mode,
 	}
 }

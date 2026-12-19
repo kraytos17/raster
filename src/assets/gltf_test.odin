@@ -981,3 +981,71 @@ test_gltf_double_sided :: proc(t: ^testing.T) {
 	_, err_bad := parse_ds(t, bin, png, `"doubleSided":5`)
 	testing.expect_value(t, err_bad, Asset_Error.MalformedGltf)
 }
+
+@(test)
+test_gltf_alpha_cutoff :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	parse_alpha :: proc(
+		t: ^testing.T,
+		bin: []byte,
+		png: []byte,
+		extra: string,
+		factor_alpha: bool,
+	) -> (
+		pbr.Material,
+		Asset_Error,
+	) {
+		extra_part := strings.concatenate([]string{",", extra}, context.temp_allocator)
+		if extra == "" {
+			extra_part = ""
+		}
+		json_text := strings_replace(
+			triangle_json(len(bin), len(png), "", ""),
+			`"baseColorTexture":{"index":0}}}]`,
+			strings.concatenate(
+				[]string{`"baseColorTexture":{"index":0}}`, extra_part, `}]`},
+				context.temp_allocator,
+			),
+		)
+		if factor_alpha {
+			json_text = strings_replace(
+				json_text,
+				`"baseColorFactor":[1,0.5,0.25,1]`,
+				`"baseColorFactor":[1,0.5,0.25,0.75]`,
+			)
+		}
+		glb := build_glb(json_text, bin)
+		defer delete(glb)
+		submeshes, err := parse_gltf_bytes(glb, ".")
+		if err != .None {
+			return {}, err
+		}
+		defer gltf_submeshes_destroy(&submeshes)
+		testing.expect_value(t, len(submeshes), 1)
+		return submeshes[0].material.factors, .None
+	}
+
+	mask_factors, mask_err := parse_alpha(
+		t,
+		bin,
+		png,
+		`"alphaMode":"MASK","alphaCutoff":0.25`,
+		true,
+	)
+	testing.expect_value(t, mask_err, Asset_Error.None)
+	testing.expect_value(t, mask_factors.alpha_mode, pbr.Alpha_Mode.Mask)
+	testing.expect_value(t, mask_factors.alpha_cutoff, f32(0.25))
+	testing.expect_value(t, mask_factors.alpha, f32(0.75))
+
+	_, blend_err := parse_alpha(t, bin, png, `"alphaMode":"BLEND"`, false)
+	testing.expect_value(t, blend_err, Asset_Error.UnsupportedGltf)
+
+	default_factors, default_err := parse_alpha(t, bin, png, "", false)
+	testing.expect_value(t, default_err, Asset_Error.None)
+	testing.expect_value(t, default_factors.alpha_mode, pbr.Alpha_Mode.Opaque)
+	testing.expect_value(t, default_factors.alpha, f32(1))
+}

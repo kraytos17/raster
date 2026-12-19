@@ -2165,6 +2165,32 @@ gltf_decode_material :: proc(
 		}
 		material.factors.double_sided = bool(ds)
 	}
+	if mode_value, present := gltf_field(mat_obj, "alphaMode"); present {
+		mode_name, mode_ok := mode_value.(json.String)
+		if !mode_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+		switch mode_name {
+		case "OPAQUE":
+		case "MASK":
+			material.factors.alpha_mode = .Mask
+		case "BLEND":
+			loaded_pbr_material_destroy(&material)
+			return {}, .UnsupportedGltf
+		case:
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+	}
+	if _, present := gltf_field(mat_obj, "alphaCutoff"); present {
+		cutoff, cutoff_err := gltf_factor_number(mat_obj, "alphaCutoff", 0.5)
+		if cutoff_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, cutoff_err
+		}
+		material.factors.alpha_cutoff = vmath.saturate(f32(cutoff))
+	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {
@@ -2196,6 +2222,14 @@ gltf_decode_material :: proc(
 			vmath.saturate(f32(channels[0])),
 			vmath.saturate(f32(channels[1])),
 			vmath.saturate(f32(channels[2])),
+		}
+		if len(factor) == 4 {
+			alpha_num, alpha_ok := gltf_float(factor[3])
+			if !alpha_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+			material.factors.alpha = vmath.saturate(f32(alpha_num))
 		}
 	}
 

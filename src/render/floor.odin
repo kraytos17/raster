@@ -349,10 +349,15 @@ store_diffuse_quad :: proc(
 	red, green, blue: [4]f32
 	ndotl: [4]f32
 	lane_sun: [4]f32
+	discarded: [4]bool
 	for lane in 0 ..< 4 {
 		red[lane] = f32((packed[lane] >> 16) & 0xFF) / 255
 		green[lane] = f32((packed[lane] >> 8) & 0xFF) / 255
 		blue[lane] = f32(packed[lane] & 0xFF) / 255
+		discarded[lane] =
+			shader.material.alpha_mode == .Mask &&
+			f32((packed[lane] >> 24) & 0xFF) / 255 * shader.material.alpha <
+				shader.material.alpha_cutoff
 		normal := vmath.normalize(samples[lane].normal)
 		ndotl[lane] = vmath.dot(normal, shader.sun_direction)
 		lit :=
@@ -398,7 +403,7 @@ store_diffuse_quad :: proc(
 		lit_g := transmute([4]f32)lit_green
 		lit_b := transmute([4]f32)lit_blue
 		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
 				continue
 			}
 
@@ -412,7 +417,7 @@ store_diffuse_quad :: proc(
 
 	lit_pixels := wide.quantize_pack4(lit_red, lit_green, lit_blue)
 	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
+		if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
 			continue
 		}
 		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = lit_pixels[lane]
@@ -987,6 +992,14 @@ store_pbr_quad :: proc(
 		)
 	}
 
+	sampled_alpha: [4]f32 = {1, 1, 1, 1}
+	if shader.material.alpha_mode == .Mask {
+		packed_alpha := memory.texture_sample_trilinear_quad4(shader.texture, u, v, lod)
+		for lane in 0 ..< 4 {
+			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
+		}
+	}
+
 	surf_normals: [4]vmath.Vec3f
 	if use_normal_map {
 		// Transpose to SoA, perturb all four lanes identically, transpose
@@ -1051,6 +1064,8 @@ store_pbr_quad :: proc(
 			resolved_quads[lane].emissive.y * sampled_emissive[lane].y,
 			resolved_quads[lane].emissive.z * sampled_emissive[lane].z,
 		}
+
+		resolved_quads[lane].alpha *= sampled_alpha[lane]
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
@@ -1181,6 +1196,10 @@ store_pbr_quad :: proc(
 	}
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+		if resolved_quads[lane].alpha_mode == .Mask &&
+		   resolved_quads[lane].alpha < resolved_quads[lane].alpha_cutoff {
 			continue
 		}
 

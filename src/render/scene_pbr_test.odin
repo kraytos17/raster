@@ -1076,3 +1076,64 @@ test_double_sided_renders_backface :: proc(t: ^testing.T) {
 	testing.expect(t, double_pixel != SCENE_CLEAR_COLOR, "double-sided renders backface")
 	testing.expect(t, double_pixel != front_pixel, "flipped normal shades differently")
 }
+
+@(test)
+test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+
+	transparent := make_pbr_test_texture(t, 0x00FFFFFF, .Srgb)
+	defer memory.texture_destroy(&transparent)
+	opaque := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&opaque)
+
+	mask_material := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+		alpha = 1,
+		alpha_cutoff = 0.5,
+		alpha_mode = .Mask,
+	}
+
+	pbr_clear := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &transparent},
+		mask_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&pbr_clear)
+	testing.expect_value(t, pbr_clear.color[32 * 64 + 32], SCENE_CLEAR_COLOR)
+
+	pbr_opaque := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &opaque},
+		mask_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&pbr_opaque)
+	testing.expect(t, pbr_opaque.color[32 * 64 + 32] != SCENE_CLEAR_COLOR, "opaque alpha kept")
+
+	diffuse_clear := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &transparent},
+		mask_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Diffuse,
+	)
+	defer memory.framebuffer_destroy(&diffuse_clear)
+	testing.expect_value(t, diffuse_clear.color[32 * 64 + 32], SCENE_CLEAR_COLOR)
+}
