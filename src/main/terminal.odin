@@ -281,6 +281,8 @@ run_terminal :: proc(
 			}
 			continue
 		}
+
+		scene.anim_time += 1.0 / 30.0
 		if !render_app_scene(scene, fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break

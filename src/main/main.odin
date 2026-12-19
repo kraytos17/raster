@@ -25,6 +25,7 @@ App_Scene :: struct {
 	shadow:        ^render.Shadow_Map,
 	prepared:      ^[dynamic]render.Prepared_Triangle,
 	use_gltf:      bool,
+	anim_time:     f32,
 }
 
 render_app_scene :: proc(
@@ -56,6 +57,8 @@ render_app_scene :: proc(
 			if sub.material.has_environment {
 				textures.environment = &sub.material.environment
 			}
+
+			assets.gltf_apply_animation(sub, scene.anim_time)
 			if !render.render_scene_tiled(
 				fb,
 				&sub.mesh,
@@ -109,11 +112,7 @@ framed_camera_from_bounds :: proc(
 			}
 		}
 	}
-	return {
-		position = {center.x, center.y, center.z + dist},
-		focus = center,
-		has_focus = true,
-	}
+	return {position = {center.x, center.y, center.z + dist}, focus = center, has_focus = true}
 }
 
 gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
@@ -400,6 +399,8 @@ main :: proc() {
 		if keys[int(sdl3.Scancode.Q)] {
 			camera.position.y -= speed
 		}
+
+		scene.anim_time += frame_dt
 		if !render_app_scene(&scene, &fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			return

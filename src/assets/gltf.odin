@@ -681,6 +681,422 @@ gltf_accessor_mat4s :: proc(
 }
 
 @(private = "file")
+gltf_rigs_cleanup :: proc(
+	state: ^Gltf_Build_State,
+	parents: []int,
+	rest_t: []vmath.Vec3f,
+	rest_r: []vmath.Vec4f,
+	rest_s: []vmath.Vec3f,
+	rest_local: []vmath.Mat4f,
+	anim: ^Gltf_Animation,
+) {
+	delete(parents)
+	delete(rest_t)
+	delete(rest_r)
+	delete(rest_s)
+	delete(rest_local)
+	for sampler in anim.samplers {
+		delete(sampler.times)
+		delete(sampler.output)
+	}
+
+	delete(anim.samplers)
+	delete(anim.channels)
+	for rig in state.rigs {
+		gltf_skin_rig_destroy(rig)
+	}
+
+	delete(state.rigs)
+	state.rigs = nil
+}
+
+// Builds one Skin_Rig per skin plus the shared hierarchy/rest/animation
+// arrays (owned by rig 0). Only called when the document has skins.
+@(private = "file")
+gltf_build_rigs :: proc(
+	state: ^Gltf_Build_State,
+	nodes: json.Array,
+	skins: json.Array,
+	allocator: runtime.Allocator,
+) -> Asset_Error {
+	doc := state.doc
+	node_count := len(nodes)
+	parents := make([]int, node_count, allocator)
+	rest_t := make([]vmath.Vec3f, node_count, allocator)
+	rest_r := make([]vmath.Vec4f, node_count, allocator)
+	rest_s := make([]vmath.Vec3f, node_count, allocator)
+	rest_local := make([]vmath.Mat4f, node_count, allocator)
+	anim: Gltf_Animation
+
+	for i in 0 ..< node_count {
+		parents[i] = -1
+	}
+	for i in 0 ..< node_count {
+		node, node_err := gltf_object_at(nodes, i)
+		if node_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return node_err
+		}
+
+		translation, t_err := gltf_number_array(node, "translation", 3, {0, 0, 0})
+		if t_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return t_err
+		}
+
+		rotation, r_err := gltf_number_array(node, "rotation", 4, {0, 0, 0, 1})
+		if r_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return r_err
+		}
+
+		scale, s_err := gltf_number_array(node, "scale", 3, {1, 1, 1})
+		if s_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return s_err
+		}
+
+		rest_t[i] = {f32(translation[0]), f32(translation[1]), f32(translation[2])}
+		rest_r[i] = {f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
+		rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}
+		local_matrix, local_err := gltf_node_matrix(node)
+		if local_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return local_err
+		}
+
+		rest_local[i] = local_matrix
+		if children_value, present := gltf_field(node, "children"); present {
+			children, children_ok := gltf_as_array(children_value)
+			if !children_ok {
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				return .MalformedGltf
+			}
+			for child_value in children {
+				child, child_ok := gltf_int(child_value)
+				if !child_ok || child < 0 || child >= node_count {
+					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+					return .MalformedGltf
+				}
+				parents[child] = i
+			}
+		}
+	}
+
+	has_anim := false
+	if anims_value, has_anims := gltf_field(doc.root, "animations"); has_anims {
+		anims, anims_ok := gltf_as_array(anims_value)
+		if !anims_ok {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return .MalformedGltf
+		}
+		if len(anims) > 0 {
+			anim_obj, anim_obj_err := gltf_object_at(anims, 0)
+			if anim_obj_err != .None {
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				return anim_obj_err
+			}
+
+			samplers_value, has_samplers := gltf_field(anim_obj, "samplers")
+			channels_value, has_channels := gltf_field(anim_obj, "channels")
+			if has_samplers || has_channels {
+				sampler_values, samplers_ok := gltf_as_array(samplers_value)
+				channel_values, channels_ok := gltf_as_array(channels_value)
+				if !samplers_ok || !channels_ok {
+					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+					return .MalformedGltf
+				}
+
+				anim.samplers = make([]Gltf_Sampler, len(sampler_values), allocator)
+				for si in 0 ..< len(sampler_values) {
+					sampler_obj, sampler_ok := gltf_as_object(sampler_values[si])
+					if !sampler_ok {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+
+					input_index, input_err := gltf_int_field(sampler_obj, "input", -1)
+					output_index, output_err := gltf_int_field(sampler_obj, "output", -1)
+					if input_err != .None ||
+					   output_err != .None ||
+					   input_index < 0 ||
+					   output_index < 0 {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+
+					interp_value, has_interp := gltf_field(sampler_obj, "interpolation")
+					interp_name, interp_ok := interp_value.(json.String)
+					interpolation: Gltf_Anim_Interpolation
+					if !has_interp || (interp_ok && interp_name == "LINEAR") {
+						interpolation = .Linear
+					} else if interp_ok && interp_name == "STEP" {
+						interpolation = .Step
+					} else if interp_ok && interp_name == "CUBICSPLINE" {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .UnsupportedGltf
+					} else {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+
+					times, _, time_comps, times_err := gltf_accessor_f32(doc, input_index)
+					if times_err != .None || time_comps != 1 {
+						if times != nil {
+							delete(times, doc.allocator)
+						}
+
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf if times_err == .None else times_err
+					}
+
+					output, _, out_comps, out_read_err := gltf_accessor_f32(doc, output_index)
+					if out_read_err != .None {
+						delete(times, doc.allocator)
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return out_read_err
+					}
+					anim.samplers[si] = {
+						times         = times,
+						output        = output,
+						components    = out_comps,
+						interpolation = interpolation,
+					}
+					if len(times) > 0 {
+						anim.duration = max(anim.duration, times[len(times) - 1])
+					}
+				}
+
+				anim.channels = make([]Gltf_Channel, len(channel_values), allocator)
+				for ci in 0 ..< len(channel_values) {
+					channel_obj, channel_ok := gltf_as_object(channel_values[ci])
+					if !channel_ok {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+
+					target_value, has_target := gltf_field(channel_obj, "target")
+					target, target_ok := gltf_as_object(target_value)
+					sampler_index, sampler_err := gltf_int_field(channel_obj, "sampler", -1)
+					node_index, node_err := gltf_int_field(target, "node", -1)
+					path_value, has_path := gltf_field(target, "path")
+					path_name, path_ok := path_value.(json.String)
+					if !has_target ||
+					   !target_ok ||
+					   sampler_err != .None ||
+					   node_err != .None ||
+					   sampler_index < 0 ||
+					   sampler_index >= len(anim.samplers) ||
+					   node_index < 0 ||
+					   node_index >= node_count ||
+					   !has_path ||
+					   !path_ok {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+
+					path: Gltf_Anim_Path
+					expected_comps := 3
+					switch path_name {
+					case "translation":
+						path = .Translation
+					case "rotation":
+						path = .Rotation
+						expected_comps = 4
+					case "scale":
+						path = .Scale
+					case:
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+					if anim.samplers[sampler_index].components != expected_comps {
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
+					}
+					anim.channels[ci] = {
+						sampler = sampler_index,
+						node    = node_index,
+						path    = path,
+					}
+				}
+				has_anim = len(anim.channels) > 0
+			}
+		}
+	}
+
+	state.rigs = make([]^Skin_Rig, len(skins), allocator)
+	for skin_index in 0 ..< len(skins) {
+		skin, skin_obj_err := gltf_object_at(skins, skin_index)
+		if skin_obj_err != .None {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return skin_obj_err
+		}
+
+		joints_field, has_joints_field := gltf_field(skin, "joints")
+		joint_values, joints_ok := gltf_as_array(joints_field)
+		if !has_joints_field || !joints_ok || len(joint_values) == 0 {
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return .MalformedGltf
+		}
+
+		joint_nodes := make([]int, len(joint_values), allocator)
+		for j in 0 ..< len(joint_values) {
+			jn, jn_ok := gltf_int(joint_values[j])
+			if !jn_ok || jn < 0 || jn >= node_count {
+				delete(joint_nodes, allocator)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				return .MalformedGltf
+			}
+			joint_nodes[j] = jn
+		}
+
+		ibms := make([]vmath.Mat4f, len(joint_nodes), allocator)
+		for j in 0 ..< len(ibms) {
+			ibms[j] = vmath.identity4f()
+		}
+
+		ibm_index, ibm_err := gltf_int_field(skin, "inverseBindMatrices", -1)
+		if ibm_err != .None {
+			delete(joint_nodes, allocator)
+			delete(ibms, allocator)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			return ibm_err
+		}
+		if ibm_index >= 0 {
+			ibm_values, ibm_count, ibm_read_err := gltf_accessor_mat4s(doc, ibm_index)
+			if ibm_read_err != .None {
+				delete(joint_nodes, allocator)
+				delete(ibms, allocator)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				return ibm_read_err
+			}
+			if ibm_count != len(joint_nodes) {
+				delete(joint_nodes, allocator)
+				delete(ibms, allocator)
+				delete(ibm_values, doc.allocator)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				return .MalformedGltf
+			}
+
+			delete(ibms, allocator)
+			ibms = ibm_values
+		}
+
+		rig := new(Skin_Rig, allocator)
+		rig.joint_nodes = joint_nodes
+		rig.ibms = ibms
+		rig.scratch_t = make([]vmath.Vec3f, node_count, allocator)
+		rig.scratch_r = make([]vmath.Vec4f, node_count, allocator)
+		rig.scratch_s = make([]vmath.Vec3f, node_count, allocator)
+		rig.scratch_locals = make([]vmath.Mat4f, node_count, allocator)
+		rig.scratch_mats = make([]vmath.Mat4f, len(joint_nodes), allocator)
+		rig.scratch_path = make([]int, node_count, allocator)
+		state.rigs[skin_index] = rig
+	}
+	if len(state.rigs) > 0 {
+		owner := state.rigs[0]
+		owner.parents = parents
+		owner.rest_t = rest_t
+		owner.rest_r = rest_r
+		owner.rest_s = rest_s
+		owner.rest_local = rest_local
+		owner.anim = anim
+		owner.has_anim = has_anim
+		owner.owns_shared = true
+		for rig in state.rigs[1:] {
+			rig.parents = parents
+			rig.rest_t = rest_t
+			rig.rest_r = rest_r
+			rig.rest_s = rest_s
+			rig.rest_local = rest_local
+			rig.anim = anim
+			rig.has_anim = has_anim
+		}
+	}
+	return .None
+}
+
+@(private = "file")
 gltf_number_array :: proc(
 	obj: json.Object,
 	key: string,
@@ -769,19 +1185,20 @@ gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4f, Asset_Error) {
 	if s_err != .None {
 		return {}, s_err
 	}
-
-	rot := gltf_quat_matrix(f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3]))
-	scale_mat := vmath.Mat4f {
-		{f32(scale[0]), 0, 0, 0},
-		{0, f32(scale[1]), 0, 0},
-		{0, 0, f32(scale[2]), 0},
-		{0, 0, 0, 1},
-	}
-	return vmath.mul_mat_mat(
-			vmath.translation4f({f32(translation[0]), f32(translation[1]), f32(translation[2])}),
-			vmath.mul_mat_mat(rot, scale_mat),
+	return gltf_trs_matrix(
+			{f32(translation[0]), f32(translation[1]), f32(translation[2])},
+			{f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])},
+			{f32(scale[0]), f32(scale[1]), f32(scale[2])},
 		),
 		.None
+}
+
+gltf_trs_matrix :: proc(t: vmath.Vec3f, q: vmath.Vec4f, s: vmath.Vec3f) -> vmath.Mat4f {
+	scale_mat := vmath.Mat4f{{s.x, 0, 0, 0}, {0, s.y, 0, 0}, {0, 0, s.z, 0}, {0, 0, 0, 1}}
+	return vmath.mul_mat_mat(
+		vmath.translation4f(t),
+		vmath.mul_mat_mat(gltf_quat_matrix(q.x, q.y, q.z, q.w), scale_mat),
+	)
 }
 
 // Inverse-transpose of the upper 3x3, returned as rows, plus determinant.
@@ -819,8 +1236,17 @@ gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determi
 }
 
 Gltf_Submesh :: struct {
-	mesh:     Mesh,
-	material: Loaded_Pbr_Material,
+	mesh:                Mesh,
+	material:            Loaded_Pbr_Material,
+	bind_positions:      [dynamic]vmath.Vec3f,
+	bind_normals:        [dynamic]vmath.Vec3f,
+	bind_tangents:       [dynamic]vmath.Vec4f,
+	bind_joints:         [dynamic]u32,
+	bind_weights:        [dynamic]f32,
+	skin_rig:            ^Skin_Rig,
+	rig_owned:           bool,
+	bind_normals_valid:  bool,
+	bind_tangents_valid: bool,
 }
 
 @(private = "file")
@@ -828,6 +1254,10 @@ Gltf_Prim_Record :: struct {
 	vert_start, vert_count:   int,
 	index_start, index_count: int,
 	material_index:           int,
+	skin_index:               int,
+	skinned:                  bool,
+	has_normals:              bool,
+	has_tangents:             bool,
 }
 
 Gltf_Build_State :: struct {
@@ -838,6 +1268,12 @@ Gltf_Build_State :: struct {
 	path:                [dynamic]int,
 	node_worlds:         [dynamic]vmath.Mat4f,
 	skip_meshes:         bool,
+	bind_positions:      [dynamic]vmath.Vec3f,
+	bind_normals:        [dynamic]vmath.Vec3f,
+	bind_tangents:       [dynamic]vmath.Vec4f,
+	bind_joints:         [dynamic]u32,
+	bind_weights:        [dynamic]f32,
+	rigs:                []^Skin_Rig,
 	any_tangent_missing: bool,
 }
 
@@ -847,6 +1283,16 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 	delete(state.needs_normals)
 	delete(state.path)
 	delete(state.node_worlds)
+	delete(state.bind_positions)
+	delete(state.bind_normals)
+	delete(state.bind_tangents)
+	delete(state.bind_joints)
+	delete(state.bind_weights)
+	for rig in state.rigs {
+		gltf_skin_rig_destroy(rig)
+	}
+
+	delete(state.rigs)
 	delete(state.records)
 }
 
@@ -1096,6 +1542,7 @@ gltf_append_primitive :: proc(
 	for vertex in 0 ..< vertex_count {
 		src := vertex * 3
 		transform := world
+		skin_weights: [4]f32
 		if skin_mats != nil {
 			sum: f32
 			for c in 0 ..< 4 {
@@ -1113,6 +1560,7 @@ gltf_append_primitive :: proc(
 				}
 
 				w := weight_values[vertex * 4 + c] / sum
+				skin_weights[c] = w
 				if w == 0 {
 					continue
 				}
@@ -1176,6 +1624,44 @@ gltf_append_primitive :: proc(
 		} else {
 			append(&state.mesh.colors, vmath.Vec4f{1, 1, 1, 1})
 		}
+		// Bind-pose mirrors (raw local space) for animation re-skinning.
+		append(
+			&state.bind_positions,
+			vmath.Vec3f{positions[src], positions[src + 1], positions[src + 2]},
+		)
+		if has_normals {
+			append(
+				&state.bind_normals,
+				vmath.Vec3f{normals[src], normals[src + 1], normals[src + 2]},
+			)
+		} else {
+			append(&state.bind_normals, vmath.Vec3f{0, 0, 1})
+		}
+		if has_tangents {
+			bt_src := vertex * 4
+			append(
+				&state.bind_tangents,
+				vmath.Vec4f {
+					tangents[bt_src],
+					tangents[bt_src + 1],
+					tangents[bt_src + 2],
+					tangents[bt_src + 3],
+				},
+			)
+		} else {
+			append(&state.bind_tangents, vmath.Vec4f{1, 0, 0, 1})
+		}
+		if skin_mats != nil {
+			for c in 0 ..< 4 {
+				append(&state.bind_joints, joint_values[vertex * 4 + c])
+				append(&state.bind_weights, skin_weights[c])
+			}
+		} else {
+			for c in 0 ..< 4 {
+				append(&state.bind_joints, 0)
+				append(&state.bind_weights, f32(1) if c == 0 else f32(0))
+			}
+		}
 	}
 	if !has_normals {
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
@@ -1221,6 +1707,10 @@ gltf_append_primitive :: proc(
 			index_start = index_start,
 			index_count = len(state.mesh.indices) - index_start,
 			material_index = material_index,
+			skin_index = skin_index,
+			skinned = skin_mats != nil,
+			has_normals = has_normals,
+			has_tangents = has_tangents,
 		},
 	)
 	return .None
@@ -1860,6 +2350,20 @@ parse_gltf_bytes :: proc(
 	for &node_world in state.node_worlds {
 		node_world = vmath.identity4f()
 	}
+	if skins_array, skins_err := gltf_array_field(doc.root, "skins");
+	   skins_err == .None && len(skins_array) > 0 {
+		if rig_err := gltf_build_rigs(&state, nodes_array, skins_array, allocator);
+		   rig_err != .None {
+			gltf_build_destroy(&state)
+			return {}, rig_err
+		}
+	}
+
+	state.bind_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.bind_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
+	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
 
 	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 	state.mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
@@ -1938,6 +2442,7 @@ parse_gltf_bytes :: proc(
 	sub_list := make([dynamic]Gltf_Submesh, 0, 4, allocator)
 	bucket_materials := make([dynamic]int, 0, 4, allocator)
 	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
+	rig_taken := make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
 		bucket := -1
 		for bi in 0 ..< len(bucket_materials) {
@@ -1957,6 +2462,11 @@ parse_gltf_bytes :: proc(
 			new_mesh.tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			new_mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
+			sub_list[bucket].bind_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].bind_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+			sub_list[bucket].bind_joints = make([dynamic]u32, 0, 64, allocator)
+			sub_list[bucket].bind_weights = make([dynamic]f32, 0, 64, allocator)
 		}
 
 		bucket_mesh := &sub_list[bucket].mesh
@@ -1983,6 +2493,30 @@ parse_gltf_bytes :: proc(
 			&bucket_mesh.colors,
 			..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
 		)
+		if record.skinned {
+			bsub := &sub_list[bucket]
+			range_end := record.vert_start + record.vert_count
+			append(&bsub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
+			append(&bsub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
+			append(&bsub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
+			append(&bsub.bind_joints, ..state.bind_joints[record.vert_start * 4:range_end * 4])
+			append(&bsub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
+			first_claim := bsub.skin_rig == nil
+			if record.skin_index >= 0 && record.skin_index < len(state.rigs) {
+				bsub.skin_rig = state.rigs[record.skin_index]
+				if first_claim && !rig_taken[record.skin_index] {
+					rig_taken[record.skin_index] = true
+					bsub.rig_owned = true
+				}
+			}
+			if first_claim {
+				bsub.bind_normals_valid = record.has_normals
+				bsub.bind_tangents_valid = record.has_tangents
+			} else {
+				bsub.bind_normals_valid &&= record.has_normals
+				bsub.bind_tangents_valid &&= record.has_tangents
+			}
+		}
 		for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
 			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
 		}
@@ -1991,6 +2525,18 @@ parse_gltf_bytes :: proc(
 		decoded, material_err := gltf_decode_material(&doc, bucket_materials[bi])
 		if material_err != .None {
 			gltf_submeshes_destroy(&sub_list)
+			for ri in 0 ..< len(state.rigs) {
+				if !rig_taken[ri] {
+					gltf_skin_rig_destroy(state.rigs[ri])
+				}
+			}
+
+			delete(state.rigs)
+			delete(state.bind_positions)
+			delete(state.bind_normals)
+			delete(state.bind_tangents)
+			delete(state.bind_joints)
+			delete(state.bind_weights)
 			delete(state.records)
 			delete(bucket_materials)
 			mesh_destroy(&state.mesh)
@@ -1998,7 +2544,18 @@ parse_gltf_bytes :: proc(
 		}
 		sub_list[bi].material = decoded
 	}
+	for ri in 0 ..< len(state.rigs) {
+		if !rig_taken[ri] {
+			gltf_skin_rig_destroy(state.rigs[ri])
+		}
+	}
 
+	delete(state.rigs)
+	delete(state.bind_positions)
+	delete(state.bind_normals)
+	delete(state.bind_tangents)
+	delete(state.bind_joints)
+	delete(state.bind_weights)
 	delete(state.records)
 	delete(bucket_materials)
 	mesh_destroy(&state.mesh)
@@ -2029,6 +2586,14 @@ gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {
 	for i in 0 ..< len(submeshes^) {
 		mesh_destroy(&submeshes^[i].mesh)
 		loaded_pbr_material_destroy(&submeshes^[i].material)
+		delete(submeshes^[i].bind_positions)
+		delete(submeshes^[i].bind_normals)
+		delete(submeshes^[i].bind_tangents)
+		delete(submeshes^[i].bind_joints)
+		delete(submeshes^[i].bind_weights)
+		if submeshes^[i].skin_rig != nil && submeshes^[i].rig_owned {
+			gltf_skin_rig_destroy(submeshes^[i].skin_rig)
+		}
 	}
 	delete(submeshes^)
 }
