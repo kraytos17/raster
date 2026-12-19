@@ -126,7 +126,7 @@ fetch-models:
 
 # Remove build outputs.
 clean:
-	rm -f raster bench
+	rm -rf bin
 
 # Install the git pre-commit hook.
 hooks-install:
