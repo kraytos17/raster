@@ -19,7 +19,7 @@ attribution when redistributing; nothing here is committed to this repo.
 ## Catalog (measured 2026-12-19)
 
 Bench stats from `just gltf <file>` (diffuse shading, 640×480, bounding
-camera). App status from `./raster --terminal --gltf <file> --frames 1`
+camera). App status from `./bin/raster --terminal --gltf <file> --frames 1`
 (PBR tiled, HDR framebuffer + tonemap) and bench checksums are diffuse
 checksums — app output differs by design (PBR).
 
@@ -49,13 +49,13 @@ just build && just bench
 
 # SDL window (best visuals; mouse look, WASD, E/Q, ESC quits)
 just run-gltf assets/models/DamagedHelmet.glb
-./raster --gltf assets/models/BoomBox.glb
+./bin/raster --gltf assets/models/BoomBox.glb
 
 # Terminal presenter (interactive; WASD/arrows, E/Q, ESC/Ctrl-C quits)
 just run-terminal-gltf assets/models/Duck.glb
 
 # Terminal still frame to a file (deterministic; byte-compare across runs)
-./raster --terminal --gltf assets/models/DamagedHelmet.glb --frames 1 > /tmp/helmet.ansi
+./bin/raster --terminal --gltf assets/models/DamagedHelmet.glb --frames 1 > /tmp/helmet.ansi
 
 # Bench diagnostic (stats + diffuse checksum, fast)
 just gltf assets/models/Lantern.glb
@@ -84,7 +84,7 @@ python3 scripts/ansi_to_png.py /tmp/helmet.ansi /tmp/helmet.png 4
   sphere-radius guess — expected, not a regression.
 - Higher-resolution pty captures (180-col typescript) truncated in
   this harness and were discarded — re-capture in a real terminal for
-  detailed inspection: `stty cols 200 rows 60; ./raster --terminal --gltf <file>`.
+  detailed inspection: `stty cols 200 rows 60; ./bin/raster --terminal --gltf <file>`.
 - SDL visual check was via dummy driver (`presented N frames`);
   interactive window inspection remains manual (checklist below).
 
@@ -119,7 +119,7 @@ Per model — SDL window first, then terminal spot-check:
   inside the frame with margin (framing regression case), green skin
   gradient, brown pit. If the pit fills the screen, the framing fix
   has regressed.
-- **BrainStem** (`./raster --gltf assets/models/BrainStem.glb`): sculptural
+- **BrainStem** (`./bin/raster --gltf assets/models/BrainStem.glb`): sculptural
   humanoid figure in T-pose (bind pose; skinning ignored) with distinct
   per-part colors (teal/gold/grey). Arms fully outstretched is expected.
 - **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
@@ -128,7 +128,7 @@ Per model — SDL window first, then terminal spot-check:
   renders as plain textured panels instead.
 
 Glyph modes: `--glyphs quad` (default) or `--glyphs half`
-(`./raster --terminal --glyphs half`, `just run-terminal --glyphs half`).
+(`./bin/raster --terminal --glyphs half`, `just run-terminal --glyphs half`).
 Press **`g`** while running to toggle between them live — useful for
 A/B-ing terminals whose font rendering of block glyphs leaves thin
 seams or slivers (half mode only uses space and ▀, which every terminal
@@ -160,8 +160,8 @@ Terminal resize exercise (any model, interactive terminal):
 Headless equivalents (no interactive terminal needed):
 
 ```sh
-./raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/a.out 2>/tmp/a.err
-./raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/b.out 2>/dev/null
+./bin/raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/a.out 2>/tmp/a.err
+./bin/raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/b.out 2>/dev/null
 cmp /tmp/a.out /tmp/b.out && echo deterministic
-SDL_VIDEODRIVER=dummy ./raster --gltf assets/models/DamagedHelmet.glb --frames 2
+SDL_VIDEODRIVER=dummy ./bin/raster --gltf assets/models/DamagedHelmet.glb --frames 2
 ```

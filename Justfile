@@ -12,7 +12,8 @@ doctor:
 
 # Build the SDL shell.
 build:
-	{{ odin }} build src/main {{ collection }} -out:raster -o:speed
+	mkdir -p bin
+	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed
 
 # Parse and type-check every package with an entry point (lib packages are
 # covered by `odin test` compilation).
@@ -43,23 +44,24 @@ verify: check test build bench
 
 # Build the pbr-profile benchmark.
 bench:
-	{{ odin }} build src/bench {{ collection }} -out:bench -o:speed
+	mkdir -p bin
+	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed
 
 # Run the app (SDL): `just run`, `just run -- --frames 2`.
 run *args: build
-	./raster {{ args }}
+	./bin/raster {{ args }}
 
 # Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
 run-terminal *args: build
-	./raster --terminal {{ args }}
+	./bin/raster --terminal {{ args }}
 
 # Run a glTF model in SDL: `just run-gltf assets/models/triangle.gltf`.
 run-gltf path *args: build
-	./raster --gltf {{ path }} {{ args }}
+	./bin/raster --gltf {{ path }} {{ args }}
 
 # Run a glTF model in the terminal: `just run-terminal-gltf assets/models/triangle.gltf -- --frames 2`.
 run-terminal-gltf path *args: build
-	./raster --terminal --gltf {{ path }} {{ args }}
+	./bin/raster --terminal --gltf {{ path }} {{ args }}
 
 # Terminal presenter pty regression (wheel/arrow storms, resize, idle, ESC quit):
 # `just terminal-check`, `just terminal-check assets/models/Duck.glb`.
@@ -68,54 +70,54 @@ terminal-check *args: build
 
 # Quick headless smoke check: OBJ + glTF terminal frames and bench glTF.
 smoke: build bench
-	timeout 60 ./raster --terminal --frames 1 </dev/null >/dev/null
-	timeout 60 ./raster --terminal --gltf assets/models/triangle.gltf --frames 1 </dev/null >/dev/null
-	timeout 60 ./bench gltf assets/models/triangle.gltf >/dev/null
+	timeout 60 ./bin/raster --terminal --frames 1 </dev/null >/dev/null
+	timeout 60 ./bin/raster --terminal --gltf assets/models/triangle.gltf --frames 1 </dev/null >/dev/null
+	timeout 60 ./bin/bench gltf assets/models/triangle.gltf >/dev/null
 
 # Profile PBR variants (640x480 checksums by default):
 # `just pbr-profile`, `just pbr-profile 640 480 11 full`,
 # `just pbr-profile 640 480 11 all 4`.
 pbr-profile *args: bench
-	./bench pbr-profile {{ args }}
+	./bin/bench pbr-profile {{ args }}
 
 # Time rasterizer stages (1920x1080 by default):
 # `just raster-stages`, `just raster-stages 64 48 3`.
 raster-stages *args: bench
-	./bench raster-stages {{ args }}
+	./bin/bench raster-stages {{ args }}
 
 # Full-scene diffuse shading (224x224 grid at 640x480 by default):
 # `just shade-only`, `just shade-only 8 64 48 3`.
 shade-only *args: bench
-	./bench shade-only {{ args }}
+	./bin/bench shade-only {{ args }}
 
 # Raw texel fetch across layouts (defaults: all layouts, both orders):
 # `just fetch`, `just fetch tiled4x4 sequential`.
 fetch *args: bench
-	./bench {{ args }}
+	./bin/bench {{ args }}
 
 # Layout comparison on the sphere scene (defaults: all layouts).
 scene *args: bench
-	./bench scene {{ args }}
+	./bin/bench scene {{ args }}
 
 # Serial vs tiled scaling on the sphere scene.
 scene-threads: bench
-	./bench scene-threads
+	./bin/bench scene-threads
 
 # Serial vs tiled scaling on the procedural grid (defaults: 224 cols, 1920x1080).
 scene-stress *args: bench
-	./bench scene-stress {{ args }}
+	./bin/bench scene-stress {{ args }}
 
 # Chunk culling timing and diagnostics (defaults: 500 cols, 1920x1080).
 scene-cull *args: bench
-	./bench scene-cull {{ args }}
+	./bin/bench scene-cull {{ args }}
 
 # Heap-aging diagnostic (defaults: 640x480, 65536 nodes, seed 681681).
 heap-aging *args: bench
-	./bench heap-aging {{ args }}
+	./bin/bench heap-aging {{ args }}
 
 # Load and render one glTF file: `just gltf assets/models/triangle.gltf`.
 gltf *args: bench
-	./bench gltf {{ args }}
+	./bin/bench gltf {{ args }}
 
 # Download sample glTF models into assets/models/samples (gitignored,
 # SHA-256 verified; see docs/sample-models.md).

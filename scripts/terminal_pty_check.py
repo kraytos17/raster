@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pty regression check for the terminal presenter.
 
-Runs `./raster --terminal [--gltf MODEL]` inside a real pty per protocol
+Runs `./bin/raster --terminal [--gltf MODEL]` inside a real pty per protocol
 scenario (unicode fallback, kitty, sixel, iterm2 — forced via
 RASTER_TERM_PROTOCOL) and verifies:
   * protocol framing bytes are emitted (APC image / DCS sixel / OSC 1337),
@@ -60,7 +60,7 @@ def run_scenario(label, protocol, model, results):
     def check(name, ok):
         results.append((f"{label}: {name}", bool(ok)))
 
-    args = ["./raster", "--terminal"] + (["--gltf", model] if model else [])
+    args = ["./bin/raster", "--terminal"] + (["--gltf", model] if model else [])
     os.environ["RASTER_TERM_PROTOCOL"] = protocol
     try:
         pid, fd = pty.fork()

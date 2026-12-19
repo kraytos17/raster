@@ -161,13 +161,13 @@ vs tiled frame equality in the scene tests.
 ### Running it
 
 ```sh
-just bench                                # builds ./bench
-./bench pbr-profile 640 480 11 all        # serial, all variants
-./bench pbr-profile 640 480 11 full 4     # tiled, 4 workers
-./bench pbr-profile 640 480 11 full 0 wait # perf attach point (reads a line from stdin to release)
+just bench                                # builds ./bin/bench
+./bin/bench pbr-profile 640 480 11 all        # serial, all variants
+./bin/bench pbr-profile 640 480 11 full 4     # tiled, 4 workers
+./bin/bench pbr-profile 640 480 11 full 0 wait # perf attach point (reads a line from stdin to release)
 
 # Dump every rendered variant frame as TGA for visual inspection:
-RASTER_PBR_DUMP_DIR=/tmp/pbr-frames ./bench pbr-profile 640 480 3 all
+RASTER_PBR_DUMP_DIR=/tmp/pbr-frames ./bin/bench pbr-profile 640 480 3 all
 # Writes pbr-<variant>-<WxH>.tga files; the file's pixel FNV equals the
 # reported framebuffer checksum.
 ```
@@ -221,7 +221,7 @@ heavily loaded during measurement, so treat speedups as shape, not gospel:
 
 Methodology for future Odin entries mirrors the C++ one (same-session
 binaries, `wait`-mode `perf stat` pairs, checksums with every claim), run
-against `./bench` instead of the C++ benchmark binary.
+against `./bin/bench` instead of the C++ benchmark binary.
 
 ## Odin SIMD pass (post-M7): vectorized quad lanes, still bit-identical
 
