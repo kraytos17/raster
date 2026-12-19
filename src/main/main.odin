@@ -34,6 +34,22 @@ render_app_scene :: proc(
 	camera: render.FREE_LOOK_CAMERA,
 ) -> bool {
 	if scene.use_gltf {
+		animated := false
+		for i in 0 ..< len(scene.submeshes^) {
+			sub := &scene.submeshes^[i]
+			assets.gltf_apply_animation(sub, scene.anim_time)
+			if sub.skin_rig != nil && sub.skin_rig.has_anim {
+				animated = true
+			}
+		}
+		if animated &&
+		   !render.render_shadow_map_tiled_multi(
+				   &scene.tile_renderer.state,
+				   render.scene_light_view_projection(),
+				   scene.submeshes,
+			   ) {
+			return false
+		}
 		for i in 0 ..< len(scene.submeshes^) {
 			sub := &scene.submeshes^[i]
 			textures := render.Pbr_Scene_Textures{}
@@ -57,8 +73,6 @@ render_app_scene :: proc(
 			if sub.material.has_environment {
 				textures.environment = &sub.material.environment
 			}
-
-			assets.gltf_apply_animation(sub, scene.anim_time)
 			if !render.render_scene_tiled(
 				fb,
 				&sub.mesh,

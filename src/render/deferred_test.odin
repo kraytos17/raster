@@ -411,3 +411,99 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 	shadowed_red := darkest_red_near(&fb)
 	testing.expect(t, shadowed_red < lit_red, "occluder submesh shadows the receiver")
 }
+
+@(test)
+test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
+	receiver := make_shadow_quad({0, 0, 0}, 1.5, 1.5)
+	defer assets.mesh_destroy(&receiver)
+	occluder := make_shadow_quad({0.5, 5, 1.0}, 0.5, 0.5)
+	defer assets.mesh_destroy(&occluder)
+
+	texture, texture_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, texture_err, memory.Texture_Error.None)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+
+	renderer: Tile_Renderer
+	testing.expect(t, tile_renderer_init(&renderer, 2))
+	defer tile_renderer_destroy(&renderer)
+	renderer.state.use_deferred_shading = false
+	renderer.state.use_hierarchical_z = false
+
+	fb, fb_err := memory.framebuffer_init(32, 32)
+	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&fb)
+
+	camera := FREE_LOOK_CAMERA {
+		position = {0, 0, 3.5},
+	}
+
+	darkest_red_near :: proc(fb: ^memory.Framebuffer) -> int {
+		darkest := 256
+		for py in 16 ..< 21 {
+			for px in 17 ..< 22 {
+				red := int((fb.color[py * fb.width + px] >> 16) & 0xFF)
+				darkest = min(darkest, red)
+			}
+		}
+		return darkest
+	}
+
+	subs := make([dynamic]assets.Gltf_Submesh, 0, context.allocator)
+	defer delete(subs)
+	append(&subs, assets.Gltf_Submesh{mesh = occluder})
+	append(&subs, assets.Gltf_Submesh{mesh = receiver})
+
+	render_receiver :: proc(
+		t: ^testing.T,
+		fb: ^memory.Framebuffer,
+		receiver: ^assets.Mesh,
+		textures: ^Pbr_Scene_Textures,
+		camera: FREE_LOOK_CAMERA,
+		state: ^Tile_Render_State,
+	) {
+		testing.expect(
+			t,
+			render_scene_tiled(
+				fb,
+				receiver,
+				textures,
+				{},
+				camera,
+				state,
+				true,
+				.Diffuse,
+				nil,
+				nil,
+				{},
+				true,
+				true,
+			),
+			"receiver render succeeds",
+		)
+	}
+
+	testing.expect(
+		t,
+		render_shadow_map_tiled_multi(&renderer.state, scene_light_view_projection(), &subs),
+		"initial multi shadow render succeeds",
+	)
+	render_receiver(t, &fb, &receiver, &textures, camera, &renderer.state)
+	lit_red := darkest_red_near(&fb)
+
+	// Simulate a re-skin: move the occluder into the sun path.
+	for &p in occluder.positions {
+		p.y -= 4.25
+	}
+
+	testing.expect(
+		t,
+		render_shadow_map_tiled_multi(&renderer.state, scene_light_view_projection(), &subs),
+		"refreshed multi shadow render succeeds",
+	)
+	render_receiver(t, &fb, &receiver, &textures, camera, &renderer.state)
+	refreshed_red := darkest_red_near(&fb)
+	testing.expect(t, refreshed_red < lit_red, "refreshed shadow map picks up moved occluder")
+}
