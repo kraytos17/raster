@@ -2,87 +2,121 @@ odin := env("ODIN_BIN", "odin")
 collection := "-collection:src=src"
 
 default:
-    @just --list
+	@just --list
 
 # Verify toolchain and SDL3 runtime.
 doctor:
-    @{{ odin }} version
-    @ldconfig -p | grep -m1 libSDL3.so || (echo "missing libSDL3 runtime" >&2 && exit 1)
-    @echo "SDL3 runtime OK"
+	@{{ odin }} version
+	@ldconfig -p | grep -m1 libSDL3.so || (echo "missing libSDL3 runtime" >&2 && exit 1)
+	@echo "SDL3 runtime OK"
 
 # Build the SDL shell.
 build:
-    {{ odin }} build src/main {{ collection }} -out:raster -o:speed
+	{{ odin }} build src/main {{ collection }} -out:raster -o:speed
 
 # Parse and type-check every package with an entry point (lib packages are
 # covered by `odin test` compilation).
 check:
-    {{ odin }} check src/main {{ collection }}
-    {{ odin }} check src/bench {{ collection }}
+	{{ odin }} check src/main {{ collection }}
+	{{ odin }} check src/bench {{ collection }}
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
 # `odin test` (the runner supplies the entry point, so plain `odin check`
 # on them is not meaningful).
 test:
-    {{ odin }} test src/vmath {{ collection }}
-    {{ odin }} test src/assets {{ collection }}
-    {{ odin }} test src/memory {{ collection }}
-    {{ odin }} test src/raster {{ collection }}
-    {{ odin }} test src/render {{ collection }}
-    {{ odin }} test src/pbr {{ collection }}
-    {{ odin }} test src/wide {{ collection }}
-    {{ odin }} test src/terminal {{ collection }}
+	{{ odin }} test src/vmath {{ collection }}
+	{{ odin }} test src/assets {{ collection }}
+	{{ odin }} test src/memory {{ collection }}
+	{{ odin }} test src/raster {{ collection }}
+	{{ odin }} test src/render {{ collection }}
+	{{ odin }} test src/pbr {{ collection }}
+	{{ odin }} test src/wide {{ collection }}
+	{{ odin }} test src/terminal {{ collection }}
+
+# Run one package's tests: `just test-one render`, `just test-one assets`.
+test-one pkg:
+	{{ odin }} test src/{{ pkg }} {{ collection }}
+
+# Full verification: type-check, all tests, app build, bench build.
+verify: check test build bench
 
 # Build the pbr-profile benchmark.
 bench:
-    {{ odin }} build src/bench {{ collection }} -out:bench -o:speed
+	{{ odin }} build src/bench {{ collection }} -out:bench -o:speed
+
+# Run the app (SDL): `just run`, `just run -- --frames 2`.
+run *args: build
+	./raster {{ args }}
+
+# Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
+run-terminal *args: build
+	./raster --terminal {{ args }}
+
+# Run a glTF model in SDL: `just run-gltf assets/models/triangle.gltf`.
+run-gltf path *args: build
+	./raster --gltf {{ path }} {{ args }}
+
+# Run a glTF model in the terminal: `just run-terminal-gltf assets/models/triangle.gltf -- --frames 2`.
+run-terminal-gltf path *args: build
+	./raster --terminal --gltf {{ path }} {{ args }}
+
+# Quick headless smoke check: OBJ + glTF terminal frames and bench glTF.
+smoke: build bench
+	timeout 60 ./raster --terminal --frames 1 </dev/null >/dev/null
+	timeout 60 ./raster --terminal --gltf assets/models/triangle.gltf --frames 1 </dev/null >/dev/null
+	timeout 60 ./bench gltf assets/models/triangle.gltf >/dev/null
 
 # Profile PBR variants (640x480 checksums by default):
 # `just pbr-profile`, `just pbr-profile 640 480 11 full`,
 # `just pbr-profile 640 480 11 all 4`.
 pbr-profile *args: bench
-    ./bench pbr-profile {{ args }}
+	./bench pbr-profile {{ args }}
 
 # Time rasterizer stages (1920x1080 by default):
 # `just raster-stages`, `just raster-stages 64 48 3`.
 raster-stages *args: bench
-    ./bench raster-stages {{ args }}
+	./bench raster-stages {{ args }}
 
 # Full-scene diffuse shading (224x224 grid at 640x480 by default):
 # `just shade-only`, `just shade-only 8 64 48 3`.
 shade-only *args: bench
-    ./bench shade-only {{ args }}
+	./bench shade-only {{ args }}
 
-# Raw texel fetch across layouts (defaults: all layouts, both orders).
+# Raw texel fetch across layouts (defaults: all layouts, both orders):
+# `just fetch`, `just fetch tiled4x4 sequential`.
 fetch *args: bench
-    ./bench {{ args }}
+	./bench {{ args }}
 
 # Layout comparison on the sphere scene (defaults: all layouts).
 scene *args: bench
-    ./bench scene {{ args }}
+	./bench scene {{ args }}
 
 # Serial vs tiled scaling on the sphere scene.
 scene-threads: bench
-    ./bench scene-threads
+	./bench scene-threads
 
 # Serial vs tiled scaling on the procedural grid (defaults: 224 cols, 1920x1080).
 scene-stress *args: bench
-    ./bench scene-stress {{ args }}
+	./bench scene-stress {{ args }}
 
 # Chunk culling timing and diagnostics (defaults: 500 cols, 1920x1080).
 scene-cull *args: bench
-    ./bench scene-cull {{ args }}
+	./bench scene-cull {{ args }}
 
 # Heap-aging diagnostic (defaults: 640x480, 65536 nodes, seed 681681).
 heap-aging *args: bench
-    ./bench heap-aging {{ args }}
+	./bench heap-aging {{ args }}
+
+# Load and render one glTF file: `just gltf assets/models/triangle.gltf`.
+gltf *args: bench
+	./bench gltf {{ args }}
 
 # Remove build outputs.
 clean:
-    rm -f raster bench
+	rm -f raster bench
 
 # Install the git pre-commit hook.
 hooks-install:
-    git config core.hooksPath .githooks
-    @echo "hooks installed"
+	git config core.hooksPath .githooks
+	@echo "hooks installed"

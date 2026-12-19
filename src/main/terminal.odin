@@ -8,7 +8,6 @@ import "core:strings"
 import posix "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
-import "src:assets"
 import "src:memory"
 import "src:render"
 import "src:terminal"
@@ -20,18 +19,11 @@ import "src:vmath"
 // bounds the loop exactly like SDL mode.
 run_terminal :: proc(
 	fb: ^memory.Framebuffer,
-	mesh: ^assets.Mesh,
-	tex: ^memory.Texture2D,
-	shadow: ^render.Shadow_Map,
-	prepared: ^[dynamic]render.Prepared_Triangle,
+	scene: ^App_Scene,
+	initial_camera: render.FREE_LOOK_CAMERA,
 	frame_limit: int,
 ) {
-	camera := render.FREE_LOOK_CAMERA {
-		position = {0.1, -0.2, 3.5},
-		yaw      = 0.07,
-		pitch    = 0.03,
-	}
-
+	camera := initial_camera
 	saved: posix.termios
 	old_flags: c.int = 0
 	raw_active := false
@@ -143,7 +135,7 @@ run_terminal :: proc(
 			cols, rows = w, h
 			resized = true
 		}
-		if !render.render_scene_diffuse(fb, mesh, tex, camera, shadow, prepared, true) {
+		if !render_app_scene(scene, fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
 		}

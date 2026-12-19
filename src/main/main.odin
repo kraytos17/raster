@@ -6,6 +6,7 @@ import "core:os"
 import "core:strconv"
 import "src:assets"
 import "src:memory"
+import "src:pbr"
 import "src:render"
 import "src:vmath"
 import "vendor:sdl3"
@@ -16,13 +17,92 @@ MOUSE_SENSITIVITY :: 0.0025
 VERTICAL_SPEED :: 2.0
 MAX_FRAME_DT :: 0.25
 
+App_Scene :: struct {
+	mesh:          ^assets.Mesh,
+	tex:           ^memory.Texture2D,
+	textures:      render.Pbr_Scene_Textures,
+	material:      pbr.Material,
+	tile_renderer: ^render.Tile_Renderer,
+	shadow:        ^render.Shadow_Map,
+	prepared:      ^[dynamic]render.Prepared_Triangle,
+	use_gltf:      bool,
+}
+
+render_app_scene :: proc(
+	scene: ^App_Scene,
+	fb: ^memory.Framebuffer,
+	camera: render.FREE_LOOK_CAMERA,
+) -> bool {
+	if scene.use_gltf {
+		return render.render_scene_tiled(
+			fb,
+			scene.mesh,
+			&scene.textures,
+			scene.material,
+			camera,
+			&scene.tile_renderer.state,
+			true,
+			.Pbr,
+		)
+	}
+	return render.render_scene_diffuse(
+		fb,
+		scene.mesh,
+		scene.tex,
+		camera,
+		scene.shadow,
+		scene.prepared,
+		true,
+	)
+}
+
+gltf_framed_camera :: proc(mesh: ^assets.Mesh) -> render.FREE_LOOK_CAMERA {
+	mins := mesh.positions[0]
+	maxs := mesh.positions[0]
+	for position in mesh.positions {
+		mins.x = min(mins.x, position.x)
+		mins.y = min(mins.y, position.y)
+		mins.z = min(mins.z, position.z)
+		maxs.x = max(maxs.x, position.x)
+		maxs.y = max(maxs.y, position.y)
+		maxs.z = max(maxs.z, position.z)
+	}
+
+	center := (mins + maxs) * 0.5
+	radius_squared: f32 = 0
+	for position in mesh.positions {
+		offset := position - center
+		radius_squared = max(
+			radius_squared,
+			offset.x * offset.x + offset.y * offset.y + offset.z * offset.z,
+		)
+	}
+
+	radius := math.sqrt(radius_squared)
+	dist: f32 = 1
+	if radius > 0 {
+		dist = radius * 2.5 + 0.01
+	}
+	return {position = {center.x, center.y, center.z + dist}}
+}
+
 main :: proc() {
 	frame_limit := 0
 	term_mode := false
+	gltf_path := ""
+	gltf_missing := false
 	args := os.args[1:]
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--terminal" {
 			term_mode = true
+		}
+		if args[index] == "--gltf" {
+			if index + 1 < len(args) {
+				gltf_path = args[index + 1]
+				index += 1
+			} else {
+				gltf_missing = true
+			}
 		}
 		if args[index] == "--frames" && index + 1 < len(args) {
 			if parsed, ok := strconv.parse_int(args[index + 1]); ok {
@@ -31,28 +111,103 @@ main :: proc() {
 			index += 1
 		}
 	}
-
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	if mesh_err != .None {
-		fmt.eprintln("raster-odin: could not load assets/models/clipping_sphere.obj:", mesh_err)
+	if gltf_missing {
+		fmt.eprintln("raster-odin: --gltf requires a path")
 		return
 	}
 
-	defer assets.mesh_destroy(&mesh)
-	image, tga_err := assets.load_tga("assets/textures/pbr_base.tga")
-	if tga_err != .None {
-		fmt.eprintln("raster-odin: could not load assets/textures/pbr_base.tga:", tga_err)
-		return
+	mesh: assets.Mesh
+	material: assets.Loaded_Pbr_Material
+	tex: memory.Texture2D
+	white: memory.Texture2D
+	image_pixels: []u32
+	textures: render.Pbr_Scene_Textures
+	tile_renderer: render.Tile_Renderer
+	camera := render.FREE_LOOK_CAMERA {
+		position = {0.1, -0.2, 3.5},
+		yaw      = 0.07,
+		pitch    = 0.03,
+	}
+	if gltf_path != "" {
+		loaded_mesh, loaded_material, load_err := assets.load_gltf(gltf_path)
+		if load_err != .None {
+			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
+			return
+		}
+
+		mesh = loaded_mesh
+		material = loaded_material
+		if material.has_base_color_texture {
+			textures.base = &material.base_color_texture
+		} else {
+			white_tex, white_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+			if white_err != .None {
+				fmt.eprintln("raster-odin: texture setup failed:", white_err)
+				return
+			}
+
+			white = white_tex
+			textures.base = &white
+		}
+		if material.has_metallic_roughness_texture {
+			textures.metallic_roughness = &material.metallic_roughness_texture
+		}
+		if material.has_normal_map_texture {
+			textures.normal_map = &material.normal_map_texture
+		}
+		if material.has_environment {
+			textures.environment = &material.environment
+		}
+		if !render.tile_renderer_init(&tile_renderer, 4) {
+			fmt.eprintln("raster-odin: tile renderer setup failed")
+			return
+		}
+		camera = gltf_framed_camera(&mesh)
+	} else {
+		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+		if mesh_err != .None {
+			fmt.eprintln(
+				"raster-odin: could not load assets/models/clipping_sphere.obj:",
+				mesh_err,
+			)
+			return
+		}
+
+		mesh = loaded_mesh
+		image, tga_err := assets.load_tga("assets/textures/pbr_base.tga")
+		if tga_err != .None {
+			fmt.eprintln("raster-odin: could not load assets/textures/pbr_base.tga:", tga_err)
+			return
+		}
+
+		image_pixels = image.pixels
+		loaded_tex, tex_err := memory.texture_init(
+			image.width,
+			image.height,
+			image.pixels,
+			.Tiled_4x4,
+			.Srgb,
+		)
+		if tex_err != .None {
+			fmt.eprintln("raster-odin: texture setup failed:", tex_err)
+			return
+		}
+		tex = loaded_tex
+	}
+	defer if gltf_path != "" {
+		assets.mesh_destroy(&mesh)
+		assets.loaded_pbr_material_destroy(&material)
+		render.tile_renderer_destroy(&tile_renderer)
+	}
+	defer if gltf_path == "" {
+		assets.mesh_destroy(&mesh)
+		memory.texture_destroy(&tex)
+	}
+	defer if gltf_path != "" && !material.has_base_color_texture {
+		memory.texture_destroy(&white)
 	}
 
-	defer delete(image.pixels)
-	tex, tex_err := memory.texture_init(image.width, image.height, image.pixels, .Tiled_4x4, .Srgb)
-	if tex_err != .None {
-		fmt.eprintln("raster-odin: texture setup failed:", tex_err)
-		return
-	}
-
-	defer memory.texture_destroy(&tex)
+	defer delete(image_pixels)
 	fb, fb_err := memory.framebuffer_init_ex(WIDTH, HEIGHT, true)
 	if fb_err != .None {
 		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
@@ -65,8 +220,18 @@ main :: proc() {
 
 	prepared: [dynamic]render.Prepared_Triangle
 	defer delete(prepared)
+	scene := App_Scene {
+		mesh          = &mesh,
+		tex           = &tex,
+		textures      = textures,
+		material      = material.factors,
+		tile_renderer = &tile_renderer,
+		shadow        = &shadow,
+		prepared      = &prepared,
+		use_gltf      = gltf_path != "",
+	}
 	if term_mode {
-		run_terminal(&fb, &mesh, &tex, &shadow, &prepared, frame_limit)
+		run_terminal(&fb, &scene, camera, frame_limit)
 		return
 	}
 	if !sdl3.Init({.VIDEO}) {
@@ -93,12 +258,6 @@ main :: proc() {
 	defer sdl3.DestroyTexture(target)
 	if !sdl3.SetWindowRelativeMouseMode(window, true) {
 		fmt.eprintln("relative mouse mode unavailable:", sdl3.GetError())
-	}
-
-	camera := render.FREE_LOOK_CAMERA {
-		position = {0.1, -0.2, 3.5},
-		yaw      = 0.07,
-		pitch    = 0.03,
 	}
 
 	previous_ns := sdl3.GetTicksNS()
@@ -153,7 +312,7 @@ main :: proc() {
 		if keys[int(sdl3.Scancode.Q)] {
 			camera.position.y -= VERTICAL_SPEED * frame_dt
 		}
-		if !render.render_scene_diffuse(&fb, &mesh, &tex, camera, &shadow, &prepared, true) {
+		if !render_app_scene(&scene, &fb, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			return
 		}
