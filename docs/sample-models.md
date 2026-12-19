@@ -57,10 +57,11 @@ just gltf assets/models/Lantern.glb
 ```
 
 Captured terminal frames can be decoded back to PNG for inspection
-(80×24 fallback grid when stdout is piped):
+(80×24 fallback grid when stdout is piped; quadrant glyphs, cursor
+moves, and clears are understood):
 
 ```sh
-python3 scripts/ansi_to_png.py /tmp/helmet.ansi /tmp/helmet.png 6
+python3 scripts/ansi_to_png.py /tmp/helmet.ansi /tmp/helmet.png 4
 ```
 
 ## Visual verification notes (2026-12-19 session)
@@ -86,9 +87,12 @@ python3 scripts/ansi_to_png.py /tmp/helmet.ansi /tmp/helmet.png 6
 
 Prereqs: `just build && just bench` (or any `just run*` recipe, which
 builds made-to-order). Controls — SDL: mouse look + WASD + E/Q up/down,
-ESC quits. Terminal: WASD/arrows + E/Q, ESC or Ctrl-C quits and must
-restore the cursor and shell echo (type something afterwards; if the
-shell is left raw/hidden-cursor after a hard kill, run `reset`).
+ESC quits. Terminal: WASD/arrows + E/Q, **mouse wheel dollies
+forward/back**, ESC or Ctrl-C quits and must
+restore the cursor and shell echo (type something afterwards; the
+presenter uses the alternate screen, so your shell content reappears
+underneath on exit — if the shell is left raw/hidden-cursor after a
+hard kill, run `reset`).
 
 Per model — SDL window first, then terminal spot-check:
 
@@ -113,6 +117,25 @@ Per model — SDL window first, then terminal spot-check:
 - **BrainStem** (`./raster --gltf assets/models/BrainStem.glb`): must
   print `could not load ...: UnsupportedGltf` to stderr and exit
   cleanly — no window, no hang, no partial frame.
+
+Glyph modes: `--glyphs quad` (default) or `--glyphs half`
+(`./raster --terminal --glyphs half`, `just run-terminal --glyphs half`).
+Press **`g`** while running to toggle between them live — useful for
+A/B-ing terminals whose font rendering of block glyphs leaves thin
+seams or slivers (half mode only uses space and ▀, which every terminal
+aligns exactly).
+
+Terminal presenter notes: output uses 2×2 quadrant-block glyphs
+(▘▝▀▖▌▞▛ plus space) with the best two-color split per cell, i.e. twice
+the horizontal detail of plain half-blocks; the render resolution tracks
+the terminal size and its measured cell aspect (from the window's pixel
+size), so the image fills the window without stretching and re-frames
+itself on resize until you move the camera. Scrolling in the alternate
+screen must never quit: wheel input arrives as SGR mouse events or
+arrow keys (`ESC [ A` / `ESC O A`) and all are handled; only a lone
+ESC, Ctrl-C quits. Automated regression: `just terminal-check` (pty
+wheel/arrow storm, split sequences, resize, idle, ESC quit, torn-frame
+check) or `just terminal-check assets/models/DamagedHelmet.glb`.
 
 Terminal resize exercise (any model, interactive terminal):
 

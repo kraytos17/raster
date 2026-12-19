@@ -61,6 +61,11 @@ run-gltf path *args: build
 run-terminal-gltf path *args: build
 	./raster --terminal --gltf {{ path }} {{ args }}
 
+# Terminal presenter pty regression (wheel/arrow storms, resize, idle, ESC quit):
+# `just terminal-check`, `just terminal-check assets/models/Duck.glb`.
+terminal-check *args: build
+	python3 scripts/terminal_pty_check.py {{ args }}
+
 # Quick headless smoke check: OBJ + glTF terminal frames and bench glTF.
 smoke: build bench
 	timeout 60 ./raster --terminal --frames 1 </dev/null >/dev/null

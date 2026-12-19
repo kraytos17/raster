@@ -8,6 +8,7 @@ import "src:assets"
 import "src:memory"
 import "src:pbr"
 import "src:render"
+import "src:terminal"
 import "src:vmath"
 import "vendor:sdl3"
 
@@ -56,7 +57,7 @@ render_app_scene :: proc(
 	)
 }
 
-gltf_framed_camera :: proc(mesh: ^assets.Mesh) -> render.FREE_LOOK_CAMERA {
+gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
 	mins := mesh.positions[0]
 	maxs := mesh.positions[0]
 	for position in mesh.positions {
@@ -70,7 +71,7 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh) -> render.FREE_LOOK_CAMERA {
 
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
-	tan_half_x := tan_half_y * (f32(WIDTH) / f32(HEIGHT))
+	tan_half_x := tan_half_y * aspect
 	xs := [2]f32{mins.x, maxs.x}
 	ys := [2]f32{mins.y, maxs.y}
 	zs := [2]f32{mins.z, maxs.z}
@@ -94,6 +95,8 @@ main :: proc() {
 	term_mode := false
 	gltf_path := ""
 	gltf_missing := false
+	glyphs := terminal.Glyph_Mode.Quadrant
+	glyphs_invalid := false
 	args := os.args[1:]
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--terminal" {
@@ -107,6 +110,18 @@ main :: proc() {
 				gltf_missing = true
 			}
 		}
+		if args[index] == "--glyphs" {
+			if index + 1 < len(args) && args[index + 1] == "half" {
+				glyphs = .Half
+			} else if index + 1 < len(args) && args[index + 1] == "quad" {
+				glyphs = .Quadrant
+			} else {
+				glyphs_invalid = true
+			}
+			if index + 1 < len(args) {
+				index += 1
+			}
+		}
 		if args[index] == "--frames" && index + 1 < len(args) {
 			if parsed, ok := strconv.parse_int(args[index + 1]); ok {
 				frame_limit = parsed
@@ -116,6 +131,10 @@ main :: proc() {
 	}
 	if gltf_missing {
 		fmt.eprintln("raster-odin: --gltf requires a path")
+		return
+	}
+	if glyphs_invalid {
+		fmt.eprintln("raster-odin: --glyphs requires 'quad' or 'half'")
 		return
 	}
 
@@ -165,7 +184,7 @@ main :: proc() {
 			fmt.eprintln("raster-odin: tile renderer setup failed")
 			return
 		}
-		camera = gltf_framed_camera(&mesh)
+		camera = gltf_framed_camera(&mesh, f32(WIDTH) / f32(HEIGHT))
 	} else {
 		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		if mesh_err != .None {
@@ -234,7 +253,7 @@ main :: proc() {
 		use_gltf      = gltf_path != "",
 	}
 	if term_mode {
-		run_terminal(&fb, &scene, camera, frame_limit)
+		run_terminal(&fb, &scene, camera, frame_limit, glyphs)
 		return
 	}
 	if !sdl3.Init({.VIDEO}) {
