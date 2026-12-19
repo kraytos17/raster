@@ -459,3 +459,46 @@ milestone is the shading architecture, not speed; forward remains one
 env var away. (Absolute ms drift between sessions on this machine is
 large — forward medians were 16.5–18.4 ms in earlier sessions — so only
 same-session ratios are meaningful.)
+
+Deferred performance follow-up: three exactness-preserving changes —
+mixed-quad lanes are now grouped by winner-quad UV signature (1–2 store
+calls per mixed quad instead of up to 4 replicated-sample calls), the
+deferred diffuse G-buffer drops the never-read tangent (slim sample +
+slim interpolate), and G-buffers are thread-local reusable scratch (only
+the covered mask is reset per tile instead of zeroing ~25 KB). Same-session
+A/B (`taskset -c 2-5`, `pbr-profile 640 480 11 full 4`, 5 interleaved
+rounds): pre-edit deferred medians 20.72/36.75/26.60/20.67/21.14 ms vs
+forward 17.02/17.25/33.44/17.38/17.90 ms (median-of-medians overhead
++21.6%, two outlier rounds); post-edit deferred 17.22/16.99/16.96/17.08/
+17.24 ms vs forward 17.06/17.06/17.14/16.95/17.11 ms (overhead +0.1% —
+inside noise). The conditional per-quad UV slot-table phase was skipped
+under the pre-set ≤8% gate. All eight HDR-off checksums still equal the
+pinned table with deferred on and off; HDR-on `full` remains
+`f1416264edd086c1` in both modes; `scene-cull` counters unchanged.
+
+## HDR pipeline (float buffer, ACES at present)
+
+Store kernels optionally write unclamped linear RGB into
+`Framebuffer.hdr` (nil = legacy LDR path, bit-identical); `present_tonemap`
+applies the Narkowicz ACES fitted curve (exposure 1.0) + sRGB encode into
+the u32 display buffer. SDL/terminal app enables HDR by default; bench
+`pbr-profile` is opt-in via `RASTER_HDR=1` (tonemap excluded from medians)
+so the pinned HDR-off table above remains the default gate. HDR-off
+checksums reproduce the pinned table exactly; HDR-on (`pbr-profile
+640 480 3 all`, deferred default-on) checksums, deterministic across runs:
+
+| Variant | HDR-on checksum |
+|---|---|
+| direct only | `dbd25a59e88e212f` |
+| metallic-roughness only | `4eb8f77337fb8c69` |
+| normal map only | `3892039f83ffa2f8` |
+| diffuse IBL only | `1cce67f1f2ce1f16` |
+| specular IBL only | `90bbdc992b2ae029` |
+| full material | `f1416264edd086c1` |
+| diffuse baseline | `2e9a0858b3a41600` |
+| diffuse with sRGB base | `8942c5a86faea6d4` |
+
+`RASTER_HDR=1 RASTER_NO_DEFERRED=1` reproduces the HDR-on `full` checksum
+(`f1416264edd086c1`), and deferred-vs-forward parity under HDR is
+unit-tested after tonemap. Cleared pixels take the sRGB-decoded clear
+color through ACES, so the app background shifts slightly vs LDR mode.

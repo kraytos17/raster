@@ -1,6 +1,7 @@
 package memory
 
 import "base:intrinsics"
+import cm "core:math"
 import "core:mem"
 import "core:slice"
 
@@ -17,6 +18,7 @@ Framebuffer :: struct {
 	width, height: int,
 	color:         []u32, // row-major 0xAARRGGBB, 64-byte aligned
 	depth:         []f32, // row-major, 64-byte aligned
+	hdr:           []f32, // interleaved linear RGB triples; nil = LDR mode
 	allocator:     mem.Allocator,
 }
 
@@ -59,6 +61,17 @@ framebuffer_init :: proc(
 	fb: Framebuffer,
 	err: Framebuffer_Error,
 ) {
+	return framebuffer_init_ex(width, height, false, allocator)
+}
+
+framebuffer_init_ex :: proc(
+	width, height: int,
+	use_hdr: bool,
+	allocator := context.allocator,
+) -> (
+	fb: Framebuffer,
+	err: Framebuffer_Error,
+) {
 	if width <= 0 || height <= 0 {
 		return {}, .Invalid_Dimensions
 	}
@@ -66,15 +79,33 @@ framebuffer_init :: proc(
 		return {}, .Invalid_Dimensions
 	}
 
-	color, depth, ok := alloc_filled_planes(width * height, allocator)
+	pixel_count := width * height
+	if use_hdr && pixel_count > max(int) / 3 {
+		return {}, .Out_Of_Memory
+	}
+
+	color, depth, ok := alloc_filled_planes(pixel_count, allocator)
 	if !ok {
 		return {}, .Out_Of_Memory
+	}
+
+	hdr: []f32
+	if use_hdr {
+		hdr_ok: bool
+		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, allocator)
+		if !hdr_ok {
+			mem.free(raw_data(color), allocator)
+			mem.free(raw_data(depth), allocator)
+			return {}, .Out_Of_Memory
+		}
+		slice.fill(hdr, f32(0))
 	}
 	return Framebuffer {
 			width = width,
 			height = height,
 			color = color,
 			depth = depth,
+			hdr = hdr,
 			allocator = allocator,
 		},
 		.None
@@ -89,6 +120,10 @@ framebuffer_destroy :: proc(fb: ^Framebuffer) {
 		mem.free(raw_data(fb.depth), fb.allocator)
 		fb.depth = nil
 	}
+	if fb.hdr != nil {
+		mem.free(raw_data(fb.hdr), fb.allocator)
+		fb.hdr = nil
+	}
 
 	fb.width = 0
 	fb.height = 0
@@ -102,9 +137,28 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 		return .Invalid_Dimensions
 	}
 
-	color, depth, ok := alloc_filled_planes(new_width * new_height, fb.allocator)
+	pixel_count := new_width * new_height
+	color, depth, ok := alloc_filled_planes(pixel_count, fb.allocator)
 	if !ok {
 		return .Out_Of_Memory
+	}
+
+	hdr: []f32
+	if fb.hdr != nil {
+		if pixel_count > max(int) / 3 {
+			mem.free(raw_data(color), fb.allocator)
+			mem.free(raw_data(depth), fb.allocator)
+			return .Out_Of_Memory
+		}
+
+		hdr_ok: bool
+		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, fb.allocator)
+		if !hdr_ok {
+			mem.free(raw_data(color), fb.allocator)
+			mem.free(raw_data(depth), fb.allocator)
+			return .Out_Of_Memory
+		}
+		slice.fill(hdr, f32(0))
 	}
 
 	framebuffer_destroy(fb)
@@ -112,6 +166,7 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 	fb.height = new_height
 	fb.color = color
 	fb.depth = depth
+	fb.hdr = hdr
 	return .None
 }
 
@@ -138,5 +193,75 @@ clear_tile :: proc(
 		row := y * fb.width
 		slice.fill(fb.color[row + start_x:row + end_x], clear_color)
 		slice.fill(fb.depth[row + start_x:row + end_x], clear_depth)
+		if fb.hdr != nil {
+			r := srgb_byte_to_linear((clear_color >> 16) & 0xFF)
+			g := srgb_byte_to_linear((clear_color >> 8) & 0xFF)
+			b := srgb_byte_to_linear(clear_color & 0xFF)
+			for x in start_x ..< end_x {
+				i := (row + x) * 3
+				fb.hdr[i] = r
+				fb.hdr[i + 1] = g
+				fb.hdr[i + 2] = b
+			}
+		}
+	}
+}
+
+// Fills the HDR plane with the linear decode of `clear_color` (no-op in
+// LDR mode), matching what the u32 clear produces after present_tonemap's
+// sRGB encode for dark values.
+framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
+	if fb.hdr == nil {
+		return
+	}
+
+	r := srgb_byte_to_linear((clear_color >> 16) & 0xFF)
+	g := srgb_byte_to_linear((clear_color >> 8) & 0xFF)
+	b := srgb_byte_to_linear(clear_color & 0xFF)
+	for i in 0 ..< len(fb.color) {
+		fb.hdr[i * 3] = r
+		fb.hdr[i * 3 + 1] = g
+		fb.hdr[i * 3 + 2] = b
+	}
+}
+
+@(private)
+aces_tonemap :: proc(x: f32) -> f32 {
+	return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+}
+
+// Converts the linear HDR plane into the u32 display buffer (ACES fitted
+// tonemap, exposure 1.0, then sRGB encode + quantize). No-op in LDR mode.
+// Non-finite channels become 0; inputs are clamped to [0, 65504] before
+// the curve so huge finite values cannot overflow into NaN.
+present_tonemap :: proc(fb: ^Framebuffer) {
+	if fb.hdr == nil {
+		return
+	}
+	for i in 0 ..< len(fb.color) {
+		r := fb.hdr[i * 3]
+		g := fb.hdr[i * 3 + 1]
+		b := fb.hdr[i * 3 + 2]
+		if cm.is_nan(r) || cm.is_inf(r) {
+			r = 0
+		}
+		if cm.is_nan(g) || cm.is_inf(g) {
+			g = 0
+		}
+		if cm.is_nan(b) || cm.is_inf(b) {
+			b = 0
+		}
+
+		r = clamp(r, 0, 65504)
+		g = clamp(g, 0, 65504)
+		b = clamp(b, 0, 65504)
+		fb.color[i] = pack_channels(
+			{
+				linear_to_srgb(aces_tonemap(b)) * 255,
+				linear_to_srgb(aces_tonemap(g)) * 255,
+				linear_to_srgb(aces_tonemap(r)) * 255,
+				255,
+			},
+		)
 	}
 }

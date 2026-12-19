@@ -4,8 +4,8 @@ import "core:c"
 import "core:fmt"
 import "core:math"
 import "core:os"
-import posix "core:sys/posix"
 import "core:strings"
+import posix "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
 import "src:assets"
@@ -70,21 +70,21 @@ run_terminal :: proc(
 
 	forward := vmath.Vec3f{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 	right := vmath.Vec3f{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
-
 	presented := 0
 	running := true
 	for running {
 		if frame_limit > 0 && presented >= frame_limit {
 			break
 		}
-		frame_start := time.now()
 
+		frame_start := time.now()
 		input: [64]byte
 		for {
 			n, read_err := os.read(os.stdin, input[:])
 			if read_err != nil || n == 0 {
 				break
 			}
+
 			step := render.free_look_movement_speed(camera.position) * (1.0 / 30.0)
 			index := 0
 			for index < n {
@@ -143,7 +143,6 @@ run_terminal :: proc(
 			cols, rows = w, h
 			resized = true
 		}
-
 		if !render.render_scene_diffuse(fb, mesh, tex, camera, shadow, prepared, true) {
 			fmt.eprintln("raster-odin: render failed")
 			break
@@ -155,10 +154,11 @@ run_terminal :: proc(
 		} else if resized {
 			strings.write_string(&builder, "\x1b[2J")
 		}
+
+		memory.present_tonemap(fb)
 		terminal.encode_frame(fb, cols, rows, &builder)
 		os.write(os.stdout, transmute([]byte)strings.to_string(builder))
 		presented += 1
-
 		elapsed := time.since(frame_start)
 		if elapsed < 33 * time.Millisecond {
 			time.sleep(33 * time.Millisecond - elapsed)

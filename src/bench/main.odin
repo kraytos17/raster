@@ -25,6 +25,12 @@ bench_deferred_enabled :: proc() -> bool {
 	return !disabled
 }
 
+@(private = "file")
+bench_hdr_enabled :: proc() -> bool {
+	_, enabled := os.lookup_env_alloc("RASTER_HDR", context.temp_allocator)
+	return enabled
+}
+
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant :: struct {
 	name:               string,
@@ -1757,7 +1763,7 @@ run_pbr_profile :: proc(args: []string) {
 		pitch    = 0.03,
 	}
 
-	fb, fb_err := memory.framebuffer_init(width, height)
+	fb, fb_err := memory.framebuffer_init_ex(width, height, bench_hdr_enabled())
 	if fb_err != .None {
 		fmt.eprintln("could not allocate framebuffer")
 		os.exit(1)
@@ -1876,6 +1882,7 @@ run_pbr_profile :: proc(args: []string) {
 		}
 
 		slice.sort(times)
+		memory.present_tonemap(&fb)
 		checksum := checksum_framebuffer(fb.color)
 		fmt.printf(
 			"pbr-profile %s: median %.3f ms/frame, checksum=%016x\n",
@@ -1892,6 +1899,7 @@ run_pbr_profile :: proc(args: []string) {
 				fmt.eprintf("pbr-profile: failed to join dump path\n")
 				continue
 			}
+
 			frame := assets.Tga_Image {
 				width  = width,
 				height = height,

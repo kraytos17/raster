@@ -32,7 +32,7 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 		samples[lane].uv = {0, 0}
 		samples[lane].normal = {0, 0, 1}
 	}
-	store_diffuse_quad(color, 2, &shader, &quad, 0, 0, &samples, 0)
+	store_diffuse_quad(color, nil, 2, &shader, &quad, 0, 0, &samples, 0)
 
 	// 128/255 * 0.88 = 0.44172 -> *255 = 112.64 -> rounds to 113 (0x71).
 	for pixel in color {

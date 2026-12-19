@@ -53,7 +53,7 @@ main :: proc() {
 	}
 
 	defer memory.texture_destroy(&tex)
-	fb, fb_err := memory.framebuffer_init(WIDTH, HEIGHT)
+	fb, fb_err := memory.framebuffer_init_ex(WIDTH, HEIGHT, true)
 	if fb_err != .None {
 		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
 		return
@@ -65,12 +65,10 @@ main :: proc() {
 
 	prepared: [dynamic]render.Prepared_Triangle
 	defer delete(prepared)
-
 	if term_mode {
 		run_terminal(&fb, &mesh, &tex, &shadow, &prepared, frame_limit)
 		return
 	}
-
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
 		return
@@ -160,6 +158,7 @@ main :: proc() {
 			return
 		}
 
+		memory.present_tonemap(&fb)
 		sdl3.UpdateTexture(target, nil, raw_data(fb.color), WIDTH * 4)
 		sdl3.SetRenderDrawColor(renderer, 0x10, 0x10, 0x18, 0xFF)
 		sdl3.RenderClear(renderer)

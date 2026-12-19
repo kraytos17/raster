@@ -1,5 +1,6 @@
 package memory
 
+import cm "core:math"
 import "core:testing"
 
 @(test)
@@ -84,4 +85,53 @@ test_clear_tile_ignores_outside_extent :: proc(t: ^testing.T) {
 	clear_tile(&fb, 2, 1, 0xFF010203, 0.25)
 	testing.expect_value(t, fb.color[16 * 18 + 16], u32(0xFFAABBCC))
 	testing.expect_value(t, fb.depth[16 * 18 + 16], f32(0.5))
+}
+
+@(test)
+test_framebuffer_hdr_plane_lifecycle :: proc(t: ^testing.T) {
+	hdr_fb, hdr_err := framebuffer_init_ex(4, 1, true)
+	testing.expect_value(t, hdr_err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&hdr_fb)
+	testing.expect(t, hdr_fb.hdr != nil, "hdr plane allocated")
+	testing.expect_value(t, len(hdr_fb.hdr), 12)
+	for value in hdr_fb.hdr {
+		testing.expect_value(t, value, f32(0))
+	}
+
+	testing.expect_value(t, framebuffer_resize(&hdr_fb, 2, 2), Framebuffer_Error.None)
+	testing.expect(t, hdr_fb.hdr != nil, "hdr plane survives resize")
+	testing.expect_value(t, len(hdr_fb.hdr), 12)
+
+	plain_fb, plain_err := framebuffer_init(4, 1)
+	testing.expect_value(t, plain_err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&plain_fb)
+	testing.expect(t, plain_fb.hdr == nil, "plain framebuffer has no hdr plane")
+}
+
+@(test)
+test_present_tonemap_aces_values :: proc(t: ^testing.T) {
+	fb, err := framebuffer_init_ex(4, 1, true)
+	testing.expect_value(t, err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&fb)
+	copy(fb.hdr, []f32{0, 0, 0, 1, 1, 1, -1, 2, 100, cm.sqrt(f32(-1)), 0.5, 0.25})
+	present_tonemap(&fb)
+
+	testing.expect_value(t, fb.color[0], u32(0xFF000000))
+
+	aces :: proc(x: f32) -> f32 {
+		return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+	}
+	expected_one := pack_channels(
+		{
+			linear_to_srgb(aces(1)) * 255,
+			linear_to_srgb(aces(1)) * 255,
+			linear_to_srgb(aces(1)) * 255,
+			255,
+		},
+	)
+	testing.expect_value(t, fb.color[1], expected_one)
+	testing.expect_value(t, (fb.color[2] >> 16) & 0xFF, u32(0))
+	testing.expect_value(t, fb.color[2] & 0xFF, u32(255))
+	testing.expect_value(t, (fb.color[3] >> 16) & 0xFF, u32(0))
+	testing.expect(t, fb.color[1] != fb.color[2], "tonemap distinguishes values")
 }

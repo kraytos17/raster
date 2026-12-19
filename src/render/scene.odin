@@ -46,6 +46,7 @@ render_scene_diffuse :: proc(
 	}
 
 	slice.fill(fb.color, SCENE_CLEAR_COLOR)
+	memory.framebuffer_clear_hdr(fb, SCENE_CLEAR_COLOR)
 	slice.fill(fb.depth, 0)
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
 	cosine_pitch := math.cos(camera.pitch)

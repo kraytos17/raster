@@ -34,19 +34,19 @@ Floor_Shader :: struct {
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
 // (uv, normal, position, light_clip, tangent).
-@(private = "file")
+@(private)
 ATTR_UV :: 0
 
-@(private = "file")
+@(private)
 ATTR_NORMAL :: 2
 
-@(private = "file")
+@(private)
 ATTR_POSITION :: 5
 
-@(private = "file")
+@(private)
 ATTR_LIGHT :: 8
 
-@(private = "file")
+@(private)
 ATTR_TANGENT :: 12
 
 @(private = "file")
@@ -264,6 +264,7 @@ is_inf_f32 :: proc(value: f32) -> bool {
 // detail::store_shaded_quad.
 store_diffuse_quad :: proc(
 	color: []u32,
+	hdr: []f32,
 	width: int,
 	shader: ^Floor_Shader,
 	quad: ^raster.Quad_Barycentrics,
@@ -303,13 +304,28 @@ store_diffuse_quad :: proc(
 		shader.ambient,
 		transmute(simd.f32x4)lane_sun,
 	)
+	if hdr != nil {
+		lit_r := transmute([4]f32)lit_red
+		lit_g := transmute([4]f32)lit_green
+		lit_b := transmute([4]f32)lit_blue
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+			
+			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
+			hdr[index] = lit_r[lane]
+			hdr[index + 1] = lit_g[lane]
+			hdr[index + 2] = lit_b[lane]
+		}
+		return
+	}
 
 	lit_pixels := wide.quantize_pack4(lit_red, lit_green, lit_blue)
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
 		}
-
 		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = lit_pixels[lane]
 	}
 }
@@ -318,6 +334,7 @@ store_diffuse_quad :: proc(
 @(private = "file")
 Draw_Context :: struct {
 	color:   []u32,
+	hdr:     []f32,
 	width:   int,
 	shader:  ^Floor_Shader,
 	a, b, c: raster.Clip_Vertex,
@@ -334,6 +351,7 @@ diffuse_quad_lod :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2f) -> f32 {
 
 store_diffuse_samples :: proc(
 	color: []u32,
+	hdr: []f32,
 	width: int,
 	shader: ^Floor_Shader,
 	quad: ^raster.Quad_Barycentrics,
@@ -345,14 +363,14 @@ store_diffuse_samples :: proc(
 		u[lane] = samples[lane].uv
 	}
 
-	store_diffuse_quad(color, width, shader, quad, quad_x, quad_y, samples, diffuse_quad_lod(shader, u))
+	store_diffuse_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, diffuse_quad_lod(shader, u))
 }
 
 @(private = "file")
 draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Draw_Context)(user)
 	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	store_diffuse_samples(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
+	store_diffuse_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
 
 // Rasterizes one prepared triangle with the diffuse shader into the color
@@ -366,6 +384,7 @@ rasterize_prepared_diffuse :: proc(
 ) {
 	ctx := Draw_Context {
 		color  = fb.color,
+		hdr    = fb.hdr,
 		width  = fb.width,
 		shader = shader,
 		a      = tri.vertices[0],
@@ -738,6 +757,7 @@ shade_pbr :: proc(
 // then IBL (irradiance, per-lane-LOD specular, coat lobe) and shade.
 store_pbr_quad :: proc(
 	color: []u32,
+	hdr: []f32,
 	width: int,
 	shader: ^Floor_Shader,
 	quad: ^raster.Quad_Barycentrics,
@@ -972,6 +992,13 @@ store_pbr_quad :: proc(
 			dfg[lane],
 			coat_light[lane],
 		)
+		if hdr != nil {
+			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
+			hdr[index] = shaded.x
+			hdr[index + 1] = shaded.y
+			hdr[index + 2] = shaded.z
+			continue
+		}
 		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = memory.pack_channels(
 			{
 				memory.linear_to_srgb(shaded.z) * 255,
@@ -987,6 +1014,7 @@ store_pbr_quad :: proc(
 @(private = "file")
 Pbr_Draw_Context :: struct {
 	color:   []u32,
+	hdr:     []f32,
 	width:   int,
 	shader:  ^Floor_Shader,
 	a, b, c: raster.Clip_Vertex,
@@ -1022,6 +1050,7 @@ pbr_quad_lods :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2f) -> (lod, mr_lod,
 
 store_pbr_samples :: proc(
 	color: []u32,
+	hdr: []f32,
 	width: int,
 	shader: ^Floor_Shader,
 	quad: ^raster.Quad_Barycentrics,
@@ -1036,6 +1065,7 @@ store_pbr_samples :: proc(
 	lod, mr_lod, normal_lod := pbr_quad_lods(shader, u)
 	store_pbr_quad(
 		color,
+		hdr,
 		width,
 		shader,
 		quad,
@@ -1052,7 +1082,7 @@ store_pbr_samples :: proc(
 draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Pbr_Draw_Context)(user)
 	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	store_pbr_samples(ctx.color, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
+	store_pbr_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
 
 // Rasterizes one prepared triangle with the PBR shader into the color and
@@ -1066,6 +1096,7 @@ rasterize_prepared_pbr :: proc(
 ) {
 	ctx := Pbr_Draw_Context {
 		color  = fb.color,
+		hdr    = fb.hdr,
 		width  = fb.width,
 		shader = shader,
 		a      = tri.vertices[0],

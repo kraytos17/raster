@@ -278,7 +278,8 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 		hiz_ptr = &hiz
 	}
 	if c.state.use_deferred_shading && c.pbr {
-		buffer: Deferred_Pbr_Buffer
+		buffer := &deferred_pbr_buffer
+		deferred_pbr_reset(buffer)
 		for packed in tile_bin_indices(bins, tile) {
 			worker := unpack_triangle_worker(packed)
 			local := unpack_triangle_local(packed)
@@ -289,11 +290,12 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 				}
 				continue
 			}
-			rasterize_prepared_deferred_pbr(c.fb, tri, region, hiz_ptr, &buffer)
+			rasterize_prepared_deferred_pbr(c.fb, tri, region, hiz_ptr, buffer)
 		}
-		shade_deferred_pbr_tile(c.fb, c.shader, region, &buffer)
+		shade_deferred_pbr_tile(c.fb, c.shader, region, buffer)
 	} else if c.state.use_deferred_shading {
-		buffer: Deferred_Diffuse_Buffer
+		buffer := &deferred_diffuse_buffer
+		deferred_diffuse_reset(buffer)
 		for packed in tile_bin_indices(bins, tile) {
 			worker := unpack_triangle_worker(packed)
 			local := unpack_triangle_local(packed)
@@ -304,9 +306,9 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 				}
 				continue
 			}
-			rasterize_prepared_deferred_diffuse(c.fb, tri, region, hiz_ptr, &buffer)
+			rasterize_prepared_deferred_diffuse(c.fb, tri, region, hiz_ptr, buffer)
 		}
-		shade_deferred_diffuse_tile(c.fb, c.shader, region, &buffer)
+		shade_deferred_diffuse_tile(c.fb, c.shader, region, buffer)
 	} else {
 		for packed in tile_bin_indices(bins, tile) {
 			worker := unpack_triangle_worker(packed)

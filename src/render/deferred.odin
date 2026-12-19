@@ -1,6 +1,8 @@
 package render
 
 import "base:intrinsics"
+import simd "core:simd"
+import "core:slice"
 import "src:memory"
 import "src:raster"
 import "src:vmath"
@@ -10,8 +12,86 @@ import "src:vmath"
 // exactly as in forward shading); the shade pass then runs the existing
 // store kernels over covered quads. Output is bit-identical to forward.
 
+// Diffuse sample without tangent: the diffuse store never reads tangent
+// (only PBR normal perturbation does), so the deferred diffuse G-buffer
+// skips interpolating and storing it.
+Deferred_Diffuse_Sample :: struct {
+	uv:     vmath.Vec2f,
+	normal: vmath.Vec3f,
+	light:  vmath.Vec4f,
+}
+
+@(private = "file")
+floor_interpolate_deferred_diffuse_quad :: proc(
+	a, b, c: raster.Clip_Vertex,
+	lanes: [4]raster.Pixel_Barycentrics,
+) -> [4]Deferred_Diffuse_Sample {
+	w0 := simd.f32x4{lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
+	w1 := simd.f32x4{lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
+	w2 := simd.f32x4{lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
+	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
+		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
+	}
+
+	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
+	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
+	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
+	ny := lerp4(
+		a.attrs[ATTR_NORMAL + 1],
+		b.attrs[ATTR_NORMAL + 1],
+		c.attrs[ATTR_NORMAL + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nz := lerp4(
+		a.attrs[ATTR_NORMAL + 2],
+		b.attrs[ATTR_NORMAL + 2],
+		c.attrs[ATTR_NORMAL + 2],
+		w0,
+		w1,
+		w2,
+	)
+
+	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
+	ly := lerp4(
+		a.attrs[ATTR_LIGHT + 1],
+		b.attrs[ATTR_LIGHT + 1],
+		c.attrs[ATTR_LIGHT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	lz := lerp4(
+		a.attrs[ATTR_LIGHT + 2],
+		b.attrs[ATTR_LIGHT + 2],
+		c.attrs[ATTR_LIGHT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	lw := lerp4(
+		a.attrs[ATTR_LIGHT + 3],
+		b.attrs[ATTR_LIGHT + 3],
+		c.attrs[ATTR_LIGHT + 3],
+		w0,
+		w1,
+		w2,
+	)
+
+	out: [4]Deferred_Diffuse_Sample
+	for lane in 0 ..< 4 {
+		out[lane] = {
+			{uvx[lane], uvy[lane]},
+			{nx[lane], ny[lane], nz[lane]},
+			{lx[lane], ly[lane], lz[lane], lw[lane]},
+		}
+	}
+	return out
+}
+
 Deferred_Diffuse_Buffer :: struct {
-	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Diffuse_Sample,
+	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Deferred_Diffuse_Sample,
 	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2f,
 	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
 }
@@ -20,6 +100,22 @@ Deferred_Pbr_Buffer :: struct {
 	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Pbr_Sample,
 	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2f,
 	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
+}
+
+// Reusable per-thread G-buffer scratch. Only `covered` is reset per tile;
+// samples/quad_uvs are overwritten for covered lanes before any read.
+@(thread_local)
+deferred_diffuse_buffer: Deferred_Diffuse_Buffer
+
+@(thread_local)
+deferred_pbr_buffer: Deferred_Pbr_Buffer
+
+deferred_diffuse_reset :: proc(buffer: ^Deferred_Diffuse_Buffer) {
+	slice.fill(buffer.covered[:], false)
+}
+
+deferred_pbr_reset :: proc(buffer: ^Deferred_Pbr_Buffer) {
+	slice.fill(buffer.covered[:], false)
 }
 
 @(private = "file")
@@ -39,7 +135,7 @@ Deferred_Pbr_Geometry_Ctx :: struct {
 @(private = "file")
 gbuffer_diffuse_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Deferred_Diffuse_Geometry_Ctx)(user)
-	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := floor_interpolate_deferred_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	u: [4]vmath.Vec2f
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -171,7 +267,13 @@ shade_deferred_diffuse_tile :: proc(
 				index := ly * RASTER_TILE_SIZE + lx
 				if buffer.covered[index] {
 					mask |= 1 << uint(lane)
-					samples[lane] = buffer.samples[index]
+					slim := buffer.samples[index]
+					samples[lane] = Diffuse_Sample {
+						uv      = slim.uv,
+						normal  = slim.normal,
+						light   = slim.light,
+						tangent = {0, 0, 0, 0},
+					}
 					lane_uvs[lane] = buffer.quad_uvs[index]
 				}
 			}
@@ -179,61 +281,57 @@ shade_deferred_diffuse_tile :: proc(
 				continue
 			}
 
-			fallback := intrinsics.count_trailing_zeros(mask)
-			uniform := true
-			for lane in 0 ..< 4 {
-				if mask & (1 << uint(lane)) != 0 && lane_uvs[lane] != lane_uvs[fallback] {
-					uniform = false
-				}
-			}
-
 			quad_x := region.min_x + gx * 2
 			quad_y := region.min_y + gy * 2
-			if uniform {
+
+			group_mask: [4]u32
+			group_uvs: [4][4]vmath.Vec2f
+			group_first: [4]int
+			group_count := 0
+			for lane in 0 ..< 4 {
+				if mask & (1 << uint(lane)) == 0 {
+					continue
+				}
+				group := -1
+				for g in 0 ..< group_count {
+					if group_uvs[g] == lane_uvs[lane] {
+						group = g
+						break
+					}
+				}
+				if group < 0 {
+					group = group_count
+					group_count += 1
+					group_uvs[group] = lane_uvs[lane]
+					group_first[group] = lane
+				}
+				group_mask[group] |= 1 << uint(lane)
+			}
+
+			for g in 0 ..< group_count {
+				grouped: [4]Diffuse_Sample
 				for lane in 0 ..< 4 {
-					if mask & (1 << uint(lane)) == 0 {
-						samples[lane] = samples[fallback]
+					if group_mask[g] & (1 << uint(lane)) != 0 {
+						grouped[lane] = samples[lane]
+					} else {
+						grouped[lane] = samples[group_first[g]]
 					}
 				}
 				quad := raster.Quad_Barycentrics {
-					coverage_mask = mask,
-					visible_mask  = mask,
+					coverage_mask = group_mask[g],
+					visible_mask  = group_mask[g],
 				}
 				store_diffuse_quad(
 					fb.color,
+					fb.hdr,
 					fb.width,
 					shader,
 					&quad,
 					quad_x,
 					quad_y,
-					&samples,
-					diffuse_quad_lod(shader, lane_uvs[fallback]),
+					&grouped,
+					diffuse_quad_lod(shader, group_uvs[g]),
 				)
-			} else {
-				for lane in 0 ..< 4 {
-					if mask & (1 << uint(lane)) == 0 {
-						continue
-					}
-
-					replicated: [4]Diffuse_Sample
-					for i in 0 ..< 4 {
-						replicated[i] = samples[lane]
-					}
-					quad := raster.Quad_Barycentrics {
-						coverage_mask = 1 << uint(lane),
-						visible_mask  = 1 << uint(lane),
-					}
-					store_diffuse_quad(
-						fb.color,
-						fb.width,
-						shader,
-						&quad,
-						quad_x,
-						quad_y,
-						&replicated,
-						diffuse_quad_lod(shader, lane_uvs[lane]),
-					)
-				}
 			}
 		}
 	}
@@ -264,69 +362,60 @@ shade_deferred_pbr_tile :: proc(
 				continue
 			}
 
-			fallback := intrinsics.count_trailing_zeros(mask)
-			uniform := true
-			for lane in 0 ..< 4 {
-				if mask & (1 << uint(lane)) != 0 && lane_uvs[lane] != lane_uvs[fallback] {
-					uniform = false
-				}
-			}
-
 			quad_x := region.min_x + gx * 2
 			quad_y := region.min_y + gy * 2
-			if uniform {
+
+			group_mask: [4]u32
+			group_uvs: [4][4]vmath.Vec2f
+			group_first: [4]int
+			group_count := 0
+			for lane in 0 ..< 4 {
+				if mask & (1 << uint(lane)) == 0 {
+					continue
+				}
+				group := -1
+				for g in 0 ..< group_count {
+					if group_uvs[g] == lane_uvs[lane] {
+						group = g
+						break
+					}
+				}
+				if group < 0 {
+					group = group_count
+					group_count += 1
+					group_uvs[group] = lane_uvs[lane]
+					group_first[group] = lane
+				}
+				group_mask[group] |= 1 << uint(lane)
+			}
+
+			for g in 0 ..< group_count {
+				grouped: [4]Pbr_Sample
 				for lane in 0 ..< 4 {
-					if mask & (1 << uint(lane)) == 0 {
-						samples[lane] = samples[fallback]
+					if group_mask[g] & (1 << uint(lane)) != 0 {
+						grouped[lane] = samples[lane]
+					} else {
+						grouped[lane] = samples[group_first[g]]
 					}
 				}
 				quad := raster.Quad_Barycentrics {
-					coverage_mask = mask,
-					visible_mask  = mask,
+					coverage_mask = group_mask[g],
+					visible_mask  = group_mask[g],
 				}
-
-				lod, mr_lod, normal_lod := pbr_quad_lods(shader, lane_uvs[fallback])
+				lod, mr_lod, normal_lod := pbr_quad_lods(shader, group_uvs[g])
 				store_pbr_quad(
 					fb.color,
+					fb.hdr,
 					fb.width,
 					shader,
 					&quad,
 					quad_x,
 					quad_y,
-					&samples,
+					&grouped,
 					lod,
 					mr_lod,
 					normal_lod,
 				)
-			} else {
-				for lane in 0 ..< 4 {
-					if mask & (1 << uint(lane)) == 0 {
-						continue
-					}
-
-					replicated: [4]Pbr_Sample
-					for i in 0 ..< 4 {
-						replicated[i] = samples[lane]
-					}
-					quad := raster.Quad_Barycentrics {
-						coverage_mask = 1 << uint(lane),
-						visible_mask  = 1 << uint(lane),
-					}
-
-					lod, mr_lod, normal_lod := pbr_quad_lods(shader, lane_uvs[lane])
-					store_pbr_quad(
-						fb.color,
-						fb.width,
-						shader,
-						&quad,
-						quad_x,
-						quad_y,
-						&replicated,
-						lod,
-						mr_lod,
-						normal_lod,
-					)
-				}
 			}
 		}
 	}
