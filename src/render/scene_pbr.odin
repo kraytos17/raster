@@ -14,6 +14,7 @@ Pbr_Scene_Textures :: struct {
 	base:               ^memory.Texture2D,
 	metallic_roughness: ^memory.Texture2D,
 	normal_map:         ^memory.Texture2D,
+	emissive:           ^memory.Texture2D,
 	environment:        ^assets.Ibl_Environment,
 }
 
@@ -72,6 +73,10 @@ pbr_draw_state :: proc(
 				   textures.normal_map.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.emissive != nil &&
+		   (len(textures.emissive.levels) == 0 || textures.emissive.color_space != .Srgb) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -113,6 +118,7 @@ pbr_draw_state :: proc(
 		material                   = material,
 		metallic_roughness_texture = textures.metallic_roughness,
 		normal_map                 = textures.normal_map,
+		emissive_texture           = textures.emissive,
 		environment                = textures.environment,
 		eye_position               = camera.position,
 	}

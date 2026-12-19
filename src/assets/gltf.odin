@@ -1273,6 +1273,39 @@ gltf_decode_material :: proc(
 	if mat_obj_err != .None {
 		return {}, mat_obj_err
 	}
+	if factor_value, present := gltf_field(mat_obj, "emissiveFactor"); present {
+		factor, factor_ok := gltf_as_array(factor_value)
+		if !factor_ok || len(factor) > 3 {
+			return {}, .MalformedGltf
+		}
+
+		channels: [3]f64
+		for index in 0 ..< len(factor) {
+			number, num_ok := gltf_float(factor[index])
+			if !num_ok {
+				return {}, .MalformedGltf
+			}
+			channels[index] = number
+		}
+		// No saturate: emissiveFactor minimum is 0 with no maximum (HDR).
+		material.factors.emissive = {f32(channels[0]), f32(channels[1]), f32(channels[2])}
+	}
+	if info_value, present := gltf_field(mat_obj, "emissiveTexture"); present {
+		info, info_ok := gltf_as_object(info_value)
+		if !info_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+
+		tex, tex_err := gltf_load_texture(doc, info, .Srgb)
+		if tex_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tex_err
+		}
+
+		material.emissive_texture = tex
+		material.has_emissive_texture = true
+	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {
@@ -1281,11 +1314,13 @@ gltf_decode_material :: proc(
 
 	pbr_obj, pbr_ok := gltf_as_object(pbr_value)
 	if !pbr_ok {
+		loaded_pbr_material_destroy(&material)
 		return {}, .MalformedGltf
 	}
 	if factor_value, present := gltf_field(pbr_obj, "baseColorFactor"); present {
 		factor, factor_ok := gltf_as_array(factor_value)
 		if !factor_ok || len(factor) > 4 {
+			loaded_pbr_material_destroy(&material)
 			return {}, .MalformedGltf
 		}
 
@@ -1293,6 +1328,7 @@ gltf_decode_material :: proc(
 		for index in 0 ..< min(len(factor), 3) {
 			number, num_ok := gltf_float(factor[index])
 			if !num_ok {
+				loaded_pbr_material_destroy(&material)
 				return {}, .MalformedGltf
 			}
 			channels[index] = number
@@ -1306,12 +1342,14 @@ gltf_decode_material :: proc(
 
 	metallic, metallic_err := gltf_factor_number(pbr_obj, "metallicFactor", 1)
 	if metallic_err != .None {
+		loaded_pbr_material_destroy(&material)
 		return {}, metallic_err
 	}
 
 	material.factors.metallic = vmath.saturate(f32(metallic))
 	roughness, roughness_err := gltf_factor_number(pbr_obj, "roughnessFactor", 1)
 	if roughness_err != .None {
+		loaded_pbr_material_destroy(&material)
 		return {}, roughness_err
 	}
 

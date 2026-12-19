@@ -851,3 +851,56 @@ test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
 	)
 	testing.expect(t, ((red_pixel >> 16) & 0xFF) > (red_pixel & 0xFF), "red dominates blue")
 }
+
+@(test)
+test_emissive_factor_adds_red :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+	glowing := plain
+	glowing.emissive = {1, 0, 0}
+
+	control := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&control)
+	emissive_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		glowing,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&emissive_frame)
+
+	control_pixel := control.color[32 * 64 + 32]
+	emissive_pixel := emissive_frame.color[32 * 64 + 32]
+	testing.expect(
+		t,
+		((emissive_pixel >> 16) & 0xFF) > ((control_pixel >> 16) & 0xFF),
+		"emissive raises red channel",
+	)
+	testing.expect_value(t, (emissive_pixel >> 8) & 0xFF, (control_pixel >> 8) & 0xFF)
+	testing.expect_value(t, emissive_pixel & 0xFF, control_pixel & 0xFF)
+}

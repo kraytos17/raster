@@ -28,6 +28,7 @@ Floor_Shader :: struct {
 	material:                   pbr.Material,
 	metallic_roughness_texture: ^memory.Texture2D, // nil disables the MR map
 	normal_map:                 ^memory.Texture2D, // nil disables normal mapping
+	emissive_texture:           ^memory.Texture2D, // nil = factor only
 	environment:                ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:               vmath.Vec3f,
 }
@@ -909,9 +910,9 @@ shade_pbr :: proc(
 		resolved.env_specular_scale,
 	)
 	return vmath.Vec3f {
-		direct.x + diffuse.x + specular.x + coat_light.x,
-		direct.y + diffuse.y + specular.y + coat_light.y,
-		direct.z + diffuse.z + specular.z + coat_light.z,
+		direct.x + diffuse.x + specular.x + coat_light.x + resolved.emissive.x,
+		direct.y + diffuse.y + specular.y + coat_light.y + resolved.emissive.y,
+		direct.z + diffuse.z + specular.z + coat_light.z + resolved.emissive.z,
 	}
 }
 
@@ -956,6 +957,16 @@ store_pbr_quad :: proc(
 			u,
 			v,
 			normal_lod,
+		)
+	}
+
+	sampled_emissive: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	if shader.emissive_texture != nil {
+		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4(
+			shader.emissive_texture,
+			u,
+			v,
+			lod,
 		)
 	}
 
@@ -1017,6 +1028,11 @@ store_pbr_quad :: proc(
 			resolved_quads[lane].base_color.x * samples[lane].color.x,
 			resolved_quads[lane].base_color.y * samples[lane].color.y,
 			resolved_quads[lane].base_color.z * samples[lane].color.z,
+		}
+		resolved_quads[lane].emissive = {
+			resolved_quads[lane].emissive.x * sampled_emissive[lane].x,
+			resolved_quads[lane].emissive.y * sampled_emissive[lane].y,
+			resolved_quads[lane].emissive.z * sampled_emissive[lane].z,
 		}
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}

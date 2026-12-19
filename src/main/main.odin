@@ -48,6 +48,9 @@ render_app_scene :: proc(
 			if sub.material.has_normal_map_texture {
 				textures.normal_map = &sub.material.normal_map_texture
 			}
+			if sub.material.has_emissive_texture {
+				textures.emissive = &sub.material.emissive_texture
+			}
 			if sub.material.has_environment {
 				textures.environment = &sub.material.environment
 			}

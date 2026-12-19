@@ -22,6 +22,7 @@ Material :: struct {
 	env_specular_scale:   f32,
 	clearcoat:            f32,
 	clearcoat_roughness:  f32,
+	emissive:             vmath.Vec3f,
 }
 
 // Default material: white base, metallic 0, roughness 1 (C++ defaults).
@@ -291,5 +292,6 @@ resolve_textured_material :: proc(
 		env_specular_scale = factors.env_specular_scale,
 		clearcoat = vmath.saturate(factors.clearcoat),
 		clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness),
+		emissive = factors.emissive,
 	}
 }
