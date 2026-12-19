@@ -491,3 +491,152 @@ test_gltf_external_files :: proc(t: ^testing.T) {
 	testing.expect(t, material.has_base_color_texture, "external png texture loaded")
 	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
 }
+
+@(private = "file")
+color_triangle_bin :: proc(vec4: bool) -> []byte {
+	color_len := 48 if vec4 else 36
+	bin := make([]byte, 96 + color_len + 6)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	if vec4 {
+		put_f32s(bin, 96, []f32{1, 0, 0, 0.5, 0, 1, 0, 0.25, 0, 0, 1, 0.75})
+	} else {
+		put_f32s(bin, 96, []f32{1, 0, 0, 0, 1, 0, 0, 0, 1})
+	}
+	put_u16s(bin, 96 + color_len, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+color_triangle_json :: proc(bin_length: int, vec4: bool, color_count: int) -> string {
+	color_len := 48 if vec4 else 36
+	color_type := "VEC4" if vec4 else "VEC3"
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0}]}],`,
+			`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],`,
+			`"buffers":[{"byteLength":`,
+			fmt.tprintf("%d", bin_length),
+			`}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":`,
+			fmt.tprintf("%d", 96 + color_len),
+			`,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":`,
+			fmt.tprintf("%d", color_len),
+			`}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":`,
+			fmt.tprintf("%d", color_count),
+			`,"type":"`,
+			color_type,
+			`"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_color0_vec3 :: proc(t: ^testing.T) {
+	bin := color_triangle_bin(false)
+	defer delete(bin)
+	glb := build_glb(color_triangle_json(len(bin), false, 3), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, len(mesh.colors), 3)
+	testing.expect_value(t, mesh.colors[0], vmath.Vec4f{1, 0, 0, 1})
+	testing.expect_value(t, mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
+	testing.expect_value(t, mesh.colors[2], vmath.Vec4f{0, 0, 1, 1})
+}
+
+@(test)
+test_gltf_color0_vec4_alpha_preserved :: proc(t: ^testing.T) {
+	bin := color_triangle_bin(true)
+	defer delete(bin)
+	glb := build_glb(color_triangle_json(len(bin), true, 3), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, len(mesh.colors), 3)
+	testing.expect_value(t, mesh.colors[0], vmath.Vec4f{1, 0, 0, 0.5})
+	testing.expect_value(t, mesh.colors[1], vmath.Vec4f{0, 1, 0, 0.25})
+	testing.expect_value(t, mesh.colors[2], vmath.Vec4f{0, 0, 1, 0.75})
+}
+
+@(test)
+test_gltf_color0_count_mismatch :: proc(t: ^testing.T) {
+	bin := color_triangle_bin(false)
+	defer delete(bin)
+	glb := build_glb(color_triangle_json(len(bin), false, 2), bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
+}
+
+@(test)
+test_gltf_color0_grouped_buckets :: proc(t: ^testing.T) {
+	bin := color_triangle_bin(false)
+	defer delete(bin)
+	base := color_triangle_json(len(bin), false, 3)
+	two := strings_replace(
+		base,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0}]`,
+		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0},{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":1}]`,
+	)
+	two = strings_replace(
+		two,
+		`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],`,
+		`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}},{"pbrMetallicRoughness":{"metallicFactor":0.5}}],`,
+	)
+	glb := build_glb(two, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 2)
+	testing.expect_value(t, len(submeshes[0].mesh.colors), 3)
+	testing.expect_value(t, submeshes[0].mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
+	testing.expect_value(t, len(submeshes[1].mesh.colors), 3)
+	testing.expect_value(t, submeshes[1].mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
+}
+
+@(test)
+test_gltf_color0_absent_is_white :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	glb := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, len(mesh.colors), len(mesh.positions))
+	for color in mesh.colors {
+		testing.expect_value(t, color, vmath.Vec4f{1, 1, 1, 1})
+	}
+}

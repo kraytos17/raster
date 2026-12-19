@@ -740,3 +740,114 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 		&plain,
 	)
 }
+
+@(private = "file")
+make_color_tint_triangle :: proc(tint: vmath.Vec4f) -> assets.Mesh {
+	mesh := assets.Mesh{}
+	mesh.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
+	mesh.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	mesh.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
+	mesh.colors = {tint, tint, tint}
+	mesh.indices = {0, 1, 2, 0, 2, 1}
+	return mesh
+}
+
+@(test)
+test_vertex_color_tints_diffuse :: proc(t: ^testing.T) {
+	red_mesh := make_color_tint_triangle({1, 0, 0, 1})
+	defer assets.mesh_destroy(&red_mesh)
+	white_mesh := make_color_tint_triangle({1, 1, 1, 1})
+	defer assets.mesh_destroy(&white_mesh)
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+
+	red := render_pbr_anchor(
+		t,
+		&red_mesh,
+		&textures,
+		{},
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Diffuse,
+	)
+	defer memory.framebuffer_destroy(&red)
+	white := render_pbr_anchor(
+		t,
+		&white_mesh,
+		&textures,
+		{},
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Diffuse,
+	)
+	defer memory.framebuffer_destroy(&white)
+
+	red_pixel := red.color[32 * 64 + 32]
+	white_pixel := white.color[32 * 64 + 32]
+	testing.expect(t, red_pixel != white_pixel, "vertex color changes diffuse output")
+	testing.expect_value(t, (red_pixel >> 16) & 0xFF > 0, true)
+	testing.expect_value(t, (red_pixel >> 8) & 0xFF, u32(0))
+	testing.expect_value(t, red_pixel & 0xFF, u32(0))
+	testing.expect_value(t, (white_pixel >> 8) & 0xFF > 0, true)
+}
+
+@(test)
+test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
+	red_mesh := make_color_tint_triangle({1, 0, 0, 1})
+	defer assets.mesh_destroy(&red_mesh)
+	white_mesh := make_color_tint_triangle({1, 1, 1, 1})
+	defer assets.mesh_destroy(&white_mesh)
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+	material := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+
+	red := render_pbr_anchor(
+		t,
+		&red_mesh,
+		&textures,
+		material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&red)
+	white := render_pbr_anchor(
+		t,
+		&white_mesh,
+		&textures,
+		material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&white)
+
+	red_pixel := red.color[32 * 64 + 32]
+	white_pixel := white.color[32 * 64 + 32]
+	testing.expect(t, red_pixel != white_pixel, "vertex color changes pbr output")
+	testing.expect(
+		t,
+		((red_pixel >> 16) & 0xFF) > ((red_pixel >> 8) & 0xFF),
+		"red dominates green",
+	)
+	testing.expect(t, ((red_pixel >> 16) & 0xFF) > (red_pixel & 0xFF), "red dominates blue")
+}

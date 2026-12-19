@@ -49,6 +49,9 @@ ATTR_LIGHT :: 8
 @(private)
 ATTR_TANGENT :: 12
 
+@(private)
+ATTR_COLOR :: 16
+
 @(private = "file")
 attr_vec2 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec2f {
 	return {attrs[offset], attrs[offset + 1]}
@@ -112,6 +115,7 @@ Diffuse_Sample :: struct {
 	normal:  vmath.Vec3f,
 	light:   vmath.Vec4f,
 	tangent: vmath.Vec4f,
+	color:   vmath.Vec4f,
 }
 
 floor_interpolate_diffuse_quad :: proc(
@@ -199,6 +203,65 @@ floor_interpolate_diffuse_quad :: proc(
 		w2,
 	)
 
+	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
+	cg := lerp4(
+		a.attrs[ATTR_COLOR + 1],
+		b.attrs[ATTR_COLOR + 1],
+		c.attrs[ATTR_COLOR + 1],
+		w0,
+		w1,
+		w2,
+	)
+	cb := lerp4(
+		a.attrs[ATTR_COLOR + 2],
+		b.attrs[ATTR_COLOR + 2],
+		c.attrs[ATTR_COLOR + 2],
+		w0,
+		w1,
+		w2,
+	)
+	ca := lerp4(
+		a.attrs[ATTR_COLOR + 3],
+		b.attrs[ATTR_COLOR + 3],
+		c.attrs[ATTR_COLOR + 3],
+		w0,
+		w1,
+		w2,
+	)
+	// Constant vertex color interpolates to itself exactly; the weighted
+	// sum of a constant can drift by ulps and flip quantized pixels on
+	// meshes with no COLOR_0 (white default must stay bit-identical).
+	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
+		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
+	}
+	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
+	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
+		cg = {
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+		}
+	}
+	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
+	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
+		cb = {
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+		}
+	}
+	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
+	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
+		ca = {
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+		}
+	}
+
 	out: [4]Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -206,6 +269,7 @@ floor_interpolate_diffuse_quad :: proc(
 			{nx[lane], ny[lane], nz[lane]},
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
 			{tx[lane], ty[lane], tz[lane], tw[lane]},
+			{cr[lane], cg[lane], cb[lane], ca[lane]},
 		}
 	}
 	return out
@@ -304,6 +368,29 @@ store_diffuse_quad :: proc(
 		shader.ambient,
 		transmute(simd.f32x4)lane_sun,
 	)
+
+	color_r := [4]f32 {
+		samples[0].color.x,
+		samples[1].color.x,
+		samples[2].color.x,
+		samples[3].color.x,
+	}
+	color_g := [4]f32 {
+		samples[0].color.y,
+		samples[1].color.y,
+		samples[2].color.y,
+		samples[3].color.y,
+	}
+	color_b := [4]f32 {
+		samples[0].color.z,
+		samples[1].color.z,
+		samples[2].color.z,
+		samples[3].color.z,
+	}
+
+	lit_red *= transmute(simd.f32x4)color_r
+	lit_green *= transmute(simd.f32x4)color_g
+	lit_blue *= transmute(simd.f32x4)color_b
 	if hdr != nil {
 		lit_r := transmute([4]f32)lit_red
 		lit_g := transmute([4]f32)lit_green
@@ -312,7 +399,7 @@ store_diffuse_quad :: proc(
 			if quad.visible_mask & (1 << uint(lane)) == 0 {
 				continue
 			}
-			
+
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
 			hdr[index] = lit_r[lane]
 			hdr[index + 1] = lit_g[lane]
@@ -362,15 +449,33 @@ store_diffuse_samples :: proc(
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
-
-	store_diffuse_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, diffuse_quad_lod(shader, u))
+	store_diffuse_quad(
+		color,
+		hdr,
+		width,
+		shader,
+		quad,
+		quad_x,
+		quad_y,
+		samples,
+		diffuse_quad_lod(shader, u),
+	)
 }
 
 @(private = "file")
 draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := (^Draw_Context)(user)
 	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	store_diffuse_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
+	store_diffuse_samples(
+		ctx.color,
+		ctx.hdr,
+		ctx.width,
+		ctx.shader,
+		quad,
+		quad_x,
+		quad_y,
+		&samples,
+	)
 }
 
 // Rasterizes one prepared triangle with the diffuse shader into the color
@@ -434,7 +539,6 @@ draw_floor_triangle :: proc(
 	if stats != nil {
 		stats.prepared_triangles += 1
 	}
-
 	tri := Prepared_Triangle {
 		setup    = setup,
 		vertices = {a, b, c},
@@ -519,6 +623,7 @@ Pbr_Sample :: struct {
 	position: vmath.Vec3f,
 	light:    vmath.Vec4f,
 	tangent:  vmath.Vec4f,
+	color:    vmath.Vec4f,
 }
 
 floor_interpolate_pbr_quad :: proc(
@@ -624,6 +729,65 @@ floor_interpolate_pbr_quad :: proc(
 		w2,
 	)
 
+	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
+	cg := lerp4(
+		a.attrs[ATTR_COLOR + 1],
+		b.attrs[ATTR_COLOR + 1],
+		c.attrs[ATTR_COLOR + 1],
+		w0,
+		w1,
+		w2,
+	)
+	cb := lerp4(
+		a.attrs[ATTR_COLOR + 2],
+		b.attrs[ATTR_COLOR + 2],
+		c.attrs[ATTR_COLOR + 2],
+		w0,
+		w1,
+		w2,
+	)
+	ca := lerp4(
+		a.attrs[ATTR_COLOR + 3],
+		b.attrs[ATTR_COLOR + 3],
+		c.attrs[ATTR_COLOR + 3],
+		w0,
+		w1,
+		w2,
+	)
+	// Constant vertex color interpolates to itself exactly; the weighted
+	// sum of a constant can drift by ulps and flip quantized pixels on
+	// meshes with no COLOR_0 (white default must stay bit-identical).
+	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
+		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
+	}
+	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
+	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
+		cg = {
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+		}
+	}
+	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
+	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
+		cb = {
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+		}
+	}
+	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
+	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
+		ca = {
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+		}
+	}
+
 	out: [4]Pbr_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -632,6 +796,7 @@ floor_interpolate_pbr_quad :: proc(
 			{px[lane], py[lane], pz[lane]},
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
 			{tx[lane], ty[lane], tz[lane], tw[lane]},
+			{cr[lane], cg[lane], cb[lane], ca[lane]},
 		}
 	}
 	return out
@@ -848,6 +1013,11 @@ store_pbr_quad :: proc(
 			sampled_mr[lane],
 			shader.metallic_roughness_texture != nil,
 		)
+		resolved_quads[lane].base_color = {
+			resolved_quads[lane].base_color.x * samples[lane].color.x,
+			resolved_quads[lane].base_color.y * samples[lane].color.y,
+			resolved_quads[lane].base_color.z * samples[lane].color.z,
+		}
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 

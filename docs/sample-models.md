@@ -32,10 +32,13 @@ checksums — app output differs by design (PBR).
 | Avocado | `Avocado.glb` | 8,328,156 | `85ae91e60ed5` | 406 | 682 | `7dd85f6989f18370` | ✓ presented | Low-poly avocado; factors default (metallic/roughness 1.0 printed by bench). Framing regression case: whole fruit must sit inside the frame with margin (previously cropped). |
 | BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | 34,159 | 61,666 | `d55f3a0a3122ccdb` | ✓ presented (59 submeshes) | 59 primitives × 59 plain-factor materials, no textures. Renders as bind-pose T-pose figure (JOINTS/WEIGHTS ignored — skinning not implemented); per-part colors distinct, cross-part shadows correct (shadow map rendered once over all submeshes; bench ~36 ms vs ~52–73 ms when each submesh re-rendered its own shadow map). |
 
+| VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | — | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color (checksum differs from pre-COLOR_0 baseline `dbc246227936ca32`). Alpha parsed and stored but unused (no blending). |
+
 Loader subset reminder: multi-material scenes load as per-material
 submeshes rendered through the tiled PBR path (serial PBR remains
 single-material); static geometry only (skinning/animation ignored —
-bind pose), no required extensions, PNG/JPEG textures. Models needing
+bind pose), COLOR_0 vertex colors (VEC3/VEC4; alpha parsed, unused),
+no required extensions, PNG/JPEG textures. Models needing
 more fail with `UnsupportedGltf` before any pixels are drawn — that is
 the designed behavior, not a crash.
 
@@ -119,6 +122,10 @@ Per model — SDL window first, then terminal spot-check:
 - **BrainStem** (`./raster --gltf assets/models/BrainStem.glb`): sculptural
   humanoid figure in T-pose (bind pose; skinning ignored) with distinct
   per-part colors (teal/gold/grey). Arms fully outstretched is expected.
+- **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
+  the colored mesh must show its per-vertex color modulation over the
+  texture (flat primary-color panels); with vertex colors ignored it
+  renders as plain textured panels instead.
 
 Glyph modes: `--glyphs quad` (default) or `--glyphs half`
 (`./raster --terminal --glyphs half`, `just run-terminal --glyphs half`).

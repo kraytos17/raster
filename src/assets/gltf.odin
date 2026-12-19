@@ -769,6 +769,29 @@ gltf_append_primitive :: proc(
 		return tangents_err
 	}
 	defer if has_tangents { delete(tangents, doc.allocator) }
+
+	colors: []f32
+	color_components := 0
+	{
+		color_index, color_index_err := gltf_int_field(attributes, "COLOR_0", -1)
+		if color_index_err != .None {
+			return color_index_err
+		}
+		if color_index >= 0 {
+			color_vals, color_count, comps, acc_err := gltf_accessor_f32(doc, color_index)
+			if acc_err != .None {
+				return acc_err
+			}
+			if (comps != 3 && comps != 4) || color_count != vertex_count {
+				delete(color_vals, doc.allocator)
+				return .MalformedGltf
+			}
+
+			colors = color_vals
+			color_components = comps
+		}
+	}
+	defer if colors != nil { delete(colors, doc.allocator) }
 	if has_normals && len(normals) != vertex_count * 3 {
 		return .MalformedGltf
 	}
@@ -816,6 +839,16 @@ gltf_append_primitive :: proc(
 
 			nt := vmath.normalize(vmath.Vec3f{transformed.x, transformed.y, transformed.z})
 			append(&state.mesh.tangents, vmath.Vec4f{nt.x, nt.y, nt.z, handedness})
+		}
+		if colors != nil {
+			c_src := vertex * color_components
+			alpha := colors[c_src + 3] if color_components == 4 else f32(1)
+			append(
+				&state.mesh.colors,
+				vmath.Vec4f{colors[c_src], colors[c_src + 1], colors[c_src + 2], alpha},
+			)
+		} else {
+			append(&state.mesh.colors, vmath.Vec4f{1, 1, 1, 1})
 		}
 	}
 	if !has_normals {
@@ -1420,6 +1453,7 @@ parse_gltf_bytes :: proc(
 	}
 
 	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 	state.mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 	state.mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
@@ -1503,6 +1537,7 @@ parse_gltf_bytes :: proc(
 			new_mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			new_mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
 			new_mesh.tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+			new_mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
 		}
 
@@ -1526,6 +1561,10 @@ parse_gltf_bytes :: proc(
 				..state.mesh.tangents[record.vert_start:record.vert_start + record.vert_count],
 			)
 		}
+		append(
+			&bucket_mesh.colors,
+			..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
+		)
 		for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
 			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
 		}

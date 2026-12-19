@@ -1,6 +1,5 @@
 package render
 
-import "base:intrinsics"
 import simd "core:simd"
 import "core:slice"
 import "src:memory"
@@ -19,6 +18,7 @@ Deferred_Diffuse_Sample :: struct {
 	uv:     vmath.Vec2f,
 	normal: vmath.Vec3f,
 	light:  vmath.Vec4f,
+	color:  vmath.Vec4f,
 }
 
 @(private = "file")
@@ -79,12 +79,51 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w2,
 	)
 
+	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
+	cg := lerp4(
+		a.attrs[ATTR_COLOR + 1],
+		b.attrs[ATTR_COLOR + 1],
+		c.attrs[ATTR_COLOR + 1],
+		w0,
+		w1,
+		w2,
+	)
+	cb := lerp4(
+		a.attrs[ATTR_COLOR + 2],
+		b.attrs[ATTR_COLOR + 2],
+		c.attrs[ATTR_COLOR + 2],
+		w0,
+		w1,
+		w2,
+	)
+	ca := lerp4(
+		a.attrs[ATTR_COLOR + 3],
+		b.attrs[ATTR_COLOR + 3],
+		c.attrs[ATTR_COLOR + 3],
+		w0,
+		w1,
+		w2,
+	)
+	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
+		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
+	}
+	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] && b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
+		cg = {a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1]}
+	}
+	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] && b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
+		cb = {a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2]}
+	}
+	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] && b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
+		ca = {a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3]}
+	}
+
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
 			{uvx[lane], uvy[lane]},
 			{nx[lane], ny[lane], nz[lane]},
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
+			{cr[lane], cg[lane], cb[lane], ca[lane]},
 		}
 	}
 	return out
@@ -273,6 +312,7 @@ shade_deferred_diffuse_tile :: proc(
 						normal  = slim.normal,
 						light   = slim.light,
 						tangent = {0, 0, 0, 0},
+						color   = slim.color,
 					}
 					lane_uvs[lane] = buffer.quad_uvs[index]
 				}
@@ -292,6 +332,7 @@ shade_deferred_diffuse_tile :: proc(
 				if mask & (1 << uint(lane)) == 0 {
 					continue
 				}
+
 				group := -1
 				for g in 0 ..< group_count {
 					if group_uvs[g] == lane_uvs[lane] {
@@ -307,7 +348,6 @@ shade_deferred_diffuse_tile :: proc(
 				}
 				group_mask[group] |= 1 << uint(lane)
 			}
-
 			for g in 0 ..< group_count {
 				grouped: [4]Diffuse_Sample
 				for lane in 0 ..< 4 {
@@ -373,6 +413,7 @@ shade_deferred_pbr_tile :: proc(
 				if mask & (1 << uint(lane)) == 0 {
 					continue
 				}
+
 				group := -1
 				for g in 0 ..< group_count {
 					if group_uvs[g] == lane_uvs[lane] {
@@ -388,7 +429,6 @@ shade_deferred_pbr_tile :: proc(
 				}
 				group_mask[group] |= 1 << uint(lane)
 			}
-
 			for g in 0 ..< group_count {
 				grouped: [4]Pbr_Sample
 				for lane in 0 ..< 4 {
@@ -402,6 +442,7 @@ shade_deferred_pbr_tile :: proc(
 					coverage_mask = group_mask[g],
 					visible_mask  = group_mask[g],
 				}
+
 				lod, mr_lod, normal_lod := pbr_quad_lods(shader, group_uvs[g])
 				store_pbr_quad(
 					fb.color,

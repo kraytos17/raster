@@ -27,6 +27,14 @@ tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
 	return {1, 0, 0, 1}
 }
 
+// Per-vertex color, or white when the mesh carries no COLOR_0 data.
+color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
+	if len(mesh.colors) == len(mesh.positions) {
+		return mesh.colors[vertex]
+	}
+	return {1, 1, 1, 1}
+}
+
 // Vertex fetch, finite check, and clip for one source triangle.
 clip_source_triangle :: proc(
 	vertex_fn: Vertex_Fn,
@@ -62,6 +70,24 @@ clip_source_triangle :: proc(
 		mesh.normals[ic],
 		tangent_or_default(mesh, ic),
 	)
+
+	ca := color_or_default(mesh, ia)
+	a.attrs[ATTR_COLOR] = ca.x
+	a.attrs[ATTR_COLOR + 1] = ca.y
+	a.attrs[ATTR_COLOR + 2] = ca.z
+	a.attrs[ATTR_COLOR + 3] = ca.w
+
+	cb := color_or_default(mesh, ib)
+	b.attrs[ATTR_COLOR] = cb.x
+	b.attrs[ATTR_COLOR + 1] = cb.y
+	b.attrs[ATTR_COLOR + 2] = cb.z
+	b.attrs[ATTR_COLOR + 3] = cb.w
+
+	cc := color_or_default(mesh, ic)
+	c.attrs[ATTR_COLOR] = cc.x
+	c.attrs[ATTR_COLOR + 1] = cc.y
+	c.attrs[ATTR_COLOR + 2] = cc.z
+	c.attrs[ATTR_COLOR + 3] = cc.w
 	if stats != nil {
 		stats.source_triangles += 1
 	}
