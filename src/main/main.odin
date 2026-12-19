@@ -64,6 +64,7 @@ render_app_scene :: proc(
 				nil,
 				{},
 				i == 0,
+				true,
 			) {
 				return false
 			}
@@ -231,6 +232,14 @@ main :: proc() {
 		white = white_tex
 		if !render.tile_renderer_init(&tile_renderer, 4) {
 			fmt.eprintln("raster-odin: tile renderer setup failed")
+			return
+		}
+		if !render.render_shadow_map_tiled_multi(
+			&tile_renderer.state,
+			render.scene_light_view_projection(),
+			&submeshes,
+		) {
+			fmt.eprintln("raster-odin: shadow map setup failed")
 			return
 		}
 		camera = gltf_scene_framed_camera(&submeshes, f32(WIDTH) / f32(HEIGHT))

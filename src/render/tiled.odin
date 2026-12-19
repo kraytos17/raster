@@ -339,6 +339,7 @@ render_shadow_map_tiled :: proc(
 	state: ^Tile_Render_State,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
+	clear_map := true,
 ) -> bool {
 	worker_count := executor_concurrency(&state.executor)
 	if len(state.thread_shadow_prepared) != worker_count {
@@ -384,8 +385,9 @@ render_shadow_map_tiled :: proc(
 		SHADOW_MAP_SIZE,
 		&state.executor,
 	)
-
-	shadow_map_clear(shadow)
+	if clear_map {
+		shadow_map_clear(shadow)
+	}
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = shadow.depth,
 		size  = SHADOW_MAP_SIZE,
@@ -398,6 +400,29 @@ render_shadow_map_tiled :: proc(
 		&shadow_ctx,
 		tiled_shadow_worker,
 	)
+	return true
+}
+
+// Renders every submesh's depth into the shared shadow map (cleared once
+// before the first), so parts shadow each other correctly.
+render_shadow_map_tiled_multi :: proc(
+	state: ^Tile_Render_State,
+	light_view_projection: vmath.Mat4f,
+	submeshes: ^[dynamic]assets.Gltf_Submesh,
+) -> bool {
+	for i in 0 ..< len(submeshes^) {
+		if !render_shadow_map_tiled(
+			&state.shadow_map,
+			light_view_projection,
+			&submeshes^[i].mesh,
+			state,
+			nil,
+			{},
+			i == 0,
+		) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -442,6 +467,7 @@ render_scene_tiled :: proc(
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
 	clear_framebuffer := true,
+	shadows_pre_rendered := false,
 ) -> bool {
 	if diagnostics != nil {
 		diagnostics_reset(diagnostics)
@@ -455,15 +481,17 @@ render_scene_tiled :: proc(
 		return false
 	}
 	if shadows_enabled {
-		if !render_shadow_map_tiled(
-			&state.shadow_map,
-			draw_state.light_view_projection,
-			mesh,
-			state,
-			chunks,
-			lod,
-		) {
-			return false
+		if !shadows_pre_rendered {
+			if !render_shadow_map_tiled(
+				&state.shadow_map,
+				draw_state.light_view_projection,
+				mesh,
+				state,
+				chunks,
+				lod,
+			) {
+				return false
+			}
 		}
 		draw_state.shader.shadow_map = &state.shadow_map
 	}

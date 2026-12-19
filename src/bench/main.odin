@@ -1621,6 +1621,14 @@ run_gltf :: proc(args: []string) {
 	defer render.tile_renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
+	if !render.render_shadow_map_tiled_multi(
+		&renderer.state,
+		render.scene_light_view_projection(),
+		&submeshes,
+	) {
+		bench_fail("gltf render failed")
+	}
+
 	white_tex, tex_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
 		bench_fail("gltf texture build failed")
@@ -1657,6 +1665,7 @@ run_gltf :: proc(args: []string) {
 				nil,
 				{},
 				i == 0,
+				true,
 			) {
 				return false
 			}

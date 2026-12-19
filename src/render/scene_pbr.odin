@@ -25,6 +25,28 @@ Pbr_Draw_State :: struct {
 	light_view_projection: vmath.Mat4f,
 }
 
+// Fixed sun light rig (camera-independent): light view-projection matrix
+// shared by serial and tiled shadow rendering.
+scene_light_view_projection :: proc() -> vmath.Mat4f {
+	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
+	light_eye := vmath.Vec3f {
+		sun.x * SHADOW_EYE_DISTANCE,
+		sun.y * SHADOW_EYE_DISTANCE,
+		sun.z * SHADOW_EYE_DISTANCE,
+	}
+
+	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
+	light_projection := vmath.ortho_reverse_z4f(
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		-SHADOW_HALF_EXTENT,
+		SHADOW_HALF_EXTENT,
+		SHADOW_NEAR,
+		SHADOW_FAR,
+	)
+	return vmath.mul(light_projection, light_view)
+}
+
 pbr_draw_state :: proc(
 	fb: ^memory.Framebuffer,
 	textures: ^Pbr_Scene_Textures,
@@ -77,23 +99,7 @@ pbr_draw_state :: proc(
 	aspect := f32(fb.width) / f32(fb.height)
 	projection := vmath.perspective_reverse_z4f(SCENE_FOV_Y, aspect, SCENE_NEAR, SCENE_FAR)
 	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
-	light_eye := vmath.Vec3f {
-		sun.x * SHADOW_EYE_DISTANCE,
-		sun.y * SHADOW_EYE_DISTANCE,
-		sun.z * SHADOW_EYE_DISTANCE,
-	}
-
-	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
-	light_projection := vmath.ortho_reverse_z4f(
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		SHADOW_NEAR,
-		SHADOW_FAR,
-	)
-
-	state.light_view_projection = vmath.mul(light_projection, light_view)
+	state.light_view_projection = scene_light_view_projection()
 	state.shader = Floor_Shader {
 		model_view_projection      = vmath.mul(projection, view),
 		light_view_projection      = state.light_view_projection,

@@ -295,3 +295,119 @@ test_tiled_hdr_matches_forward_deferred :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&plain)
 	testing.expect(t, !slice.equal(plain.color, forward_hdr.color), "HDR path changes output")
 }
+
+@(private = "file")
+make_shadow_quad :: proc(center: vmath.Vec3f, half_w, half_h: f32) -> assets.Mesh {
+	mesh := assets.Mesh {
+		positions = make([dynamic]vmath.Vec3f, 0, context.allocator),
+		normals   = make([dynamic]vmath.Vec3f, 0, context.allocator),
+		uvs       = make([dynamic]vmath.Vec2f, 0, context.allocator),
+		tangents  = make([dynamic]vmath.Vec4f, 0, context.allocator),
+		indices   = make([dynamic]u32, 0, context.allocator),
+	}
+	append(
+		&mesh.positions,
+		center + {-half_w, -half_h, 0},
+		center + {half_w, -half_h, 0},
+		center + {half_w, half_h, 0},
+		center + {-half_w, half_h, 0},
+	)
+	append(
+		&mesh.normals,
+		vmath.Vec3f{0, 0, 1},
+		vmath.Vec3f{0, 0, 1},
+		vmath.Vec3f{0, 0, 1},
+		vmath.Vec3f{0, 0, 1},
+	)
+	append(&mesh.uvs, vmath.Vec2f{0, 0}, vmath.Vec2f{1, 0}, vmath.Vec2f{1, 1}, vmath.Vec2f{0, 1})
+	append(
+		&mesh.tangents,
+		vmath.Vec4f{1, 0, 0, 1},
+		vmath.Vec4f{1, 0, 0, 1},
+		vmath.Vec4f{1, 0, 0, 1},
+		vmath.Vec4f{1, 0, 0, 1},
+	)
+	append(&mesh.indices, 0, 1, 2, 0, 2, 3)
+	return mesh
+}
+
+@(test)
+test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
+	receiver := make_shadow_quad({0, 0, 0}, 1.5, 1.5)
+	defer assets.mesh_destroy(&receiver)
+	occluder := make_shadow_quad({0.5, 0.75, 1.0}, 0.5, 0.5)
+	defer assets.mesh_destroy(&occluder)
+
+	texture, texture_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, texture_err, memory.Texture_Error.None)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+
+	renderer: Tile_Renderer
+	testing.expect(t, tile_renderer_init(&renderer, 2))
+	defer tile_renderer_destroy(&renderer)
+	renderer.state.use_deferred_shading = false
+	renderer.state.use_hierarchical_z = false
+
+	fb, fb_err := memory.framebuffer_init(32, 32)
+	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&fb)
+
+	camera := FREE_LOOK_CAMERA {
+		position = {0, 0, 3.5},
+	}
+
+	darkest_red_near :: proc(fb: ^memory.Framebuffer) -> int {
+		darkest := 256
+		for py in 16 ..< 21 {
+			for px in 17 ..< 22 {
+				red := int((fb.color[py * fb.width + px] >> 16) & 0xFF)
+				darkest = min(darkest, red)
+			}
+		}
+		return darkest
+	}
+
+	// Receiver alone: its shadow map contains only itself.
+	testing.expect(
+		t,
+		render_scene_tiled(&fb, &receiver, &textures, {}, camera, &renderer.state, true, .Diffuse),
+		"receiver-only render succeeds",
+	)
+	lit_red := darkest_red_near(&fb)
+
+	// Occluder pre-rendered into the shared map, then receiver shaded
+	// against it: the sample neighborhood must go darker (shadowed).
+	subs := make([dynamic]assets.Gltf_Submesh, 0, context.allocator)
+	defer delete(subs)
+	append(&subs, assets.Gltf_Submesh{mesh = occluder})
+	append(&subs, assets.Gltf_Submesh{mesh = receiver})
+	testing.expect(
+		t,
+		render_shadow_map_tiled_multi(&renderer.state, scene_light_view_projection(), &subs),
+		"multi shadow render succeeds",
+	)
+	testing.expect(
+		t,
+		render_scene_tiled(
+			&fb,
+			&receiver,
+			&textures,
+			{},
+			camera,
+			&renderer.state,
+			true,
+			.Diffuse,
+			nil,
+			nil,
+			{},
+			true,
+			true,
+		),
+		"pre-rendered receiver render succeeds",
+	)
+	shadowed_red := darkest_red_near(&fb)
+	testing.expect(t, shadowed_red < lit_red, "occluder submesh shadows the receiver")
+}
