@@ -1831,12 +1831,39 @@ test_gltf_image_pixels_rgb16 :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_gltf_image_pixels_gray_rejected :: proc(t: ^testing.T) {
-	pixels := []byte{128, 255}
+test_gltf_image_pixels_gray8 :: proc(t: ^testing.T) {
+	pixels := []byte{128}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 1, 8)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0xFF808080))
+}
+
+@(test)
+test_gltf_image_pixels_gray16 :: proc(t: ^testing.T) {
+	pixels := []byte{0x00, 0x80}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 1, 16)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0xFF808080))
+}
+
+@(test)
+test_gltf_image_pixels_gray_alpha8 :: proc(t: ^testing.T) {
+	pixels := []byte{200, 128}
 	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 2, 8)
 	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0x80C8C8C8))
+}
+
+@(test)
+test_gltf_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
+	pixels := []byte{1, 2, 3, 4, 5}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 5, 8)
+	defer delete(result)
 	testing.expect_value(t, err, Asset_Error.UnsupportedGltf)
-	testing.expect(t, result == nil, "gray rejected with nil result")
+	testing.expect(t, result == nil, "bad format rejected with nil result")
 }
 
 @(test)

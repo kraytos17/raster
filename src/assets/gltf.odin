@@ -2661,7 +2661,7 @@ gltf_image_pixels_to_u32 :: proc(
 	if width <= 0 || height <= 0 {
 		return nil, .UnsupportedGltf
 	}
-	if (channels != 3 && channels != 4) || (depth != 8 && depth != 16) {
+	if (channels < 1 || channels > 4) || (depth != 8 && depth != 16) {
 		return nil, .UnsupportedGltf
 	}
 
@@ -2674,12 +2674,18 @@ gltf_image_pixels_to_u32 :: proc(
 	for index in 0 ..< width * height {
 		src := index * channels * bytes_per_channel
 		hi := bytes_per_channel - 1
-		r := pixels[src + hi]
-		g := pixels[src + bytes_per_channel + hi]
-		b := pixels[src + 2 * bytes_per_channel + hi]
+		gray := pixels[src + hi]
+		r, g, b := gray, gray, gray
 		a: byte = 255
-		if channels == 4 {
-			a = pixels[src + 3 * bytes_per_channel + hi]
+		if channels == 2 {
+			a = pixels[src + bytes_per_channel + hi]
+		} else if channels >= 3 {
+			r = pixels[src + hi]
+			g = pixels[src + bytes_per_channel + hi]
+			b = pixels[src + 2 * bytes_per_channel + hi]
+			if channels == 4 {
+				a = pixels[src + 3 * bytes_per_channel + hi]
+			}
 		}
 		result[index] = u32(a) << 24 | u32(r) << 16 | u32(g) << 8 | u32(b)
 	}
