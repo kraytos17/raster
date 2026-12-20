@@ -2180,6 +2180,97 @@ test_gltf_punctual_lights :: proc(t: ^testing.T) {
 	testing.expect_value(t, intensity_err, Asset_Error.MalformedGltf)
 }
 
+@(private = "file")
+variants_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[` +
+			`{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0,"extensions":{"KHR_materials_variants":{"mappings":[{"material":1,"variant":0},{"material":2,"variant":1}]}}},` +
+			`{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}` +
+			`],`,
+			`"materials":[{},{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}}],`,
+			`"extensions":{"KHR_materials_variants":{"variants":[{"name":"A"},{"name":"B"}]}},`,
+			`"extensionsRequired":["KHR_materials_variants"],`,
+			`"buffers":[{"byteLength":102}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_material_variants :: proc(t: ^testing.T) {
+	bin := authored_camera_bin()
+	defer delete(bin)
+	glb := build_glb(variants_json(), bin)
+	defer delete(glb)
+
+	names: [dynamic]string
+	defer {
+		for name in names {
+			delete(name)
+		}
+		delete(names)
+	}
+	submeshes, err := parse_gltf_bytes(glb, ".", variant_names = &names)
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 2)
+	testing.expect_value(t, len(names), 2)
+	testing.expect_value(t, names[0], "A")
+	testing.expect_value(t, names[1], "B")
+
+	mapped_index := -1
+	plain_index := -1
+	for i in 0 ..< len(submeshes) {
+		if len(submeshes[i].variant_present) == 2 && submeshes[i].variant_present[0] {
+			mapped_index = i
+		} else {
+			plain_index = i
+		}
+	}
+	testing.expect(t, mapped_index >= 0 && plain_index >= 0, "both primitives bucketed")
+
+	mapped := &submeshes[mapped_index]
+	default_material, default_ok := gltf_submesh_variant_material(mapped, -1)
+	testing.expect(
+		t,
+		default_ok && default_material == &mapped.material,
+		"default variant material",
+	)
+	variant_a, a_ok := gltf_submesh_variant_material(mapped, 0)
+	testing.expect(t, a_ok, "variant A present")
+	testing.expect_value(t, variant_a.factors.base_color, vmath.Vec3f{1, 0, 0})
+	variant_b, b_ok := gltf_submesh_variant_material(mapped, 1)
+	testing.expect(t, b_ok, "variant B present")
+	testing.expect_value(t, variant_b.factors.base_color, vmath.Vec3f{0, 1, 0})
+
+	plain := &submeshes[plain_index]
+	_, plain_ok := gltf_submesh_variant_material(plain, 0)
+	testing.expect(t, !plain_ok, "unmapped primitive skipped for variant")
+
+	duplicate := strings_replace(
+		variants_json(),
+		`{"material":2,"variant":1}`,
+		`{"material":2,"variant":0}`,
+	)
+	dup_glb := build_glb(duplicate, bin)
+	defer delete(dup_glb)
+	_, dup_err := parse_gltf_bytes(dup_glb, ".")
+	testing.expect_value(t, dup_err, Asset_Error.MalformedGltf)
+}
+
 @(test)
 test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
 	bin := authored_camera_bin()

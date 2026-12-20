@@ -1606,6 +1606,8 @@ gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determi
 Gltf_Submesh :: struct {
 	mesh:                 Mesh,
 	material:             Loaded_Pbr_Material,
+	variant_materials:    [dynamic]Loaded_Pbr_Material,
+	variant_present:      []bool,
 	bind_positions:       [dynamic]vmath.Vec3f,
 	bind_normals:         [dynamic]vmath.Vec3f,
 	bind_tangents:        [dynamic]vmath.Vec4f,
@@ -1677,6 +1679,7 @@ Gltf_Prim_Record :: struct {
 	morph_uvs_complete:       bool,
 	morph_uv1s_complete:      bool,
 	morph_colors_complete:    bool,
+	variant_materials:        []int,
 }
 
 Gltf_Build_State :: struct {
@@ -2513,6 +2516,83 @@ gltf_append_primitive :: proc(
 	if material_err != .None {
 		return material_err
 	}
+
+	variant_count := 0
+	if root_ext_value, has_root_ext := gltf_field(state.doc.root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := gltf_as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := gltf_field(root_ext_obj, "KHR_materials_variants");
+			   has_root_pl {
+				if root_pl_obj, root_pl_ok := gltf_as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := gltf_field(root_pl_obj, "variants");
+					   has_variants {
+						if variants_arr, variants_ok := gltf_as_array(variants_value);
+						   variants_ok {
+							variant_count = len(variants_arr)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	variant_materials: []int
+	if variant_count > 0 {
+		variant_materials = make([]int, variant_count, context.temp_allocator)
+		for vi in 0 ..< variant_count {
+			variant_materials[vi] = -1
+		}
+
+		materials_count := 0
+		if mats, mats_err := gltf_array_field(state.doc.root, "materials"); mats_err == .None {
+			materials_count = len(mats)
+		}
+		if prim_ext_value, has_prim_ext := gltf_field(primitive, "extensions"); has_prim_ext {
+			prim_ext_obj, prim_ext_ok := gltf_as_object(prim_ext_value)
+			if !prim_ext_ok {
+				return .MalformedGltf
+			}
+			if prim_pl_value, has_prim_pl := gltf_field(prim_ext_obj, "KHR_materials_variants");
+			   has_prim_pl {
+				prim_pl_obj, prim_pl_ok := gltf_as_object(prim_pl_value)
+				if !prim_pl_ok {
+					return .MalformedGltf
+				}
+				if mappings_value, has_mappings := gltf_field(prim_pl_obj, "mappings");
+				   has_mappings {
+					mappings, mappings_ok := gltf_as_array(mappings_value)
+					if !mappings_ok {
+						return .MalformedGltf
+					}
+					for mapping_value in mappings {
+						mapping, mapping_ok := gltf_as_object(mapping_value)
+						if !mapping_ok {
+							return .MalformedGltf
+						}
+
+						mat_idx, mat_idx_err := gltf_int_field(mapping, "material", -1)
+						if mat_idx_err != .None {
+							return mat_idx_err
+						}
+
+						var_idx, var_idx_err := gltf_int_field(mapping, "variant", -1)
+						if var_idx_err != .None {
+							return var_idx_err
+						}
+						if mat_idx < 0 ||
+						   mat_idx >= materials_count ||
+						   var_idx < 0 ||
+						   var_idx >= variant_count {
+							return .MalformedGltf
+						}
+						if variant_materials[var_idx] >= 0 {
+							return .MalformedGltf
+						}
+						variant_materials[var_idx] = mat_idx
+					}
+				}
+			}
+		}
+	}
 	append(
 		&state.records,
 		Gltf_Prim_Record {
@@ -2534,6 +2614,7 @@ gltf_append_primitive :: proc(
 			morph_uvs_complete = prim_morph_uvs_complete,
 			morph_uv1s_complete = prim_morph_uv1s_complete,
 			morph_colors_complete = prim_morph_colors_complete,
+			variant_materials = variant_materials,
 		},
 	)
 	return .None
@@ -4353,6 +4434,7 @@ parse_gltf_bytes :: proc(
 	allocator := context.allocator,
 	authored_camera: ^Gltf_Authored_Camera = nil,
 	lights: ^[dynamic]Gltf_Light = nil,
+	variant_names: ^[dynamic]string = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -4443,6 +4525,7 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_transmission" &&
 			   name != "KHR_materials_volume" &&
 			   name != "KHR_lights_punctual" &&
+			   name != "KHR_materials_variants" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" {
@@ -4569,6 +4652,13 @@ parse_gltf_bytes :: proc(
 			return {}, lights_err
 		}
 	}
+	if variant_names != nil {
+		names_err := gltf_extract_variant_names(&state, variant_names)
+		if names_err != .None {
+			gltf_build_destroy(&state)
+			return {}, names_err
+		}
+	}
 	if len(state.mesh.indices) == 0 {
 		gltf_build_destroy(&state)
 		return {}, .EmptyMesh
@@ -4588,22 +4678,57 @@ parse_gltf_bytes :: proc(
 	delete(state.needs_normals)
 	delete(state.path)
 	delete(state.node_worlds)
+
 	sub_list := make([dynamic]Gltf_Submesh, 0, 4, allocator)
 	bucket_materials := make([dynamic]int, 0, 4, allocator)
+	bucket_variant_sigs: [dynamic][]int
+	defer delete(bucket_variant_sigs)
+
+	variant_count := 0
+	if root_ext_value, has_root_ext := gltf_field(doc.root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := gltf_as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := gltf_field(root_ext_obj, "KHR_materials_variants");
+			   has_root_pl {
+				if root_pl_obj, root_pl_ok := gltf_as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := gltf_field(root_pl_obj, "variants");
+					   has_variants {
+						if variants_arr, variants_ok := gltf_as_array(variants_value);
+						   variants_ok {
+							variant_count = len(variants_arr)
+						}
+					}
+				}
+			}
+		}
+	}
+
 	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
 	rig_taken := make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
 		bucket := -1
 		for bi in 0 ..< len(bucket_materials) {
 			if bucket_materials[bi] == record.material_index {
-				bucket = bi
-				break
+				sig_match := true
+				if variant_count > 0 {
+					for vi in 0 ..< variant_count {
+						if bucket_variant_sigs[bi][vi] != record.variant_materials[vi] {
+							sig_match = false
+							break
+						}
+					}
+				}
+				if sig_match {
+					bucket = bi
+					break
+				}
 			}
 		}
 		if bucket < 0 {
 			bucket = len(bucket_materials)
 			append(&bucket_materials, record.material_index)
+			append(&bucket_variant_sigs, record.variant_materials)
 			append(&sub_list, Gltf_Submesh{})
+
 			new_mesh := &sub_list[bucket].mesh
 			new_mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			new_mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
@@ -4627,6 +4752,14 @@ parse_gltf_bytes :: proc(
 			sub_list[bucket].morph_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			sub_list[bucket].morph_tangents = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			sub_list[bucket].morph_node = -1
+			if variant_count > 0 {
+				sub_list[bucket].variant_materials = make(
+					[dynamic]Loaded_Pbr_Material,
+					variant_count,
+					allocator,
+				)
+				sub_list[bucket].variant_present = make([]bool, variant_count, allocator)
+			}
 		}
 
 		bucket_mesh := &sub_list[bucket].mesh
@@ -4753,7 +4886,54 @@ parse_gltf_bytes :: proc(
 			mesh_destroy(&state.mesh)
 			return {}, material_err
 		}
+
 		sub_list[bi].material = decoded
+		{
+			variant_err: Asset_Error = .None
+			for v in 0 ..< variant_count {
+				sig := bucket_variant_sigs[bi]
+				if sig[v] < 0 {
+					continue
+				}
+
+				decoded_v, v_err := gltf_decode_material(&doc, sig[v])
+				if v_err != .None {
+					variant_err = v_err
+					break
+				}
+
+				sub_list[bi].variant_materials[v] = decoded_v
+				sub_list[bi].variant_present[v] = true
+			}
+			if variant_err != .None {
+				gltf_submeshes_destroy(&sub_list)
+				for ri in 0 ..< len(state.rigs) {
+					if !rig_taken[ri] {
+						gltf_skin_rig_destroy(state.rigs[ri])
+					}
+				}
+
+				delete(state.rigs)
+				delete(state.bind_positions)
+				delete(state.bind_normals)
+				delete(state.bind_tangents)
+				delete(state.bind_joints)
+				delete(state.bind_weights)
+				delete(state.morph_pos_deltas)
+				delete(state.morph_norm_deltas)
+				delete(state.morph_tan_deltas)
+				delete(state.bind_uvs)
+				delete(state.bind_uv1s)
+				delete(state.bind_colors)
+				delete(state.morph_uv_deltas)
+				delete(state.morph_uv1_deltas)
+				delete(state.morph_color_deltas)
+				delete(state.records)
+				delete(bucket_materials)
+				mesh_destroy(&state.mesh)
+				return {}, variant_err
+			}
+		}
 	}
 	for ri in 0 ..< len(state.rigs) {
 		if !rig_taken[ri] {
@@ -4787,6 +4967,7 @@ load_gltf :: proc(
 	allocator := context.allocator,
 	authored_camera: ^Gltf_Authored_Camera = nil,
 	lights: ^[dynamic]Gltf_Light = nil,
+	variant_names: ^[dynamic]string = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -4801,13 +4982,74 @@ load_gltf :: proc(
 	if len(directory) == 0 {
 		directory = "."
 	}
-	return parse_gltf_bytes(data, directory, allocator, authored_camera, lights)
+	return parse_gltf_bytes(data, directory, allocator, authored_camera, lights, variant_names)
+}
+
+@(private = "file")
+gltf_extract_variant_names :: proc(
+	state: ^Gltf_Build_State,
+	out: ^[dynamic]string,
+) -> Asset_Error {
+	if ext_value, has_ext := gltf_field(state.doc.root, "extensions"); has_ext {
+		ext_obj, ext_ok := gltf_as_object(ext_value)
+		if !ext_ok {
+			return .MalformedGltf
+		}
+		if pl_value, has_pl := gltf_field(ext_obj, "KHR_materials_variants"); has_pl {
+			pl_obj, pl_ok := gltf_as_object(pl_value)
+			if !pl_ok {
+				return .MalformedGltf
+			}
+			if variants_value, has_variants := gltf_field(pl_obj, "variants"); has_variants {
+				variants_arr, variants_ok := gltf_as_array(variants_value)
+				if !variants_ok {
+					return .MalformedGltf
+				}
+				for entry_value in variants_arr {
+					entry, entry_ok := gltf_as_object(entry_value)
+					if !entry_ok {
+						return .MalformedGltf
+					}
+
+					name_value, has_name := gltf_field(entry, "name")
+					name_str, name_ok := name_value.(json.String)
+					if !has_name || !name_ok {
+						return .MalformedGltf
+					}
+					append(out, strings.clone(string(name_str), state.doc.allocator))
+				}
+			}
+		}
+	}
+	return .None
+}
+
+gltf_submesh_variant_material :: proc(
+	sub: ^Gltf_Submesh,
+	variant_index: int,
+) -> (
+	material: ^Loaded_Pbr_Material,
+	ok: bool,
+) {
+	if variant_index < 0 {
+		return &sub.material, true
+	}
+	if variant_index >= len(sub.variant_present) || !sub.variant_present[variant_index] {
+		return nil, false
+	}
+	return &sub.variant_materials[variant_index], true
 }
 
 gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {
 	for i in 0 ..< len(submeshes^) {
 		mesh_destroy(&submeshes^[i].mesh)
 		loaded_pbr_material_destroy(&submeshes^[i].material)
+		for &vm in submeshes^[i].variant_materials {
+			loaded_pbr_material_destroy(&vm)
+		}
+
+		delete(submeshes^[i].variant_materials)
+		delete(submeshes^[i].variant_present)
 		delete(submeshes^[i].bind_positions)
 		delete(submeshes^[i].bind_normals)
 		delete(submeshes^[i].bind_tangents)

@@ -29,64 +29,65 @@ App_Scene :: struct {
 	anim_index:    int,
 	anim_count:    int,
 	lights:        [dynamic]assets.Gltf_Light,
+	variant_index: int,
 }
 
 bind_gltf_submesh_textures :: proc(
-	sub: ^assets.Gltf_Submesh,
+	material: ^assets.Loaded_Pbr_Material,
 	textures: ^render.Pbr_Scene_Textures,
 	white: ^memory.Texture2D,
 	lights: []assets.Gltf_Light,
 ) {
 	textures.lights = lights
-	if sub.material.has_base_color_texture {
-		textures.base = &sub.material.base_color_texture
+	if material.has_base_color_texture {
+		textures.base = &material.base_color_texture
 	} else {
 		textures.base = white
 	}
-	if sub.material.has_metallic_roughness_texture {
-		textures.metallic_roughness = &sub.material.metallic_roughness_texture
+	if material.has_metallic_roughness_texture {
+		textures.metallic_roughness = &material.metallic_roughness_texture
 	}
-	if sub.material.has_normal_map_texture {
-		textures.normal_map = &sub.material.normal_map_texture
+	if material.has_normal_map_texture {
+		textures.normal_map = &material.normal_map_texture
 	}
-	if sub.material.has_emissive_texture {
-		textures.emissive = &sub.material.emissive_texture
+	if material.has_emissive_texture {
+		textures.emissive = &material.emissive_texture
 	}
-	if sub.material.has_occlusion_texture {
-		textures.occlusion = &sub.material.occlusion_texture
+	if material.has_occlusion_texture {
+		textures.occlusion = &material.occlusion_texture
 	}
-	if sub.material.has_clearcoat_texture {
-		textures.clearcoat = &sub.material.clearcoat_texture
+	if material.has_clearcoat_texture {
+		textures.clearcoat = &material.clearcoat_texture
 	}
-	if sub.material.has_clearcoat_roughness_texture {
-		textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
+	if material.has_clearcoat_roughness_texture {
+		textures.clearcoat_roughness = &material.clearcoat_roughness_texture
 	}
-	if sub.material.has_specular_texture {
-		textures.specular = &sub.material.specular_texture
+	if material.has_specular_texture {
+		textures.specular = &material.specular_texture
 	}
-	if sub.material.has_specular_color_texture {
-		textures.specular_color = &sub.material.specular_color_texture
+	if material.has_specular_color_texture {
+		textures.specular_color = &material.specular_color_texture
 	}
-	if sub.material.has_sheen_color_texture {
-		textures.sheen_color = &sub.material.sheen_color_texture
+	if material.has_sheen_color_texture {
+		textures.sheen_color = &material.sheen_color_texture
 	}
-	if sub.material.has_sheen_roughness_texture {
-		textures.sheen_roughness = &sub.material.sheen_roughness_texture
+	if material.has_sheen_roughness_texture {
+		textures.sheen_roughness = &material.sheen_roughness_texture
 	}
-	if sub.material.has_anisotropy_texture {
-		textures.anisotropy = &sub.material.anisotropy_texture
+	if material.has_anisotropy_texture {
+		textures.anisotropy = &material.anisotropy_texture
 	}
-	if sub.material.has_iridescence_texture {
-		textures.iridescence = &sub.material.iridescence_texture
+	if material.has_iridescence_texture {
+		textures.iridescence = &material.iridescence_texture
 	}
-	if sub.material.has_iridescence_thickness_texture {
-		textures.iridescence_thickness = &sub.material.iridescence_thickness_texture
+	if material.has_iridescence_thickness_texture {
+		textures.iridescence_thickness = &material.iridescence_thickness_texture
 	}
-	if sub.material.has_transmission_texture {
-		textures.transmission_factor = &sub.material.transmission_texture
+	if material.has_transmission_texture {
+		textures.transmission_factor = &material.transmission_texture
 	}
-	if sub.material.has_environment {
-		textures.environment = &sub.material.environment
+	if material.has_environment {
+		textures.environment = &material.environment
 	}
 }
 
@@ -122,7 +123,11 @@ render_app_scene :: proc(
 		cleared := false
 		has_transmissive := false
 		for i in 0 ..< len(scene.submeshes^) {
-			if scene.submeshes^[i].material.factors.transmission > 0 {
+			active, active_ok := assets.gltf_submesh_variant_material(
+				&scene.submeshes^[i],
+				scene.variant_index,
+			)
+			if active_ok && active.factors.transmission > 0 {
 				has_transmissive = true
 				break
 			}
@@ -130,22 +135,34 @@ render_app_scene :: proc(
 		for pass in 0 ..< 2 {
 			for i in 0 ..< len(scene.submeshes^) {
 				sub := &scene.submeshes^[i]
-				if has_transmissive && sub.material.factors.transmission > 0 {
+				active_material, active_ok := assets.gltf_submesh_variant_material(
+					sub,
+					scene.variant_index,
+				)
+				if !active_ok {
+					continue
+				}
+				if has_transmissive && active_material.factors.transmission > 0 {
 					continue
 				}
 
-				is_blend := sub.material.factors.alpha_mode == .Blend
+				is_blend := active_material.factors.alpha_mode == .Blend
 				if (pass == 1) != is_blend {
 					continue
 				}
 
 				textures := render.Pbr_Scene_Textures{}
-				bind_gltf_submesh_textures(sub, &textures, scene.white, scene.lights[:])
+				bind_gltf_submesh_textures(
+					active_material,
+					&textures,
+					scene.white,
+					scene.lights[:],
+				)
 				if !render.render_scene_tiled(
 					fb,
 					&sub.mesh,
 					&textures,
-					sub.material.factors,
+					active_material.factors,
 					camera,
 					&scene.tile_renderer.state,
 					true,
@@ -171,12 +188,21 @@ render_app_scene :: proc(
 			defer delete(prepared_scratch)
 			for i in 0 ..< len(scene.submeshes^) {
 				sub := &scene.submeshes^[i]
-				if sub.material.factors.transmission <= 0 {
+				active_material, active_ok := assets.gltf_submesh_variant_material(
+					sub,
+					scene.variant_index,
+				)
+				if !active_ok || active_material.factors.transmission <= 0 {
 					continue
 				}
 
 				textures := render.Pbr_Scene_Textures{}
-				bind_gltf_submesh_textures(sub, &textures, scene.white, scene.lights[:])
+				bind_gltf_submesh_textures(
+					active_material,
+					&textures,
+					scene.white,
+					scene.lights[:],
+				)
 				if trans_ok {
 					textures.transmission = &trans_tex
 				}
@@ -184,7 +210,7 @@ render_app_scene :: proc(
 					fb,
 					&sub.mesh,
 					&textures,
-					sub.material.factors,
+					active_material.factors,
 					camera,
 					nil,
 					&prepared_scratch,
@@ -275,6 +301,8 @@ main :: proc() {
 	term_mode := false
 	gltf_path := ""
 	gltf_missing := false
+	variant_arg := ""
+	variant_missing := false
 	glyphs := terminal.Glyph_Mode.Quadrant
 	glyphs_invalid := false
 	term_protocol := ""
@@ -290,6 +318,14 @@ main :: proc() {
 				index += 1
 			} else {
 				gltf_missing = true
+			}
+		}
+		if args[index] == "--variant" {
+			if index + 1 < len(args) {
+				variant_arg = args[index + 1]
+				index += 1
+			} else {
+				variant_missing = true
 			}
 		}
 		if args[index] == "--glyphs" {
@@ -325,6 +361,10 @@ main :: proc() {
 		fmt.eprintln("raster-odin: --gltf requires a path")
 		return
 	}
+	if variant_missing {
+		fmt.eprintln("raster-odin: --variant requires a name or index")
+		return
+	}
 	if glyphs_invalid {
 		fmt.eprintln("raster-odin: --glyphs requires 'quad', 'half', or 'braille'")
 		return
@@ -340,6 +380,15 @@ main :: proc() {
 	lights: [dynamic]assets.Gltf_Light
 	defer delete(lights)
 
+	variant_names: [dynamic]string
+	defer {
+		for name in variant_names {
+			delete(name)
+		}
+		delete(variant_names)
+	}
+
+	variant_index := -1
 	tex: memory.Texture2D
 	white: memory.Texture2D
 	image_pixels: []u32
@@ -354,10 +403,33 @@ main :: proc() {
 			gltf_path,
 			authored_camera = &authored_cam,
 			lights = &lights,
+			variant_names = &variant_names,
 		)
 		if load_err != .None {
 			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
 			return
+		}
+		if variant_arg != "" {
+			if parsed, ok_parse := strconv.parse_int(variant_arg); ok_parse {
+				if parsed < 0 || parsed >= len(variant_names) {
+					fmt.eprintln(fmt.tprintf("raster-odin: variant index out of range: %s", variant_arg))
+					return
+				}
+				variant_index = parsed
+			} else {
+				found_variant := false
+				for name, name_index in variant_names {
+					if name == variant_arg {
+						variant_index = name_index
+						found_variant = true
+						break
+					}
+				}
+				if !found_variant {
+					fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", variant_arg))
+					return
+				}
+			}
 		}
 
 		submeshes = loaded_subs
@@ -459,6 +531,7 @@ main :: proc() {
 		prepared      = &prepared,
 		use_gltf      = gltf_path != "",
 		lights        = lights,
+		variant_index = variant_index,
 	}
 	if term_mode {
 		run_terminal(&fb, &scene, camera, frame_limit, glyphs, term_protocol)
