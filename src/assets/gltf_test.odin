@@ -1052,6 +1052,112 @@ test_gltf_cubicspline_output_count_mismatch :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Asset_Error.MalformedGltf)
 }
 
+@(private = "file")
+morph_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 174)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 132, []f32{2, 0, 0, 2, 0, 0, 2, 0, 0})
+	put_u16s(bin, 168, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+morph_triangle_json :: proc(node_weights: string, mesh_weights: string) -> string {
+	node_part := ""
+	if node_weights != "" {
+		node_part = strings.concatenate(
+			[]string{`,"weights":[`, node_weights, `]`},
+			context.temp_allocator,
+		)
+	}
+	mesh_part := ""
+	if mesh_weights != "" {
+		mesh_part = strings.concatenate(
+			[]string{`"weights":[`, mesh_weights, `],`},
+			context.temp_allocator,
+		)
+	}
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0`,
+			node_part,
+			`}],`,
+			`"meshes":[{`,
+			mesh_part,
+			`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"targets":[{"POSITION":4,"NORMAL":5}]}]}],`,
+			`"buffers":[{"byteLength":174}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":168,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":36}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_morph_applies_node_weights :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("0.5", ""), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	for position in mesh.positions {
+		testing.expect_value(t, position.z, f32(2.5))
+	}
+	for normal in mesh.normals {
+		testing.expect(t, abs(normal.x - 0.70710678) < 1e-6, "morph normal x")
+		testing.expect(t, abs(normal.y) < 1e-6, "morph normal y")
+		testing.expect(t, abs(normal.z - 0.70710678) < 1e-6, "morph normal z")
+	}
+}
+
+@(test)
+test_gltf_morph_mesh_weights_fallback :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("", "1"), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	for position in submeshes[0].mesh.positions {
+		testing.expect_value(t, position.z, f32(5))
+	}
+}
+
+@(test)
+test_gltf_morph_weight_count_mismatch :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("0.5,0.5", ""), bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()

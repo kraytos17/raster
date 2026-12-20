@@ -924,6 +924,7 @@ gltf_build_rigs :: proc(
 				}
 
 				anim.channels = make([]Gltf_Channel, len(channel_values), allocator)
+				written_channels := 0
 				for ci in 0 ..< len(channel_values) {
 					channel_obj, channel_ok := gltf_as_object(channel_values[ci])
 					if !channel_ok {
@@ -977,6 +978,8 @@ gltf_build_rigs :: proc(
 						expected_comps = 4
 					case "scale":
 						path = .Scale
+					case "weights":
+						continue
 					case:
 						gltf_rigs_cleanup(
 							state,
@@ -1001,12 +1004,15 @@ gltf_build_rigs :: proc(
 						)
 						return .MalformedGltf
 					}
-					anim.channels[ci] = {
+					anim.channels[written_channels] = {
 						sampler = sampler_index,
 						node    = node_index,
 						path    = path,
 					}
+					written_channels += 1
 				}
+
+				anim.channels = anim.channels[:written_channels]
 				has_anim = len(anim.channels) > 0
 			}
 		}
@@ -1102,6 +1108,29 @@ gltf_build_rigs :: proc(
 		}
 	}
 	return .None
+}
+
+@(private = "file")
+gltf_weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: Asset_Error) {
+	value, has := gltf_field(obj, "weights")
+	if !has {
+		return nil, false, .None
+	}
+
+	arr, ok := gltf_as_array(value)
+	if !ok {
+		return nil, true, .MalformedGltf
+	}
+
+	values = make([]f32, len(arr), context.temp_allocator)
+	for i in 0 ..< len(arr) {
+		number, num_ok := gltf_float(arr[i])
+		if !num_ok {
+			return nil, true, .MalformedGltf
+		}
+		values[i] = f32(number)
+	}
+	return values, true, .None
 }
 
 @(private = "file")
@@ -1305,11 +1334,45 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 }
 
 @(private = "file")
+gltf_apply_morph_delta :: proc(
+	state: ^Gltf_Build_State,
+	target: json.Object,
+	key: string,
+	dst: []f32,
+	dst_stride: int,
+	weight: f32,
+) -> Asset_Error {
+	index, idx_err := gltf_int_field(target, key, -1)
+	if idx_err != .None {
+		return idx_err
+	}
+	if index < 0 {
+		return .None
+	}
+
+	vals, count, comps, read_err := gltf_accessor_f32(state.doc, index)
+	if read_err != .None {
+		return read_err
+	}
+
+	defer delete(vals, state.doc.allocator)
+	if comps != 3 || count * dst_stride != len(dst) {
+		return .MalformedGltf
+	}
+	for v in 0 ..< count {
+		for c in 0 ..< 3 {
+			dst[v * dst_stride + c] += weight * vals[v * 3 + c]
+		}
+	}
+	return .None
+}
+
 gltf_append_primitive :: proc(
 	state: ^Gltf_Build_State,
 	primitive: json.Object,
 	world: vmath.Mat4f,
 	skin_index: int,
+	morph_weights: []f32,
 ) -> Asset_Error {
 	doc := state.doc
 	if mode_value, present := gltf_field(primitive, "mode"); present {
@@ -1539,6 +1602,49 @@ gltf_append_primitive :: proc(
 	}
 	if has_tangents && len(tangents) != vertex_count * 4 {
 		return .MalformedGltf
+	}
+	// Static morph targets: base + sum(w_i * delta_i) on the raw local
+	// attributes, before skinning/world transforms in the loop below.
+	if len(morph_weights) > 0 {
+		if targets_value, has_targets := gltf_field(primitive, "targets"); has_targets {
+			targets, targets_ok := gltf_as_array(targets_value)
+			if !targets_ok || len(targets) != len(morph_weights) {
+				return .MalformedGltf
+			}
+			for ti in 0 ..< len(targets) {
+				target, target_ok := gltf_as_object(targets[ti])
+				if !target_ok {
+					return .MalformedGltf
+				}
+
+				weight := morph_weights[ti]
+				if weight == 0 {
+					continue
+				}
+				if derr := gltf_apply_morph_delta(state, target, "POSITION", positions, 3, weight);
+				   derr != .None {
+					return derr
+				}
+				if has_normals {
+					if derr := gltf_apply_morph_delta(state, target, "NORMAL", normals, 3, weight);
+					   derr != .None {
+						return derr
+					}
+				}
+				if has_tangents {
+					if derr := gltf_apply_morph_delta(
+						state,
+						target,
+						"TANGENT",
+						tangents,
+						4,
+						weight,
+					); derr != .None {
+						return derr
+					}
+				}
+			}
+		}
 	}
 
 	normal_rows, determinant := gltf_normal_matrix(world)
@@ -1800,6 +1906,18 @@ gltf_visit_node_inner :: proc(
 			return mesh_obj_err
 		}
 
+		morph_weights, has_node_weights, nw_err := gltf_weights_field(node)
+		if nw_err != .None {
+			return nw_err
+		}
+		if !has_node_weights {
+			mesh_weights, _, mw_err := gltf_weights_field(gltf_mesh)
+			if mw_err != .None {
+				return mw_err
+			}
+			morph_weights = mesh_weights
+		}
+
 		primitives, prim_err := gltf_array_field(gltf_mesh, "primitives")
 		if prim_err != .None {
 			return prim_err
@@ -1810,7 +1928,13 @@ gltf_visit_node_inner :: proc(
 				return .MalformedGltf
 			}
 
-			prim_err_code := gltf_append_primitive(state, primitive, world, skin_index)
+			prim_err_code := gltf_append_primitive(
+				state,
+				primitive,
+				world,
+				skin_index,
+				morph_weights,
+			)
 			if prim_err_code != .None {
 				return prim_err_code
 			}
