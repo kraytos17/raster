@@ -961,6 +961,97 @@ test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
 	testing.expect_value(t, rig.eval_count, 2)
 }
 
+@(private = "file")
+skin_cubic_bin :: proc() -> []byte {
+	bin := make([]byte, 346)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	put_f32s(bin, 266, []f32{0, 2})
+	// Per key: [inTangent, value, outTangent], zero tangents.
+	put_f32s(bin, 274, []f32{0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0})
+	return bin
+}
+
+@(private = "file")
+skin_cubic_json :: proc(output_count: int) -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"CUBICSPLINE","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
+			`"buffers":[{"byteLength":346}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":274,"byteLength":72}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":`,
+			fmt.tprintf("%d", output_count),
+			`,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
+	bin := skin_cubic_bin()
+	defer delete(bin)
+	glb := build_glb(skin_cubic_json(6), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "skin rig built")
+	testing.expect_value(
+		t,
+		sub.skin_rig.anim.samplers[0].interpolation,
+		Gltf_Anim_Interpolation.CubicSpline,
+	)
+
+	// t=0.5 is u=0.25 with zero tangents: x = 0.84375*10 + 0.15625*20
+	// = 11.5625 (linear would give 12.5).
+	gltf_apply_animation(sub, 0.5)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{11.5625, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6.78125, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+}
+
+@(test)
+test_gltf_cubicspline_output_count_mismatch :: proc(t: ^testing.T) {
+	bin := skin_cubic_bin()
+	defer delete(bin)
+	glb := build_glb(skin_cubic_json(4), bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()

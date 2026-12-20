@@ -849,16 +849,7 @@ gltf_build_rigs :: proc(
 					} else if interp_ok && interp_name == "STEP" {
 						interpolation = .Step
 					} else if interp_ok && interp_name == "CUBICSPLINE" {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .UnsupportedGltf
+						interpolation = .CubicSpline
 					} else {
 						gltf_rigs_cleanup(
 							state,
@@ -872,7 +863,7 @@ gltf_build_rigs :: proc(
 						return .MalformedGltf
 					}
 
-					times, _, time_comps, times_err := gltf_accessor_f32(doc, input_index)
+					times, time_count, time_comps, times_err := gltf_accessor_f32(doc, input_index)
 					if times_err != .None || time_comps != 1 {
 						if times != nil {
 							delete(times, doc.allocator)
@@ -890,7 +881,10 @@ gltf_build_rigs :: proc(
 						return .MalformedGltf if times_err == .None else times_err
 					}
 
-					output, _, out_comps, out_read_err := gltf_accessor_f32(doc, output_index)
+					output, output_count, out_comps, out_read_err := gltf_accessor_f32(
+						doc,
+						output_index,
+					)
 					if out_read_err != .None {
 						delete(times, doc.allocator)
 						gltf_rigs_cleanup(
@@ -903,6 +897,20 @@ gltf_build_rigs :: proc(
 							&anim,
 						)
 						return out_read_err
+					}
+					if interpolation == .CubicSpline && output_count != time_count * 3 {
+						delete(times, doc.allocator)
+						delete(output, doc.allocator)
+						gltf_rigs_cleanup(
+							state,
+							parents,
+							rest_t,
+							rest_r,
+							rest_s,
+							rest_local,
+							&anim,
+						)
+						return .MalformedGltf
 					}
 					anim.samplers[si] = {
 						times         = times,
