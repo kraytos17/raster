@@ -1692,14 +1692,16 @@ gltf_append_primitive :: proc(
 	morph_weights: []f32,
 ) -> Asset_Error {
 	doc := state.doc
+	prim_mode := 3
 	if mode_value, present := gltf_field(primitive, "mode"); present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
 			return .MalformedGltf
 		}
-		if mode != 4 {
+		if mode != 3 && mode != 4 && mode != 5 {
 			return .UnsupportedGltf
 		}
+		prim_mode = mode
 	}
 
 	attributes_value, has_attributes := gltf_field(primitive, "attributes")
@@ -2216,27 +2218,71 @@ gltf_append_primitive :: proc(
 	}
 
 	index_start := len(state.mesh.indices)
+	seq: []u32
+	seq_vals: []u32
 	if indices_value, has_indices := gltf_field(primitive, "indices"); has_indices {
 		indices_index, indices_ok := gltf_int(indices_value)
 		if !indices_ok {
 			return .MalformedGltf
 		}
 
-		indices, indices_err := gltf_accessor_indices(doc, indices_index)
+		vals, indices_err := gltf_accessor_indices(doc, indices_index)
 		if indices_err != .None {
 			return indices_err
 		}
-
-		defer delete(indices, doc.allocator)
-		for index in indices {
-			if int(index) >= vertex_count {
-				return .MalformedGltf
-			}
-			append(&state.mesh.indices, u32(base) + index)
+		seq_vals = vals
+		seq = seq_vals
+	} else if prim_mode != 3 {
+		seq = make([]u32, vertex_count, context.temp_allocator)
+		for i in 0 ..< vertex_count {
+			seq[i] = u32(i)
 		}
-	} else {
-		for vertex in 0 ..< vertex_count {
-			append(&state.mesh.indices, u32(base + vertex))
+	}
+	defer if seq_vals != nil { delete(seq_vals, doc.allocator) }
+	for index in seq {
+		if int(index) >= vertex_count {
+			return .MalformedGltf
+		}
+	}
+	switch prim_mode {
+	case 3:
+		if seq != nil {
+			for index in seq {
+				append(&state.mesh.indices, u32(base) + index)
+			}
+		} else {
+			for vertex in 0 ..< vertex_count {
+				append(&state.mesh.indices, u32(base + vertex))
+			}
+		}
+	case 4:
+		// TRIANGLE_STRIP: alternate winding for odd triangles
+		for i in 0 ..< max(0, len(seq) - 2) {
+			if i % 2 == 0 {
+				append(
+					&state.mesh.indices,
+					u32(base) + seq[i],
+					u32(base) + seq[i + 1],
+					u32(base) + seq[i + 2],
+				)
+			} else {
+				append(
+					&state.mesh.indices,
+					u32(base) + seq[i + 1],
+					u32(base) + seq[i],
+					u32(base) + seq[i + 2],
+				)
+			}
+		}
+	case 5:
+		// TRIANGLE_FAN
+		for i in 1 ..< max(1, len(seq) - 1) {
+			append(
+				&state.mesh.indices,
+				u32(base) + seq[0],
+				u32(base) + seq[i],
+				u32(base) + seq[i + 1],
+			)
 		}
 	}
 

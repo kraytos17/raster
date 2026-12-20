@@ -4,6 +4,7 @@ import base64 "core:encoding/base64"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "src:pbr"
@@ -1545,6 +1546,113 @@ test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.skin_rig.eval_count, 2)
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 31, 5})
+}
+
+@(private = "file")
+strip_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 136)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0})
+	put_f32s(bin, 48, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 1, 0, 0, 1, 1, 1})
+	put_u16s(bin, 128, []u16{0, 1, 2, 3})
+	return bin
+}
+
+@(private = "file")
+strip_triangle_json :: proc(mode: int) -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"mode":`,
+			fmt.tprintf("%d", mode),
+			`}]}],`,
+			`"buffers":[{"byteLength":136}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":48,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":32},` +
+			`{"buffer":0,"byteOffset":128,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":4,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(private = "file")
+parse_strip_triangle :: proc(
+	t: ^testing.T,
+	mode: int,
+) -> (
+	indices: [dynamic]u32,
+	err: Asset_Error,
+) {
+	bin := strip_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(strip_triangle_json(mode), bin)
+	defer delete(glb)
+	submeshes, parse_err := parse_gltf_bytes(glb, ".")
+	if parse_err != .None {
+		return nil, parse_err
+	}
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	result := make([dynamic]u32, 0, context.allocator)
+	append(&result, ..submeshes[0].mesh.indices[:])
+	return result, .None
+}
+
+@(test)
+test_gltf_triangle_strip_decomposes :: proc(t: ^testing.T) {
+	indices, err := parse_strip_triangle(t, 4)
+	defer delete(indices)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 2, 1, 3}), "strip decomposition")
+}
+
+@(test)
+test_gltf_triangle_fan_decomposes :: proc(t: ^testing.T) {
+	indices, err := parse_strip_triangle(t, 5)
+	defer delete(indices)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 0, 2, 3}), "fan decomposition")
+}
+
+@(test)
+test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	parse_mode :: proc(
+		t: ^testing.T,
+		bin: []byte,
+		png: []byte,
+		mode_extra: string,
+	) -> Asset_Error {
+		glb := build_glb(triangle_json(len(bin), len(png), "", mode_extra), bin)
+		defer delete(glb)
+		submeshes, err := parse_gltf_bytes(glb, ".")
+		if err != .None {
+			return err
+		}
+		defer gltf_submeshes_destroy(&submeshes)
+		testing.expect_value(t, len(submeshes), 1)
+		testing.expect(
+			t,
+			slice.equal(submeshes[0].mesh.indices[:], []u32{0, 1, 2}),
+			"mode 3 indices unchanged",
+		)
+		return .None
+	}
+
+	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":3`), Asset_Error.None)
+	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":0`), Asset_Error.UnsupportedGltf)
 }
 
 @(test)
