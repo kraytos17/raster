@@ -134,7 +134,7 @@ render_app_scene :: proc(
 		scene.anim_count = 0
 		for i in 0 ..< len(scene.submeshes^) {
 			sub := &scene.submeshes^[i]
-			gltf.gltf_apply_animation(sub, scene.anim_time, scene.anim_index)
+			gltf.apply_animation(sub, scene.anim_time, scene.anim_index)
 			if sub.skin_rig != nil {
 				scene.anim_count = max(scene.anim_count, len(sub.skin_rig.anims))
 				if sub.skin_rig.has_anim {

@@ -242,7 +242,7 @@ draw_tiled_mesh :: proc(
 		thread_diagnostics = &state.thread_diagnostics
 	}
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(Vertex_Fn)floor.floor_vertex,
+		vertex_fn    = cast(Vertex_Fn)floor.vertex,
 		user         = shader,
 		mesh         = mesh,
 		width        = width,

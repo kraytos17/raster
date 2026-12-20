@@ -7,7 +7,7 @@ import "src:assets"
 // existing Mesh + Loaded_Pbr_Material types. Anything outside the subset is
 
 @(private)
-gltf_emit_primitive_indices :: proc(
+emit_primitive_indices :: proc(
 	state: ^Build_State,
 	doc: ^Doc,
 	primitive: json.Object,
@@ -21,13 +21,13 @@ gltf_emit_primitive_indices :: proc(
 	index_start = len(state.mesh.indices)
 	seq: []u32
 	seq_vals: []u32
-	if indices_value, has_indices := gltf_field(primitive, "indices"); has_indices {
+	if indices_value, has_indices := field(primitive, "indices"); has_indices {
 		indices_index, indices_ok := gltf_int(indices_value)
 		if !indices_ok {
 			return 0, .MalformedGltf
 		}
 
-		vals, indices_err := gltf_accessor_indices(doc, indices_index)
+		vals, indices_err := accessor_indices(doc, indices_index)
 		if indices_err != .None {
 			return 0, indices_err
 		}

@@ -535,7 +535,7 @@ color_triangle_json :: proc(bin_length: int, vec4: bool, color_count: int) -> st
 	)
 }
 
-@(private = "file")
+@(private)
 skin_triangle_bin :: proc() -> []byte {
 	bin := make([]byte, 266)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -550,7 +550,7 @@ skin_triangle_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 skin_triangle_json :: proc(with_weights: bool) -> string {
 	weights_attr := `,"WEIGHTS_0":3` if with_weights else ""
 	return strings.concatenate(
@@ -581,28 +581,8 @@ skin_triangle_json :: proc(with_weights: bool) -> string {
 	)
 }
 
-@(test)
-test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
-	bin := skin_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(skin_triangle_json(true), bin)
-	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, len(mesh.positions), 3)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{10, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{6, 10, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 21, 0})
-	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3{0, 0, 1})
-	}
-}
-
-@(private = "file")
+@(private)
 skin_anim_bin :: proc() -> []byte {
 	bin := make([]byte, 298)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -619,7 +599,7 @@ skin_anim_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 skin_anim_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -652,79 +632,9 @@ skin_anim_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
-	bin := skin_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_anim_json(), bin)
-	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
-	testing.expect(t, sub.skin_rig.has_anim, "animation parsed")
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 
-	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	gltf_apply_animation(sub, 3)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-}
-
-@(test)
-test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
-	bin := skin_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	rig := submeshes[0].skin_rig
-	testing.expect(t, rig != nil, "skin rig built")
-	testing.expect_value(t, rig.eval_count, 0)
-
-	// Shallow copies share the rig pointer and bind/mesh dynamics; the
-	// copies are never destroyed individually (delete header only).
-	subs := make([dynamic]Submesh, 0, context.allocator)
-	defer delete(subs)
-	append(&subs, submeshes[0])
-	append(&subs, submeshes[0])
-
-	gltf_apply_animation(&subs[0], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-	gltf_apply_animation(&subs[1], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	gltf_apply_animation(&subs[0], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-
-	gltf_apply_animation(&subs[0], 0.5)
-	testing.expect_value(t, rig.eval_count, 2)
-
-	// 2.5 wraps to 0.5 (duration 2): cache key is the wrapped time.
-	gltf_apply_animation(&subs[1], 2.5)
-	testing.expect_value(t, rig.eval_count, 2)
-}
-
-@(private = "file")
+@(private)
 skin_cubic_bin :: proc() -> []byte {
 	bin := make([]byte, 346)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -742,7 +652,7 @@ skin_cubic_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 skin_cubic_json :: proc(output_count: int) -> string {
 	return strings.concatenate(
 		[]string {
@@ -777,32 +687,6 @@ skin_cubic_json :: proc(output_count: int) -> string {
 	)
 }
 
-@(test)
-test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
-	bin := skin_cubic_bin()
-	defer delete(bin)
-	glb := build_glb(skin_cubic_json(6), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
-	testing.expect_value(
-		t,
-		sub.skin_rig.anims[0].samplers[0].interpolation,
-		Anim_Interpolation.CubicSpline,
-	)
-
-	// t=0.5 is u=0.25 with zero tangents: x = 0.84375*10 + 0.15625*20
-	// = 11.5625 (linear would give 12.5).
-	gltf_apply_animation(sub, 0.5)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{11.5625, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6.78125, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-}
 
 @(test)
 test_gltf_cubicspline_output_count_mismatch :: proc(t: ^testing.T) {
@@ -815,7 +699,7 @@ test_gltf_cubicspline_output_count_mismatch :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
 }
 
-@(private = "file")
+@(private)
 morph_triangle_bin :: proc() -> []byte {
 	bin := make([]byte, 174)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -827,7 +711,7 @@ morph_triangle_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 morph_triangle_json :: proc(node_weights: string, mesh_weights: string) -> string {
 	node_part := ""
 	if node_weights != "" {
@@ -872,56 +756,10 @@ morph_triangle_json :: proc(node_weights: string, mesh_weights: string) -> strin
 	)
 }
 
-@(test)
-test_gltf_morph_applies_node_weights :: proc(t: ^testing.T) {
-	bin := morph_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(morph_triangle_json("0.5", ""), bin)
-	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	for position in mesh.positions {
-		testing.expect_value(t, position.z, f32(2.5))
-	}
-	for normal in mesh.normals {
-		testing.expect(t, abs(normal.x - 0.70710678) < 1e-6, "morph normal x")
-		testing.expect(t, abs(normal.y) < 1e-6, "morph normal y")
-		testing.expect(t, abs(normal.z - 0.70710678) < 1e-6, "morph normal z")
-	}
-}
 
-@(test)
-test_gltf_morph_mesh_weights_fallback :: proc(t: ^testing.T) {
-	bin := morph_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(morph_triangle_json("", "1"), bin)
-	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	for position in submeshes[0].mesh.positions {
-		testing.expect_value(t, position.z, f32(5))
-	}
-}
-
-@(test)
-test_gltf_morph_weight_count_mismatch :: proc(t: ^testing.T) {
-	bin := morph_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(morph_triangle_json("0.5,0.5", ""), bin)
-	defer delete(glb)
-
-	_, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
-}
-
-@(private = "file")
+@(private)
 skin_morph_anim_bin :: proc() -> []byte {
 	bin := make([]byte, 342)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -940,7 +778,7 @@ skin_morph_anim_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 skin_morph_anim_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -977,45 +815,6 @@ skin_morph_anim_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
-	bin := skin_morph_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_morph_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect_value(t, sub.morph_count, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 7.5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 7.5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 7.5})
-
-	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	// t=2 wraps to t=0 (duration 2): static weights and rest translation.
-	gltf_apply_animation(sub, 2)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	// t=1.5: translation x=17.5, weights 0.75 -> morph z += 3.75.
-	gltf_apply_animation(sub, 1.5)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{17.5, 0, 8.75})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{9.75, 10, 8.75})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 8.75})
-}
 
 @(private = "file")
 texcoord_triangle_bin :: proc(png: []byte) -> []byte {
@@ -1233,7 +1032,7 @@ test_gltf_sparse_index_out_of_range :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
 }
 
-@(private = "file")
+@(private)
 skin_multi_anim_bin :: proc() -> []byte {
 	bin := make([]byte, 322)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -1251,7 +1050,7 @@ skin_multi_anim_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 skin_multi_anim_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -1286,41 +1085,6 @@ skin_multi_anim_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
-	bin := skin_multi_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_multi_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
-	testing.expect_value(t, len(sub.skin_rig.anims), 2)
-
-	gltf_apply_animation(sub, 1, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-	testing.expect_value(t, sub.skin_rig.eval_count, 1)
-
-	gltf_apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 15, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
-
-	gltf_apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
-
-	gltf_apply_animation(sub, 1, 5)
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
-}
 
 @(private = "file")
 strip_triangle_bin :: proc() -> []byte {
@@ -1438,7 +1202,7 @@ test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
 	)
 }
 
-@(private = "file")
+@(private)
 morph_unskinned_anim_bin :: proc() -> []byte {
 	bin := make([]byte, 190)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -1452,7 +1216,7 @@ morph_unskinned_anim_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 morph_unskinned_anim_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -1484,35 +1248,6 @@ morph_unskinned_anim_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
-	bin := morph_unskinned_anim_bin()
-	defer delete(bin)
-	glb := build_glb(morph_unskinned_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "animation-only rig built")
-	testing.expect_value(t, len(sub.skin_rig.joint_nodes), 0)
-	testing.expect_value(t, sub.morph_count, 1)
-	for position in sub.mesh.positions {
-		testing.expect_value(t, position.z, f32(0))
-	}
-
-	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{0, 0, 2.5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 2.5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 1, 2.5})
-
-	gltf_apply_animation(sub, 0)
-	for position in sub.mesh.positions {
-		testing.expect_value(t, position.z, f32(0))
-	}
-}
 
 @(private = "file")
 int32_triangle_bin :: proc() -> []byte {
@@ -1702,7 +1437,7 @@ test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, assets.Asset_Error.UnsupportedGltf)
 }
 
-@(private = "file")
+@(private)
 morph_uv_color_bin :: proc() -> []byte {
 	bin := make([]byte, 310)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -1719,7 +1454,7 @@ morph_uv_color_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 morph_uv_color_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -1757,35 +1492,6 @@ morph_uv_color_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
-	bin := morph_uv_color_bin()
-	defer delete(bin)
-	glb := build_glb(morph_uv_color_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := Parse_Bytes(glb, ".")
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
-	for position in sub.mesh.positions {
-		testing.expect_value(t, position.z, f32(0))
-	}
-
-	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0.25, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.75, 0.5, 0.5, 1})
-	for position in sub.mesh.positions {
-		testing.expect_value(t, position.z, f32(2.5))
-	}
-
-	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
-}
 
 @(private = "file")
 authored_camera_bin :: proc() -> []byte {

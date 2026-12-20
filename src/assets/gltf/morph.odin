@@ -18,7 +18,7 @@ Morph_Result :: struct {
 // Applies morph-target deltas in place (slices share backing with the
 // caller) and returns the bind-pose sources plus completeness flags.
 @(private)
-gltf_apply_morph_targets :: proc(
+apply_morph_targets :: proc(
 	state: ^Build_State,
 	primitive: json.Object,
 	morph_weights: []f32,
@@ -43,8 +43,8 @@ gltf_apply_morph_targets :: proc(
 	result.bind_uv1 = uv1s
 	result.bind_color = colors
 	if len(morph_weights) > 0 {
-		if targets_value, has_targets := gltf_field(primitive, "targets"); has_targets {
-			targets, targets_ok := gltf_as_array(targets_value)
+		if targets_value, has_targets := field(primitive, "targets"); has_targets {
+			targets, targets_ok := as_array(targets_value)
 			if !targets_ok || len(targets) != len(morph_weights) {
 				return {}, .MalformedGltf
 			}
@@ -71,13 +71,13 @@ gltf_apply_morph_targets :: proc(
 			result.bind_uv1 = base_uv1_copy
 			result.bind_color = base_color_copy
 			for ti in 0 ..< len(targets) {
-				target, target_ok := gltf_as_object(targets[ti])
+				target, target_ok := as_object(targets[ti])
 				if !target_ok {
 					return {}, .MalformedGltf
 				}
 
 				weight := morph_weights[ti]
-				pvals, p_present, perr := gltf_read_morph_delta_vals(
+				pvals, p_present, perr := read_morph_delta_vals(
 					state,
 					target,
 					"POSITION",
@@ -108,7 +108,7 @@ gltf_apply_morph_targets :: proc(
 					delete(pvals, doc.allocator)
 				}
 
-				nvals, n_present, nerr := gltf_read_morph_delta_vals(
+				nvals, n_present, nerr := read_morph_delta_vals(
 					state,
 					target,
 					"NORMAL",
@@ -142,7 +142,7 @@ gltf_apply_morph_targets :: proc(
 					delete(nvals, doc.allocator)
 				}
 
-				tvals, t_present, terr := gltf_read_morph_delta_vals(
+				tvals, t_present, terr := read_morph_delta_vals(
 					state,
 					target,
 					"TANGENT",
@@ -178,7 +178,7 @@ gltf_apply_morph_targets :: proc(
 					delete(tvals, doc.allocator)
 				}
 
-				uvals, u_present, uerr := gltf_read_morph_delta_vals(
+				uvals, u_present, uerr := read_morph_delta_vals(
 					state,
 					target,
 					"TEXCOORD_0",
@@ -209,7 +209,7 @@ gltf_apply_morph_targets :: proc(
 					delete(uvals, doc.allocator)
 				}
 
-				u1vals, u1_present, u1err := gltf_read_morph_delta_vals(
+				u1vals, u1_present, u1err := read_morph_delta_vals(
 					state,
 					target,
 					"TEXCOORD_1",
@@ -246,7 +246,7 @@ gltf_apply_morph_targets :: proc(
 				c_present := false
 				cvals: []f32
 				if colors != nil {
-					cv, present, cerr := gltf_read_morph_delta_vals(
+					cv, present, cerr := read_morph_delta_vals(
 						state,
 						target,
 						"COLOR_0",

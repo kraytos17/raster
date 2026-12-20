@@ -22,11 +22,11 @@ Pbr_Sample :: struct {
 }
 
 
-floor_interpolate_pbr_quad :: proc(
+interpolate_pbr_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Pbr_Sample {
-	common := floor_interpolate_quad(a, b, c, lanes)
+	common := interpolate_quad(a, b, c, lanes)
 	out: [4]Pbr_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -980,7 +980,7 @@ draw_pbr_quad_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	store_pbr_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
 
@@ -1112,7 +1112,7 @@ draw_pbr_triangle_indexed :: proc(
 	stats: ^Stats_Local,
 ) -> bool {
 	fan: raster.Clip_Fan
-	ok := clip_source_triangle(Shader, floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
+	ok := clip_source_triangle(Shader, vertex, shader, mesh, triangle_index, 1, &fan, stats)
 	if !ok {
 		return false
 	}

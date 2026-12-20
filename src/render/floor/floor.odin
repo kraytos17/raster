@@ -100,7 +100,7 @@ put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vma
 	attrs[offset + 3] = value.w
 }
 
-floor_vertex :: proc(
+vertex :: proc(
 	shader: ^Shader,
 	position: vmath.Vec3,
 	uv: vmath.Vec2,
@@ -134,7 +134,7 @@ Quad_Sample :: struct {
 // Shared quad interpolation pieces for the diffuse/PBR/deferred stores.
 // Op order matches the historical per-proc copies exactly.
 @(private)
-floor_quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: simd.f32x4) {
+quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: simd.f32x4) {
 	w0 = {lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
 	w1 = {lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
 	w2 = {lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
@@ -142,7 +142,7 @@ floor_quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: 
 }
 
 @(private)
-floor_quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
+quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
 	return simd.to_array((simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2))
 }
 
@@ -150,7 +150,7 @@ floor_quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
 // of a constant can drift by ulps and flip quantized pixels on meshes with
 // no COLOR_0 (white default must stay bit-identical).
 @(private)
-floor_quad_color :: proc(
+quad_color :: proc(
 	a, b, c: raster.Clip_Vertex,
 	cr, cg, cb, ca: [4]f32,
 ) -> (
@@ -195,14 +195,14 @@ floor_quad_color :: proc(
 	return
 }
 
-floor_interpolate_quad :: proc(
+interpolate_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 	include_tangent := true,
 ) -> [4]Quad_Sample {
-	w0, w1, w2 := floor_quad_weights(lanes)
-	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := floor_quad_lerp4(
+	w0, w1, w2 := quad_weights(lanes)
+	uvx := quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
+	uvy := quad_lerp4(
 		a.attrs[ATTR_UV + 1],
 		b.attrs[ATTR_UV + 1],
 		c.attrs[ATTR_UV + 1],
@@ -211,8 +211,8 @@ floor_interpolate_quad :: proc(
 		w2,
 	)
 
-	u1x := floor_quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := floor_quad_lerp4(
+	u1x := quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := quad_lerp4(
 		a.attrs[ATTR_UV1 + 1],
 		b.attrs[ATTR_UV1 + 1],
 		c.attrs[ATTR_UV1 + 1],
@@ -220,7 +220,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	nx := floor_quad_lerp4(
+	nx := quad_lerp4(
 		a.attrs[ATTR_NORMAL],
 		b.attrs[ATTR_NORMAL],
 		c.attrs[ATTR_NORMAL],
@@ -228,7 +228,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	ny := floor_quad_lerp4(
+	ny := quad_lerp4(
 		a.attrs[ATTR_NORMAL + 1],
 		b.attrs[ATTR_NORMAL + 1],
 		c.attrs[ATTR_NORMAL + 1],
@@ -236,7 +236,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	nz := floor_quad_lerp4(
+	nz := quad_lerp4(
 		a.attrs[ATTR_NORMAL + 2],
 		b.attrs[ATTR_NORMAL + 2],
 		c.attrs[ATTR_NORMAL + 2],
@@ -244,7 +244,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	px := floor_quad_lerp4(
+	px := quad_lerp4(
 		a.attrs[ATTR_POSITION],
 		b.attrs[ATTR_POSITION],
 		c.attrs[ATTR_POSITION],
@@ -252,7 +252,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	py := floor_quad_lerp4(
+	py := quad_lerp4(
 		a.attrs[ATTR_POSITION + 1],
 		b.attrs[ATTR_POSITION + 1],
 		c.attrs[ATTR_POSITION + 1],
@@ -260,7 +260,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	pz := floor_quad_lerp4(
+	pz := quad_lerp4(
 		a.attrs[ATTR_POSITION + 2],
 		b.attrs[ATTR_POSITION + 2],
 		c.attrs[ATTR_POSITION + 2],
@@ -268,7 +268,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	lx := floor_quad_lerp4(
+	lx := quad_lerp4(
 		a.attrs[ATTR_LIGHT],
 		b.attrs[ATTR_LIGHT],
 		c.attrs[ATTR_LIGHT],
@@ -276,7 +276,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	ly := floor_quad_lerp4(
+	ly := quad_lerp4(
 		a.attrs[ATTR_LIGHT + 1],
 		b.attrs[ATTR_LIGHT + 1],
 		c.attrs[ATTR_LIGHT + 1],
@@ -284,7 +284,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	lz := floor_quad_lerp4(
+	lz := quad_lerp4(
 		a.attrs[ATTR_LIGHT + 2],
 		b.attrs[ATTR_LIGHT + 2],
 		c.attrs[ATTR_LIGHT + 2],
@@ -292,7 +292,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	lw := floor_quad_lerp4(
+	lw := quad_lerp4(
 		a.attrs[ATTR_LIGHT + 3],
 		b.attrs[ATTR_LIGHT + 3],
 		c.attrs[ATTR_LIGHT + 3],
@@ -306,7 +306,7 @@ floor_interpolate_quad :: proc(
 	tz: [4]f32
 	tw: [4]f32
 	if include_tangent {
-		tx = floor_quad_lerp4(
+		tx = quad_lerp4(
 			a.attrs[ATTR_TANGENT],
 			b.attrs[ATTR_TANGENT],
 			c.attrs[ATTR_TANGENT],
@@ -314,7 +314,7 @@ floor_interpolate_quad :: proc(
 			w1,
 			w2,
 		)
-		ty = floor_quad_lerp4(
+		ty = quad_lerp4(
 			a.attrs[ATTR_TANGENT + 1],
 			b.attrs[ATTR_TANGENT + 1],
 			c.attrs[ATTR_TANGENT + 1],
@@ -322,7 +322,7 @@ floor_interpolate_quad :: proc(
 			w1,
 			w2,
 		)
-		tz = floor_quad_lerp4(
+		tz = quad_lerp4(
 			a.attrs[ATTR_TANGENT + 2],
 			b.attrs[ATTR_TANGENT + 2],
 			c.attrs[ATTR_TANGENT + 2],
@@ -330,7 +330,7 @@ floor_interpolate_quad :: proc(
 			w1,
 			w2,
 		)
-		tw = floor_quad_lerp4(
+		tw = quad_lerp4(
 			a.attrs[ATTR_TANGENT + 3],
 			b.attrs[ATTR_TANGENT + 3],
 			c.attrs[ATTR_TANGENT + 3],
@@ -339,7 +339,7 @@ floor_interpolate_quad :: proc(
 			w2,
 		)
 	}
-	cr := floor_quad_lerp4(
+	cr := quad_lerp4(
 		a.attrs[ATTR_COLOR],
 		b.attrs[ATTR_COLOR],
 		c.attrs[ATTR_COLOR],
@@ -347,7 +347,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	cg := floor_quad_lerp4(
+	cg := quad_lerp4(
 		a.attrs[ATTR_COLOR + 1],
 		b.attrs[ATTR_COLOR + 1],
 		c.attrs[ATTR_COLOR + 1],
@@ -355,7 +355,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	cb := floor_quad_lerp4(
+	cb := quad_lerp4(
 		a.attrs[ATTR_COLOR + 2],
 		b.attrs[ATTR_COLOR + 2],
 		c.attrs[ATTR_COLOR + 2],
@@ -363,7 +363,7 @@ floor_interpolate_quad :: proc(
 		w1,
 		w2,
 	)
-	ca := floor_quad_lerp4(
+	ca := quad_lerp4(
 		a.attrs[ATTR_COLOR + 3],
 		b.attrs[ATTR_COLOR + 3],
 		c.attrs[ATTR_COLOR + 3],
@@ -372,7 +372,7 @@ floor_interpolate_quad :: proc(
 		w2,
 	)
 
-	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
+	cr, cg, cb, ca = quad_color(a, b, c, cr, cg, cb, ca)
 	out: [4]Quad_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {

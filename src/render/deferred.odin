@@ -27,7 +27,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Deferred_Diffuse_Sample {
-	common := floor.floor_interpolate_quad(a, b, c, lanes, false)
+	common := floor.interpolate_quad(a, b, c, lanes, false)
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -120,7 +120,7 @@ gbuffer_pbr_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := floor.floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := floor.interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv

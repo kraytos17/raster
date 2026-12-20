@@ -16,11 +16,11 @@ Diffuse_Sample :: struct {
 	uv1:     vmath.Vec2,
 }
 
-floor_interpolate_diffuse_quad :: proc(
+interpolate_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Diffuse_Sample {
-	common := floor_interpolate_quad(a, b, c, lanes)
+	common := interpolate_quad(a, b, c, lanes)
 	out: [4]Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -214,7 +214,7 @@ store_diffuse_samples :: proc(
 @(private = "file")
 draw_quad_emit :: proc(user: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := user
-	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	store_diffuse_samples(
 		ctx.color,
 		ctx.hdr,
@@ -355,7 +355,7 @@ draw_floor_triangle_indexed :: proc(
 	stats: ^Stats_Local,
 ) -> bool {
 	fan: raster.Clip_Fan
-	ok := clip_source_triangle(Shader, floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
+	ok := clip_source_triangle(Shader, vertex, shader, mesh, triangle_index, 1, &fan, stats)
 	if !ok {
 		return false
 	}

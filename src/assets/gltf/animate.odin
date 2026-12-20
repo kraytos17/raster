@@ -7,7 +7,7 @@ import "src:vmath"
 // Animation playback over the static skinning bake: bind-pose arrays and
 // skin indices/weights live on each Submesh; the shared Skin_Rig holds
 // the node hierarchy, rest TRS, inverse bind matrices, and the first
-// animation. gltf_apply_animation re-skins bind -> mesh in place per frame.
+// animation. apply_animation re-skins bind -> mesh in place per frame.
 
 Anim_Path :: enum {
 	Translation,
@@ -65,7 +65,7 @@ Skin_Rig :: struct {
 	eval_count:      int, // pose evaluations performed (diagnostics/tests)
 }
 
-gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
+skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 	if rig == nil {
 		return
 	}
@@ -100,7 +100,7 @@ gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 }
 
 @(private)
-gltf_slerp :: proc(a, b: vmath.Vec4, t: f32) -> vmath.Vec4 {
+slerp :: proc(a, b: vmath.Vec4, t: f32) -> vmath.Vec4 {
 	dot := a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
 	end := b
 	if dot < 0 {
@@ -141,7 +141,7 @@ gltf_slerp :: proc(a, b: vmath.Vec4, t: f32) -> vmath.Vec4 {
 // sample taken between keys index and index+1 (alpha 0 at/before the first
 // key, 1 past the last).
 @(private)
-gltf_sampler_segment :: proc(sampler: ^Sampler, time_s: f32) -> (int, f32) {
+sampler_segment :: proc(sampler: ^Sampler, time_s: f32) -> (int, f32) {
 	if len(sampler.times) <= 1 || time_s <= sampler.times[0] {
 		return 0, 0
 	}
@@ -163,11 +163,11 @@ gltf_sampler_segment :: proc(sampler: ^Sampler, time_s: f32) -> (int, f32) {
 // Cubic Hermite over [inTangent, value, outTangent] triplets per key.
 // Returns components in x..w by index; untouched components are 1.
 @(private)
-gltf_sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
+sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	comps := sampler.components
 	stride := comps * 3
 	values := [4]f32{1, 1, 1, 1}
-	index, u := gltf_sampler_segment(sampler, time_s)
+	index, u := sampler_segment(sampler, time_s)
 	last := len(sampler.times) - 1
 	if index >= last {
 		for c in 0 ..< comps {
@@ -203,11 +203,11 @@ gltf_sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 // Generic per-component sampling into out (morph weights: arbitrary
 // component counts). Linear/Step/CUBICSPLINE per component.
 @(private)
-gltf_sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
+sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 	comps := min(len(out), sampler.components)
 	if sampler.interpolation == .CubicSpline {
 		stride := sampler.components * 3
-		index, u := gltf_sampler_segment(sampler, time_s)
+		index, u := sampler_segment(sampler, time_s)
 		last := len(sampler.times) - 1
 		if index >= last {
 			for c in 0 ..< comps {
@@ -240,7 +240,7 @@ gltf_sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 		return
 	}
 
-	index, alpha := gltf_sampler_segment(sampler, time_s)
+	index, alpha := sampler_segment(sampler, time_s)
 	base := index * sampler.components
 	next := min(index + 1, len(sampler.times) - 1) * sampler.components
 	factor := alpha
@@ -253,12 +253,12 @@ gltf_sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 }
 
 @(private = "file")
-gltf_sample_vec :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
+sample_vec :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
-		return gltf_sample_cubic(sampler, time_s)
+		return sample_cubic(sampler, time_s)
 	}
 
-	index, alpha := gltf_sampler_segment(sampler, time_s)
+	index, alpha := sampler_segment(sampler, time_s)
 	comps := sampler.components
 	base := index * comps
 	next := min(index + 1, len(sampler.times) - 1) * comps
@@ -278,9 +278,9 @@ gltf_sample_vec :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 }
 
 @(private = "file")
-gltf_sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
+sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
-		raw := gltf_sample_cubic(sampler, time_s)
+		raw := sample_cubic(sampler, time_s)
 		len_sq := raw.x * raw.x + raw.y * raw.y + raw.z * raw.z + raw.w * raw.w
 		if len_sq <= 0 {
 			return {0, 0, 0, 1}
@@ -290,7 +290,7 @@ gltf_sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 		return {raw.x * inv_len, raw.y * inv_len, raw.z * inv_len, raw.w * inv_len}
 	}
 
-	index, alpha := gltf_sampler_segment(sampler, time_s)
+	index, alpha := sampler_segment(sampler, time_s)
 	comps := sampler.components
 	base := index * comps
 	next := min(index + 1, len(sampler.times) - 1) * comps
@@ -309,14 +309,14 @@ gltf_sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 		sampler.output[next + 2],
 		sampler.output[next + 3],
 	}
-	return gltf_slerp(a, b, alpha)
+	return slerp(a, b, alpha)
 }
 
 // Re-skins sub.mesh from its bind arrays at the given animation time.
 // No-op for submeshes without a rig/animation. Weights were normalized at
 // load; out-of-range joint indices (impossible after load validation)
 // contribute weight 0.
-gltf_apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
+apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 	rig := sub.skin_rig
 	if rig == nil ||
 	   !rig.has_anim ||
@@ -355,12 +355,12 @@ gltf_apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 			sampler := &anim.samplers[channel.sampler]
 			switch channel.path {
 			case .Translation:
-				v := gltf_sample_vec(sampler, t)
+				v := sample_vec(sampler, t)
 				rig.scratch_t[channel.node] = {v.x, v.y, v.z}
 			case .Rotation:
-				rig.scratch_r[channel.node] = gltf_sample_rotation(sampler, t)
+				rig.scratch_r[channel.node] = sample_rotation(sampler, t)
 			case .Scale:
-				v := gltf_sample_vec(sampler, t)
+				v := sample_vec(sampler, t)
 				rig.scratch_s[channel.node] = {v.x, v.y, v.z}
 			case .Weights:
 				continue
@@ -370,7 +370,7 @@ gltf_apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 			// matrix (including matrix-style nodes above the skeleton).
 			// Weights channels never touch locals (their node may be a
 			// matrix node, whose local must stay the rest matrix).
-			rig.scratch_locals[channel.node] = gltf_trs_matrix(
+			rig.scratch_locals[channel.node] = trs_matrix(
 				rig.scratch_t[channel.node],
 				rig.scratch_r[channel.node],
 				rig.scratch_s[channel.node],
@@ -402,7 +402,7 @@ gltf_apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 			if channel.path == .Weights && channel.node == sub.morph_node {
 				sampler := &anim.samplers[channel.sampler]
 				if sampler.components == sub.morph_count {
-					gltf_sample_all(sampler, t, rig.scratch_weights[:sub.morph_count])
+					sample_all(sampler, t, rig.scratch_weights[:sub.morph_count])
 				}
 			}
 		}

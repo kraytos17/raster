@@ -9,7 +9,7 @@ import "src:vmath"
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 // existing assets.Mesh + assets.Loaded_Pbr_Material types. Anything outside the subset is
 @(private = "file")
-gltf_rigs_cleanup :: proc(
+rigs_cleanup :: proc(
 	state: ^Build_State,
 	parents: []int,
 	rest_t: []vmath.Vec3,
@@ -35,7 +35,7 @@ gltf_rigs_cleanup :: proc(
 
 	delete(anims)
 	for rig in state.rigs {
-		gltf_skin_rig_destroy(rig)
+		skin_rig_destroy(rig)
 	}
 
 	delete(state.rigs)
@@ -45,7 +45,7 @@ gltf_rigs_cleanup :: proc(
 // Builds one Skin_Rig per skin plus the shared hierarchy/rest/animation
 // arrays (owned by rig 0). Only called when the document has skins.
 @(private)
-gltf_build_rigs :: proc(
+build_rigs :: proc(
 	state: ^Build_State,
 	nodes: json.Array,
 	skins: json.Array,
@@ -64,50 +64,50 @@ gltf_build_rigs :: proc(
 		parents[i] = -1
 	}
 	for i in 0 ..< node_count {
-		node, node_err := gltf_object_at(nodes, i)
+		node, node_err := object_at(nodes, i)
 		if node_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return node_err
 		}
 
-		translation, t_err := gltf_number_array(node, "translation", 3, {0, 0, 0})
+		translation, t_err := number_array(node, "translation", 3, {0, 0, 0})
 		if t_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return t_err
 		}
 
-		rotation, r_err := gltf_number_array(node, "rotation", 4, {0, 0, 0, 1})
+		rotation, r_err := number_array(node, "rotation", 4, {0, 0, 0, 1})
 		if r_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return r_err
 		}
 
-		scale, s_err := gltf_number_array(node, "scale", 3, {1, 1, 1})
+		scale, s_err := number_array(node, "scale", 3, {1, 1, 1})
 		if s_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return s_err
 		}
 
 		rest_t[i] = {f32(translation[0]), f32(translation[1]), f32(translation[2])}
 		rest_r[i] = {f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
 		rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}
-		local_matrix, local_err := gltf_node_matrix(node)
+		local_matrix, local_err := node_matrix(node)
 		if local_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return local_err
 		}
 
 		rest_local[i] = local_matrix
-		if children_value, present := gltf_field(node, "children"); present {
-			children, children_ok := gltf_as_array(children_value)
+		if children_value, present := field(node, "children"); present {
+			children, children_ok := as_array(children_value)
 			if !children_ok {
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+				rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 			for child_value in children {
 				child, child_ok := gltf_int(child_value)
 				if !child_ok || child < 0 || child >= node_count {
-					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+					rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 					return .MalformedGltf
 				}
 				parents[child] = i
@@ -116,29 +116,29 @@ gltf_build_rigs :: proc(
 	}
 
 	has_anim := false
-	if anims_value, has_anims := gltf_field(doc.root, "animations"); has_anims {
-		anim_values, anims_ok := gltf_as_array(anims_value)
+	if anims_value, has_anims := field(doc.root, "animations"); has_anims {
+		anim_values, anims_ok := as_array(anims_value)
 		if !anims_ok {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return .MalformedGltf
 		}
 		if len(anim_values) > 0 {
 			anims = make([]Animation, len(anim_values), allocator)
 			for ai in 0 ..< len(anim_values) {
 				anim := &anims[ai]
-				anim_obj, anim_obj_err := gltf_object_at(anim_values, ai)
+				anim_obj, anim_obj_err := object_at(anim_values, ai)
 				if anim_obj_err != .None {
-					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+					rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 					return anim_obj_err
 				}
 
-				samplers_value, has_samplers := gltf_field(anim_obj, "samplers")
-				channels_value, has_channels := gltf_field(anim_obj, "channels")
+				samplers_value, has_samplers := field(anim_obj, "samplers")
+				channels_value, has_channels := field(anim_obj, "channels")
 				if has_samplers || has_channels {
-					sampler_values, samplers_ok := gltf_as_array(samplers_value)
-					channel_values, channels_ok := gltf_as_array(channels_value)
+					sampler_values, samplers_ok := as_array(samplers_value)
+					channel_values, channels_ok := as_array(channels_value)
 					if !samplers_ok || !channels_ok {
-						gltf_rigs_cleanup(
+						rigs_cleanup(
 							state,
 							parents,
 							rest_t,
@@ -152,9 +152,9 @@ gltf_build_rigs :: proc(
 
 					anim.samplers = make([]Sampler, len(sampler_values), allocator)
 					for si in 0 ..< len(sampler_values) {
-						sampler_obj, sampler_ok := gltf_as_object(sampler_values[si])
+						sampler_obj, sampler_ok := as_object(sampler_values[si])
 						if !sampler_ok {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -166,13 +166,13 @@ gltf_build_rigs :: proc(
 							return .MalformedGltf
 						}
 
-						input_index, input_err := gltf_int_field(sampler_obj, "input", -1)
-						output_index, output_err := gltf_int_field(sampler_obj, "output", -1)
+						input_index, input_err := int_field(sampler_obj, "input", -1)
+						output_index, output_err := int_field(sampler_obj, "output", -1)
 						if input_err != .None ||
 						   output_err != .None ||
 						   input_index < 0 ||
 						   output_index < 0 {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -184,7 +184,7 @@ gltf_build_rigs :: proc(
 							return .MalformedGltf
 						}
 
-						interp_value, has_interp := gltf_field(sampler_obj, "interpolation")
+						interp_value, has_interp := field(sampler_obj, "interpolation")
 						interp_name, interp_ok := interp_value.(json.String)
 						interpolation: Anim_Interpolation
 						if !has_interp || (interp_ok && interp_name == "LINEAR") {
@@ -194,7 +194,7 @@ gltf_build_rigs :: proc(
 						} else if interp_ok && interp_name == "CUBICSPLINE" {
 							interpolation = .CubicSpline
 						} else {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -206,7 +206,7 @@ gltf_build_rigs :: proc(
 							return .MalformedGltf
 						}
 
-						times, time_count, time_comps, times_err := gltf_accessor_f32(
+						times, time_count, time_comps, times_err := accessor_f32(
 							doc,
 							input_index,
 						)
@@ -215,7 +215,7 @@ gltf_build_rigs :: proc(
 								delete(times, doc.allocator)
 							}
 
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -227,13 +227,13 @@ gltf_build_rigs :: proc(
 							return .MalformedGltf if times_err == .None else times_err
 						}
 
-						output, output_count, out_comps, out_read_err := gltf_accessor_f32(
+						output, output_count, out_comps, out_read_err := accessor_f32(
 							doc,
 							output_index,
 						)
 						if out_read_err != .None {
 							delete(times, doc.allocator)
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -247,7 +247,7 @@ gltf_build_rigs :: proc(
 						if interpolation == .CubicSpline && output_count != time_count * 3 {
 							delete(times, doc.allocator)
 							delete(output, doc.allocator)
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -272,9 +272,9 @@ gltf_build_rigs :: proc(
 					anim.channels = make([]Channel, len(channel_values), allocator)
 					written_channels := 0
 					for ci in 0 ..< len(channel_values) {
-						channel_obj, channel_ok := gltf_as_object(channel_values[ci])
+						channel_obj, channel_ok := as_object(channel_values[ci])
 						if !channel_ok {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -286,11 +286,11 @@ gltf_build_rigs :: proc(
 							return .MalformedGltf
 						}
 
-						target_value, has_target := gltf_field(channel_obj, "target")
-						target, target_ok := gltf_as_object(target_value)
-						sampler_index, sampler_err := gltf_int_field(channel_obj, "sampler", -1)
-						node_index, node_err := gltf_int_field(target, "node", -1)
-						path_value, has_path := gltf_field(target, "path")
+						target_value, has_target := field(channel_obj, "target")
+						target, target_ok := as_object(target_value)
+						sampler_index, sampler_err := int_field(channel_obj, "sampler", -1)
+						node_index, node_err := int_field(target, "node", -1)
+						path_value, has_path := field(target, "path")
 						path_name, path_ok := path_value.(json.String)
 						if !has_target ||
 						   !target_ok ||
@@ -302,7 +302,7 @@ gltf_build_rigs :: proc(
 						   node_index >= node_count ||
 						   !has_path ||
 						   !path_ok {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -327,7 +327,7 @@ gltf_build_rigs :: proc(
 						case "weights":
 							path = .Weights
 						case:
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -340,7 +340,7 @@ gltf_build_rigs :: proc(
 						}
 						if path != .Weights &&
 						   anim.samplers[sampler_index].components != expected_comps {
-							gltf_rigs_cleanup(
+							rigs_cleanup(
 								state,
 								parents,
 								rest_t,
@@ -379,16 +379,16 @@ gltf_build_rigs :: proc(
 
 	state.rigs = make([]^Skin_Rig, len(skins), allocator)
 	for skin_index in 0 ..< len(skins) {
-		skin, skin_obj_err := gltf_object_at(skins, skin_index)
+		skin, skin_obj_err := object_at(skins, skin_index)
 		if skin_obj_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return skin_obj_err
 		}
 
-		joints_field, has_joints_field := gltf_field(skin, "joints")
-		joint_values, joints_ok := gltf_as_array(joints_field)
+		joints_field, has_joints_field := field(skin, "joints")
+		joint_values, joints_ok := as_array(joints_field)
 		if !has_joints_field || !joints_ok || len(joint_values) == 0 {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return .MalformedGltf
 		}
 
@@ -397,7 +397,7 @@ gltf_build_rigs :: proc(
 			jn, jn_ok := gltf_int(joint_values[j])
 			if !jn_ok || jn < 0 || jn >= node_count {
 				delete(joint_nodes, allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+				rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 			joint_nodes[j] = jn
@@ -408,26 +408,26 @@ gltf_build_rigs :: proc(
 			ibms[j] = vmath.identity()
 		}
 
-		ibm_index, ibm_err := gltf_int_field(skin, "inverseBindMatrices", -1)
+		ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)
 		if ibm_err != .None {
 			delete(joint_nodes, allocator)
 			delete(ibms, allocator)
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+			rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return ibm_err
 		}
 		if ibm_index >= 0 {
-			ibm_values, ibm_count, ibm_read_err := gltf_accessor_mat4s(doc, ibm_index)
+			ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
 			if ibm_read_err != .None {
 				delete(joint_nodes, allocator)
 				delete(ibms, allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+				rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return ibm_read_err
 			}
 			if ibm_count != len(joint_nodes) {
 				delete(joint_nodes, allocator)
 				delete(ibms, allocator)
 				delete(ibm_values, doc.allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+				rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 
@@ -485,26 +485,26 @@ gltf_build_rigs :: proc(
 }
 
 @(private = "file")
-gltf_weights_field :: proc(
+weights_field :: proc(
 	obj: json.Object,
 ) -> (
 	values: []f32,
 	present: bool,
 	err: assets.Asset_Error,
 ) {
-	value, has := gltf_field(obj, "weights")
+	value, has := field(obj, "weights")
 	if !has {
 		return nil, false, .None
 	}
 
-	arr, ok := gltf_as_array(value)
+	arr, ok := as_array(value)
 	if !ok {
 		return nil, true, .MalformedGltf
 	}
 
 	values = make([]f32, len(arr), context.temp_allocator)
 	for i in 0 ..< len(arr) {
-		number, num_ok := gltf_float(arr[i])
+		number, num_ok := float(arr[i])
 		if !num_ok {
 			return nil, true, .MalformedGltf
 		}
@@ -514,7 +514,7 @@ gltf_weights_field :: proc(
 }
 
 @(private)
-gltf_number_array :: proc(
+number_array :: proc(
 	obj: json.Object,
 	key: string,
 	expected: int,
@@ -525,19 +525,19 @@ gltf_number_array :: proc(
 ) {
 	// Values are returned in a temp-allocator slice owned by the caller frame;
 	// all callers are within one parse_gltf_bytes call.
-	value, present := gltf_field(obj, key)
+	value, present := field(obj, key)
 	if !present {
 		return fallback, .None
 	}
 
-	arr, ok := gltf_as_array(value)
+	arr, ok := as_array(value)
 	if !ok || len(arr) != expected {
 		return nil, .MalformedGltf
 	}
 
 	values = make([]f64, expected, context.temp_allocator)
 	for index in 0 ..< expected {
-		number, num_ok := gltf_float(arr[index])
+		number, num_ok := float(arr[index])
 		if !num_ok {
 			return nil, .MalformedGltf
 		}
@@ -547,7 +547,7 @@ gltf_number_array :: proc(
 }
 
 @(private = "file")
-gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
+quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 	length_squared := x * x + y * y + z * z + w * w
 	if length_squared == 0 {
 		return vmath.identity()
@@ -568,9 +568,9 @@ gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 }
 
 @(private = "file")
-gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4, assets.Asset_Error) {
-	if matrix_value, present := gltf_field(node, "matrix"); present {
-		arr, ok := gltf_as_array(matrix_value)
+node_matrix :: proc(node: json.Object) -> (vmath.Mat4, assets.Asset_Error) {
+	if matrix_value, present := field(node, "matrix"); present {
+		arr, ok := as_array(matrix_value)
 		if !ok || len(arr) != 16 {
 			return {}, .MalformedGltf
 		}
@@ -578,7 +578,7 @@ gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4, assets.Asset_Error) 
 		result: vmath.Mat4
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
-				number, num_ok := gltf_float(arr[column * 4 + row])
+				number, num_ok := float(arr[column * 4 + row])
 				if !num_ok {
 					return {}, .MalformedGltf
 				}
@@ -588,21 +588,21 @@ gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4, assets.Asset_Error) 
 		return result, .None
 	}
 
-	translation, t_err := gltf_number_array(node, "translation", 3, {0, 0, 0})
+	translation, t_err := number_array(node, "translation", 3, {0, 0, 0})
 	if t_err != .None {
 		return {}, t_err
 	}
 
-	rotation, r_err := gltf_number_array(node, "rotation", 4, {0, 0, 0, 1})
+	rotation, r_err := number_array(node, "rotation", 4, {0, 0, 0, 1})
 	if r_err != .None {
 		return {}, r_err
 	}
 
-	scale, s_err := gltf_number_array(node, "scale", 3, {1, 1, 1})
+	scale, s_err := number_array(node, "scale", 3, {1, 1, 1})
 	if s_err != .None {
 		return {}, s_err
 	}
-	return gltf_trs_matrix(
+	return trs_matrix(
 			{f32(translation[0]), f32(translation[1]), f32(translation[2])},
 			{f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])},
 			{f32(scale[0]), f32(scale[1]), f32(scale[2])},
@@ -610,17 +610,17 @@ gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4, assets.Asset_Error) 
 		.None
 }
 
-gltf_trs_matrix :: proc(t: vmath.Vec3, q: vmath.Vec4, s: vmath.Vec3) -> vmath.Mat4 {
+trs_matrix :: proc(t: vmath.Vec3, q: vmath.Vec4, s: vmath.Vec3) -> vmath.Mat4 {
 	scale_mat := vmath.Mat4{{s.x, 0, 0, 0}, {0, s.y, 0, 0}, {0, 0, s.z, 0}, {0, 0, 0, 1}}
 	return vmath.mul_mat_mat(
 		vmath.translation4f(t),
-		vmath.mul_mat_mat(gltf_quat_matrix(q.x, q.y, q.z, q.w), scale_mat),
+		vmath.mul_mat_mat(quat_matrix(q.x, q.y, q.z, q.w), scale_mat),
 	)
 }
 
 // Inverse-transpose of the upper 3x3, returned as rows, plus determinant.
 @(private = "file")
-gltf_normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f32) {
+normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f32) {
 	a00 := vmath.at(world, 0, 0)
 	a01 := vmath.at(world, 0, 1)
 	a02 := vmath.at(world, 0, 2)
@@ -758,7 +758,7 @@ Build_State :: struct {
 }
 
 @(private)
-gltf_build_destroy :: proc(state: ^Build_State) {
+build_destroy :: proc(state: ^Build_State) {
 	assets.mesh_destroy(&state.mesh)
 	delete(state.needs_normals)
 	delete(state.path)
@@ -778,7 +778,7 @@ gltf_build_destroy :: proc(state: ^Build_State) {
 	delete(state.morph_uv1_deltas)
 	delete(state.morph_color_deltas)
 	for rig in state.rigs {
-		gltf_skin_rig_destroy(rig)
+		skin_rig_destroy(rig)
 	}
 
 	delete(state.rigs)
@@ -786,7 +786,7 @@ gltf_build_destroy :: proc(state: ^Build_State) {
 }
 
 @(private)
-gltf_read_morph_delta_vals :: proc(
+read_morph_delta_vals :: proc(
 	state: ^Build_State,
 	target: json.Object,
 	key: string,
@@ -797,7 +797,7 @@ gltf_read_morph_delta_vals :: proc(
 	present: bool,
 	err: assets.Asset_Error,
 ) {
-	index, idx_err := gltf_int_field(target, key, -1)
+	index, idx_err := int_field(target, key, -1)
 	if idx_err != .None {
 		return nil, false, idx_err
 	}
@@ -805,7 +805,7 @@ gltf_read_morph_delta_vals :: proc(
 		return nil, false, .None
 	}
 
-	v, count, comps, read_err := gltf_accessor_f32(state.doc, index, true)
+	v, count, comps, read_err := accessor_f32(state.doc, index, true)
 	if read_err != .None {
 		return nil, false, read_err
 	}
@@ -816,7 +816,7 @@ gltf_read_morph_delta_vals :: proc(
 	return v, true, .None
 }
 
-gltf_append_primitive :: proc(
+append_primitive :: proc(
 	state: ^Build_State,
 	primitive: json.Object,
 	world: vmath.Mat4,
@@ -826,7 +826,7 @@ gltf_append_primitive :: proc(
 ) -> assets.Asset_Error {
 	doc := state.doc
 	prim_mode := 4
-	if mode_value, present := gltf_field(primitive, "mode"); present {
+	if mode_value, present := field(primitive, "mode"); present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
 			return .MalformedGltf
@@ -837,22 +837,22 @@ gltf_append_primitive :: proc(
 		prim_mode = mode
 	}
 
-	attributes_value, has_attributes := gltf_field(primitive, "attributes")
+	attributes_value, has_attributes := field(primitive, "attributes")
 	if !has_attributes {
 		return .MalformedGltf
 	}
 
-	attributes, attrs_ok := gltf_as_object(attributes_value)
+	attributes, attrs_ok := as_object(attributes_value)
 	if !attrs_ok {
 		return .MalformedGltf
 	}
 
-	pos_index, pos_ok := gltf_int_field(attributes, "POSITION", -1)
+	pos_index, pos_ok := int_field(attributes, "POSITION", -1)
 	if pos_ok != .None || pos_index < 0 {
 		return .MalformedGltf
 	}
 
-	positions, vertex_count, pos_components, pos_err := gltf_accessor_f32(doc, pos_index, true)
+	positions, vertex_count, pos_components, pos_err := accessor_f32(doc, pos_index, true)
 	if pos_err != .None {
 		return pos_err
 	}
@@ -873,7 +873,7 @@ gltf_append_primitive :: proc(
 		present: bool,
 		err: assets.Asset_Error,
 	) {
-		index, index_err := gltf_int_field(attributes, name, -1)
+		index, index_err := int_field(attributes, name, -1)
 		if index_err != .None {
 			return nil, false, index_err
 		}
@@ -881,7 +881,7 @@ gltf_append_primitive :: proc(
 			return nil, false, .None
 		}
 
-		vals, _, comps, acc_err := gltf_accessor_f32(state.doc, index, raw_integers)
+		vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers)
 		if acc_err != .None {
 			return nil, false, acc_err
 		}
@@ -919,12 +919,12 @@ gltf_append_primitive :: proc(
 	colors: []f32
 	color_components := 0
 	{
-		color_index, color_index_err := gltf_int_field(attributes, "COLOR_0", -1)
+		color_index, color_index_err := int_field(attributes, "COLOR_0", -1)
 		if color_index_err != .None {
 			return color_index_err
 		}
 		if color_index >= 0 {
-			color_vals, color_count, comps, acc_err := gltf_accessor_f32(doc, color_index)
+			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index)
 			if acc_err != .None {
 				return acc_err
 			}
@@ -946,12 +946,12 @@ gltf_append_primitive :: proc(
 	joint_values: []u32
 	weight_values: []f32
 	{
-		joints_index, joints_err := gltf_int_field(attributes, "JOINTS_0", -1)
+		joints_index, joints_err := int_field(attributes, "JOINTS_0", -1)
 		if joints_err != .None {
 			return joints_err
 		}
 
-		weights_index, weights_err := gltf_int_field(attributes, "WEIGHTS_0", -1)
+		weights_index, weights_err := int_field(attributes, "WEIGHTS_0", -1)
 		if weights_err != .None {
 			return weights_err
 		}
@@ -963,22 +963,22 @@ gltf_append_primitive :: proc(
 				return .MalformedGltf
 			}
 
-			skins, skins_err := gltf_array_field(doc.root, "skins")
+			skins, skins_err := array_field(doc.root, "skins")
 			if skins_err != .None {
 				return skins_err
 			}
 
-			skin, skin_obj_err := gltf_object_at(skins, skin_index)
+			skin, skin_obj_err := object_at(skins, skin_index)
 			if skin_obj_err != .None {
 				return skin_obj_err
 			}
 
-			joints_field, has_joints_field := gltf_field(skin, "joints")
+			joints_field, has_joints_field := field(skin, "joints")
 			if !has_joints_field {
 				return .MalformedGltf
 			}
 
-			joint_nodes, joints_ok := gltf_as_array(joints_field)
+			joint_nodes, joints_ok := as_array(joints_field)
 			if !joints_ok || len(joint_nodes) == 0 {
 				return .MalformedGltf
 			}
@@ -992,12 +992,12 @@ gltf_append_primitive :: proc(
 				append(&joint_node_indices, jn)
 			}
 
-			ibm_index, ibm_err := gltf_int_field(skin, "inverseBindMatrices", -1)
+			ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)
 			if ibm_err != .None {
 				return ibm_err
 			}
 			if ibm_index >= 0 {
-				ibm_values, ibm_count, ibm_read_err := gltf_accessor_mat4s(doc, ibm_index)
+				ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
 				if ibm_read_err != .None {
 					return ibm_read_err
 				}
@@ -1014,7 +1014,7 @@ gltf_append_primitive :: proc(
 				skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
 			}
 
-			jv, jc, j_read_err := gltf_accessor_joints(doc, joints_index)
+			jv, jc, j_read_err := accessor_joints(doc, joints_index)
 			if j_read_err != .None || jc != vertex_count {
 				delete(skin_mats, doc.allocator)
 				if ibms != nil {
@@ -1030,7 +1030,7 @@ gltf_append_primitive :: proc(
 			}
 
 			joint_values = jv
-			wv, wc, w_comps, w_read_err := gltf_accessor_f32(doc, weights_index)
+			wv, wc, w_comps, w_read_err := accessor_f32(doc, weights_index)
 			if w_read_err != .None || w_comps != 4 || wc != vertex_count {
 				delete(skin_mats, doc.allocator)
 				if ibms != nil {
@@ -1067,7 +1067,7 @@ gltf_append_primitive :: proc(
 	// unmorphed base snapshots (bind appends read these) and per-target
 	// delta storage for weight animation. Deltas are applied before
 	// skinning/world transforms in the loop below.
-	morph_result, morph_err := gltf_apply_morph_targets(
+	morph_result, morph_err := apply_morph_targets(
 		state,
 		primitive,
 		morph_weights,
@@ -1101,7 +1101,7 @@ gltf_append_primitive :: proc(
 	bind_uv1_src := morph_result.bind_uv1
 	bind_color_src := morph_result.bind_color
 
-	normal_rows, determinant := gltf_normal_matrix(world)
+	normal_rows, determinant := normal_matrix(world)
 	if skin_mats == nil && determinant == 0 {
 		return .UnsupportedGltf
 	}
@@ -1265,7 +1265,7 @@ gltf_append_primitive :: proc(
 		state.any_tangent_missing = true
 	}
 
-	index_start, emit_err := gltf_emit_primitive_indices(
+	index_start, emit_err := emit_primitive_indices(
 		state,
 		doc,
 		primitive,
@@ -1277,20 +1277,20 @@ gltf_append_primitive :: proc(
 		return emit_err
 	}
 
-	material_index, material_err := gltf_int_field(primitive, "material", -1)
+	material_index, material_err := int_field(primitive, "material", -1)
 	if material_err != .None {
 		return material_err
 	}
 
 	variant_count := 0
-	if root_ext_value, has_root_ext := gltf_field(state.doc.root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := gltf_as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := gltf_field(root_ext_obj, "KHR_materials_variants");
+	if root_ext_value, has_root_ext := field(state.doc.root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
 			   has_root_pl {
-				if root_pl_obj, root_pl_ok := gltf_as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := gltf_field(root_pl_obj, "variants");
+				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := field(root_pl_obj, "variants");
 					   has_variants {
-						if variants_arr, variants_ok := gltf_as_array(variants_value);
+						if variants_arr, variants_ok := as_array(variants_value);
 						   variants_ok {
 							variant_count = len(variants_arr)
 						}
@@ -1308,38 +1308,38 @@ gltf_append_primitive :: proc(
 		}
 
 		materials_count := 0
-		if mats, mats_err := gltf_array_field(state.doc.root, "materials"); mats_err == .None {
+		if mats, mats_err := array_field(state.doc.root, "materials"); mats_err == .None {
 			materials_count = len(mats)
 		}
-		if prim_ext_value, has_prim_ext := gltf_field(primitive, "extensions"); has_prim_ext {
-			prim_ext_obj, prim_ext_ok := gltf_as_object(prim_ext_value)
+		if prim_ext_value, has_prim_ext := field(primitive, "extensions"); has_prim_ext {
+			prim_ext_obj, prim_ext_ok := as_object(prim_ext_value)
 			if !prim_ext_ok {
 				return .MalformedGltf
 			}
-			if prim_pl_value, has_prim_pl := gltf_field(prim_ext_obj, "KHR_materials_variants");
+			if prim_pl_value, has_prim_pl := field(prim_ext_obj, "KHR_materials_variants");
 			   has_prim_pl {
-				prim_pl_obj, prim_pl_ok := gltf_as_object(prim_pl_value)
+				prim_pl_obj, prim_pl_ok := as_object(prim_pl_value)
 				if !prim_pl_ok {
 					return .MalformedGltf
 				}
-				if mappings_value, has_mappings := gltf_field(prim_pl_obj, "mappings");
+				if mappings_value, has_mappings := field(prim_pl_obj, "mappings");
 				   has_mappings {
-					mappings, mappings_ok := gltf_as_array(mappings_value)
+					mappings, mappings_ok := as_array(mappings_value)
 					if !mappings_ok {
 						return .MalformedGltf
 					}
 					for mapping_value in mappings {
-						mapping, mapping_ok := gltf_as_object(mapping_value)
+						mapping, mapping_ok := as_object(mapping_value)
 						if !mapping_ok {
 							return .MalformedGltf
 						}
 
-						mat_idx, mat_idx_err := gltf_int_field(mapping, "material", -1)
+						mat_idx, mat_idx_err := int_field(mapping, "material", -1)
 						if mat_idx_err != .None {
 							return mat_idx_err
 						}
 
-						var_idx, var_idx_err := gltf_int_field(mapping, "variant", -1)
+						var_idx, var_idx_err := int_field(mapping, "variant", -1)
 						if var_idx_err != .None {
 							return var_idx_err
 						}
@@ -1386,7 +1386,7 @@ gltf_append_primitive :: proc(
 }
 
 @(private)
-gltf_visit_node :: proc(
+visit_node :: proc(
 	state: ^Build_State,
 	node_index: int,
 	parent_world: vmath.Mat4,
@@ -1403,11 +1403,11 @@ gltf_visit_node :: proc(
 
 	append(&state.path, node_index)
 	defer pop(&state.path)
-	return gltf_visit_node_inner(state, node_index, parent_world, depth)
+	return visit_node_inner(state, node_index, parent_world, depth)
 }
 
 @(private = "file")
-gltf_visit_node_inner :: proc(
+visit_node_inner :: proc(
 	state: ^Build_State,
 	node_index: int,
 	parent_world: vmath.Mat4,
@@ -1417,17 +1417,17 @@ gltf_visit_node_inner :: proc(
 		return .MalformedGltf
 	}
 
-	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	nodes, nodes_err := array_field(state.doc.root, "nodes")
 	if nodes_err != .None {
 		return nodes_err
 	}
 
-	node, node_err := gltf_object_at(nodes, node_index)
+	node, node_err := object_at(nodes, node_index)
 	if node_err != .None {
 		return node_err
 	}
 
-	local, matrix_err := gltf_node_matrix(node)
+	local, matrix_err := node_matrix(node)
 	if matrix_err != .None {
 		return matrix_err
 	}
@@ -1436,14 +1436,14 @@ gltf_visit_node_inner :: proc(
 	if node_index >= 0 && node_index < len(state.node_worlds) {
 		state.node_worlds[node_index] = world
 	}
-	if mesh_value, present := gltf_field(node, "mesh"); present && !state.skip_meshes {
+	if mesh_value, present := field(node, "mesh"); present && !state.skip_meshes {
 		mesh_index, mesh_ok := gltf_int(mesh_value)
 		if !mesh_ok {
 			return .MalformedGltf
 		}
 
 		skin_index := -1
-		if skin_value, skin_present := gltf_field(node, "skin"); skin_present {
+		if skin_value, skin_present := field(node, "skin"); skin_present {
 			si, si_ok := gltf_int(skin_value)
 			if !si_ok {
 				return .MalformedGltf
@@ -1451,39 +1451,39 @@ gltf_visit_node_inner :: proc(
 			skin_index = si
 		}
 
-		meshes, meshes_err := gltf_array_field(state.doc.root, "meshes")
+		meshes, meshes_err := array_field(state.doc.root, "meshes")
 		if meshes_err != .None {
 			return meshes_err
 		}
 
-		gltf_mesh, mesh_obj_err := gltf_object_at(meshes, mesh_index)
+		gltf_mesh, mesh_obj_err := object_at(meshes, mesh_index)
 		if mesh_obj_err != .None {
 			return mesh_obj_err
 		}
 
-		morph_weights, has_node_weights, nw_err := gltf_weights_field(node)
+		morph_weights, has_node_weights, nw_err := weights_field(node)
 		if nw_err != .None {
 			return nw_err
 		}
 		if !has_node_weights {
-			mesh_weights, _, mw_err := gltf_weights_field(gltf_mesh)
+			mesh_weights, _, mw_err := weights_field(gltf_mesh)
 			if mw_err != .None {
 				return mw_err
 			}
 			morph_weights = mesh_weights
 		}
 
-		primitives, prim_err := gltf_array_field(gltf_mesh, "primitives")
+		primitives, prim_err := array_field(gltf_mesh, "primitives")
 		if prim_err != .None {
 			return prim_err
 		}
 		for primitive_value in primitives {
-			primitive, prim_ok := gltf_as_object(primitive_value)
+			primitive, prim_ok := as_object(primitive_value)
 			if !prim_ok {
 				return .MalformedGltf
 			}
 
-			prim_err_code := gltf_append_primitive(
+			prim_err_code := append_primitive(
 				state,
 				primitive,
 				world,
@@ -1496,8 +1496,8 @@ gltf_visit_node_inner :: proc(
 			}
 		}
 	}
-	if children_value, present := gltf_field(node, "children"); present {
-		children, children_ok := gltf_as_array(children_value)
+	if children_value, present := field(node, "children"); present {
+		children, children_ok := as_array(children_value)
 		if !children_ok {
 			return .MalformedGltf
 		}
@@ -1507,7 +1507,7 @@ gltf_visit_node_inner :: proc(
 				return .MalformedGltf
 			}
 
-			child_err := gltf_visit_node(state, child_index, world, depth + 1)
+			child_err := visit_node(state, child_index, world, depth + 1)
 			if child_err != .None {
 				return child_err
 			}
@@ -1523,7 +1523,7 @@ Normal_Accum :: struct {
 }
 
 @(private = "file")
-gltf_accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
+accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
 	mesh := ctx.mesh
 	face := vmath.cross(
 		mesh.positions[i1] - mesh.positions[i0],
@@ -1536,7 +1536,7 @@ gltf_accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
 }
 
 @(private)
-gltf_fill_missing_normals :: proc(state: ^Build_State) {
+fill_missing_normals :: proc(state: ^Build_State) {
 	mesh := &state.mesh
 	accumulated := make([]vmath.Vec3, len(mesh.positions), context.temp_allocator)
 	accum := Normal_Accum {
@@ -1544,7 +1544,7 @@ gltf_fill_missing_normals :: proc(state: ^Build_State) {
 		accumulated = accumulated,
 	}
 
-	assets.for_each_triangle(Normal_Accum, mesh.indices[:], &accum, gltf_accumulate_face_normal)
+	assets.for_each_triangle(Normal_Accum, mesh.indices[:], &accum, accumulate_face_normal)
 	for range_pair in state.needs_normals {
 		for vertex in range_pair[0] ..< range_pair[1] {
 			if vmath.length_squared(accumulated[vertex]) == 0 {

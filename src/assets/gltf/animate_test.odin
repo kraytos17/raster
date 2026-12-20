@@ -2,6 +2,7 @@ package gltf
 
 import "core:math"
 import "core:testing"
+import "src:assets"
 import "src:vmath"
 
 @(test)
@@ -10,7 +11,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 		components    = 3,
 		interpolation = .Linear,
 	}
-	index, alpha := gltf_sampler_segment(&empty, 1)
+	index, alpha := sampler_segment(&empty, 1)
 	testing.expect_value(t, index, 0)
 	testing.expect_value(t, alpha, f32(0))
 
@@ -20,7 +21,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 		components    = 3,
 		interpolation = .Linear,
 	}
-	index, alpha = gltf_sampler_segment(&single, 99)
+	index, alpha = sampler_segment(&single, 99)
 	testing.expect_value(t, index, 0)
 	testing.expect_value(t, alpha, f32(0))
 
@@ -30,19 +31,19 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 		components    = 3,
 		interpolation = .Linear,
 	}
-	index, alpha = gltf_sampler_segment(&sampler, -5)
+	index, alpha = sampler_segment(&sampler, -5)
 	testing.expect_value(t, index, 0)
 	testing.expect_value(t, alpha, f32(0))
 
-	index, alpha = gltf_sampler_segment(&sampler, 3)
+	index, alpha = sampler_segment(&sampler, 3)
 	testing.expect_value(t, index, 2)
 	testing.expect_value(t, alpha, f32(0.5))
 
-	index, alpha = gltf_sampler_segment(&sampler, 4)
+	index, alpha = sampler_segment(&sampler, 4)
 	testing.expect_value(t, index, 3)
 	testing.expect_value(t, alpha, f32(0))
 
-	index, alpha = gltf_sampler_segment(&sampler, 99)
+	index, alpha = sampler_segment(&sampler, 99)
 	testing.expect_value(t, index, 3)
 	testing.expect_value(t, alpha, f32(0))
 
@@ -52,7 +53,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 		components    = 1,
 		interpolation = .Linear,
 	}
-	index, alpha = gltf_sampler_segment(&dup, 1)
+	index, alpha = sampler_segment(&dup, 1)
 	testing.expect_value(t, index, 2)
 	testing.expect_value(t, alpha, f32(0))
 }
@@ -60,11 +61,11 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 @(test)
 test_slerp_midpoint_and_sign_flip :: proc(t: ^testing.T) {
 	a := vmath.Vec4{0, 0, 0, 1}
-	testing.expect_value(t, gltf_slerp(a, a, 0.5), a)
-	testing.expect_value(t, gltf_slerp(a, {0, 0, 0, -1}, 0.5), a)
+	testing.expect_value(t, slerp(a, a, 0.5), a)
+	testing.expect_value(t, slerp(a, {0, 0, 0, -1}, 0.5), a)
 
 	b := vmath.Vec4{0, 0, 0.7071068, 0.7071068}
-	mid := gltf_slerp(a, b, 0.5)
+	mid := slerp(a, b, 0.5)
 	testing.expect(t, abs(mid.z - 0.3826834) < 1e-5, "slerp midpoint z is sin(pi/8)")
 	testing.expect(t, abs(mid.w - 0.9238795) < 1e-5, "slerp midpoint w is cos(pi/8)")
 }
@@ -78,14 +79,14 @@ test_sample_all_linear_and_step :: proc(t: ^testing.T) {
 		interpolation = .Linear,
 	}
 	out: [3]f32
-	gltf_sample_all(&sampler, 1, out[:])
+	sample_all(&sampler, 1, out[:])
 	testing.expect_value(t, out, [3]f32{1, 2, 3})
 
 	sampler.interpolation = .Step
-	gltf_sample_all(&sampler, 1.9, out[:])
+	sample_all(&sampler, 1.9, out[:])
 	testing.expect_value(t, out, [3]f32{0, 0, 0})
 
-	gltf_sample_all(&sampler, 2, out[:])
+	sample_all(&sampler, 2, out[:])
 	testing.expect_value(t, out, [3]f32{2, 4, 6})
 }
 
@@ -98,14 +99,319 @@ test_sample_cubic_smoothstep_midpoint :: proc(t: ^testing.T) {
 		components    = 1,
 		interpolation = .CubicSpline,
 	}
-	testing.expect_value(t, gltf_sample_cubic(&sampler, 0).x, f32(0))
-	mid := gltf_sample_cubic(&sampler, 0.5)
+	testing.expect_value(t, sample_cubic(&sampler, 0).x, f32(0))
+	mid := sample_cubic(&sampler, 0.5)
 	testing.expect(t, abs(mid.x - 0.5) < 1e-6, "cubic midpoint is smoothstep(0.5)")
-	testing.expect_value(t, gltf_sample_cubic(&sampler, 1).x, f32(1))
-	testing.expect_value(t, gltf_sample_cubic(&sampler, 5).x, f32(1))
+	testing.expect_value(t, sample_cubic(&sampler, 1).x, f32(1))
+	testing.expect_value(t, sample_cubic(&sampler, 5).x, f32(1))
 	testing.expect(
 		t,
 		!math.is_nan(mid.y) && !math.is_inf(mid.y) && !math.is_nan(mid.z) && !math.is_inf(mid.z),
 		"untouched components stay default",
 	)
+}
+
+@(test)
+test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
+	bin := skin_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(skin_triangle_json(true), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, len(mesh.positions), 3)
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{10, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{6, 10, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 21, 0})
+	for normal in mesh.normals {
+		testing.expect_value(t, normal, vmath.Vec3{0, 0, 1})
+	}
+}
+
+@(test)
+test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
+	bin := skin_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "skin rig built")
+	testing.expect(t, sub.skin_rig.has_anim, "animation parsed")
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+
+	apply_animation(sub, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	apply_animation(sub, 0)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	apply_animation(sub, 3)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+}
+
+@(test)
+test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
+	bin := skin_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	rig := submeshes[0].skin_rig
+	testing.expect(t, rig != nil, "skin rig built")
+	testing.expect_value(t, rig.eval_count, 0)
+
+	// Shallow copies share the rig pointer and bind/mesh dynamics; the
+	// copies are never destroyed individually (delete header only).
+	subs := make([dynamic]Submesh, 0, context.allocator)
+	defer delete(subs)
+	append(&subs, submeshes[0])
+	append(&subs, submeshes[0])
+
+	apply_animation(&subs[0], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+	apply_animation(&subs[1], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	apply_animation(&subs[0], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+
+	apply_animation(&subs[0], 0.5)
+	testing.expect_value(t, rig.eval_count, 2)
+
+	// 2.5 wraps to 0.5 (duration 2): cache key is the wrapped time.
+	apply_animation(&subs[1], 2.5)
+	testing.expect_value(t, rig.eval_count, 2)
+}
+
+@(test)
+test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
+	bin := skin_cubic_bin()
+	defer delete(bin)
+	glb := build_glb(skin_cubic_json(6), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "skin rig built")
+	testing.expect_value(
+		t,
+		sub.skin_rig.anims[0].samplers[0].interpolation,
+		Anim_Interpolation.CubicSpline,
+	)
+
+	// t=0.5 is u=0.25 with zero tangents: x = 0.84375*10 + 0.15625*20
+	// = 11.5625 (linear would give 12.5).
+	apply_animation(sub, 0.5)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{11.5625, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6.78125, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+}
+
+@(test)
+test_gltf_morph_applies_node_weights :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("0.5", ""), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	for position in mesh.positions {
+		testing.expect_value(t, position.z, f32(2.5))
+	}
+	for normal in mesh.normals {
+		testing.expect(t, abs(normal.x - 0.70710678) < 1e-6, "morph normal x")
+		testing.expect(t, abs(normal.y) < 1e-6, "morph normal y")
+		testing.expect(t, abs(normal.z - 0.70710678) < 1e-6, "morph normal z")
+	}
+}
+
+@(test)
+test_gltf_morph_mesh_weights_fallback :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("", "1"), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	for position in submeshes[0].mesh.positions {
+		testing.expect_value(t, position.z, f32(5))
+	}
+}
+
+@(test)
+test_gltf_morph_weight_count_mismatch :: proc(t: ^testing.T) {
+	bin := morph_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(morph_triangle_json("0.5,0.5", ""), bin)
+	defer delete(glb)
+
+	_, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
+}
+
+@(test)
+test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
+	bin := skin_morph_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_morph_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect_value(t, sub.morph_count, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	apply_animation(sub, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 7.5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 7.5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 7.5})
+
+	apply_animation(sub, 0)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	// t=2 wraps to t=0 (duration 2): static weights and rest translation.
+	apply_animation(sub, 2)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+
+	// t=1.5: translation x=17.5, weights 0.75 -> morph z += 3.75.
+	apply_animation(sub, 1.5)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{17.5, 0, 8.75})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{9.75, 10, 8.75})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 8.75})
+}
+
+@(test)
+test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
+	bin := skin_multi_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_multi_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "skin rig built")
+	testing.expect_value(t, len(sub.skin_rig.anims), 2)
+
+	apply_animation(sub, 1, 0)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
+	testing.expect_value(t, sub.skin_rig.eval_count, 1)
+
+	apply_animation(sub, 1, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 15, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
+	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+
+	apply_animation(sub, 1, 1)
+	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+
+	apply_animation(sub, 1, 5)
+	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
+}
+
+@(test)
+test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
+	bin := morph_unskinned_anim_bin()
+	defer delete(bin)
+	glb := build_glb(morph_unskinned_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "animation-only rig built")
+	testing.expect_value(t, len(sub.skin_rig.joint_nodes), 0)
+	testing.expect_value(t, sub.morph_count, 1)
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(0))
+	}
+
+	apply_animation(sub, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{0, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 1, 2.5})
+
+	apply_animation(sub, 0)
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(0))
+	}
+}
+
+@(test)
+test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
+	bin := morph_uv_color_bin()
+	defer delete(bin)
+	glb := build_glb(morph_uv_color_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := Parse_Bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(0))
+	}
+
+	apply_animation(sub, 1)
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0.25, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.75, 0.5, 0.5, 1})
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(2.5))
+	}
+
+	apply_animation(sub, 0)
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
 }

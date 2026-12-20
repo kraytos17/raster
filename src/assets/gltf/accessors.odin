@@ -9,7 +9,7 @@ import "src:vmath"
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 // existing Mesh + Loaded_Pbr_Material types. Anything outside the subset is
 @(private = "file")
-gltf_component_size :: proc(component_type: int) -> (int, bool) {
+component_size :: proc(component_type: int) -> (int, bool) {
 	switch component_type {
 	case 5120, 5121:
 		return 1, true
@@ -22,7 +22,7 @@ gltf_component_size :: proc(component_type: int) -> (int, bool) {
 }
 
 @(private = "file")
-gltf_component_count :: proc(type_name: string) -> (int, assets.Asset_Error) {
+component_count :: proc(type_name: string) -> (int, assets.Asset_Error) {
 	switch type_name {
 	case "SCALAR":
 		return 1, .None
@@ -40,7 +40,7 @@ gltf_component_count :: proc(type_name: string) -> (int, assets.Asset_Error) {
 }
 
 @(private = "file")
-gltf_sparse_override_data :: proc(
+sparse_override_data :: proc(
 	doc: ^Doc,
 	accessor_index: int,
 	elem_size: int,
@@ -49,27 +49,27 @@ gltf_sparse_override_data :: proc(
 	values: []byte,
 	err: assets.Asset_Error,
 ) {
-	accessors, acc_err := gltf_array_field(doc.root, "accessors")
+	accessors, acc_err := array_field(doc.root, "accessors")
 	if acc_err != .None {
 		return nil, nil, acc_err
 	}
 
-	accessor, obj_err := gltf_object_at(accessors, accessor_index)
+	accessor, obj_err := object_at(accessors, accessor_index)
 	if obj_err != .None {
 		return nil, nil, obj_err
 	}
 
-	sparse_value, has_sparse := gltf_field(accessor, "sparse")
+	sparse_value, has_sparse := field(accessor, "sparse")
 	if !has_sparse {
 		return nil, nil, .None
 	}
 
-	sparse, sparse_ok := gltf_as_object(sparse_value)
+	sparse, sparse_ok := as_object(sparse_value)
 	if !sparse_ok {
 		return nil, nil, .MalformedGltf
 	}
 
-	count, count_err := gltf_int_field(sparse, "count", -1)
+	count, count_err := int_field(sparse, "count", -1)
 	if count_err != .None {
 		return nil, nil, count_err
 	}
@@ -80,15 +80,15 @@ gltf_sparse_override_data :: proc(
 		return nil, nil, .None
 	}
 
-	indices_value, has_indices := gltf_field(sparse, "indices")
-	values_value, has_values := gltf_field(sparse, "values")
-	indices_obj, indices_ok := gltf_as_object(indices_value)
-	values_obj, values_ok := gltf_as_object(values_value)
+	indices_value, has_indices := field(sparse, "indices")
+	values_value, has_values := field(sparse, "values")
+	indices_obj, indices_ok := as_object(indices_value)
+	values_obj, values_ok := as_object(values_value)
 	if !has_indices || !has_values || !indices_ok || !values_ok {
 		return nil, nil, .MalformedGltf
 	}
 
-	idx_type, idx_type_err := gltf_int_field(indices_obj, "componentType", -1)
+	idx_type, idx_type_err := int_field(indices_obj, "componentType", -1)
 	if idx_type_err != .None {
 		return nil, nil, idx_type_err
 	}
@@ -105,7 +105,7 @@ gltf_sparse_override_data :: proc(
 		return nil, nil, .MalformedGltf
 	}
 
-	views, views_err := gltf_array_field(doc.root, "bufferViews")
+	views, views_err := array_field(doc.root, "bufferViews")
 	if views_err != .None {
 		return nil, nil, views_err
 	}
@@ -119,7 +119,7 @@ gltf_sparse_override_data :: proc(
 		offset: int,
 		err: assets.Asset_Error,
 	) {
-		view_index, view_err := gltf_int_field(obj, "bufferView", -1)
+		view_index, view_err := int_field(obj, "bufferView", -1)
 		if view_err != .None {
 			return nil, 0, view_err
 		}
@@ -127,12 +127,12 @@ gltf_sparse_override_data :: proc(
 			return nil, 0, .MalformedGltf
 		}
 
-		view, view_obj_err := gltf_object_at(views, view_index)
+		view, view_obj_err := object_at(views, view_index)
 		if view_obj_err != .None {
 			return nil, 0, view_obj_err
 		}
 
-		buffer_index, buffer_err := gltf_int_field(view, "buffer", -1)
+		buffer_index, buffer_err := int_field(view, "buffer", -1)
 		if buffer_err != .None {
 			return nil, 0, buffer_err
 		}
@@ -140,8 +140,8 @@ gltf_sparse_override_data :: proc(
 			return nil, 0, .MalformedGltf
 		}
 
-		view_offset, _ := gltf_int_field(view, "byteOffset", 0)
-		byte_offset, _ := gltf_int_field(obj, "byteOffset", 0)
+		view_offset, _ := int_field(view, "byteOffset", 0)
+		byte_offset, _ := int_field(obj, "byteOffset", 0)
 		offset = view_offset + byte_offset
 		if offset < 0 {
 			return nil, 0, .MalformedGltf
@@ -165,40 +165,34 @@ gltf_sparse_override_data :: proc(
 		return nil, nil, .MalformedGltf
 	}
 
-	indices = make([]u32, count, gltf_doc_scratch_allocator(doc))
+	indices = make([]u32, count, doc_scratch_allocator(doc))
 	for i in 0 ..< count {
 		at := idx_off + i * idx_size
 		switch idx_type {
 		case 5121:
 			indices[i] = u32(idx_data[at])
 		case 5123:
-			indices[i] = u32(gltf_read_u16(idx_data, at))
+			indices[i] = u32(read_u16(idx_data, at))
 		case 5125:
-			indices[i] = gltf_read_u32(idx_data, at)
+			indices[i] = read_u32(idx_data, at)
 		}
 	}
 	return indices, val_data[val_off:val_off + count * elem_size], .None
 }
 
 @(private = "file")
-gltf_accessor_info :: proc(
-	doc: ^Doc,
-	index: int,
-) -> (
-	info: Accessor_Info,
-	err: assets.Asset_Error,
-) {
-	arr := gltf_array_field(doc.root, "accessors") or_return
-	accessor := gltf_object_at(arr, index) or_return
-	component_type := gltf_int_field(accessor, "componentType", -1) or_return
-	component_size, size_ok := gltf_component_size(component_type)
+accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: assets.Asset_Error) {
+	arr := array_field(doc.root, "accessors") or_return
+	accessor := object_at(arr, index) or_return
+	component_type := int_field(accessor, "componentType", -1) or_return
+	component_size, size_ok := component_size(component_type)
 	if !size_ok {
 		return {}, .MalformedGltf
 	}
 
 	info.component_type = component_type
 	info.component_size = component_size
-	type_value, has_type := gltf_field(accessor, "type")
+	type_value, has_type := field(accessor, "type")
 	if !has_type {
 		return {}, .MalformedGltf
 	}
@@ -208,24 +202,24 @@ gltf_accessor_info :: proc(
 		return {}, .MalformedGltf
 	}
 
-	components := gltf_component_count(string(type_name)) or_return
+	components := component_count(string(type_name)) or_return
 	info.components = components
-	count := gltf_int_field(accessor, "count", -1) or_return
+	count := int_field(accessor, "count", -1) or_return
 	if count < 1 {
 		return {}, .MalformedGltf
 	}
 
 	info.count = count
-	view_index := gltf_int_field(accessor, "bufferView", -1) or_return
+	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
-		if _, has_sparse := gltf_field(accessor, "sparse"); !has_sparse {
+		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
 			return {}, .MalformedGltf
 		}
 
 		info.buffer_index = -1
 		info.offset = 0
 		info.stride = component_size * components
-		if normalized_value, present := gltf_field(accessor, "normalized"); present {
+		if normalized_value, present := field(accessor, "normalized"); present {
 			normalized, is_bool := normalized_value.(json.Boolean)
 			if !is_bool {
 				return {}, .MalformedGltf
@@ -235,18 +229,18 @@ gltf_accessor_info :: proc(
 		return info, .None
 	}
 
-	views := gltf_array_field(doc.root, "bufferViews") or_return
-	view := gltf_object_at(views, view_index) or_return
-	buffer_index := gltf_int_field(view, "buffer", -1) or_return
+	views := array_field(doc.root, "bufferViews") or_return
+	view := object_at(views, view_index) or_return
+	buffer_index := int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
 		return {}, .MalformedGltf
 	}
 
 	info.buffer_index = buffer_index
-	view_offset, _ := gltf_int_field(view, "byteOffset", 0)
-	accessor_offset, _ := gltf_int_field(accessor, "byteOffset", 0)
+	view_offset, _ := int_field(view, "byteOffset", 0)
+	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	info.offset = view_offset + accessor_offset
-	stride_value, has_stride := gltf_field(view, "byteStride")
+	stride_value, has_stride := field(view, "byteStride")
 	if has_stride {
 		stride, stride_ok := gltf_int(stride_value)
 		if !stride_ok || stride <= 0 {
@@ -256,7 +250,7 @@ gltf_accessor_info :: proc(
 	} else {
 		info.stride = component_size * components
 	}
-	if normalized_value, present := gltf_field(accessor, "normalized"); present {
+	if normalized_value, present := field(accessor, "normalized"); present {
 		normalized, is_bool := normalized_value.(json.Boolean)
 		if !is_bool {
 			return {}, .MalformedGltf
@@ -267,10 +261,10 @@ gltf_accessor_info :: proc(
 }
 
 @(private = "file")
-gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) -> f32 {
+read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) -> f32 {
 	switch info.component_type {
 	case 5126:
-		return gltf_read_f32(data, offset)
+		return read_f32(data, offset)
 	case 5121:
 		if !info.normalized {
 			return f32(data[offset])
@@ -278,11 +272,11 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) 
 		return f32(data[offset]) / 255
 	case 5123:
 		if !info.normalized {
-			return f32(gltf_read_u16(data, offset))
+			return f32(read_u16(data, offset))
 		}
-		return f32(gltf_read_u16(data, offset)) / 65535
+		return f32(read_u16(data, offset)) / 65535
 	case 5125:
-		return f32(gltf_read_u32(data, offset)) / 4294967295
+		return f32(read_u32(data, offset)) / 4294967295
 	case 5120:
 		value := i8(data[offset])
 		if !info.normalized {
@@ -290,13 +284,13 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) 
 		}
 		return max(f32(value) / 127, -1)
 	case 5122:
-		value := i16(gltf_read_u16(data, offset))
+		value := i16(read_u16(data, offset))
 		if !info.normalized {
 			return f32(value)
 		}
 		return max(f32(value) / 32767, -1)
 	case 5124:
-		value := cast(i32)gltf_read_u32(data, offset)
+		value := cast(i32)read_u32(data, offset)
 		return max(f32(value) / 2147483647, -1)
 	}
 	return 0
@@ -306,7 +300,7 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) 
 // or an end past the buffer is malformed. Arithmetic matches the historical
 // inline checks exactly (including count == 0 underflow to a huge end).
 @(private = "file")
-gltf_accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -> bool {
+accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -> bool {
 	if offset < 0 {
 		return false
 	}
@@ -315,7 +309,7 @@ gltf_accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: i
 	return end <= u64(len(buffer))
 }
 
-gltf_accessor_f32 :: proc(
+accessor_f32 :: proc(
 	doc: ^Doc,
 	index: int,
 	raw_integers := false,
@@ -325,7 +319,7 @@ gltf_accessor_f32 :: proc(
 	components: int,
 	err: assets.Asset_Error,
 ) {
-	info := gltf_accessor_info(doc, index) or_return
+	info := accessor_info(doc, index) or_return
 	raw_ok := raw_integers && info.component_type >= 5120 && info.component_type <= 5123
 	if info.component_type != 5126 && !info.normalized && !raw_ok {
 		return nil, 0, 0, .UnsupportedGltf
@@ -335,7 +329,7 @@ gltf_accessor_f32 :: proc(
 	values = make([]f32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !gltf_accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
+		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
 			delete(values, doc.allocator)
 			return nil, 0, 0, .MalformedGltf
 		}
@@ -346,7 +340,7 @@ gltf_accessor_f32 :: proc(
 				return nil, 0, 0, .MalformedGltf
 			}
 			for component in 0 ..< info.components {
-				values[element * info.components + component] = gltf_read_component_f32(
+				values[element * info.components + component] = read_component_f32(
 					buffer,
 					base + component * info.component_size,
 					info,
@@ -355,13 +349,13 @@ gltf_accessor_f32 :: proc(
 		}
 	}
 
-	sidx, svals, serr := gltf_sparse_override_data(doc, index, packed)
+	sidx, svals, serr := sparse_override_data(doc, index, packed)
 	if serr != .None {
 		delete(values, doc.allocator)
 		return nil, 0, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, gltf_doc_scratch_allocator(doc))
+		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -370,7 +364,7 @@ gltf_accessor_f32 :: proc(
 
 			dst := int(sidx[i]) * info.components
 			for component in 0 ..< info.components {
-				values[dst + component] = gltf_read_component_f32(
+				values[dst + component] = read_component_f32(
 					svals[i * packed:],
 					component * info.component_size,
 					info,
@@ -382,8 +376,8 @@ gltf_accessor_f32 :: proc(
 }
 
 @(private)
-gltf_accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: assets.Asset_Error) {
-	info := gltf_accessor_info(doc, index) or_return
+accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: assets.Asset_Error) {
+	info := accessor_info(doc, index) or_return
 	if info.components != 1 {
 		return nil, .UnsupportedGltf
 	}
@@ -399,13 +393,7 @@ gltf_accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: ass
 	values = make([]u32, info.count, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !gltf_accessor_in_bounds(
-			buffer,
-			info.offset,
-			info.count,
-			info.stride,
-			info.component_size,
-		) {
+		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, info.component_size) {
 			delete(values, doc.allocator)
 			return nil, .MalformedGltf
 		}
@@ -419,20 +407,20 @@ gltf_accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: ass
 			case 5121:
 				values[element] = u32(buffer[base])
 			case 5123:
-				values[element] = u32(gltf_read_u16(buffer, base))
+				values[element] = u32(read_u16(buffer, base))
 			case 5125:
-				values[element] = gltf_read_u32(buffer, base)
+				values[element] = read_u32(buffer, base)
 			}
 		}
 	}
 
-	sidx, svals, serr := gltf_sparse_override_data(doc, index, info.component_size)
+	sidx, svals, serr := sparse_override_data(doc, index, info.component_size)
 	if serr != .None {
 		delete(values, doc.allocator)
 		return nil, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, gltf_doc_scratch_allocator(doc))
+		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -444,9 +432,9 @@ gltf_accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: ass
 			case 5121:
 				values[sidx[i]] = u32(svals[at])
 			case 5123:
-				values[sidx[i]] = u32(gltf_read_u16(svals, at))
+				values[sidx[i]] = u32(read_u16(svals, at))
 			case 5125:
-				values[sidx[i]] = gltf_read_u32(svals, at)
+				values[sidx[i]] = read_u32(svals, at)
 			}
 		}
 	}
@@ -455,7 +443,7 @@ gltf_accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: ass
 
 // Raw JOINTS_0 components (u8/u16 VEC4) as a flat count*4 slice.
 @(private)
-gltf_accessor_joints :: proc(
+accessor_joints :: proc(
 	doc: ^Doc,
 	index: int,
 ) -> (
@@ -463,7 +451,7 @@ gltf_accessor_joints :: proc(
 	count: int,
 	err: assets.Asset_Error,
 ) {
-	info := gltf_accessor_info(doc, index) or_return
+	info := accessor_info(doc, index) or_return
 	if info.components != 4 {
 		return nil, 0, .MalformedGltf
 	}
@@ -480,7 +468,7 @@ gltf_accessor_joints :: proc(
 	values = make([]u32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !gltf_accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
+		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
 			delete(values, doc.allocator)
 			return nil, 0, .MalformedGltf
 		}
@@ -495,19 +483,19 @@ gltf_accessor_joints :: proc(
 				if info.component_type == 5121 {
 					values[element * info.components + component] = u32(buffer[at])
 				} else {
-					values[element * info.components + component] = u32(gltf_read_u16(buffer, at))
+					values[element * info.components + component] = u32(read_u16(buffer, at))
 				}
 			}
 		}
 	}
 
-	sidx, svals, serr := gltf_sparse_override_data(doc, index, packed)
+	sidx, svals, serr := sparse_override_data(doc, index, packed)
 	if serr != .None {
 		delete(values, doc.allocator)
 		return nil, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, gltf_doc_scratch_allocator(doc))
+		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -525,10 +513,10 @@ gltf_accessor_joints :: proc(
 	return values, info.count, .None
 }
 
-// MAT4 instance matrices (inverseBindMatrices). gltf_accessor_info rejects
+// MAT4 instance matrices (inverseBindMatrices). accessor_info rejects
 // MAT types, so the accessor/view fields are resolved directly here.
 @(private)
-gltf_accessor_mat4s :: proc(
+accessor_mat4s :: proc(
 	doc: ^Doc,
 	index: int,
 ) -> (
@@ -536,23 +524,23 @@ gltf_accessor_mat4s :: proc(
 	count: int,
 	err: assets.Asset_Error,
 ) {
-	accessors := gltf_array_field(doc.root, "accessors") or_return
-	accessor := gltf_object_at(accessors, index) or_return
-	component_type := gltf_int_field(accessor, "componentType", -1) or_return
-	type_value, has_type := gltf_field(accessor, "type")
+	accessors := array_field(doc.root, "accessors") or_return
+	accessor := object_at(accessors, index) or_return
+	component_type := int_field(accessor, "componentType", -1) or_return
+	type_value, has_type := field(accessor, "type")
 	type_name, type_ok := type_value.(json.String)
 	if component_type != 5126 || !has_type || !type_ok || type_name != "MAT4" {
 		return nil, 0, .MalformedGltf
 	}
 
-	count_value := gltf_int_field(accessor, "count", -1) or_return
+	count_value := int_field(accessor, "count", -1) or_return
 	if count_value < 1 {
 		return nil, 0, .MalformedGltf
 	}
 
-	view_index := gltf_int_field(accessor, "bufferView", -1) or_return
+	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
-		if _, has_sparse := gltf_field(accessor, "sparse"); !has_sparse {
+		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
 			return nil, 0, .MalformedGltf
 		}
 
@@ -561,13 +549,13 @@ gltf_accessor_mat4s :: proc(
 			values[i] = vmath.identity()
 		}
 
-		sidx, svals, serr := gltf_sparse_override_data(doc, index, 64)
+		sidx, svals, serr := sparse_override_data(doc, index, 64)
 		if serr != .None {
 			delete(values, doc.allocator)
 			return nil, 0, serr
 		}
 		if sidx != nil {
-			defer delete(sidx, gltf_doc_scratch_allocator(doc))
+			defer delete(sidx, doc_scratch_allocator(doc))
 			for i in 0 ..< len(sidx) {
 				if int(sidx[i]) >= count_value {
 					delete(values, doc.allocator)
@@ -579,18 +567,18 @@ gltf_accessor_mat4s :: proc(
 		return values, count_value, .None
 	}
 
-	views := gltf_array_field(doc.root, "bufferViews") or_return
-	view := gltf_object_at(views, view_index) or_return
-	buffer_index := gltf_int_field(view, "buffer", -1) or_return
+	views := array_field(doc.root, "bufferViews") or_return
+	view := object_at(views, view_index) or_return
+	buffer_index := int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
 		return nil, 0, .MalformedGltf
 	}
 
-	view_offset, _ := gltf_int_field(view, "byteOffset", 0)
-	accessor_offset, _ := gltf_int_field(accessor, "byteOffset", 0)
+	view_offset, _ := int_field(view, "byteOffset", 0)
+	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	offset := view_offset + accessor_offset
 	stride := 64
-	if stride_value, has_stride := gltf_field(view, "byteStride"); has_stride {
+	if stride_value, has_stride := field(view, "byteStride"); has_stride {
 		stride_ok_value, stride_ok := gltf_int(stride_value)
 		if !stride_ok || stride_ok_value <= 0 {
 			return nil, 0, .MalformedGltf
@@ -617,7 +605,7 @@ gltf_accessor_mat4s :: proc(
 		}
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
-				values[element][column][row] = gltf_read_f32(
+				values[element][column][row] = read_f32(
 					buffer,
 					base + (column * 4 + row) * size_of(f32),
 				)
@@ -625,13 +613,13 @@ gltf_accessor_mat4s :: proc(
 		}
 	}
 
-	sidx, svals, serr := gltf_sparse_override_data(doc, index, 64)
+	sidx, svals, serr := sparse_override_data(doc, index, 64)
 	if serr != .None {
 		delete(values, doc.allocator)
 		return nil, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, gltf_doc_scratch_allocator(doc))
+		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= count_value {
 				delete(values, doc.allocator)

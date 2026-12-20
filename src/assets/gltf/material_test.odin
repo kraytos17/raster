@@ -238,7 +238,7 @@ test_gltf_occlusion_texture_not_object :: proc(t: ^testing.T) {
 test_gltf_image_pixels_rgba16 :: proc(t: ^testing.T) {
 	// u16 LE samples: R=0xFF00 G=0x8000 B=0x1234 A=0xFFFF -> hi bytes FF 80 12 FF.
 	pixels := []byte{0x00, 0xFF, 0x00, 0x80, 0x34, 0x12, 0xFF, 0xFF}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 4, 16)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 4, 16)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0xFFFF8012))
@@ -247,7 +247,7 @@ test_gltf_image_pixels_rgba16 :: proc(t: ^testing.T) {
 @(test)
 test_gltf_image_pixels_rgb8 :: proc(t: ^testing.T) {
 	pixels := []byte{255, 128, 0}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 3, 8)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 3, 8)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0xFFFF8000))
@@ -257,7 +257,7 @@ test_gltf_image_pixels_rgb8 :: proc(t: ^testing.T) {
 test_gltf_image_pixels_rgb16 :: proc(t: ^testing.T) {
 	// u16 LE samples: R=0xFFFF G=0x0000 B=0x8000 -> FF 00 80, alpha inserted.
 	pixels := []byte{0xFF, 0xFF, 0x00, 0x00, 0x00, 0x80}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 3, 16)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 3, 16)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0xFFFF0080))
@@ -266,7 +266,7 @@ test_gltf_image_pixels_rgb16 :: proc(t: ^testing.T) {
 @(test)
 test_gltf_image_pixels_gray8 :: proc(t: ^testing.T) {
 	pixels := []byte{128}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 1, 8)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 1, 8)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0xFF808080))
@@ -275,7 +275,7 @@ test_gltf_image_pixels_gray8 :: proc(t: ^testing.T) {
 @(test)
 test_gltf_image_pixels_gray16 :: proc(t: ^testing.T) {
 	pixels := []byte{0x00, 0x80}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 1, 16)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 1, 16)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0xFF808080))
@@ -284,7 +284,7 @@ test_gltf_image_pixels_gray16 :: proc(t: ^testing.T) {
 @(test)
 test_gltf_image_pixels_gray_alpha8 :: proc(t: ^testing.T) {
 	pixels := []byte{200, 128}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 2, 8)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 2, 8)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	testing.expect_value(t, result[0], u32(0x80C8C8C8))
@@ -293,7 +293,7 @@ test_gltf_image_pixels_gray_alpha8 :: proc(t: ^testing.T) {
 @(test)
 test_gltf_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
 	pixels := []byte{1, 2, 3, 4, 5}
-	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 5, 8)
+	result, err := image_pixels_to_u32(pixels, 1, 1, 5, 8)
 	defer delete(result)
 	testing.expect_value(t, err, assets.Asset_Error.UnsupportedGltf)
 	testing.expect(t, result == nil, "bad format rejected with nil result")

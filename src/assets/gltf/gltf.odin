@@ -33,25 +33,25 @@ Doc :: struct {
 
 // Scratch allocator for doc-internal parse allocations (buffers, sparse
 // temp indices/values, image decode storage). Freed wholesale by
-// gltf_doc_destroy; escaping allocations keep using doc.allocator.
+// doc_destroy; escaping allocations keep using doc.allocator.
 @(private)
-gltf_doc_scratch_allocator :: proc(doc: ^Doc) -> mem.Allocator {
+doc_scratch_allocator :: proc(doc: ^Doc) -> mem.Allocator {
 	return vmem.arena_allocator(&doc.arena)
 }
 
-gltf_doc_destroy :: proc(doc: ^Doc) {
+doc_destroy :: proc(doc: ^Doc) {
 	vmem.arena_destroy(&doc.arena)
 	free(doc, doc.allocator)
 }
 
 @(private)
-gltf_field :: proc(obj: json.Object, key: string) -> (json.Value, bool) {
+field :: proc(obj: json.Object, key: string) -> (json.Value, bool) {
 	value, ok := obj[key]
 	return value, ok
 }
 
 @(private)
-gltf_as_object :: proc(value: json.Value) -> (json.Object, bool) {
+as_object :: proc(value: json.Value) -> (json.Object, bool) {
 	#partial switch entry in value {
 	case json.Object:
 		return entry, true
@@ -60,7 +60,7 @@ gltf_as_object :: proc(value: json.Value) -> (json.Object, bool) {
 }
 
 @(private)
-gltf_as_array :: proc(value: json.Value) -> (json.Array, bool) {
+as_array :: proc(value: json.Value) -> (json.Array, bool) {
 	#partial switch entry in value {
 	case json.Array:
 		return entry, true
@@ -69,7 +69,7 @@ gltf_as_array :: proc(value: json.Value) -> (json.Array, bool) {
 }
 
 @(private)
-gltf_float :: proc(value: json.Value) -> (f64, bool) {
+float :: proc(value: json.Value) -> (f64, bool) {
 	#partial switch entry in value {
 	case json.Integer:
 		return f64(entry), true
@@ -94,8 +94,8 @@ gltf_int :: proc(value: json.Value) -> (int, bool) {
 }
 
 @(private)
-gltf_int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, assets.Asset_Error) {
-	value, present := gltf_field(obj, key)
+int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, assets.Asset_Error) {
+	value, present := field(obj, key)
 	if !present {
 		return fallback, .None
 	}
@@ -108,13 +108,13 @@ gltf_int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, as
 }
 
 @(private)
-gltf_array_field :: proc(obj: json.Object, key: string) -> (json.Array, assets.Asset_Error) {
-	value, present := gltf_field(obj, key)
+array_field :: proc(obj: json.Object, key: string) -> (json.Array, assets.Asset_Error) {
+	value, present := field(obj, key)
 	if !present {
 		return {}, .None
 	}
 
-	arr, ok := gltf_as_array(value)
+	arr, ok := as_array(value)
 	if !ok {
 		return {}, .MalformedGltf
 	}
@@ -122,12 +122,12 @@ gltf_array_field :: proc(obj: json.Object, key: string) -> (json.Array, assets.A
 }
 
 @(private)
-gltf_object_at :: proc(arr: json.Array, index: int) -> (json.Object, assets.Asset_Error) {
+object_at :: proc(arr: json.Array, index: int) -> (json.Object, assets.Asset_Error) {
 	if index < 0 || index >= len(arr) {
 		return {}, .MalformedGltf
 	}
 
-	obj, ok := gltf_as_object(arr[index])
+	obj, ok := as_object(arr[index])
 	if !ok {
 		return {}, .MalformedGltf
 	}
@@ -135,22 +135,22 @@ gltf_object_at :: proc(arr: json.Array, index: int) -> (json.Object, assets.Asse
 }
 
 @(private)
-gltf_read_u16 :: proc(data: []byte, offset: int) -> u16 {
+read_u16 :: proc(data: []byte, offset: int) -> u16 {
 	return u16(data[offset]) | u16(data[offset + 1]) << 8
 }
 
 @(private)
-gltf_read_u32 :: proc(data: []byte, offset: int) -> u32 {
-	return u32(gltf_read_u16(data, offset)) | u32(gltf_read_u16(data, offset + 2)) << 16
+read_u32 :: proc(data: []byte, offset: int) -> u32 {
+	return u32(read_u16(data, offset)) | u32(read_u16(data, offset + 2)) << 16
 }
 
 @(private)
-gltf_read_f32 :: proc(data: []byte, offset: int) -> f32 {
-	return transmute(f32)gltf_read_u32(data, offset)
+read_f32 :: proc(data: []byte, offset: int) -> f32 {
+	return transmute(f32)read_u32(data, offset)
 }
 
 @(private)
-gltf_decode_data_uri :: proc(
+decode_data_uri :: proc(
 	uri: string,
 	allocator: runtime.Allocator,
 ) -> (
@@ -173,7 +173,7 @@ gltf_decode_data_uri :: proc(
 }
 
 @(private)
-gltf_join_relative :: proc(
+join_relative :: proc(
 	doc: ^Doc,
 	relative: string,
 ) -> (
@@ -192,21 +192,21 @@ gltf_join_relative :: proc(
 }
 
 @(private)
-gltf_resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error {
-	arr, arr_err := gltf_array_field(doc.root, "buffers")
+resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error {
+	arr, arr_err := array_field(doc.root, "buffers")
 	if arr_err != .None {
 		return arr_err
 	}
 
-	doc.buffers = make([dynamic]Buffer_Data, 0, len(arr), gltf_doc_scratch_allocator(doc))
+	doc.buffers = make([dynamic]Buffer_Data, 0, len(arr), doc_scratch_allocator(doc))
 	for index in 0 ..< len(arr) {
-		entry, obj_err := gltf_object_at(arr, index)
+		entry, obj_err := object_at(arr, index)
 		if obj_err != .None {
 			return obj_err
 		}
 
 		buffer_data: Buffer_Data
-		uri_value, has_uri := gltf_field(entry, "uri")
+		uri_value, has_uri := field(entry, "uri")
 		if !has_uri {
 			if !doc.is_glb || index != 0 {
 				return .MalformedGltf
@@ -221,9 +221,9 @@ gltf_resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error 
 				return .MalformedGltf
 			}
 			if strings.has_prefix(string(uri), "data:") {
-				decoded, dec_err := gltf_decode_data_uri(
+				decoded, dec_err := decode_data_uri(
 					string(uri),
-					gltf_doc_scratch_allocator(doc),
+					doc_scratch_allocator(doc),
 				)
 				if dec_err != .None {
 					return dec_err
@@ -233,13 +233,13 @@ gltf_resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error 
 					owned = true,
 				}
 			} else {
-				path, path_err := gltf_join_relative(doc, string(uri))
+				path, path_err := join_relative(doc, string(uri))
 				if path_err != .None {
 					return path_err
 				}
 
 				defer delete(path, doc.allocator)
-				contents, read_err := os.read_entire_file(path, gltf_doc_scratch_allocator(doc))
+				contents, read_err := os.read_entire_file(path, doc_scratch_allocator(doc))
 				if read_err != nil {
 					return .FileNotFound
 				}
@@ -250,7 +250,7 @@ gltf_resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error 
 			}
 		}
 
-		byte_length, length_err := gltf_int_field(entry, "byteLength", -1)
+		byte_length, length_err := int_field(entry, "byteLength", -1)
 		if length_err != .None {
 			return length_err
 		}
@@ -275,7 +275,7 @@ Accessor_Info :: struct {
 }
 
 @(private)
-gltf_camera_node_search :: proc(
+camera_node_search :: proc(
 	state: ^Build_State,
 	nodes: json.Array,
 	node_index: int,
@@ -289,28 +289,28 @@ gltf_camera_node_search :: proc(
 		return false, .None
 	}
 
-	node, node_err := gltf_object_at(nodes, node_index)
+	node, node_err := object_at(nodes, node_index)
 	if node_err != .None {
 		return false, node_err
 	}
 
-	camera_index, cam_err := gltf_int_field(node, "camera", -1)
+	camera_index, cam_err := int_field(node, "camera", -1)
 	if cam_err != .None {
 		return false, cam_err
 	}
 	if camera_index >= 0 {
 		doc := state.doc
-		cameras, cameras_err := gltf_array_field(doc.root, "cameras")
+		cameras, cameras_err := array_field(doc.root, "cameras")
 		if cameras_err != .None {
 			return false, cameras_err
 		}
 
-		cam_obj, cam_obj_err := gltf_object_at(cameras, camera_index)
+		cam_obj, cam_obj_err := object_at(cameras, camera_index)
 		if cam_obj_err != .None {
 			return false, cam_obj_err
 		}
 
-		type_value, has_type := gltf_field(cam_obj, "type")
+		type_value, has_type := field(cam_obj, "type")
 		type_name, type_ok := type_value.(json.String)
 		if !has_type || !type_ok {
 			return false, .MalformedGltf
@@ -322,13 +322,13 @@ gltf_camera_node_search :: proc(
 			return false, .MalformedGltf
 		}
 
-		persp_value, has_persp := gltf_field(cam_obj, "perspective")
-		persp_obj, persp_ok := gltf_as_object(persp_value)
+		persp_value, has_persp := field(cam_obj, "perspective")
+		persp_obj, persp_ok := as_object(persp_value)
 		if !has_persp || !persp_ok {
 			return false, .MalformedGltf
 		}
 
-		yfov, yfov_err := gltf_factor_number(persp_obj, "yfov", 0)
+		yfov, yfov_err := factor_number(persp_obj, "yfov", 0)
 		if yfov_err != .None {
 			return false, yfov_err
 		}
@@ -336,7 +336,7 @@ gltf_camera_node_search :: proc(
 			return false, .MalformedGltf
 		}
 
-		znear, znear_err := gltf_factor_number(persp_obj, "znear", 0)
+		znear, znear_err := factor_number(persp_obj, "znear", 0)
 		if znear_err != .None {
 			return false, znear_err
 		}
@@ -344,7 +344,7 @@ gltf_camera_node_search :: proc(
 			return false, .MalformedGltf
 		}
 
-		zfar, zfar_err := gltf_factor_number(persp_obj, "zfar", 0)
+		zfar, zfar_err := factor_number(persp_obj, "zfar", 0)
 		if zfar_err != .None {
 			return false, zfar_err
 		}
@@ -365,8 +365,8 @@ gltf_camera_node_search :: proc(
 		out.far = f32(zfar)
 		return true, .None
 	}
-	if children_value, present := gltf_field(node, "children"); present {
-		children, children_ok := gltf_as_array(children_value)
+	if children_value, present := field(node, "children"); present {
+		children, children_ok := as_array(children_value)
 		if !children_ok {
 			return false, .MalformedGltf
 		}
@@ -376,7 +376,7 @@ gltf_camera_node_search :: proc(
 				return false, .MalformedGltf
 			}
 
-			child_found, child_err := gltf_camera_node_search(
+			child_found, child_err := camera_node_search(
 				state,
 				nodes,
 				child_index,
@@ -395,12 +395,12 @@ gltf_camera_node_search :: proc(
 }
 
 @(private)
-gltf_extract_authored_camera :: proc(
+extract_authored_camera :: proc(
 	state: ^Build_State,
 	roots: json.Array,
 	out: ^Authored_Camera,
 ) -> assets.Asset_Error {
-	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	nodes, nodes_err := array_field(state.doc.root, "nodes")
 	if nodes_err != .None {
 		return nodes_err
 	}
@@ -410,7 +410,7 @@ gltf_extract_authored_camera :: proc(
 			return .MalformedGltf
 		}
 
-		found, search_err := gltf_camera_node_search(state, nodes, root_index, 0, out)
+		found, search_err := camera_node_search(state, nodes, root_index, 0, out)
 		if search_err != .None {
 			return search_err
 		}
@@ -422,7 +422,7 @@ gltf_extract_authored_camera :: proc(
 }
 
 @(private)
-gltf_light_node_search :: proc(
+light_node_search :: proc(
 	state: ^Build_State,
 	nodes: json.Array,
 	lights_array: json.Array,
@@ -434,32 +434,32 @@ gltf_light_node_search :: proc(
 		return .None
 	}
 
-	node, node_err := gltf_object_at(nodes, node_index)
+	node, node_err := object_at(nodes, node_index)
 	if node_err != .None {
 		return node_err
 	}
-	if ext_value, has_ext := gltf_field(node, "extensions"); has_ext {
-		ext_obj, ext_ok := gltf_as_object(ext_value)
+	if ext_value, has_ext := field(node, "extensions"); has_ext {
+		ext_obj, ext_ok := as_object(ext_value)
 		if !ext_ok {
 			return .MalformedGltf
 		}
-		if pl_value, has_pl := gltf_field(ext_obj, "KHR_lights_punctual"); has_pl {
-			pl_obj, pl_ok := gltf_as_object(pl_value)
+		if pl_value, has_pl := field(ext_obj, "KHR_lights_punctual"); has_pl {
+			pl_obj, pl_ok := as_object(pl_value)
 			if !pl_ok {
 				return .MalformedGltf
 			}
 
-			light_index, light_err := gltf_int_field(pl_obj, "light", -1)
+			light_index, light_err := int_field(pl_obj, "light", -1)
 			if light_err != .None {
 				return light_err
 			}
 			if light_index >= 0 {
-				light_obj, light_obj_err := gltf_object_at(lights_array, light_index)
+				light_obj, light_obj_err := object_at(lights_array, light_index)
 				if light_obj_err != .None {
 					return light_obj_err
 				}
 
-				type_value, has_type := gltf_field(light_obj, "type")
+				type_value, has_type := field(light_obj, "type")
 				type_name, type_ok := type_value.(json.String)
 				if !has_type || !type_ok {
 					return .MalformedGltf
@@ -478,14 +478,14 @@ gltf_light_node_search :: proc(
 				}
 
 				light.color = {1, 1, 1}
-				if color_value, has_color := gltf_field(light_obj, "color"); has_color {
-					color_factor, color_ok := gltf_as_array(color_value)
+				if color_value, has_color := field(light_obj, "color"); has_color {
+					color_factor, color_ok := as_array(color_value)
 					if !color_ok || len(color_factor) != 3 {
 						return .MalformedGltf
 					}
 					channels: [3]f64
 					for index in 0 ..< 3 {
-						number, num_ok := gltf_float(color_factor[index])
+						number, num_ok := float(color_factor[index])
 						if !num_ok {
 							return .MalformedGltf
 						}
@@ -498,7 +498,7 @@ gltf_light_node_search :: proc(
 					}
 				}
 
-				intensity, intensity_err := gltf_factor_number(light_obj, "intensity", 1)
+				intensity, intensity_err := factor_number(light_obj, "intensity", 1)
 				if intensity_err != .None {
 					return intensity_err
 				}
@@ -507,7 +507,7 @@ gltf_light_node_search :: proc(
 				}
 
 				light.intensity = f32(intensity)
-				range_value, range_err := gltf_factor_number(light_obj, "range", 0)
+				range_value, range_err := factor_number(light_obj, "range", 0)
 				if range_err != .None {
 					return range_err
 				}
@@ -520,13 +520,13 @@ gltf_light_node_search :: proc(
 				if light.kind == .Spot {
 					light.inner_cone = 0.7853982
 					light.outer_cone = 1.5707963
-					if spot_value, has_spot := gltf_field(light_obj, "spot"); has_spot {
-						spot_obj, spot_ok := gltf_as_object(spot_value)
+					if spot_value, has_spot := field(light_obj, "spot"); has_spot {
+						spot_obj, spot_ok := as_object(spot_value)
 						if !spot_ok {
 							return .MalformedGltf
 						}
 
-						inner, inner_err := gltf_factor_number(
+						inner, inner_err := factor_number(
 							spot_obj,
 							"innerConeAngle",
 							0.7853982,
@@ -535,7 +535,7 @@ gltf_light_node_search :: proc(
 							return inner_err
 						}
 
-						outer, outer_err := gltf_factor_number(
+						outer, outer_err := factor_number(
 							spot_obj,
 							"outerConeAngle",
 							1.5707963,
@@ -562,8 +562,8 @@ gltf_light_node_search :: proc(
 			}
 		}
 	}
-	if children_value, present := gltf_field(node, "children"); present {
-		children, children_ok := gltf_as_array(children_value)
+	if children_value, present := field(node, "children"); present {
+		children, children_ok := as_array(children_value)
 		if !children_ok {
 			return .MalformedGltf
 		}
@@ -573,7 +573,7 @@ gltf_light_node_search :: proc(
 				return .MalformedGltf
 			}
 
-			child_err := gltf_light_node_search(
+			child_err := light_node_search(
 				state,
 				nodes,
 				lights_array,
@@ -590,29 +590,29 @@ gltf_light_node_search :: proc(
 }
 
 @(private)
-gltf_collect_lights :: proc(
+collect_lights :: proc(
 	state: ^Build_State,
 	roots: json.Array,
 	out: ^[dynamic]Light,
 ) -> assets.Asset_Error {
-	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	nodes, nodes_err := array_field(state.doc.root, "nodes")
 	if nodes_err != .None {
 		return nodes_err
 	}
 
 	lights_array: json.Array
-	if ext_value, has_ext := gltf_field(state.doc.root, "extensions"); has_ext {
-		ext_obj, ext_ok := gltf_as_object(ext_value)
+	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
+		ext_obj, ext_ok := as_object(ext_value)
 		if !ext_ok {
 			return .MalformedGltf
 		}
-		if pl_value, has_pl := gltf_field(ext_obj, "KHR_lights_punctual"); has_pl {
-			pl_obj, pl_ok := gltf_as_object(pl_value)
+		if pl_value, has_pl := field(ext_obj, "KHR_lights_punctual"); has_pl {
+			pl_obj, pl_ok := as_object(pl_value)
 			if !pl_ok {
 				return .MalformedGltf
 			}
-			if lights_value, has_lights := gltf_field(pl_obj, "lights"); has_lights {
-				arr, arr_ok := gltf_as_array(lights_value)
+			if lights_value, has_lights := field(pl_obj, "lights"); has_lights {
+				arr, arr_ok := as_array(lights_value)
 				if !arr_ok {
 					return .MalformedGltf
 				}
@@ -626,7 +626,7 @@ gltf_collect_lights :: proc(
 			return .MalformedGltf
 		}
 
-		search_err := gltf_light_node_search(state, nodes, lights_array, root_index, 0, out)
+		search_err := light_node_search(state, nodes, lights_array, root_index, 0, out)
 		if search_err != .None {
 			return search_err
 		}
@@ -654,8 +654,8 @@ Parse_Bytes :: proc(
 			return {}, .MalformedGltf
 		}
 
-		version := gltf_read_u32(data, 4)
-		length := gltf_read_u32(data, 8)
+		version := read_u32(data, 4)
+		length := read_u32(data, 8)
 		if version != 2 || length < 12 || int(length) > len(data) {
 			return {}, .MalformedGltf
 		}
@@ -668,8 +668,8 @@ Parse_Bytes :: proc(
 				return {}, .MalformedGltf
 			}
 
-			chunk_length := int(gltf_read_u32(data, offset))
-			chunk_type := gltf_read_u32(data, offset + 4)
+			chunk_length := int(read_u32(data, offset))
+			chunk_type := read_u32(data, offset + 4)
 			if chunk_length < 0 || offset + 8 + chunk_length > end {
 				return {}, .MalformedGltf
 			}
@@ -698,7 +698,7 @@ Parse_Bytes :: proc(
 	}
 
 	defer json.destroy_value(root_value, allocator)
-	root, root_ok := gltf_as_object(root_value)
+	root, root_ok := as_object(root_value)
 	if !root_ok {
 		return {}, .MalformedGltf
 	}
@@ -713,9 +713,9 @@ Parse_Bytes :: proc(
 		return {}, .AllocationFailed
 	}
 
-	defer gltf_doc_destroy(doc)
-	if required_value, present := gltf_field(root, "extensionsRequired"); present {
-		required, required_ok := gltf_as_array(required_value)
+	defer doc_destroy(doc)
+	if required_value, present := field(root, "extensionsRequired"); present {
+		required, required_ok := as_array(required_value)
 		if !required_ok {
 			return {}, .MalformedGltf
 		}
@@ -743,7 +743,7 @@ Parse_Bytes :: proc(
 		}
 	}
 
-	buffers_err := gltf_resolve_buffers(doc, bin_data)
+	buffers_err := resolve_buffers(doc, bin_data)
 	if buffers_err != .None {
 		return {}, buffers_err
 	}
@@ -752,7 +752,7 @@ Parse_Bytes :: proc(
 		doc = doc,
 	}
 
-	nodes_array, nodes_err := gltf_array_field(doc.root, "nodes")
+	nodes_array, nodes_err := array_field(doc.root, "nodes")
 	if nodes_err != .None {
 		return {}, nodes_err
 	}
@@ -762,16 +762,16 @@ Parse_Bytes :: proc(
 		node_world = vmath.identity()
 	}
 
-	skins_array, skins_err := gltf_array_field(doc.root, "skins")
+	skins_array, skins_err := array_field(doc.root, "skins")
 	has_anims_field := false
-	if anims_value, has_anims := gltf_field(doc.root, "animations"); has_anims {
-		_, anims_is_array := gltf_as_array(anims_value)
+	if anims_value, has_anims := field(doc.root, "animations"); has_anims {
+		_, anims_is_array := as_array(anims_value)
 		has_anims_field = anims_is_array
 	}
 	if skins_err == .None && (len(skins_array) > 0 || has_anims_field) {
-		if rig_err := gltf_build_rigs(&state, nodes_array, skins_array, allocator);
+		if rig_err := build_rigs(&state, nodes_array, skins_array, allocator);
 		   rig_err != .None {
-			gltf_build_destroy(&state)
+			build_destroy(&state)
 			return {}, rig_err
 		}
 	}
@@ -799,31 +799,31 @@ Parse_Bytes :: proc(
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
 	state.path = make([dynamic]int, 0, 16, allocator)
 	state.records = make([dynamic]Prim_Record, 0, 16, allocator)
-	scene_index, scene_err := gltf_int_field(root, "scene", 0)
+	scene_index, scene_err := int_field(root, "scene", 0)
 	if scene_err != .None {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, scene_err
 	}
 
-	scenes, scenes_err := gltf_array_field(root, "scenes")
+	scenes, scenes_err := array_field(root, "scenes")
 	if scenes_err != .None {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, scenes_err
 	}
 	if len(scenes) == 0 {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, .MalformedGltf
 	}
 
-	scene_obj, scene_obj_err := gltf_object_at(scenes, scene_index)
+	scene_obj, scene_obj_err := object_at(scenes, scene_index)
 	if scene_obj_err != .None {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, scene_obj_err
 	}
 
-	roots, roots_err := gltf_array_field(scene_obj, "nodes")
+	roots, roots_err := array_field(scene_obj, "nodes")
 	if roots_err != .None {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, roots_err
 	}
 	// Pass 0 records joint world matrices everywhere in the graph; pass 1
@@ -834,13 +834,13 @@ Parse_Bytes :: proc(
 		for rv in roots {
 			root_index, rok := gltf_int(rv)
 			if !rok {
-				gltf_build_destroy(&state)
+				build_destroy(&state)
 				return {}, .MalformedGltf
 			}
 
-			visit_err := gltf_visit_node(&state, root_index, vmath.identity(), 0)
+			visit_err := visit_node(&state, root_index, vmath.identity(), 0)
 			if visit_err != .None {
-				gltf_build_destroy(&state)
+				build_destroy(&state)
 				return {}, visit_err
 			}
 		}
@@ -848,32 +848,32 @@ Parse_Bytes :: proc(
 
 	state.skip_meshes = false
 	if authored_camera != nil {
-		cam_err := gltf_extract_authored_camera(&state, roots, authored_camera)
+		cam_err := extract_authored_camera(&state, roots, authored_camera)
 		if cam_err != .None {
-			gltf_build_destroy(&state)
+			build_destroy(&state)
 			return {}, cam_err
 		}
 	}
 	if lights != nil {
-		lights_err := gltf_collect_lights(&state, roots, lights)
+		lights_err := collect_lights(&state, roots, lights)
 		if lights_err != .None {
-			gltf_build_destroy(&state)
+			build_destroy(&state)
 			return {}, lights_err
 		}
 	}
 	if variant_names != nil {
-		names_err := gltf_extract_variant_names(&state, variant_names)
+		names_err := extract_variant_names(&state, variant_names)
 		if names_err != .None {
-			gltf_build_destroy(&state)
+			build_destroy(&state)
 			return {}, names_err
 		}
 	}
 	if len(state.mesh.indices) == 0 {
-		gltf_build_destroy(&state)
+		build_destroy(&state)
 		return {}, .EmptyMesh
 	}
 	if len(state.needs_normals) > 0 {
-		gltf_fill_missing_normals(&state)
+		fill_missing_normals(&state)
 	}
 	if state.any_tangent_missing {
 		if len(state.mesh.tangents) > 0 {
@@ -894,14 +894,14 @@ Parse_Bytes :: proc(
 	defer delete(bucket_variant_sigs)
 
 	variant_count := 0
-	if root_ext_value, has_root_ext := gltf_field(doc.root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := gltf_as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := gltf_field(root_ext_obj, "KHR_materials_variants");
+	if root_ext_value, has_root_ext := field(doc.root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
 			   has_root_pl {
-				if root_pl_obj, root_pl_ok := gltf_as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := gltf_field(root_pl_obj, "variants");
+				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := field(root_pl_obj, "variants");
 					   has_variants {
-						if variants_arr, variants_ok := gltf_as_array(variants_value);
+						if variants_arr, variants_ok := as_array(variants_value);
 						   variants_ok {
 							variant_count = len(variants_arr)
 						}
@@ -1066,12 +1066,12 @@ Parse_Bytes :: proc(
 		}
 	}
 	for bi in 0 ..< len(sub_list) {
-		decoded, material_err := gltf_decode_material(doc, bucket_materials[bi])
+		decoded, material_err := decode_material(doc, bucket_materials[bi])
 		if material_err != .None {
 			destroy_submeshes(&sub_list)
 			for ri in 0 ..< len(state.rigs) {
 				if !rig_taken[ri] {
-					gltf_skin_rig_destroy(state.rigs[ri])
+					skin_rig_destroy(state.rigs[ri])
 				}
 			}
 
@@ -1105,7 +1105,7 @@ Parse_Bytes :: proc(
 					continue
 				}
 
-				decoded_v, v_err := gltf_decode_material(doc, sig[v])
+				decoded_v, v_err := decode_material(doc, sig[v])
 				if v_err != .None {
 					variant_err = v_err
 					break
@@ -1118,7 +1118,7 @@ Parse_Bytes :: proc(
 				destroy_submeshes(&sub_list)
 				for ri in 0 ..< len(state.rigs) {
 					if !rig_taken[ri] {
-						gltf_skin_rig_destroy(state.rigs[ri])
+						skin_rig_destroy(state.rigs[ri])
 					}
 				}
 
@@ -1146,7 +1146,7 @@ Parse_Bytes :: proc(
 	}
 	for ri in 0 ..< len(state.rigs) {
 		if !rig_taken[ri] {
-			gltf_skin_rig_destroy(state.rigs[ri])
+			skin_rig_destroy(state.rigs[ri])
 		}
 	}
 
@@ -1195,32 +1195,32 @@ Load :: proc(
 }
 
 @(private)
-gltf_extract_variant_names :: proc(
+extract_variant_names :: proc(
 	state: ^Build_State,
 	out: ^[dynamic]string,
 ) -> assets.Asset_Error {
-	if ext_value, has_ext := gltf_field(state.doc.root, "extensions"); has_ext {
-		ext_obj, ext_ok := gltf_as_object(ext_value)
+	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
+		ext_obj, ext_ok := as_object(ext_value)
 		if !ext_ok {
 			return .MalformedGltf
 		}
-		if pl_value, has_pl := gltf_field(ext_obj, "KHR_materials_variants"); has_pl {
-			pl_obj, pl_ok := gltf_as_object(pl_value)
+		if pl_value, has_pl := field(ext_obj, "KHR_materials_variants"); has_pl {
+			pl_obj, pl_ok := as_object(pl_value)
 			if !pl_ok {
 				return .MalformedGltf
 			}
-			if variants_value, has_variants := gltf_field(pl_obj, "variants"); has_variants {
-				variants_arr, variants_ok := gltf_as_array(variants_value)
+			if variants_value, has_variants := field(pl_obj, "variants"); has_variants {
+				variants_arr, variants_ok := as_array(variants_value)
 				if !variants_ok {
 					return .MalformedGltf
 				}
 				for entry_value in variants_arr {
-					entry, entry_ok := gltf_as_object(entry_value)
+					entry, entry_ok := as_object(entry_value)
 					if !entry_ok {
 						return .MalformedGltf
 					}
 
-					name_value, has_name := gltf_field(entry, "name")
+					name_value, has_name := field(entry, "name")
 					name_str, name_ok := name_value.(json.String)
 					if !has_name || !name_ok {
 						return .MalformedGltf
@@ -1275,7 +1275,7 @@ destroy_submeshes :: proc(submeshes: ^[dynamic]Submesh) {
 		delete(submeshes^[i].morph_colors)
 		delete(submeshes^[i].morph_weights_static)
 		if submeshes^[i].skin_rig != nil && submeshes^[i].rig_owned {
-			gltf_skin_rig_destroy(submeshes^[i].skin_rig)
+			skin_rig_destroy(submeshes^[i].skin_rig)
 		}
 	}
 	delete(submeshes^)
