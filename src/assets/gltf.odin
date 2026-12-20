@@ -979,7 +979,7 @@ gltf_build_rigs :: proc(
 					case "scale":
 						path = .Scale
 					case "weights":
-						continue
+						path = .Weights
 					case:
 						gltf_rigs_cleanup(
 							state,
@@ -992,7 +992,8 @@ gltf_build_rigs :: proc(
 						)
 						return .MalformedGltf
 					}
-					if anim.samplers[sampler_index].components != expected_comps {
+					if path != .Weights &&
+					   anim.samplers[sampler_index].components != expected_comps {
 						gltf_rigs_cleanup(
 							state,
 							parents,
@@ -1015,6 +1016,13 @@ gltf_build_rigs :: proc(
 				anim.channels = anim.channels[:written_channels]
 				has_anim = len(anim.channels) > 0
 			}
+		}
+	}
+
+	max_weight_comps := 1
+	for channel in anim.channels {
+		if channel.path == .Weights {
+			max_weight_comps = max(max_weight_comps, anim.samplers[channel.sampler].components)
 		}
 	}
 
@@ -1085,6 +1093,7 @@ gltf_build_rigs :: proc(
 		rig.scratch_locals = make([]vmath.Mat4f, node_count, allocator)
 		rig.scratch_mats = make([]vmath.Mat4f, len(joint_nodes), allocator)
 		rig.scratch_path = make([]int, node_count, allocator)
+		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
 		state.rigs[skin_index] = rig
 	}
 	if len(state.rigs) > 0 {
@@ -1273,17 +1282,25 @@ gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determi
 }
 
 Gltf_Submesh :: struct {
-	mesh:                Mesh,
-	material:            Loaded_Pbr_Material,
-	bind_positions:      [dynamic]vmath.Vec3f,
-	bind_normals:        [dynamic]vmath.Vec3f,
-	bind_tangents:       [dynamic]vmath.Vec4f,
-	bind_joints:         [dynamic]u32,
-	bind_weights:        [dynamic]f32,
-	skin_rig:            ^Skin_Rig,
-	rig_owned:           bool,
-	bind_normals_valid:  bool,
-	bind_tangents_valid: bool,
+	mesh:                 Mesh,
+	material:             Loaded_Pbr_Material,
+	bind_positions:       [dynamic]vmath.Vec3f,
+	bind_normals:         [dynamic]vmath.Vec3f,
+	bind_tangents:        [dynamic]vmath.Vec4f,
+	bind_joints:          [dynamic]u32,
+	bind_weights:         [dynamic]f32,
+	skin_rig:             ^Skin_Rig,
+	rig_owned:            bool,
+	bind_normals_valid:   bool,
+	bind_tangents_valid:  bool,
+	morph_positions:      [dynamic]vmath.Vec3f,
+	morph_normals:        [dynamic]vmath.Vec3f,
+	morph_tangents:       [dynamic]vmath.Vec3f,
+	morph_count:          int,
+	morph_node:           int,
+	morph_weights_static: []f32,
+	morph_normals_valid:  bool,
+	morph_tangents_valid: bool,
 }
 
 @(private = "file")
@@ -1295,6 +1312,12 @@ Gltf_Prim_Record :: struct {
 	skinned:                  bool,
 	has_normals:              bool,
 	has_tangents:             bool,
+	node_index:               int,
+	morph_count:              int,
+	morph_start:              int,
+	morph_weights:            []f32,
+	morph_normals_complete:   bool,
+	morph_tangents_complete:  bool,
 }
 
 Gltf_Build_State :: struct {
@@ -1310,6 +1333,9 @@ Gltf_Build_State :: struct {
 	bind_tangents:       [dynamic]vmath.Vec4f,
 	bind_joints:         [dynamic]u32,
 	bind_weights:        [dynamic]f32,
+	morph_pos_deltas:    [dynamic]vmath.Vec3f,
+	morph_norm_deltas:   [dynamic]vmath.Vec3f,
+	morph_tan_deltas:    [dynamic]vmath.Vec3f,
 	rigs:                []^Skin_Rig,
 	any_tangent_missing: bool,
 }
@@ -1325,6 +1351,9 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 	delete(state.bind_tangents)
 	delete(state.bind_joints)
 	delete(state.bind_weights)
+	delete(state.morph_pos_deltas)
+	delete(state.morph_norm_deltas)
+	delete(state.morph_tan_deltas)
 	for rig in state.rigs {
 		gltf_skin_rig_destroy(rig)
 	}
@@ -1334,37 +1363,33 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 }
 
 @(private = "file")
-gltf_apply_morph_delta :: proc(
+gltf_read_morph_delta_vals :: proc(
 	state: ^Gltf_Build_State,
 	target: json.Object,
 	key: string,
-	dst: []f32,
-	dst_stride: int,
-	weight: f32,
-) -> Asset_Error {
+	vertex_count: int,
+) -> (
+	vals: []f32,
+	present: bool,
+	err: Asset_Error,
+) {
 	index, idx_err := gltf_int_field(target, key, -1)
 	if idx_err != .None {
-		return idx_err
+		return nil, false, idx_err
 	}
 	if index < 0 {
-		return .None
+		return nil, false, .None
 	}
 
-	vals, count, comps, read_err := gltf_accessor_f32(state.doc, index)
+	v, count, comps, read_err := gltf_accessor_f32(state.doc, index)
 	if read_err != .None {
-		return read_err
+		return nil, false, read_err
 	}
-
-	defer delete(vals, state.doc.allocator)
-	if comps != 3 || count * dst_stride != len(dst) {
-		return .MalformedGltf
+	if comps != 3 || count != vertex_count {
+		delete(v, state.doc.allocator)
+		return nil, false, .MalformedGltf
 	}
-	for v in 0 ..< count {
-		for c in 0 ..< 3 {
-			dst[v * dst_stride + c] += weight * vals[v * 3 + c]
-		}
-	}
-	return .None
+	return v, true, .None
 }
 
 gltf_append_primitive :: proc(
@@ -1372,6 +1397,7 @@ gltf_append_primitive :: proc(
 	primitive: json.Object,
 	world: vmath.Mat4f,
 	skin_index: int,
+	node_index: int,
 	morph_weights: []f32,
 ) -> Asset_Error {
 	doc := state.doc
@@ -1603,14 +1629,38 @@ gltf_append_primitive :: proc(
 	if has_tangents && len(tangents) != vertex_count * 4 {
 		return .MalformedGltf
 	}
-	// Static morph targets: base + sum(w_i * delta_i) on the raw local
-	// attributes, before skinning/world transforms in the loop below.
+
+	// Morph targets: static application into the raw attributes, plus
+	// unmorphed base snapshots (bind appends read these) and per-target
+	// delta storage for weight animation. Deltas are applied before
+	// skinning/world transforms in the loop below.
+	prim_morph_count := 0
+	prim_morph_start := 0
+	prim_morph_normals_complete := true
+	prim_morph_tangents_complete := true
+	bind_pos_src := positions
+	bind_norm_src := normals
+	bind_tan_src := tangents
 	if len(morph_weights) > 0 {
 		if targets_value, has_targets := gltf_field(primitive, "targets"); has_targets {
 			targets, targets_ok := gltf_as_array(targets_value)
 			if !targets_ok || len(targets) != len(morph_weights) {
 				return .MalformedGltf
 			}
+
+			prim_morph_count = len(targets)
+			prim_morph_start = len(state.morph_pos_deltas)
+			base_pos_copy := make([]f32, len(positions), context.temp_allocator)
+			copy(base_pos_copy, positions)
+
+			base_norm_copy := make([]f32, len(normals), context.temp_allocator)
+			copy(base_norm_copy, normals)
+			base_tan_copy := make([]f32, len(tangents), context.temp_allocator)
+			copy(base_tan_copy, tangents)
+
+			bind_pos_src = base_pos_copy
+			bind_norm_src = base_norm_copy
+			bind_tan_src = base_tan_copy
 			for ti in 0 ..< len(targets) {
 				target, target_ok := gltf_as_object(targets[ti])
 				if !target_ok {
@@ -1618,30 +1668,108 @@ gltf_append_primitive :: proc(
 				}
 
 				weight := morph_weights[ti]
-				if weight == 0 {
-					continue
+				pvals, p_present, perr := gltf_read_morph_delta_vals(
+					state,
+					target,
+					"POSITION",
+					vertex_count,
+				)
+				if perr != .None {
+					return perr
 				}
-				if derr := gltf_apply_morph_delta(state, target, "POSITION", positions, 3, weight);
-				   derr != .None {
-					return derr
-				}
-				if has_normals {
-					if derr := gltf_apply_morph_delta(state, target, "NORMAL", normals, 3, weight);
-					   derr != .None {
-						return derr
+				if weight != 0 && p_present {
+					for i in 0 ..< len(positions) {
+						positions[i] += weight * pvals[i]
 					}
 				}
-				if has_tangents {
-					if derr := gltf_apply_morph_delta(
-						state,
-						target,
-						"TANGENT",
-						tangents,
-						4,
-						weight,
-					); derr != .None {
-						return derr
+				if skin_mats != nil {
+					if p_present {
+						for v in 0 ..< vertex_count {
+							append(
+								&state.morph_pos_deltas,
+								vmath.Vec3f{pvals[v * 3], pvals[v * 3 + 1], pvals[v * 3 + 2]},
+							)
+						}
+					} else {
+						for _ in 0 ..< vertex_count {
+							append(&state.morph_pos_deltas, vmath.Vec3f{})
+						}
 					}
+				}
+				if p_present {
+					delete(pvals, doc.allocator)
+				}
+
+				nvals, n_present, nerr := gltf_read_morph_delta_vals(
+					state,
+					target,
+					"NORMAL",
+					vertex_count,
+				)
+				if nerr != .None {
+					return nerr
+				}
+				if !n_present || !has_normals {
+					prim_morph_normals_complete = false
+				}
+				if weight != 0 && has_normals && n_present {
+					for i in 0 ..< len(normals) {
+						normals[i] += weight * nvals[i]
+					}
+				}
+				if skin_mats != nil {
+					if n_present {
+						for v in 0 ..< vertex_count {
+							append(
+								&state.morph_norm_deltas,
+								vmath.Vec3f{nvals[v * 3], nvals[v * 3 + 1], nvals[v * 3 + 2]},
+							)
+						}
+					} else {
+						for _ in 0 ..< vertex_count {
+							append(&state.morph_norm_deltas, vmath.Vec3f{})
+						}
+					}
+				}
+				if n_present {
+					delete(nvals, doc.allocator)
+				}
+
+				tvals, t_present, terr := gltf_read_morph_delta_vals(
+					state,
+					target,
+					"TANGENT",
+					vertex_count,
+				)
+				if terr != .None {
+					return terr
+				}
+				if !t_present || !has_tangents {
+					prim_morph_tangents_complete = false
+				}
+				if weight != 0 && has_tangents && t_present {
+					for v in 0 ..< vertex_count {
+						for c in 0 ..< 3 {
+							tangents[v * 4 + c] += weight * tvals[v * 3 + c]
+						}
+					}
+				}
+				if skin_mats != nil {
+					if t_present {
+						for v in 0 ..< vertex_count {
+							append(
+								&state.morph_tan_deltas,
+								vmath.Vec3f{tvals[v * 3], tvals[v * 3 + 1], tvals[v * 3 + 2]},
+							)
+						}
+					} else {
+						for _ in 0 ..< vertex_count {
+							append(&state.morph_tan_deltas, vmath.Vec3f{})
+						}
+					}
+				}
+				if t_present {
+					delete(tvals, doc.allocator)
 				}
 			}
 		}
@@ -1741,12 +1869,12 @@ gltf_append_primitive :: proc(
 		// Bind-pose mirrors (raw local space) for animation re-skinning.
 		append(
 			&state.bind_positions,
-			vmath.Vec3f{positions[src], positions[src + 1], positions[src + 2]},
+			vmath.Vec3f{bind_pos_src[src], bind_pos_src[src + 1], bind_pos_src[src + 2]},
 		)
 		if has_normals {
 			append(
 				&state.bind_normals,
-				vmath.Vec3f{normals[src], normals[src + 1], normals[src + 2]},
+				vmath.Vec3f{bind_norm_src[src], bind_norm_src[src + 1], bind_norm_src[src + 2]},
 			)
 		} else {
 			append(&state.bind_normals, vmath.Vec3f{0, 0, 1})
@@ -1756,10 +1884,10 @@ gltf_append_primitive :: proc(
 			append(
 				&state.bind_tangents,
 				vmath.Vec4f {
-					tangents[bt_src],
-					tangents[bt_src + 1],
-					tangents[bt_src + 2],
-					tangents[bt_src + 3],
+					bind_tan_src[bt_src],
+					bind_tan_src[bt_src + 1],
+					bind_tan_src[bt_src + 2],
+					bind_tan_src[bt_src + 3],
 				},
 			)
 		} else {
@@ -1825,6 +1953,12 @@ gltf_append_primitive :: proc(
 			skinned = skin_mats != nil,
 			has_normals = has_normals,
 			has_tangents = has_tangents,
+			node_index = node_index,
+			morph_count = prim_morph_count,
+			morph_start = prim_morph_start,
+			morph_weights = morph_weights,
+			morph_normals_complete = prim_morph_normals_complete,
+			morph_tangents_complete = prim_morph_tangents_complete,
 		},
 	)
 	return .None
@@ -1933,6 +2067,7 @@ gltf_visit_node_inner :: proc(
 				primitive,
 				world,
 				skin_index,
+				node_index,
 				morph_weights,
 			)
 			if prim_err_code != .None {
@@ -2604,6 +2739,9 @@ parse_gltf_bytes :: proc(
 	state.bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
 	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
+	state.morph_pos_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.morph_norm_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+	state.morph_tan_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 
 	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 	state.mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
@@ -2707,6 +2845,10 @@ parse_gltf_bytes :: proc(
 			sub_list[bucket].bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			sub_list[bucket].bind_joints = make([dynamic]u32, 0, 64, allocator)
 			sub_list[bucket].bind_weights = make([dynamic]f32, 0, 64, allocator)
+			sub_list[bucket].morph_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].morph_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].morph_tangents = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].morph_node = -1
 		}
 
 		bucket_mesh := &sub_list[bucket].mesh
@@ -2729,6 +2871,7 @@ parse_gltf_bytes :: proc(
 				..state.mesh.tangents[record.vert_start:record.vert_start + record.vert_count],
 			)
 		}
+
 		append(
 			&bucket_mesh.colors,
 			..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
@@ -2756,6 +2899,32 @@ parse_gltf_bytes :: proc(
 				bsub.bind_normals_valid &&= record.has_normals
 				bsub.bind_tangents_valid &&= record.has_tangents
 			}
+			if record.morph_count > 0 {
+				morph_end := record.morph_start + record.morph_count * record.vert_count
+				append(
+					&bsub.morph_positions,
+					..state.morph_pos_deltas[record.morph_start:morph_end],
+				)
+				append(
+					&bsub.morph_normals,
+					..state.morph_norm_deltas[record.morph_start:morph_end],
+				)
+				append(
+					&bsub.morph_tangents,
+					..state.morph_tan_deltas[record.morph_start:morph_end],
+				)
+				if bsub.morph_count == 0 {
+					bsub.morph_count = record.morph_count
+					bsub.morph_node = record.node_index
+					bsub.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
+					copy(bsub.morph_weights_static, record.morph_weights)
+					bsub.morph_normals_valid = record.morph_normals_complete
+					bsub.morph_tangents_valid = record.morph_tangents_complete
+				} else {
+					bsub.morph_normals_valid &&= record.morph_normals_complete
+					bsub.morph_tangents_valid &&= record.morph_tangents_complete
+				}
+			}
 		}
 		for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
 			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
@@ -2777,6 +2946,9 @@ parse_gltf_bytes :: proc(
 			delete(state.bind_tangents)
 			delete(state.bind_joints)
 			delete(state.bind_weights)
+			delete(state.morph_pos_deltas)
+			delete(state.morph_norm_deltas)
+			delete(state.morph_tan_deltas)
 			delete(state.records)
 			delete(bucket_materials)
 			mesh_destroy(&state.mesh)
@@ -2796,6 +2968,9 @@ parse_gltf_bytes :: proc(
 	delete(state.bind_tangents)
 	delete(state.bind_joints)
 	delete(state.bind_weights)
+	delete(state.morph_pos_deltas)
+	delete(state.morph_norm_deltas)
+	delete(state.morph_tan_deltas)
 	delete(state.records)
 	delete(bucket_materials)
 	mesh_destroy(&state.mesh)
@@ -2831,6 +3006,10 @@ gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {
 		delete(submeshes^[i].bind_tangents)
 		delete(submeshes^[i].bind_joints)
 		delete(submeshes^[i].bind_weights)
+		delete(submeshes^[i].morph_positions)
+		delete(submeshes^[i].morph_normals)
+		delete(submeshes^[i].morph_tangents)
+		delete(submeshes^[i].morph_weights_static)
 		if submeshes^[i].skin_rig != nil && submeshes^[i].rig_owned {
 			gltf_skin_rig_destroy(submeshes^[i].skin_rig)
 		}

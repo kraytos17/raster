@@ -12,6 +12,7 @@ Gltf_Anim_Path :: enum {
 	Translation,
 	Rotation,
 	Scale,
+	Weights,
 }
 
 Gltf_Anim_Interpolation :: enum {
@@ -40,25 +41,26 @@ Gltf_Animation :: struct {
 }
 
 Skin_Rig :: struct {
-	parents:        []int,
-	rest_t:         []vmath.Vec3f,
-	rest_r:         []vmath.Vec4f,
-	rest_s:         []vmath.Vec3f,
-	rest_local:     []vmath.Mat4f,
-	joint_nodes:    []int,
-	ibms:           []vmath.Mat4f,
-	anim:           Gltf_Animation,
-	has_anim:       bool,
-	owns_shared:    bool, // parents/rest/anim shared with other rigs; only rig 0 owns
-	scratch_t:      []vmath.Vec3f,
-	scratch_r:      []vmath.Vec4f,
-	scratch_s:      []vmath.Vec3f,
-	scratch_locals: []vmath.Mat4f,
-	scratch_mats:   []vmath.Mat4f,
-	scratch_path:   []int,
-	cached_time:    f32,
-	cache_valid:    bool,
-	eval_count:     int, // pose evaluations performed (diagnostics/tests)
+	parents:         []int,
+	rest_t:          []vmath.Vec3f,
+	rest_r:          []vmath.Vec4f,
+	rest_s:          []vmath.Vec3f,
+	rest_local:      []vmath.Mat4f,
+	joint_nodes:     []int,
+	ibms:            []vmath.Mat4f,
+	anim:            Gltf_Animation,
+	has_anim:        bool,
+	owns_shared:     bool, // parents/rest/anim shared with other rigs; only rig 0 owns
+	scratch_t:       []vmath.Vec3f,
+	scratch_r:       []vmath.Vec4f,
+	scratch_s:       []vmath.Vec3f,
+	scratch_locals:  []vmath.Mat4f,
+	scratch_mats:    []vmath.Mat4f,
+	scratch_path:    []int,
+	scratch_weights: []f32,
+	cached_time:     f32,
+	cache_valid:     bool,
+	eval_count:      int, // pose evaluations performed (diagnostics/tests)
 }
 
 gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
@@ -74,6 +76,7 @@ gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 	delete(rig.scratch_locals)
 	delete(rig.scratch_mats)
 	delete(rig.scratch_path)
+	delete(rig.scratch_weights)
 	if rig.owns_shared {
 		delete(rig.parents)
 		delete(rig.rest_t)
@@ -192,6 +195,58 @@ gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
 	return {values[0], values[1], values[2], values[3]}
 }
 
+// Generic per-component sampling into out (morph weights: arbitrary
+// component counts). Linear/Step/CUBICSPLINE per component.
+@(private = "file")
+gltf_sample_all :: proc(sampler: ^Gltf_Sampler, time_s: f32, out: []f32) {
+	comps := min(len(out), sampler.components)
+	if sampler.interpolation == .CubicSpline {
+		stride := sampler.components * 3
+		index, u := gltf_sampler_segment(sampler, time_s)
+		last := len(sampler.times) - 1
+		if index >= last {
+			for c in 0 ..< comps {
+				out[c] = sampler.output[last * stride + sampler.components + c]
+			}
+			return
+		}
+
+		dt := sampler.times[index + 1] - sampler.times[index]
+		if dt == 0 {
+			for c in 0 ..< comps {
+				out[c] = sampler.output[index * stride + sampler.components + c]
+			}
+			return
+		}
+
+		u2 := u * u
+		u3 := u2 * u
+		h00 := 2 * u3 - 3 * u2 + 1
+		h10 := u3 - 2 * u2 + u
+		h01 := -2 * u3 + 3 * u2
+		h11 := u3 - u2
+		for c in 0 ..< comps {
+			v0 := sampler.output[index * stride + sampler.components + c]
+			m0 := sampler.output[index * stride + 2 * sampler.components + c]
+			v1 := sampler.output[(index + 1) * stride + sampler.components + c]
+			m1 := sampler.output[(index + 1) * stride + c]
+			out[c] = h00 * v0 + dt * h10 * m0 + h01 * v1 + dt * h11 * m1
+		}
+		return
+	}
+
+	index, alpha := gltf_sampler_segment(sampler, time_s)
+	base := index * sampler.components
+	next := min(index + 1, len(sampler.times) - 1) * sampler.components
+	factor := alpha
+	if sampler.interpolation == .Step {
+		factor = 0
+	}
+	for c in 0 ..< comps {
+		out[c] = sampler.output[base + c] * (1 - factor) + sampler.output[next + c] * factor
+	}
+}
+
 @(private = "file")
 gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
 	if sampler.interpolation == .CubicSpline {
@@ -293,10 +348,14 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 			case .Scale:
 				v := gltf_sample_vec(sampler, t)
 				rig.scratch_s[channel.node] = {v.x, v.y, v.z}
+			case .Weights:
+				continue
 			}
-			// Recompute after every channel so the last override for a node
-			// wins; unanimated nodes keep their exact rest local matrix
-			// (including matrix-style nodes above the skeleton).
+			// Recompute after every TRS channel so the last override for a
+			// node wins; unanimated nodes keep their exact rest local
+			// matrix (including matrix-style nodes above the skeleton).
+			// Weights channels never touch locals (their node may be a
+			// matrix node, whose local must stay the rest matrix).
 			rig.scratch_locals[channel.node] = gltf_trs_matrix(
 				rig.scratch_t[channel.node],
 				rig.scratch_r[channel.node],
@@ -320,7 +379,22 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 			rig.scratch_mats[j] = vmath.mul_mat_mat(world, rig.ibms[j])
 		}
 	}
-	for vertex in 0 ..< len(sub.bind_positions) {
+
+	vertex_count := len(sub.bind_positions)
+	weights := sub.morph_weights_static
+	if sub.morph_count > 0 && len(rig.scratch_weights) >= sub.morph_count {
+		copy(rig.scratch_weights[:sub.morph_count], sub.morph_weights_static)
+		for channel in rig.anim.channels {
+			if channel.path == .Weights && channel.node == sub.morph_node {
+				sampler := &rig.anim.samplers[channel.sampler]
+				if sampler.components == sub.morph_count {
+					gltf_sample_all(sampler, t, rig.scratch_weights[:sub.morph_count])
+				}
+			}
+		}
+		weights = rig.scratch_weights[:sub.morph_count]
+	}
+	for vertex in 0 ..< vertex_count {
 		blended: vmath.Mat4f
 		for c in 0 ..< 4 {
 			w := sub.bind_weights[vertex * 4 + c]
@@ -342,15 +416,36 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 		}
 
 		bp := sub.bind_positions[vertex]
+		bn := sub.bind_normals[vertex] if vertex < len(sub.bind_normals) else vmath.Vec3f{}
+		bt :=
+			sub.bind_tangents[vertex] if vertex < len(sub.bind_tangents) else vmath.Vec4f{1, 0, 0, 1}
+		if sub.morph_count > 0 {
+			for ti in 0 ..< sub.morph_count {
+				w := weights[ti]
+				if w == 0 {
+					continue
+				}
+
+				d := sub.morph_positions[ti * vertex_count + vertex]
+				bp = {bp.x + w * d.x, bp.y + w * d.y, bp.z + w * d.z}
+				if sub.morph_normals_valid {
+					nd := sub.morph_normals[ti * vertex_count + vertex]
+					bn = {bn.x + w * nd.x, bn.y + w * nd.y, bn.z + w * nd.z}
+				}
+				if sub.morph_tangents_valid {
+					td := sub.morph_tangents[ti * vertex_count + vertex]
+					bt = {bt.x + w * td.x, bt.y + w * td.y, bt.z + w * td.z, bt.w}
+				}
+			}
+		}
+
 		p := vmath.mul_mat_vec(blended, {bp.x, bp.y, bp.z, 1})
 		sub.mesh.positions[vertex] = {p.x, p.y, p.z}
 		if sub.bind_normals_valid && vertex < len(sub.mesh.normals) {
-			bn := sub.bind_normals[vertex]
 			n := vmath.mul_mat_vec(blended, {bn.x, bn.y, bn.z, 0})
 			sub.mesh.normals[vertex] = vmath.normalize(vmath.Vec3f{n.x, n.y, n.z})
 		}
 		if sub.bind_tangents_valid && vertex < len(sub.mesh.tangents) {
-			bt := sub.bind_tangents[vertex]
 			tv := vmath.mul_mat_vec(blended, {bt.x, bt.y, bt.z, 0})
 			nt := vmath.normalize(vmath.Vec3f{tv.x, tv.y, tv.z})
 			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, bt.w}
