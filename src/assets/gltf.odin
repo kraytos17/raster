@@ -3550,6 +3550,60 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
+		if aniso_value, has_aniso := gltf_field(extensions, "KHR_materials_anisotropy");
+		   has_aniso {
+			aniso, aniso_ok := gltf_as_object(aniso_value)
+			if !aniso_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			strength, strength_err := gltf_factor_number(aniso, "anisotropyStrength", 0)
+			if strength_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, strength_err
+			}
+			
+			material.factors.anisotropy = vmath.saturate(f32(strength))
+			rotation, rotation_err := gltf_factor_number(aniso, "anisotropyRotation", 0)
+			if rotation_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, rotation_err
+			}
+			
+			material.factors.anisotropy_rotation = f32(rotation)
+			if info_value, has_info := gltf_field(aniso, "anisotropyTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.anisotropy_texture = tex
+				material.has_anisotropy_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.anisotropy_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.anisotropy_transform = tf
+				}
+			}
+		}
 		if ior_value, has_ior := gltf_field(extensions, "KHR_materials_ior"); has_ior {
 			ior_obj, ior_ok := gltf_as_object(ior_value)
 			if !ior_ok {
@@ -3957,6 +4011,7 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_specular" &&
 			   name != "KHR_materials_unlit" &&
 			   name != "KHR_materials_sheen" &&
+			   name != "KHR_materials_anisotropy" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" {

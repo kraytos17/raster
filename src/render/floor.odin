@@ -37,6 +37,7 @@ Floor_Shader :: struct {
 	specular_color_texture:      ^memory.Texture2D, // nil = factor only (RGB)
 	sheen_color_texture:         ^memory.Texture2D, // nil = factor only (RGB)
 	sheen_roughness_texture:     ^memory.Texture2D, // nil = factor only (A channel)
+	anisotropy_texture:          ^memory.Texture2D, // nil = factor only (RG direction, B strength)
 	environment:                 ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:                vmath.Vec3f,
 }
@@ -954,6 +955,7 @@ shade_pbr :: proc(
 	shader: ^Floor_Shader,
 	resolved: pbr.Material,
 	position, normal: vmath.Vec3f,
+	tangent: vmath.Vec4f,
 	lit: bool,
 	irradiance, env_specular: vmath.Vec3f,
 	dfg: vmath.Vec2f,
@@ -975,6 +977,7 @@ shade_pbr :: proc(
 		shader.sun_direction,
 		sun_radiance,
 		visibility,
+		tangent,
 	)
 
 	dielectric := 1 - vmath.saturate(resolved.metallic)
@@ -1108,6 +1111,11 @@ store_pbr_quad :: proc(
 		sheen_color_u, sheen_color_v = u1, v1
 	}
 
+	aniso_u, aniso_v := u, v
+	if shader.material.anisotropy_texcoord == 1 {
+		aniso_u, aniso_v = u1, v1
+	}
+
 	sheen_rough_u, sheen_rough_v := u, v
 	if shader.material.sheen_roughness_texcoord == 1 {
 		sheen_rough_u, sheen_rough_v = u1, v1
@@ -1124,6 +1132,7 @@ store_pbr_quad :: proc(
 	apply_uv_transform(&spec_color_u, &spec_color_v, shader.material.specular_color_transform)
 	apply_uv_transform(&sheen_color_u, &sheen_color_v, shader.material.sheen_color_transform)
 	apply_uv_transform(&sheen_rough_u, &sheen_rough_v, shader.material.sheen_roughness_transform)
+	apply_uv_transform(&aniso_u, &aniso_v, shader.material.anisotropy_transform)
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
@@ -1224,6 +1233,16 @@ store_pbr_quad :: proc(
 		)
 	}
 
+	sampled_aniso: [4]vmath.Vec3f = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
+	if shader.anisotropy_texture != nil {
+		sampled_aniso = memory.texture_sample_trilinear_rgb_quad4(
+			shader.anisotropy_texture,
+			aniso_u,
+			aniso_v,
+			lod,
+		)
+	}
+
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
 	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
 	if shader.sheen_roughness_texture != nil {
@@ -1281,6 +1300,8 @@ store_pbr_quad :: proc(
 
 	resolved_quads: [4]pbr.Material
 	lit_quads: [4]bool
+	aniso_cos := math.cos(shader.material.anisotropy_rotation)
+	aniso_sin := math.sin(shader.material.anisotropy_rotation)
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
@@ -1330,6 +1351,21 @@ store_pbr_quad :: proc(
 		resolved_quads[lane].sheen_roughness_factor = vmath.saturate(
 			resolved_quads[lane].sheen_roughness_factor * sampled_sheen_rough_a[lane],
 		)
+		if shader.anisotropy_texture != nil {
+			resolved_quads[lane].anisotropy = vmath.saturate(
+				resolved_quads[lane].anisotropy * sampled_aniso[lane].z,
+			)
+			aniso_dir2 := vmath.Vec2f{sampled_aniso[lane].x * 2 - 1, sampled_aniso[lane].y * 2 - 1}
+			aniso_len2 := aniso_dir2.x * aniso_dir2.x + aniso_dir2.y * aniso_dir2.y
+			if aniso_len2 > 0 {
+				aniso_inv_len := 1 / math.sqrt(aniso_len2)
+				aniso_dir2 = {aniso_dir2.x * aniso_inv_len, aniso_dir2.y * aniso_inv_len}
+				resolved_quads[lane].anisotropy_direction = {
+					aniso_cos * aniso_dir2.x - aniso_sin * aniso_dir2.y,
+					aniso_sin * aniso_dir2.x + aniso_cos * aniso_dir2.y,
+				}
+			}
+		}
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
@@ -1510,6 +1546,7 @@ store_pbr_quad :: proc(
 			resolved_quads[lane],
 			samples[lane].position,
 			surf_normals[lane],
+			samples[lane].tangent,
 			lit_quads[lane],
 			irradiance[lane],
 			env_specular[lane],

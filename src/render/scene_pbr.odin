@@ -22,6 +22,7 @@ Pbr_Scene_Textures :: struct {
 	specular_color:      ^memory.Texture2D,
 	sheen_color:         ^memory.Texture2D,
 	sheen_roughness:     ^memory.Texture2D,
+	anisotropy:          ^memory.Texture2D,
 	environment:         ^assets.Ibl_Environment,
 }
 
@@ -119,6 +120,11 @@ pbr_draw_state :: proc(
 				   textures.sheen_roughness.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.anisotropy != nil &&
+		   (len(textures.anisotropy.levels) == 0 ||
+				   textures.anisotropy.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -171,6 +177,7 @@ pbr_draw_state :: proc(
 		specular_color_texture      = textures.specular_color,
 		sheen_color_texture         = textures.sheen_color,
 		sheen_roughness_texture     = textures.sheen_roughness,
+		anisotropy_texture          = textures.anisotropy,
 		environment                 = textures.environment,
 		eye_position                = camera.position,
 	}

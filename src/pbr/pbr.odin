@@ -48,6 +48,11 @@ Material :: struct {
 	sheen_roughness_texcoord:  int,
 	sheen_color_transform:     Uv_Transform,
 	sheen_roughness_transform: Uv_Transform,
+	anisotropy:                f32,
+	anisotropy_rotation:       f32,
+	anisotropy_texcoord:       int,
+	anisotropy_transform:      Uv_Transform,
+	anisotropy_direction:      vmath.Vec2f,
 	emissive:                  vmath.Vec3f,
 	occlusion_strength:        f32,
 	double_sided:              bool,
@@ -157,6 +162,33 @@ ggx_distribution :: proc(no_h: f32, alpha: f32) -> f32 {
 	denominator_base := nh * nh * (alpha2 - 1) + 1
 	denominator := PI * denominator_base * denominator_base
 	return alpha2 / denominator
+}
+
+// Anisotropic GGX normal distribution (spec at/ab parametrization).
+ggx_distribution_anisotropic :: proc(no_h, t_dot_h, b_dot_h, at, ab: f32) -> f32 {
+	at_c := max(at, MINIMUM_ALPHA)
+	ab_c := max(ab, MINIMUM_ALPHA)
+	a2 := at_c * ab_c
+	f := vmath.Vec3f{ab_c * t_dot_h, at_c * b_dot_h, a2 * no_h}
+	denominator := vmath.dot(f, f)
+	if denominator <= 0 {
+		return 0
+	}
+
+	w2 := a2 / denominator
+	return a2 * w2 * w2 / PI
+}
+
+// Anisotropic GGX visibility, clamped per spec.
+ggx_visibility_anisotropic :: proc(
+	no_l, no_v, b_dot_v, t_dot_v, t_dot_l, b_dot_l, at, ab: f32,
+) -> f32 {
+	at_c := max(at, MINIMUM_ALPHA)
+	ab_c := max(ab, MINIMUM_ALPHA)
+	ggxv := no_l * vmath.length(vmath.Vec3f{at_c * t_dot_v, ab_c * b_dot_v, no_v})
+	ggxl := no_v * vmath.length(vmath.Vec3f{at_c * t_dot_l, ab_c * b_dot_l, no_l})
+	denominator := ggxv + ggxl
+	return denominator > 0 ? clamp(0.5 / denominator, 0, 1) : 0
 }
 
 // Height-correlated Smith-GGX visibility, G / (4 NoV NoL).
@@ -324,7 +356,11 @@ apply_sheen_layer :: proc(
 
 // Direct Cook-Torrance BRDF. `light` points from the surface toward the
 // source. Not multiplied by radiance or NoL; evaluate_direct does that.
-evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> vmath.Vec3f {
+evaluate_brdf :: proc(
+	material: Material,
+	normal, view, light: vmath.Vec3f,
+	tangent: vmath.Vec4f = {},
+) -> vmath.Vec3f {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	no_v := vmath.saturate(vmath.dot(normal, view))
 	if no_l <= 0 || no_v <= 0 {
@@ -353,6 +389,47 @@ evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> v
 
 	distribution := ggx_distribution(no_h, parameters.alpha)
 	visibility := smith_ggx_correlated_visibility(no_v, no_l, parameters.alpha)
+	strength := vmath.saturate(material.anisotropy)
+	if strength > 0 {
+		dir2 := material.anisotropy_direction
+		if dir2.x * dir2.x + dir2.y * dir2.y == 0 {
+			dir2 = {math.cos(material.anisotropy_rotation), math.sin(material.anisotropy_rotation)}
+		}
+
+		tangent_len2 := tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z
+		if tangent_len2 > 0 {
+			axis := vmath.normalize(vmath.Vec3f{tangent.x, tangent.y, tangent.z})
+			bitangent_raw := vmath.cross(normal, axis) * tangent.w
+			if vmath.length_squared(bitangent_raw) > 0 {
+				bitangent := vmath.normalize(bitangent_raw)
+				t_dir := vmath.normalize(axis * dir2.x + bitangent * dir2.y)
+				b_dir_raw := vmath.cross(normal, t_dir)
+				if vmath.length_squared(b_dir_raw) > 0 {
+					b_dir := vmath.normalize(b_dir_raw)
+					at := vmath.lerp(parameters.alpha, 1, strength * strength)
+					ab := parameters.alpha
+					distribution = ggx_distribution_anisotropic(
+						no_h,
+						vmath.dot(t_dir, half_vector),
+						vmath.dot(b_dir, half_vector),
+						at,
+						ab,
+					)
+					visibility = ggx_visibility_anisotropic(
+						no_l,
+						no_v,
+						vmath.dot(b_dir, view),
+						vmath.dot(t_dir, view),
+						vmath.dot(t_dir, light),
+						vmath.dot(b_dir, light),
+						at,
+						ab,
+					)
+				}
+			}
+		}
+	}
+
 	fresnel := fresnel_schlick_vec(parameters.f0, vo_h)
 	specular_scale := distribution * visibility
 	diffuse_scale := 1 / PI
@@ -391,13 +468,14 @@ evaluate_direct :: proc(
 	normal, view, light: vmath.Vec3f,
 	sun_radiance: vmath.Vec3f = {1, 1, 1},
 	visibility: f32 = 1,
+	tangent: vmath.Vec4f = {},
 ) -> vmath.Vec3f {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	if no_l <= 0 || vmath.saturate(visibility) <= 0 {
 		return {}
 	}
 
-	brdf := evaluate_brdf(material, normal, view, light)
+	brdf := evaluate_brdf(material, normal, view, light, tangent)
 	scale := no_l * vmath.saturate(visibility)
 	return {
 		brdf.x * sun_radiance.x * scale,
@@ -496,5 +574,9 @@ resolve_textured_material :: proc(
 		sheen_roughness_texcoord = factors.sheen_roughness_texcoord,
 		sheen_color_transform = resolve_uv_transform(factors.sheen_color_transform),
 		sheen_roughness_transform = resolve_uv_transform(factors.sheen_roughness_transform),
+		anisotropy = vmath.saturate(factors.anisotropy),
+		anisotropy_rotation = factors.anisotropy_rotation,
+		anisotropy_texcoord = factors.anisotropy_texcoord,
+		anisotropy_transform = resolve_uv_transform(factors.anisotropy_transform),
 	}
 }

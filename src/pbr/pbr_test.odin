@@ -369,6 +369,33 @@ test_sheen_layer :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_anisotropy_layer :: proc(t: ^testing.T) {
+	testing.expect(
+		t,
+		abs(ggx_distribution_anisotropic(1, 0, 0, 0.25, 0.25) - ggx_distribution(1, 0.25)) < 1e-4,
+		"anisotropic D reduces to isotropic GGX at at=ab",
+	)
+
+	plain := Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	n := vmath.Vec3f{0, 0, 1}
+	testing.expect_value(
+		t,
+		evaluate_brdf(plain, n, n, n, {1, 0, 0, 1}),
+		evaluate_brdf(plain, n, n, n),
+	)
+
+	aniso := plain
+	aniso.anisotropy = 1
+	iso_brdf := evaluate_brdf(plain, n, n, n, {1, 0, 0, 1})
+	aniso_brdf := evaluate_brdf(aniso, n, n, n, {1, 0, 0, 1})
+	testing.expect(t, aniso_brdf.z < iso_brdf.z, "anisotropy broadens the specular peak")
+	testing.expect(t, aniso_brdf.x != iso_brdf.x, "anisotropy changes the BRDF")
+}
+
+@(test)
 test_specular_tint_guard_and_f0 :: proc(t: ^testing.T) {
 	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3f{1, 1, 1})
 	testing.expect_value(

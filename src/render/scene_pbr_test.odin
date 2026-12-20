@@ -1820,6 +1820,49 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	iso_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	aniso_mat := iso_mat
+	aniso_mat.anisotropy = 1
+
+	iso := render_pbr_anchor(t, &mesh, &textures, iso_mat, 64, 64, PBR_ANCHOR_CAMERA, false, .Pbr)
+	defer memory.framebuffer_destroy(&iso)
+	aniso := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		aniso_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&aniso)
+
+	differs := false
+	for i in 0 ..< len(iso.color) {
+		if iso.color[i] != aniso.color[i] {
+			differs = true
+			break
+		}
+	}
+	testing.expect(t, differs, "anisotropy changes the highlight")
+}
+
+@(test)
 test_free_look_camera_from_forward :: proc(t: ^testing.T) {
 	cam := free_look_camera_from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
 	testing.expect_value(t, cam.yaw, f32(0))

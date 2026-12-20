@@ -102,6 +102,9 @@ render_app_scene :: proc(
 				if sub.material.has_sheen_roughness_texture {
 					textures.sheen_roughness = &sub.material.sheen_roughness_texture
 				}
+				if sub.material.has_anisotropy_texture {
+					textures.anisotropy = &sub.material.anisotropy_texture
+				}
 				if sub.material.has_environment {
 					textures.environment = &sub.material.environment
 				}

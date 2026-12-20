@@ -2556,6 +2556,37 @@ test_gltf_unlit_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_anisotropy_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyRotation":1.25,"anisotropyTexture":{"index":0}}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_anisotropy"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.anisotropy, f32(0.5))
+	testing.expect_value(t, material.factors.anisotropy_rotation, f32(1.25))
+	testing.expect(t, material.has_anisotropy_texture, "anisotropy texture loaded")
+	testing.expect_value(t, material.anisotropy_texture.levels[0].width, 1)
+}
+
+@(test)
 test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)
