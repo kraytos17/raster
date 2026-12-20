@@ -1387,6 +1387,20 @@ gltf_build_rigs :: proc(
 		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
 		state.rigs[skin_index] = rig
 	}
+	if len(state.rigs) == 0 {
+		rig := new(Skin_Rig, allocator)
+		rig.joint_nodes = make([]int, 0, allocator)
+		rig.ibms = make([]vmath.Mat4f, 0, allocator)
+		rig.scratch_t = make([]vmath.Vec3f, node_count, allocator)
+		rig.scratch_r = make([]vmath.Vec4f, node_count, allocator)
+		rig.scratch_s = make([]vmath.Vec3f, node_count, allocator)
+		rig.scratch_locals = make([]vmath.Mat4f, node_count, allocator)
+		rig.scratch_mats = make([]vmath.Mat4f, 0, allocator)
+		rig.scratch_path = make([]int, node_count, allocator)
+		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
+		state.rigs = make([]^Skin_Rig, 1, allocator)
+		state.rigs[0] = rig
+	}
 	if len(state.rigs) > 0 {
 		owner := state.rigs[0]
 		owner.parents = parents
@@ -1981,18 +1995,16 @@ gltf_append_primitive :: proc(
 						positions[i] += weight * pvals[i]
 					}
 				}
-				if skin_mats != nil {
-					if p_present {
-						for v in 0 ..< vertex_count {
-							append(
-								&state.morph_pos_deltas,
-								vmath.Vec3f{pvals[v * 3], pvals[v * 3 + 1], pvals[v * 3 + 2]},
-							)
-						}
-					} else {
-						for _ in 0 ..< vertex_count {
-							append(&state.morph_pos_deltas, vmath.Vec3f{})
-						}
+				if p_present {
+					for v in 0 ..< vertex_count {
+						append(
+							&state.morph_pos_deltas,
+							vmath.Vec3f{pvals[v * 3], pvals[v * 3 + 1], pvals[v * 3 + 2]},
+						)
+					}
+				} else {
+					for _ in 0 ..< vertex_count {
+						append(&state.morph_pos_deltas, vmath.Vec3f{})
 					}
 				}
 				if p_present {
@@ -2016,18 +2028,16 @@ gltf_append_primitive :: proc(
 						normals[i] += weight * nvals[i]
 					}
 				}
-				if skin_mats != nil {
-					if n_present {
-						for v in 0 ..< vertex_count {
-							append(
-								&state.morph_norm_deltas,
-								vmath.Vec3f{nvals[v * 3], nvals[v * 3 + 1], nvals[v * 3 + 2]},
-							)
-						}
-					} else {
-						for _ in 0 ..< vertex_count {
-							append(&state.morph_norm_deltas, vmath.Vec3f{})
-						}
+				if n_present {
+					for v in 0 ..< vertex_count {
+						append(
+							&state.morph_norm_deltas,
+							vmath.Vec3f{nvals[v * 3], nvals[v * 3 + 1], nvals[v * 3 + 2]},
+						)
+					}
+				} else {
+					for _ in 0 ..< vertex_count {
+						append(&state.morph_norm_deltas, vmath.Vec3f{})
 					}
 				}
 				if n_present {
@@ -2053,18 +2063,16 @@ gltf_append_primitive :: proc(
 						}
 					}
 				}
-				if skin_mats != nil {
-					if t_present {
-						for v in 0 ..< vertex_count {
-							append(
-								&state.morph_tan_deltas,
-								vmath.Vec3f{tvals[v * 3], tvals[v * 3 + 1], tvals[v * 3 + 2]},
-							)
-						}
-					} else {
-						for _ in 0 ..< vertex_count {
-							append(&state.morph_tan_deltas, vmath.Vec3f{})
-						}
+				if t_present {
+					for v in 0 ..< vertex_count {
+						append(
+							&state.morph_tan_deltas,
+							vmath.Vec3f{tvals[v * 3], tvals[v * 3 + 1], tvals[v * 3 + 2]},
+						)
+					}
+				} else {
+					for _ in 0 ..< vertex_count {
+						append(&state.morph_tan_deltas, vmath.Vec3f{})
 					}
 				}
 				if t_present {
@@ -3245,8 +3253,14 @@ parse_gltf_bytes :: proc(
 	for &node_world in state.node_worlds {
 		node_world = vmath.identity4f()
 	}
-	if skins_array, skins_err := gltf_array_field(doc.root, "skins");
-	   skins_err == .None && len(skins_array) > 0 {
+
+	skins_array, skins_err := gltf_array_field(doc.root, "skins")
+	has_anims_field := false
+	if anims_value, has_anims := gltf_field(doc.root, "animations"); has_anims {
+		_, anims_is_array := gltf_as_array(anims_value)
+		has_anims_field = anims_is_array
+	}
+	if skins_err == .None && (len(skins_array) > 0 || has_anims_field) {
 		if rig_err := gltf_build_rigs(&state, nodes_array, skins_array, allocator);
 		   rig_err != .None {
 			gltf_build_destroy(&state)
@@ -3402,12 +3416,13 @@ parse_gltf_bytes :: proc(
 			&bucket_mesh.colors,
 			..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
 		)
+
+		bsub := &sub_list[bucket]
+		range_end := record.vert_start + record.vert_count
+		append(&bsub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
+		append(&bsub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
+		append(&bsub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
 		if record.skinned {
-			bsub := &sub_list[bucket]
-			range_end := record.vert_start + record.vert_count
-			append(&bsub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
-			append(&bsub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
-			append(&bsub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
 			append(&bsub.bind_joints, ..state.bind_joints[record.vert_start * 4:range_end * 4])
 			append(&bsub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
 			first_claim := bsub.skin_rig == nil
@@ -3425,30 +3440,28 @@ parse_gltf_bytes :: proc(
 				bsub.bind_normals_valid &&= record.has_normals
 				bsub.bind_tangents_valid &&= record.has_tangents
 			}
-			if record.morph_count > 0 {
-				morph_end := record.morph_start + record.morph_count * record.vert_count
-				append(
-					&bsub.morph_positions,
-					..state.morph_pos_deltas[record.morph_start:morph_end],
-				)
-				append(
-					&bsub.morph_normals,
-					..state.morph_norm_deltas[record.morph_start:morph_end],
-				)
-				append(
-					&bsub.morph_tangents,
-					..state.morph_tan_deltas[record.morph_start:morph_end],
-				)
-				if bsub.morph_count == 0 {
-					bsub.morph_count = record.morph_count
-					bsub.morph_node = record.node_index
-					bsub.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
-					copy(bsub.morph_weights_static, record.morph_weights)
-					bsub.morph_normals_valid = record.morph_normals_complete
-					bsub.morph_tangents_valid = record.morph_tangents_complete
-				} else {
-					bsub.morph_normals_valid &&= record.morph_normals_complete
-					bsub.morph_tangents_valid &&= record.morph_tangents_complete
+		}
+		if record.morph_count > 0 {
+			morph_end := record.morph_start + record.morph_count * record.vert_count
+			append(&bsub.morph_positions, ..state.morph_pos_deltas[record.morph_start:morph_end])
+			append(&bsub.morph_normals, ..state.morph_norm_deltas[record.morph_start:morph_end])
+			append(&bsub.morph_tangents, ..state.morph_tan_deltas[record.morph_start:morph_end])
+			if bsub.morph_count == 0 {
+				bsub.morph_count = record.morph_count
+				bsub.morph_node = record.node_index
+				bsub.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
+				copy(bsub.morph_weights_static, record.morph_weights)
+				bsub.morph_normals_valid = record.morph_normals_complete
+				bsub.morph_tangents_valid = record.morph_tangents_complete
+			} else {
+				bsub.morph_normals_valid &&= record.morph_normals_complete
+				bsub.morph_tangents_valid &&= record.morph_tangents_complete
+			}
+			if !record.skinned && bsub.skin_rig == nil && len(state.rigs) > 0 {
+				bsub.skin_rig = state.rigs[0]
+				if !rig_taken[0] {
+					rig_taken[0] = true
+					bsub.rig_owned = true
 				}
 			}
 		}

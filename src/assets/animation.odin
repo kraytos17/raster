@@ -409,21 +409,25 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 	}
 	for vertex in 0 ..< vertex_count {
 		blended: vmath.Mat4f
-		for c in 0 ..< 4 {
-			w := sub.bind_weights[vertex * 4 + c]
-			if w == 0 {
-				continue
-			}
+		if len(rig.joint_nodes) == 0 {
+			blended = vmath.identity4f()
+		} else {
+			for c in 0 ..< 4 {
+				w := sub.bind_weights[vertex * 4 + c]
+				if w == 0 {
+					continue
+				}
 
-			joint := sub.bind_joints[vertex * 4 + c]
-			if int(joint) >= len(rig.scratch_mats) {
-				continue
-			}
+				joint := sub.bind_joints[vertex * 4 + c]
+				if int(joint) >= len(rig.scratch_mats) {
+					continue
+				}
 
-			m := rig.scratch_mats[joint]
-			for col in 0 ..< 4 {
-				for row in 0 ..< 4 {
-					blended[col][row] += m[col][row] * w
+				m := rig.scratch_mats[joint]
+				for col in 0 ..< 4 {
+					for row in 0 ..< 4 {
+						blended[col][row] += m[col][row] * w
+					}
 				}
 			}
 		}

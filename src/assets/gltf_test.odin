@@ -1655,6 +1655,82 @@ test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
 	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":0`), Asset_Error.UnsupportedGltf)
 }
 
+@(private = "file")
+morph_unskinned_anim_bin :: proc() -> []byte {
+	bin := make([]byte, 190)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 132, []f32{2, 0, 0, 2, 0, 0, 2, 0, 0})
+	put_u16s(bin, 168, []u16{0, 1, 2})
+	put_f32s(bin, 174, []f32{0, 2})
+	put_f32s(bin, 182, []f32{0, 1})
+	return bin
+}
+
+@(private = "file")
+morph_unskinned_anim_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"weights":[0]}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"targets":[{"POSITION":4,"NORMAL":5}]}]}],`,
+			`"buffers":[{"byteLength":190}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":168,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":174,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":182,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":2,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
+	bin := morph_unskinned_anim_bin()
+	defer delete(bin)
+	glb := build_glb(morph_unskinned_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	sub := &submeshes[0]
+	testing.expect(t, sub.skin_rig != nil, "animation-only rig built")
+	testing.expect_value(t, len(sub.skin_rig.joint_nodes), 0)
+	testing.expect_value(t, sub.morph_count, 1)
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(0))
+	}
+
+	gltf_apply_animation(sub, 1)
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{0, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{1, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 1, 2.5})
+
+	gltf_apply_animation(sub, 0)
+	for position in sub.mesh.positions {
+		testing.expect_value(t, position.z, f32(0))
+	}
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()
