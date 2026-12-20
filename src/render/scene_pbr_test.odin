@@ -1364,6 +1364,65 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+	for &uv in mesh.uvs {
+		uv = {0.25, 0}
+	}
+	mesh.uv1s = {{0.75, 0}, {0.75, 0}, {0.75, 0}}
+
+	texture, texture_err := memory.texture_init(
+		2,
+		1,
+		[]u32{0xFFFFFFFF, 0xFF000000},
+		.Row_Major,
+		.Srgb,
+	)
+	testing.expect_value(t, texture_err, memory.Texture_Error.None)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+	uv1_material := plain
+	uv1_material.base_texcoord = 1
+
+	uv0_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&uv0_frame)
+	uv1_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		uv1_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&uv1_frame)
+
+	uv0_red := int((uv0_frame.color[32 * 64 + 32] >> 16) & 0xFF)
+	uv1_red := int((uv1_frame.color[32 * 64 + 32] >> 16) & 0xFF)
+	testing.expect(t, uv1_red < uv0_red, "texcoord 1 samples the black texel")
+}
+
+@(test)
 test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
 	defer assets.mesh_destroy(&mesh)

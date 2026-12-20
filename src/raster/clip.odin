@@ -10,7 +10,7 @@ CLIPPED_TRIANGLE_CAPACITY :: CLIP_POLYGON_CAPACITY - 2
 // Floats of per-vertex shader attributes carried through clipping. Unused
 // lanes stay zero. The diffuse/PBR floor shader needs 16 (uv 2, normal 3,
 // position 3, light 4, tangent 4); the depth pass needs none.
-CLIP_ATTR_CAPACITY :: 20
+CLIP_ATTR_CAPACITY :: 24
 
 Clip_Plane :: enum u8 {
 	Left,

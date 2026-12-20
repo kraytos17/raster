@@ -34,6 +34,13 @@ Material :: struct {
 	alpha:                f32,
 	alpha_cutoff:         f32,
 	alpha_mode:           Alpha_Mode,
+	base_texcoord:         int,
+	mr_texcoord:           int,
+	normal_texcoord:       int,
+	occlusion_texcoord:    int,
+	emissive_texcoord:     int,
+	clearcoat_texcoord:    int,
+	coat_rough_texcoord:   int,
 }
 
 // Default material: white base, metallic 0, roughness 1 (C++ defaults).
@@ -314,5 +321,12 @@ resolve_textured_material :: proc(
 		alpha = factors.alpha,
 		alpha_cutoff = vmath.saturate(factors.alpha_cutoff),
 		alpha_mode = factors.alpha_mode,
+		base_texcoord = factors.base_texcoord,
+		mr_texcoord = factors.mr_texcoord,
+		normal_texcoord = factors.normal_texcoord,
+		occlusion_texcoord = factors.occlusion_texcoord,
+		emissive_texcoord = factors.emissive_texcoord,
+		clearcoat_texcoord = factors.clearcoat_texcoord,
+		coat_rough_texcoord = factors.coat_rough_texcoord,
 	}
 }

@@ -10,6 +10,7 @@ Mesh :: struct {
 	positions: [dynamic]vmath.Vec3f,
 	normals:   [dynamic]vmath.Vec3f,
 	uvs:       [dynamic]vmath.Vec2f,
+	uv1s:      [dynamic]vmath.Vec2f,
 	tangents:  [dynamic]vmath.Vec4f, // xyz tangent, w handedness (+1 / -1)
 	colors:    [dynamic]vmath.Vec4f,
 	indices:   [dynamic]u32,
@@ -19,6 +20,7 @@ mesh_destroy :: proc(mesh: ^Mesh) {
 	delete(mesh.positions)
 	delete(mesh.normals)
 	delete(mesh.uvs)
+	delete(mesh.uv1s)
 	delete(mesh.tangents)
 	delete(mesh.colors)
 	delete(mesh.indices)

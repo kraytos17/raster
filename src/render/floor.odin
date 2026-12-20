@@ -56,6 +56,9 @@ ATTR_TANGENT :: 12
 @(private)
 ATTR_COLOR :: 16
 
+@(private)
+ATTR_UV1 :: 20
+
 @(private = "file")
 attr_vec2 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec2f {
 	return {attrs[offset], attrs[offset + 1]}
@@ -120,6 +123,7 @@ Diffuse_Sample :: struct {
 	light:   vmath.Vec4f,
 	tangent: vmath.Vec4f,
 	color:   vmath.Vec4f,
+	uv1:     vmath.Vec2f,
 }
 
 floor_interpolate_diffuse_quad :: proc(
@@ -137,6 +141,8 @@ floor_interpolate_diffuse_quad :: proc(
 
 	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
+	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
 	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
 	ny := lerp4(
 		a.attrs[ATTR_NORMAL + 1],
@@ -274,6 +280,7 @@ floor_interpolate_diffuse_quad :: proc(
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
 			{tx[lane], ty[lane], tz[lane], tw[lane]},
 			{cr[lane], cg[lane], cb[lane], ca[lane]},
+			{u1x[lane], u1y[lane]},
 		}
 	}
 	return out
@@ -342,12 +349,21 @@ store_diffuse_quad :: proc(
 ) {
 	u: [4]f32
 	v: [4]f32
+	u1: [4]f32
+	v1: [4]f32
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv.x
 		v[lane] = samples[lane].uv.y
+		u1[lane] = samples[lane].uv1.x
+		v1[lane] = samples[lane].uv1.y
 	}
 
-	packed := memory.texture_sample_trilinear_quad4(shader.texture, u, v, lod)
+	base_u, base_v := u, v
+	if shader.material.base_texcoord == 1 {
+		base_u, base_v = u1, v1
+	}
+
+	packed := memory.texture_sample_trilinear_quad4(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
 	ndotl: [4]f32
 	lane_sun: [4]f32
@@ -658,6 +674,7 @@ Pbr_Sample :: struct {
 	light:    vmath.Vec4f,
 	tangent:  vmath.Vec4f,
 	color:    vmath.Vec4f,
+	uv1:      vmath.Vec2f,
 }
 
 floor_interpolate_pbr_quad :: proc(
@@ -675,6 +692,8 @@ floor_interpolate_pbr_quad :: proc(
 
 	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
+	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
 	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
 	ny := lerp4(
 		a.attrs[ATTR_NORMAL + 1],
@@ -831,6 +850,7 @@ floor_interpolate_pbr_quad :: proc(
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
 			{tx[lane], ty[lane], tz[lane], tw[lane]},
 			{cr[lane], cg[lane], cb[lane], ca[lane]},
+			{u1x[lane], u1y[lane]},
 		}
 	}
 	return out
@@ -971,18 +991,57 @@ store_pbr_quad :: proc(
 ) {
 	u: [4]f32
 	v: [4]f32
+	u1: [4]f32
+	v1: [4]f32
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv.x
 		v[lane] = samples[lane].uv.y
+		u1[lane] = samples[lane].uv1.x
+		v1[lane] = samples[lane].uv1.y
 	}
 
-	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, u, v, lod)
+	base_u, base_v := u, v
+	if shader.material.base_texcoord == 1 {
+		base_u, base_v = u1, v1
+	}
+
+	mr_u, mr_v := u, v
+	if shader.material.mr_texcoord == 1 {
+		mr_u, mr_v = u1, v1
+	}
+
+	normal_u, normal_v := u, v
+	if shader.material.normal_texcoord == 1 {
+		normal_u, normal_v = u1, v1
+	}
+
+	emissive_u, emissive_v := u, v
+	if shader.material.emissive_texcoord == 1 {
+		emissive_u, emissive_v = u1, v1
+	}
+
+	occlusion_u, occlusion_v := u, v
+	if shader.material.occlusion_texcoord == 1 {
+		occlusion_u, occlusion_v = u1, v1
+	}
+
+	coat_u, coat_v := u, v
+	if shader.material.clearcoat_texcoord == 1 {
+		coat_u, coat_v = u1, v1
+	}
+
+	coat_rough_u, coat_rough_v := u, v
+	if shader.material.coat_rough_texcoord == 1 {
+		coat_rough_u, coat_rough_v = u1, v1
+	}
+
+	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
 		sampled_mr = memory.texture_sample_trilinear_rgb_quad4(
 			shader.metallic_roughness_texture,
-			u,
-			v,
+			mr_u,
+			mr_v,
 			mr_lod,
 		)
 	}
@@ -992,8 +1051,8 @@ store_pbr_quad :: proc(
 	if use_normal_map {
 		sampled_normal = memory.texture_sample_trilinear_rgb_quad4(
 			shader.normal_map,
-			u,
-			v,
+			normal_u,
+			normal_v,
 			normal_lod,
 		)
 	}
@@ -1002,8 +1061,8 @@ store_pbr_quad :: proc(
 	if shader.emissive_texture != nil {
 		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4(
 			shader.emissive_texture,
-			u,
-			v,
+			emissive_u,
+			emissive_v,
 			lod,
 		)
 	}
@@ -1012,15 +1071,15 @@ store_pbr_quad :: proc(
 	if shader.occlusion_texture != nil {
 		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4(
 			shader.occlusion_texture,
-			u,
-			v,
+			occlusion_u,
+			occlusion_v,
 			lod,
 		)
 	}
 
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
-		packed_alpha := memory.texture_sample_trilinear_quad4(shader.texture, u, v, lod)
+		packed_alpha := memory.texture_sample_trilinear_quad4(shader.texture, base_u, base_v, lod)
 		for lane in 0 ..< 4 {
 			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
 		}
@@ -1030,8 +1089,8 @@ store_pbr_quad :: proc(
 	if shader.clearcoat_texture != nil {
 		sampled_coat = memory.texture_sample_trilinear_rgb_quad4(
 			shader.clearcoat_texture,
-			u,
-			v,
+			coat_u,
+			coat_v,
 			lod,
 		)
 	}
@@ -1040,8 +1099,8 @@ store_pbr_quad :: proc(
 	if shader.clearcoat_roughness_texture != nil {
 		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4(
 			shader.clearcoat_roughness_texture,
-			u,
-			v,
+			coat_rough_u,
+			coat_rough_v,
 			lod,
 		)
 	}

@@ -28,6 +28,13 @@ tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
 }
 
 // Per-vertex color, or white when the mesh carries no COLOR_0 data.
+uv1_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec2f {
+	if len(mesh.uv1s) == len(mesh.positions) {
+		return mesh.uv1s[vertex]
+	}
+	return {0, 0}
+}
+
 color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
 	if len(mesh.colors) == len(mesh.positions) {
 		return mesh.colors[vertex]
@@ -70,6 +77,16 @@ clip_source_triangle :: proc(
 		mesh.normals[ic],
 		tangent_or_default(mesh, ic),
 	)
+
+	ua := uv1_or_default(mesh, ia)
+	a.attrs[ATTR_UV1] = ua.x
+	a.attrs[ATTR_UV1 + 1] = ua.y
+	ub := uv1_or_default(mesh, ib)
+	b.attrs[ATTR_UV1] = ub.x
+	b.attrs[ATTR_UV1 + 1] = ub.y
+	uc := uv1_or_default(mesh, ic)
+	c.attrs[ATTR_UV1] = uc.x
+	c.attrs[ATTR_UV1 + 1] = uc.y
 
 	ca := color_or_default(mesh, ia)
 	a.attrs[ATTR_COLOR] = ca.x

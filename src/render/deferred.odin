@@ -19,6 +19,7 @@ Deferred_Diffuse_Sample :: struct {
 	normal: vmath.Vec3f,
 	light:  vmath.Vec4f,
 	color:  vmath.Vec4f,
+	uv1:    vmath.Vec2f,
 }
 
 @(private = "file")
@@ -35,6 +36,8 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 
 	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
+	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
 	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
 	ny := lerp4(
 		a.attrs[ATTR_NORMAL + 1],
@@ -142,6 +145,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 			{nx[lane], ny[lane], nz[lane]},
 			{lx[lane], ly[lane], lz[lane], lw[lane]},
 			{cr[lane], cg[lane], cb[lane], ca[lane]},
+			{u1x[lane], u1y[lane]},
 		}
 	}
 	return out
@@ -331,6 +335,7 @@ shade_deferred_diffuse_tile :: proc(
 						light   = slim.light,
 						tangent = {0, 0, 0, 0},
 						color   = slim.color,
+						uv1     = slim.uv1,
 					}
 					lane_uvs[lane] = buffer.quad_uvs[index]
 				}

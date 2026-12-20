@@ -1254,6 +1254,98 @@ test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 8.75})
 }
 
+@(private = "file")
+texcoord_triangle_bin :: proc(png: []byte) -> []byte {
+	bin := make([]byte, 126 + len(png))
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0.25, 0.75, 0.5, 0.5, 1, 0})
+	put_u16s(bin, 120, []u16{0, 1, 2})
+	copy(bin[126:], png)
+	return bin
+}
+
+@(private = "file")
+texcoord_triangle_json :: proc(bin_length: int, png_length: int, with_texcoord: bool) -> string {
+	texcoord_part := `,"texCoord":1` if with_texcoord else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,`,
+			`"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":4},"indices":3,"material":0}]}],`,
+			`"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0`,
+			texcoord_part,
+			`}}}],`,
+			`"textures":[{"source":0}],`,
+			`"images":[{"bufferView":5,"mimeType":"image/png"}],`,
+			`"buffers":[{"byteLength":`,
+			fmt.tprintf("%d", bin_length),
+			`}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":120,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":126,"byteLength":`,
+			fmt.tprintf("%d", png_length),
+			`}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC2"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := texcoord_triangle_bin(png)
+	defer delete(bin)
+
+	parse_tc :: proc(
+		t: ^testing.T,
+		bin: []byte,
+		png: []byte,
+		with_texcoord: bool,
+	) -> (
+		pbr.Material,
+		[dynamic]vmath.Vec2f,
+		Asset_Error,
+	) {
+		glb := build_glb(texcoord_triangle_json(len(bin), len(png), with_texcoord), bin)
+		defer delete(glb)
+		submeshes, err := parse_gltf_bytes(glb, ".")
+		if err != .None {
+			return {}, nil, err
+		}
+		defer gltf_submeshes_destroy(&submeshes)
+		testing.expect_value(t, len(submeshes), 1)
+		uv1s := make([dynamic]vmath.Vec2f, 0, context.allocator)
+		append(&uv1s, ..submeshes[0].mesh.uv1s[:])
+		return submeshes[0].material.factors, uv1s, .None
+	}
+
+	factors, uv1s, err := parse_tc(t, bin, png, true)
+	defer delete(uv1s)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, factors.base_texcoord, 1)
+	testing.expect_value(t, len(uv1s), 3)
+	testing.expect_value(t, uv1s[1], vmath.Vec2f{0.5, 0.5})
+
+	default_factors, default_uv1s, default_err := parse_tc(t, bin, png, false)
+	defer delete(default_uv1s)
+	testing.expect_value(t, default_err, Asset_Error.None)
+	testing.expect_value(t, default_factors.base_texcoord, 0)
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()

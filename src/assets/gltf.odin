@@ -1477,6 +1477,12 @@ gltf_append_primitive :: proc(
 	}
 	defer if has_uvs { delete(uvs, doc.allocator) }
 
+	uv1s, has_uv1s, uv1s_err := get_optional(state, attributes, "TEXCOORD_1", 2)
+	if uv1s_err != .None {
+		return uv1s_err
+	}
+	defer if has_uv1s { delete(uv1s, doc.allocator) }
+
 	tangents, has_tangents, tangents_err := get_optional(state, attributes, "TANGENT", 4)
 	if tangents_err != .None {
 		return tangents_err
@@ -1827,6 +1833,11 @@ gltf_append_primitive :: proc(
 		} else {
 			append(&state.mesh.uvs, vmath.Vec2f{0, 0})
 		}
+		if has_uv1s {
+			append(&state.mesh.uv1s, vmath.Vec2f{uv1s[vertex * 2], uv1s[vertex * 2 + 1]})
+		} else {
+			append(&state.mesh.uv1s, vmath.Vec2f{0, 0})
+		}
 		if has_normals {
 			n := vmath.Vec3f{normals[src], normals[src + 1], normals[src + 2]}
 			transformed: vmath.Vec3f
@@ -1866,6 +1877,7 @@ gltf_append_primitive :: proc(
 		} else {
 			append(&state.mesh.colors, vmath.Vec4f{1, 1, 1, 1})
 		}
+
 		// Bind-pose mirrors (raw local space) for animation re-skinning.
 		append(
 			&state.bind_positions,
@@ -2206,6 +2218,18 @@ gltf_image_bytes :: proc(
 }
 
 @(private = "file")
+gltf_texture_info_coord :: proc(info: json.Object) -> (int, Asset_Error) {
+	coord, err := gltf_int_field(info, "texCoord", 0)
+	if err != .None {
+		return 0, err
+	}
+	if coord < 0 {
+		return 0, .MalformedGltf
+	}
+	return coord, .None
+}
+
+@(private = "file")
 gltf_load_texture :: proc(
 	doc: ^Gltf_Doc,
 	texture_info: json.Object,
@@ -2400,6 +2424,12 @@ gltf_decode_material :: proc(
 
 		material.emissive_texture = tex
 		material.has_emissive_texture = true
+		coord, coord_err := gltf_texture_info_coord(info)
+		if coord_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, coord_err
+		}
+		material.factors.emissive_texcoord = coord
 	}
 	if info_value, present := gltf_field(mat_obj, "occlusionTexture"); present {
 		info, info_ok := gltf_as_object(info_value)
@@ -2423,6 +2453,12 @@ gltf_decode_material :: proc(
 
 		material.occlusion_texture = tex
 		material.has_occlusion_texture = true
+		coord, coord_err := gltf_texture_info_coord(info)
+		if coord_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, coord_err
+		}
+		material.factors.occlusion_texcoord = coord
 	}
 	if ds_value, present := gltf_field(mat_obj, "doubleSided"); present {
 		ds, ds_ok := ds_value.(json.Boolean)
@@ -2499,6 +2535,12 @@ gltf_decode_material :: proc(
 
 				material.clearcoat_texture = tex
 				material.has_clearcoat_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+				material.factors.clearcoat_texcoord = coord
 			}
 			if info_value, has_info := gltf_field(coat, "clearcoatRoughnessTexture"); has_info {
 				info, info_ok := gltf_as_object(info_value)
@@ -2515,6 +2557,12 @@ gltf_decode_material :: proc(
 
 				material.clearcoat_roughness_texture = tex
 				material.has_clearcoat_roughness_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+				material.factors.coat_rough_texcoord = coord
 			}
 		}
 	}
@@ -2602,16 +2650,25 @@ gltf_decode_material :: proc(
 			loaded_pbr_material_destroy(&material)
 			return {}, tex_err
 		}
+
+		coord, coord_err := gltf_texture_info_coord(info)
+		if coord_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, coord_err
+		}
 		switch slot_index {
 		case 0:
 			material.base_color_texture = tex
 			material.has_base_color_texture = true
+			material.factors.base_texcoord = coord
 		case 1:
 			material.metallic_roughness_texture = tex
 			material.has_metallic_roughness_texture = true
+			material.factors.mr_texcoord = coord
 		case 2:
 			material.normal_map_texture = tex
 			material.has_normal_map_texture = true
+			material.factors.normal_texcoord = coord
 		}
 	}
 	return material, .None
@@ -2747,6 +2804,7 @@ parse_gltf_bytes :: proc(
 	state.mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 	state.mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 	state.mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
+	state.mesh.uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
 	state.path = make([dynamic]int, 0, 16, allocator)
 	state.records = make([dynamic]Gltf_Prim_Record, 0, 16, allocator)
@@ -2837,6 +2895,7 @@ parse_gltf_bytes :: proc(
 			new_mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			new_mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
 			new_mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
+			new_mesh.uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
 			new_mesh.tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			new_mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
 			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
@@ -2864,6 +2923,10 @@ parse_gltf_bytes :: proc(
 		append(
 			&bucket_mesh.uvs,
 			..state.mesh.uvs[record.vert_start:record.vert_start + record.vert_count],
+		)
+		append(
+			&bucket_mesh.uv1s,
+			..state.mesh.uv1s[record.vert_start:record.vert_start + record.vert_count],
 		)
 		if has_tangents {
 			append(
