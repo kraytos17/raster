@@ -55,6 +55,9 @@ Skin_Rig :: struct {
 	scratch_locals: []vmath.Mat4f,
 	scratch_mats:   []vmath.Mat4f,
 	scratch_path:   []int,
+	cached_time:    f32,
+	cache_valid:    bool,
+	eval_count:     int, // pose evaluations performed (diagnostics/tests)
 }
 
 gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
@@ -213,48 +216,53 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 			t += rig.anim.duration
 		}
 	}
-	for i in 0 ..< len(rig.scratch_t) {
-		rig.scratch_t[i] = rig.rest_t[i]
-		rig.scratch_r[i] = rig.rest_r[i]
-		rig.scratch_s[i] = rig.rest_s[i]
-		rig.scratch_locals[i] = rig.rest_local[i]
-	}
-	for channel in rig.anim.channels {
-		sampler := &rig.anim.samplers[channel.sampler]
-		switch channel.path {
-		case .Translation:
-			v := gltf_sample_vec(sampler, t)
-			rig.scratch_t[channel.node] = {v.x, v.y, v.z}
-		case .Rotation:
-			rig.scratch_r[channel.node] = gltf_sample_rotation(sampler, t)
-		case .Scale:
-			v := gltf_sample_vec(sampler, t)
-			rig.scratch_s[channel.node] = {v.x, v.y, v.z}
+	if !rig.cache_valid || rig.cached_time != t {
+		rig.cached_time = t
+		rig.cache_valid = true
+		rig.eval_count += 1
+		for i in 0 ..< len(rig.scratch_t) {
+			rig.scratch_t[i] = rig.rest_t[i]
+			rig.scratch_r[i] = rig.rest_r[i]
+			rig.scratch_s[i] = rig.rest_s[i]
+			rig.scratch_locals[i] = rig.rest_local[i]
 		}
-		// Recompute after every channel so the last override for a node
-		// wins; unanimated nodes keep their exact rest local matrix
-		// (including matrix-style nodes above the skeleton).
-		rig.scratch_locals[channel.node] = gltf_trs_matrix(
-			rig.scratch_t[channel.node],
-			rig.scratch_r[channel.node],
-			rig.scratch_s[channel.node],
-		)
-	}
-	for joint_node, j in rig.joint_nodes {
-		depth := 0
-		node := joint_node
-		for node >= 0 && depth < len(rig.scratch_path) && depth < 128 {
-			rig.scratch_path[depth] = node
-			depth += 1
-			node = rig.parents[node]
+		for channel in rig.anim.channels {
+			sampler := &rig.anim.samplers[channel.sampler]
+			switch channel.path {
+			case .Translation:
+				v := gltf_sample_vec(sampler, t)
+				rig.scratch_t[channel.node] = {v.x, v.y, v.z}
+			case .Rotation:
+				rig.scratch_r[channel.node] = gltf_sample_rotation(sampler, t)
+			case .Scale:
+				v := gltf_sample_vec(sampler, t)
+				rig.scratch_s[channel.node] = {v.x, v.y, v.z}
+			}
+			// Recompute after every channel so the last override for a node
+			// wins; unanimated nodes keep their exact rest local matrix
+			// (including matrix-style nodes above the skeleton).
+			rig.scratch_locals[channel.node] = gltf_trs_matrix(
+				rig.scratch_t[channel.node],
+				rig.scratch_r[channel.node],
+				rig.scratch_s[channel.node],
+			)
 		}
+		for joint_node, j in rig.joint_nodes {
+			depth := 0
+			node := joint_node
+			for node >= 0 && depth < len(rig.scratch_path) && depth < 128 {
+				rig.scratch_path[depth] = node
+				depth += 1
+				node = rig.parents[node]
+			}
 
-		world := vmath.identity4f()
-		for k := depth - 1; k >= 0; k -= 1 {
-			n := rig.scratch_path[k]
-			world = vmath.mul_mat_mat(world, rig.scratch_locals[n])
+			world := vmath.identity4f()
+			for k := depth - 1; k >= 0; k -= 1 {
+				n := rig.scratch_path[k]
+				world = vmath.mul_mat_mat(world, rig.scratch_locals[n])
+			}
+			rig.scratch_mats[j] = vmath.mul_mat_mat(world, rig.ibms[j])
 		}
-		rig.scratch_mats[j] = vmath.mul_mat_mat(world, rig.ibms[j])
 	}
 	for vertex in 0 ..< len(sub.bind_positions) {
 		blended: vmath.Mat4f

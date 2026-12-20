@@ -921,6 +921,47 @@ test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
+	bin := skin_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_anim_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	rig := submeshes[0].skin_rig
+	testing.expect(t, rig != nil, "skin rig built")
+	testing.expect_value(t, rig.eval_count, 0)
+
+	// Shallow copies share the rig pointer and bind/mesh dynamics; the
+	// copies are never destroyed individually (delete header only).
+	subs := make([dynamic]Gltf_Submesh, 0, context.allocator)
+	defer delete(subs)
+	append(&subs, submeshes[0])
+	append(&subs, submeshes[0])
+
+	gltf_apply_animation(&subs[0], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+	gltf_apply_animation(&subs[1], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3f{15, 0, 5})
+	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3f{8.5, 10, 5})
+	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3f{0, 21, 5})
+
+	gltf_apply_animation(&subs[0], 1)
+	testing.expect_value(t, rig.eval_count, 1)
+
+	gltf_apply_animation(&subs[0], 0.5)
+	testing.expect_value(t, rig.eval_count, 2)
+
+	// 2.5 wraps to 0.5 (duration 2): cache key is the wrapped time.
+	gltf_apply_animation(&subs[1], 2.5)
+	testing.expect_value(t, rig.eval_count, 2)
+}
+
+@(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()
 	defer delete(bin)
@@ -1078,7 +1119,11 @@ test_gltf_clearcoat_extension :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.factors.clearcoat, f32(0.75))
 	testing.expect_value(t, material.factors.clearcoat_roughness, f32(0.25))
 	testing.expect(t, material.has_clearcoat_texture, "clearcoat texture loaded")
-	testing.expect(t, material.has_clearcoat_roughness_texture, "clearcoat roughness texture loaded")
+	testing.expect(
+		t,
+		material.has_clearcoat_roughness_texture,
+		"clearcoat roughness texture loaded",
+	)
 	testing.expect_value(t, material.clearcoat_texture.levels[0].width, 1)
 	testing.expect_value(t, material.clearcoat_roughness_texture.levels[0].height, 1)
 }
