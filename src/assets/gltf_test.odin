@@ -2230,6 +2230,33 @@ test_gltf_specular_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_unlit_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_unlit":{}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_unlit"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	testing.expect(t, submeshes[0].material.factors.unlit, "unlit flag set")
+}
+
+@(test)
 test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)

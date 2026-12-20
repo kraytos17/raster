@@ -958,6 +958,10 @@ shade_pbr :: proc(
 	coat_light: vmath.Vec3f,
 	ambient_occlusion: f32,
 ) -> vmath.Vec3f {
+	if resolved.unlit {
+		return resolved.base_color
+	}
+
 	n := vmath.normalize(normal)
 	view := vmath.normalize(shader.eye_position - position)
 	sun_radiance := vmath.Vec3f{shader.sun_scale, shader.sun_scale, shader.sun_scale}
@@ -1346,8 +1350,8 @@ store_pbr_quad :: proc(
 		if do_specular {
 			env_specular = memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
 				&ibl.specular,
-				spec_u,
-				spec_v,
+				spec_u1,
+				spec_v1,
 				spec_lods,
 			)
 		}
@@ -1366,16 +1370,18 @@ store_pbr_quad :: proc(
 						len(ibl.specular.levels),
 					)
 				}
+
 				sampled_coat_env := memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
 					&ibl.specular,
-					spec_u,
-					spec_v,
+					spec_u1,
+					spec_v1,
 					coat_lods,
 				)
 				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
 					transmute(simd.f32x4)view_dot,
 					transmute(simd.f32x4)coat_roughs,
 				)
+
 				coat_xx := transmute([4]f32)coat_dfg_x
 				coat_xy := transmute([4]f32)coat_dfg_y
 				for lane in 0 ..< 4 {
@@ -1394,8 +1400,8 @@ store_pbr_quad :: proc(
 				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
 				sampled_coat1 := memory.texture_sample_trilinear_rgb_quad4(
 					&ibl.specular,
-					spec_u,
-					spec_v,
+					spec_u1,
+					spec_v1,
 					coat_lod,
 				)
 
@@ -1408,7 +1414,6 @@ store_pbr_quad :: proc(
 					if quad.visible_mask & (1 << uint(lane)) == 0 {
 						continue
 					}
-
 					coat_light[lane] = pbr.apply_coat_specular_irradiance(
 						sampled_coat1[lane],
 						{coat_xx[lane], coat_xy[lane]},

@@ -1623,6 +1623,82 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_unlit_ignores_lighting :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
+	defer memory.texture_destroy(&base)
+	textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	a_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.1,
+		unlit                = true,
+	}
+	b_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		metallic             = 1,
+		perceptual_roughness = 1,
+		env_specular_scale   = 0,
+		unlit                = true,
+	}
+	c_mat := a_mat
+	c_mat.unlit = false
+	a_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		a_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&a_frame)
+	b_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		b_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&b_frame)
+	c_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		c_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&c_frame)
+
+	same_ab := true
+	differs_ac := false
+	for i in 0 ..< len(a_frame.color) {
+		if a_frame.color[i] != b_frame.color[i] {
+			same_ab = false
+		}
+		if a_frame.color[i] != c_frame.color[i] {
+			differs_ac = true
+		}
+	}
+	testing.expect(t, same_ab, "unlit output independent of lighting inputs")
+	testing.expect(t, differs_ac, "unlit output differs from lit shading")
+}
+
+@(test)
 test_free_look_camera_from_forward :: proc(t: ^testing.T) {
 	cam := free_look_camera_from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
 	testing.expect_value(t, cam.yaw, f32(0))

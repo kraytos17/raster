@@ -3335,6 +3335,13 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
+		if unlit_value, has_unlit := gltf_field(extensions, "KHR_materials_unlit"); has_unlit {
+			if _, unlit_ok := gltf_as_object(unlit_value); !unlit_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+			material.factors.unlit = true
+		}
 	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
@@ -3693,7 +3700,8 @@ parse_gltf_bytes :: proc(
 			}
 			if name != "KHR_materials_clearcoat" &&
 			   name != "KHR_texture_transform" &&
-			   name != "KHR_materials_specular" {
+			   name != "KHR_materials_specular" &&
+			   name != "KHR_materials_unlit" {
 				return {}, .UnsupportedGltf
 			}
 		}
