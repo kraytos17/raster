@@ -13,8 +13,8 @@ vec4 :: proc(x, y, z, w: f32) -> simd.f32x4 {
 
 @(private = "file")
 expect_vec4 :: proc(t: ^testing.T, got, want: simd.f32x4, what: string) {
-	g := transmute([4]f32)got
-	w := transmute([4]f32)want
+	g := simd.to_array(got)
+	w := simd.to_array(want)
 	for lane in 0 ..< 4 {
 		testing.expectf(
 			t,
@@ -38,12 +38,12 @@ test_bilinear_blend_matches_scalar :: proc(t: ^testing.T) {
 	fy := vec4(1.0, 0.5, 0.33, 0.0)
 	got := bilinear_blend4(v00, v10, v01, v11, fx, fy)
 
-	a00 := transmute([4]f32)v00
-	a10 := transmute([4]f32)v10
-	a01 := transmute([4]f32)v01
-	a11 := transmute([4]f32)v11
-	afx := transmute([4]f32)fx
-	afy := transmute([4]f32)fy
+	a00 := simd.to_array(v00)
+	a10 := simd.to_array(v10)
+	a01 := simd.to_array(v01)
+	a11 := simd.to_array(v11)
+	afx := simd.to_array(fx)
+	afy := simd.to_array(fy)
 	want: [4]f32
 	for lane in 0 ..< 4 {
 		wx0 := 1 - afx[lane]
@@ -52,7 +52,7 @@ test_bilinear_blend_matches_scalar :: proc(t: ^testing.T) {
 		bottom := a01[lane] * wx0 + a11[lane] * afx[lane]
 		want[lane] = top * wy0 + bottom * afy[lane]
 	}
-	expect_vec4(t, got, transmute(simd.f32x4)want, "blend")
+	expect_vec4(t, got, simd.from_array(want), "blend")
 }
 
 @(test)
@@ -60,13 +60,13 @@ test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
 	low := vec4(0.1, 0.5, 0.0, 1.0)
 	high := vec4(0.9, 0.2, 0.7, 0.3)
 	got := trilinear_mix4(low, high, 0.4)
-	a := transmute([4]f32)low
-	b := transmute([4]f32)high
+	a := simd.to_array(low)
+	b := simd.to_array(high)
 	want: [4]f32
 	for lane in 0 ..< 4 {
 		want[lane] = a[lane] + (b[lane] - a[lane]) * 0.4
 	}
-	expect_vec4(t, got, transmute(simd.f32x4)want, "mix")
+	expect_vec4(t, got, simd.from_array(want), "mix")
 }
 
 @(test)
@@ -74,10 +74,10 @@ test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
 	u := vec4(0.05, 1.31, -0.6, 2.75)
 	v := vec4(0.12, -0.3, 0.93, 1.4)
 	base_x, base_y, frac_x, frac_y := bilinear_coordinates4(u, v, 64, 32)
-	au := transmute([4]f32)u
-	av := transmute([4]f32)v
-	afx := transmute([4]f32)frac_x
-	afy := transmute([4]f32)frac_y
+	au := simd.to_array(u)
+	av := simd.to_array(v)
+	afx := simd.to_array(frac_x)
+	afy := simd.to_array(frac_y)
 	for lane in 0 ..< 4 {
 		wu := au[lane] - math.floor(au[lane])
 		wv := av[lane] - math.floor(av[lane])
@@ -142,7 +142,7 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	tx := vec4(axis[0].x, axis[1].x, axis[2].x, axis[3].x)
 	ty := vec4(axis[0].y, axis[1].y, axis[2].y, axis[3].y)
 	tz := vec4(axis[0].z, axis[1].z, axis[2].z, axis[3].z)
-	tw := transmute(simd.f32x4)w
+	tw := simd.from_array(w)
 	mx := vec4(m[0].x, m[1].x, m[2].x, m[3].x)
 	my := vec4(m[0].y, m[1].y, m[2].y, m[3].y)
 	mz := vec4(m[0].z, m[1].z, m[2].z, m[3].z)
@@ -157,9 +157,9 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 			a.z * m[lane].x + b.z * m[lane].y + n[lane].z * m[lane].z,
 		}
 		want := vmath.normalize(c)
-		gx := transmute([4]f32)ox
-		gy := transmute([4]f32)oy
-		gz := transmute([4]f32)oz
+		gx := simd.to_array(ox)
+		gy := simd.to_array(oy)
+		gz := simd.to_array(oz)
 		testing.expectf(
 			t,
 			gx[lane] == want.x && gy[lane] == want.y && gz[lane] == want.z,
@@ -186,9 +186,9 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 		vmath.dot(n[3], d[3]),
 	)
 	rnx, rny, rnz := reflection4(nx, ny, nz, dx, dy, dz, vd)
-	grx := transmute([4]f32)rnx
-	gry := transmute([4]f32)rny
-	grz := transmute([4]f32)rnz
+	grx := simd.to_array(rnx)
+	gry := simd.to_array(rny)
+	grz := simd.to_array(rnz)
 	for lane in 0 ..< 4 {
 		twice := 2 * vmath.dot(n[lane], d[lane])
 		testing.expect_value(t, grx[lane], n[lane].x * twice - d[lane].x)
@@ -197,8 +197,8 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 	}
 
 	eu, ev := octahedral_encode4(nx, ny, nz)
-	gu := transmute([4]f32)eu
-	gv := transmute([4]f32)ev
+	gu := simd.to_array(eu)
+	gv := simd.to_array(ev)
 	for lane in 0 ..< 4 {
 		want := pbr.octahedral_encode(n[lane])
 		testing.expect_value(t, gu[lane], want.x)
@@ -211,10 +211,10 @@ test_dfg_matches_scalar_fit :: proc(t: ^testing.T) {
 	vd := vec4(0.0, 0.25, 0.7, 1.0)
 	rough := vec4(0.0, 0.3, 0.65, 1.0)
 	gx, gy := brdf_dfg4(vd, rough)
-	agx := transmute([4]f32)gx
-	agy := transmute([4]f32)gy
-	avd := transmute([4]f32)vd
-	ar := transmute([4]f32)rough
+	agx := simd.to_array(gx)
+	agy := simd.to_array(gy)
+	avd := simd.to_array(vd)
+	ar := simd.to_array(rough)
 	for lane in 0 ..< 4 {
 		want := pbr.integrate_brdf_approx(avd[lane], ar[lane])
 		testing.expect_value(t, agx[lane], want.x)
@@ -230,14 +230,14 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 	dot := vec4(-0.5, 0.0, 0.25, 1.0)
 	sun := vec4(0.6, 0.0, 0.6, 0.6)
 	lr, lg, lb := apply_light_dot4(red, green, blue, dot, 0.4, sun)
-	ar := transmute([4]f32)red
-	ag := transmute([4]f32)green
-	ab := transmute([4]f32)blue
-	ad := transmute([4]f32)dot
-	as := transmute([4]f32)sun
-	alr := transmute([4]f32)lr
-	alg := transmute([4]f32)lg
-	alb := transmute([4]f32)lb
+	ar := simd.to_array(red)
+	ag := simd.to_array(green)
+	ab := simd.to_array(blue)
+	ad := simd.to_array(dot)
+	as := simd.to_array(sun)
+	alr := simd.to_array(lr)
+	alg := simd.to_array(lg)
+	alb := simd.to_array(lb)
 	for lane in 0 ..< 4 {
 		diffuse := max(ad[lane], 0)
 		gain := 0.4 + diffuse * as[lane]

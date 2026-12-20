@@ -1,4 +1,3 @@
-#+feature dynamic-literals
 package render
 
 import "core:math"
@@ -17,10 +16,10 @@ import "src:vmath"
 @(private = "file")
 make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -> assets.Mesh {
 	mesh := assets.Mesh{}
-	mesh.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
-	mesh.normals = {normal, normal, normal}
-	mesh.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
-	mesh.indices = {0, 1, 2, 0, 2, 1}
+	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
+	append(&mesh.normals, normal, normal, normal)
+	append(&mesh.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
+	append(&mesh.indices, 0, 1, 2, 0, 2, 1)
 	return mesh
 }
 
@@ -57,7 +56,8 @@ make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
 	}
 	facing := vmath.Vec3{0, 0.6, 0.8}
 	mesh := assets.Mesh{}
-	mesh.positions = {
+	append(
+		&mesh.positions,
 		{-1, -1, 0},
 		{1, -1, 0},
 		{0, 1, 0},
@@ -65,10 +65,19 @@ make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
 		corners[1],
 		corners[2],
 		corners[3],
-	}
-	mesh.normals = {facing, facing, facing, facing, facing, facing, facing}
-	mesh.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
-	mesh.indices = {0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 6, 3, 5, 4, 3, 6, 5}
+	)
+	append(&mesh.normals, facing, facing, facing, facing, facing, facing, facing)
+	append(
+		&mesh.uvs,
+		{0.5, 0.5},
+		{0.5, 0.5},
+		{0.5, 0.5},
+		{0.5, 0.5},
+		{0.5, 0.5},
+		{0.5, 0.5},
+		{0.5, 0.5},
+	)
+	append(&mesh.indices, 0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 6, 3, 5, 4, 3, 6, 5)
 	return mesh
 }
 
@@ -827,11 +836,11 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 @(private = "file")
 make_color_tint_triangle :: proc(tint: vmath.Vec4) -> assets.Mesh {
 	mesh := assets.Mesh{}
-	mesh.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
-	mesh.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
-	mesh.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
-	mesh.colors = {tint, tint, tint}
-	mesh.indices = {0, 1, 2, 0, 2, 1}
+	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
+	append(&mesh.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
+	append(&mesh.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
+	append(&mesh.colors, tint, tint, tint)
+	append(&mesh.indices, 0, 1, 2, 0, 2, 1)
 	return mesh
 }
 
@@ -1225,24 +1234,25 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 	single := assets.Mesh{}
 	defer assets.mesh_destroy(&single)
-	single.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
-	single.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
-	single.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
-	single.indices = {0, 1, 2}
+	append(&single.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
+	append(&single.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
+	append(&single.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
+	append(&single.indices, 0, 1, 2)
 
 	double := assets.Mesh{}
 	defer assets.mesh_destroy(&double)
-	double.positions = {
+	append(
+		&double.positions,
 		{-1, -1, 0},
 		{1, -1, 0},
 		{0, 1, 0},
 		{-0.9, -0.9, 0.5},
 		{0.9, -0.9, 0.5},
 		{0, 0.9, 0.5},
-	}
-	double.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
-	double.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
-	double.indices = {0, 1, 2, 3, 4, 5}
+	)
+	append(&double.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
+	append(&double.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
+	append(&double.indices, 0, 1, 2, 3, 4, 5)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
 	defer memory.texture_destroy(&texture)
@@ -1371,7 +1381,7 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 		uv = {0.25, 0}
 	}
 
-	mesh.uv1s = {{0.75, 0}, {0.75, 0}, {0.75, 0}}
+	append(&mesh.uv1s, {0.75, 0}, {0.75, 0}, {0.75, 0})
 	texture, texture_err := memory.texture_init(
 		2,
 		1,
@@ -1862,10 +1872,10 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		intensity = 0.6,
 		direction = vmath.normalize(vmath.Vec3{0, -3, -4}),
 	}
-	dir_lights := []assets.Gltf_Light{dir_light}
+	dir_lights := [1]assets.Gltf_Light{dir_light}
 	dir_textures := Pbr_Scene_Textures {
 		base   = &base,
-		lights = dir_lights,
+		lights = dir_lights[:],
 	}
 	dir_frame := render_pbr_anchor(
 		t,
@@ -1880,13 +1890,13 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	)
 	defer memory.framebuffer_destroy(&dir_frame)
 
-	point_lights := []assets.Gltf_Light {
+	point_lights := [2]assets.Gltf_Light {
 		dir_light,
 		{kind = .Point, color = {1, 1, 1}, intensity = 100, position = {0, 5, 0}},
 	}
 	point_textures := Pbr_Scene_Textures {
 		base   = &base,
-		lights = point_lights,
+		lights = point_lights[:],
 	}
 	point_frame := render_pbr_anchor(
 		t,

@@ -1,4 +1,3 @@
-#+feature dynamic-literals
 package render
 
 import "core:mem"
@@ -217,12 +216,11 @@ test_tiled_repeat_render_allocates_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, base_err, memory.Texture_Error.None)
 	defer memory.texture_destroy(&base)
 
-	mesh := assets.Mesh {
-		positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}},
-		normals   = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
-		uvs       = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}},
-		indices   = {0, 1, 2, 0, 2, 1},
-	}
+	mesh := assets.Mesh{}
+	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
+	append(&mesh.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
+	append(&mesh.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
+	append(&mesh.indices, 0, 1, 2, 0, 2, 1)
 	defer assets.mesh_destroy(&mesh)
 
 	textures := Pbr_Scene_Textures {

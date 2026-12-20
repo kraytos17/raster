@@ -153,13 +153,13 @@ brdf_dfg4 :: proc(view_dot, roughness: simd.f32x4) -> (dfg_x, dfg_y: simd.f32x4)
 	r_y := 0.0425 - 0.0275 * rough
 	r_z := 1.04 - 0.572 * rough
 	r_w := -0.04 + 0.022 * rough
-	exponent := transmute([4]f32)(-9.28 * nv)
+	exponent := simd.to_array((-9.28 * nv))
 	fitted: [4]f32
 	for lane in 0 ..< 4 {
 		fitted[lane] = linalg.exp2(exponent[lane])
 	}
 
-	exp_fit := transmute(simd.f32x4)fitted
+	exp_fit := simd.from_array(fitted)
 	r_x_sq := r_x * r_x
 	a004 := simd.min(r_x_sq, exp_fit) * r_x + r_y
 	dfg_x = simd.max(-1.04 * a004 + r_z, 0)

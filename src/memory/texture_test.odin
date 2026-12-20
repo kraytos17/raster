@@ -71,6 +71,15 @@ test_bilinear_blending_rounds_half_up_and_wraps :: proc(t: ^testing.T) {
 	testing.expect_value(t, texture_sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFBFBFBF))
 }
 
+// Verbatim copy of the deleted texture_sample_nearest body, kept as a
+// test oracle for wrap/filter expectations.
+nearest_texel :: proc(tex: ^Texture2D, u, v: f32, mip_level := 0) -> u32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
+	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
+	return mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+}
+
 @(test)
 test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
 	cols := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
@@ -83,13 +92,13 @@ test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
 	testing.expect_value(t, texture_sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, texture_sample_trilinear(&tex, 1.5, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, texture_sample_trilinear(&tex, -3, 0.5, 0), u32(0xFF000000))
-	testing.expect_value(t, texture_sample_nearest(&tex, 1.1, 0.1), u32(0xFFFFFFFF))
-	testing.expect_value(t, texture_sample_nearest(&tex, -0.9, 0.1), u32(0xFF000000))
+	testing.expect_value(t, nearest_texel(&tex, 1.1, 0.1), u32(0xFFFFFFFF))
+	testing.expect_value(t, nearest_texel(&tex, -0.9, 0.1), u32(0xFF000000))
 
 	tex.wrap_s = .Mirrored_Repeat
 	testing.expect_value(t, texture_sample_trilinear(&tex, 1.125, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, texture_sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFF000000))
-	testing.expect_value(t, texture_sample_nearest(&tex, -0.9, 0.1), u32(0xFFFFFFFF))
+	testing.expect_value(t, nearest_texel(&tex, -0.9, 0.1), u32(0xFFFFFFFF))
 
 	tex.wrap_s = .Repeat
 	testing.expect_value(t, texture_sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFFBFBFBF))
@@ -123,8 +132,8 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 		for mode in modes {
 			tex.wrap_s = mode[0]
 			tex.wrap_t = mode[1]
-			quad := texture_sample_trilinear_quad4(&tex, u, v, 0)
-			rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, 0)
+			quad := texture_sample_trilinear_quad4_lod(&tex, u, v, 0)
+			rgb := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
 			for lane in 0 ..< 4 {
 				testing.expect_value(
 					t,
@@ -158,7 +167,7 @@ test_mag_nearest_overrides_bilinear :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		texture_sample_trilinear(&tex, 0.5, 0.5, 0),
-		texture_sample_nearest(&tex, 0.5, 0.5, 0),
+		nearest_texel(&tex, 0.5, 0.5, 0),
 	)
 
 	tex.mag_filter = .Linear
@@ -192,12 +201,12 @@ test_min_nearest_mipmap_nearest_rounds :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		texture_sample_trilinear(&tex, 0.375, 0.5, 0.6),
-		texture_sample_nearest(&tex, 0.375, 0.5, 1),
+		nearest_texel(&tex, 0.375, 0.5, 1),
 	)
 	testing.expect_value(
 		t,
 		texture_sample_trilinear(&tex, 0.375, 0.5, 0.4),
-		texture_sample_nearest(&tex, 0.375, 0.5, 0),
+		nearest_texel(&tex, 0.375, 0.5, 0),
 	)
 }
 
@@ -215,8 +224,8 @@ test_filter_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 		defer texture_destroy(&tex)
 
 		tex.mag_filter = .Nearest
-		quad := texture_sample_trilinear_quad4(&tex, u, v, 0)
-		rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, 0)
+		quad := texture_sample_trilinear_quad4_lod(&tex, u, v, 0)
+		rgb := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
 		for lane in 0 ..< 4 {
 			testing.expect_value(
 				t,
@@ -252,10 +261,10 @@ test_anisotropy_one_matches_isotropic :: proc(t: ^testing.T) {
 		lod := mip_lod(derivs, 4, 4)
 		for value in ([2]f32{1, 0}) {
 			tex.anisotropy = value
-			rgb := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
-			ref_rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, lod)
-			packed := texture_sample_trilinear_quad4_aniso(&tex, u, v, derivs)
-			ref_packed := texture_sample_trilinear_quad4(&tex, u, v, lod)
+			rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, derivs)
+			ref_rgb := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
+			packed := texture_sample_trilinear_quad4(&tex, u, v, derivs)
+			ref_packed := texture_sample_trilinear_quad4_lod(&tex, u, v, lod)
 			for lane in 0 ..< 4 {
 				testing.expect_value(t, rgb[lane], ref_rgb[lane])
 				testing.expect_value(t, packed[lane], ref_packed[lane])
@@ -281,7 +290,7 @@ test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
 		duv_dx = {0.25, 0},
 		duv_dy = {0, 0.001},
 	}
-	got := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
+	got := texture_sample_trilinear_rgb_quad4(&tex, u, v, derivs)
 
 	expected: [4]vmath.Vec3
 	for i in 0 ..< 16 {
@@ -290,7 +299,7 @@ test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
 		for lane in 0 ..< 4 {
 			u_off[lane] = u[lane] + off_x
 		}
-		s := texture_sample_trilinear_rgb_quad4(&tex, u_off, v, 0)
+		s := texture_sample_trilinear_rgb_quad4_lod(&tex, u_off, v, 0)
 		for lane in 0 ..< 4 {
 			expected[lane] += s[lane]
 		}
@@ -300,7 +309,7 @@ test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
 		testing.expect_value(t, got[lane], expected[lane])
 	}
 
-	iso := texture_sample_trilinear_rgb_quad4(&tex, u, v, mip_lod(derivs, 4, 4))
+	iso := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, mip_lod(derivs, 4, 4))
 	differs := false
 	for lane in 0 ..< 4 {
 		if got[lane] != iso[lane] {
@@ -328,8 +337,8 @@ test_anisotropy_ineligible_filters_fall_back :: proc(t: ^testing.T) {
 		duv_dx = {0.3, 0.1},
 		duv_dy = {0.05, 0.4},
 	}
-	got := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
-	ref := texture_sample_trilinear_rgb_quad4(&tex, u, v, mip_lod(derivs, 4, 4))
+	got := texture_sample_trilinear_rgb_quad4(&tex, u, v, derivs)
+	ref := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, mip_lod(derivs, 4, 4))
 	for lane in 0 ..< 4 {
 		testing.expect_value(t, got[lane], ref[lane])
 	}
@@ -432,8 +441,8 @@ test_mip_chain_reaches_1x1_and_nearest_wraps :: proc(t: ^testing.T) {
 	testing.expect_value(t, tex.levels[1].width, 2)
 	testing.expect_value(t, tex.levels[2].width, 1)
 	testing.expect_value(t, tex.levels[2].height, 1)
-	testing.expect_value(t, texture_sample_nearest(&tex, 0.1, 0.1), u32(0xFF000000))
-	testing.expect_value(t, texture_sample_nearest(&tex, 1.1, -0.9), u32(0xFF000000))
+	testing.expect_value(t, nearest_texel(&tex, 0.1, 0.1), u32(0xFF000000))
+	testing.expect_value(t, nearest_texel(&tex, 1.1, -0.9), u32(0xFF000000))
 }
 
 @(test)
@@ -461,7 +470,7 @@ test_quad_trilinear_matches_four_scalar_samples :: proc(t: ^testing.T) {
 
 	qu := [4]f32{0.125, 0.375, 0.625, 0.875}
 	qv := [4]f32{0.25, 0.5, 0.75, 1.25}
-	quad := texture_sample_trilinear_quad4(&tex, qu, qv, 0.5)
+	quad := texture_sample_trilinear_quad4_lod(&tex, qu, qv, 0.5)
 	for lane in 0 ..< 4 {
 		testing.expect_value(
 			t,
@@ -472,7 +481,7 @@ test_quad_trilinear_matches_four_scalar_samples :: proc(t: ^testing.T) {
 
 	// Uniform quad matches one scalar sample at the same point.
 	scalar := texture_sample_trilinear(&tex, 0.37, 0.82, 0.35)
-	uniform := texture_sample_trilinear_quad4(
+	uniform := texture_sample_trilinear_quad4_lod(
 		&tex,
 		{0.37, 0.37, 0.37, 0.37},
 		{0.82, 0.82, 0.82, 0.82},
@@ -511,7 +520,7 @@ test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
 		u := [4]f32{0.05, 0.31, 0.77, -0.6}
 		v := [4]f32{0.12, 0.5, 0.93, 1.4}
 		for lod in ([3]f32{0, 0.4, 1.5}) {
-			rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, lod)
+			rgb := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
 			for lane in 0 ..< 4 {
 				ref := texture_sample_trilinear_linear(&tex, u[lane], v[lane], lod)
 				testing.expectf(
@@ -565,7 +574,7 @@ test_rgb_quad4_per_lane_lod_matches_scalar :: proc(t: ^testing.T) {
 				v,
 				[4]f32{lod, lod, lod, lod},
 			)
-			ref := texture_sample_trilinear_rgb_quad4(&tex, u, v, lod)
+			ref := texture_sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
 			testing.expect_value(t, fast, ref)
 		}
 

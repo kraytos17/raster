@@ -161,7 +161,7 @@ floor_quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: 
 
 @(private)
 floor_quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
-	return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
+	return simd.to_array((simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2))
 }
 
 // Constant vertex color interpolates to itself exactly; the weighted sum
@@ -525,7 +525,7 @@ store_diffuse_quad :: proc(
 	}
 
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
-	packed := memory.texture_sample_trilinear_quad4(shader.texture, base_u, base_v, lod)
+	packed := memory.texture_sample_trilinear_quad4_lod(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
 	ndotl: [4]f32
 	lane_sun: [4]f32
@@ -549,12 +549,12 @@ store_diffuse_quad :: proc(
 	// One normalize + dot per lane shared by the shadow slope and the
 	// diffuse term; the light application and packing run wide.
 	lit_red, lit_green, lit_blue := wide.apply_light_dot4(
-		transmute(simd.f32x4)red,
-		transmute(simd.f32x4)green,
-		transmute(simd.f32x4)blue,
-		transmute(simd.f32x4)ndotl,
+		simd.from_array(red),
+		simd.from_array(green),
+		simd.from_array(blue),
+		simd.from_array(ndotl),
 		shader.ambient,
-		transmute(simd.f32x4)lane_sun,
+		simd.from_array(lane_sun),
 	)
 	color_r := [4]f32 {
 		samples[0].color.x,
@@ -575,13 +575,13 @@ store_diffuse_quad :: proc(
 		samples[3].color.z,
 	}
 
-	lit_red *= transmute(simd.f32x4)color_r
-	lit_green *= transmute(simd.f32x4)color_g
-	lit_blue *= transmute(simd.f32x4)color_b
+	lit_red *= simd.from_array(color_r)
+	lit_green *= simd.from_array(color_g)
+	lit_blue *= simd.from_array(color_b)
 	if hdr != nil {
-		lit_r := transmute([4]f32)lit_red
-		lit_g := transmute([4]f32)lit_green
-		lit_b := transmute([4]f32)lit_blue
+		lit_r := simd.to_array(lit_red)
+		lit_g := simd.to_array(lit_green)
+		lit_b := simd.to_array(lit_blue)
 		for lane in 0 ..< 4 {
 			if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
 				continue
@@ -1274,7 +1274,7 @@ store_pbr_quad :: proc(
 	)
 	apply_uv_transform(&trans_u, &trans_v, shader.material.transmission_transform)
 
-	sampled_base := memory.texture_sample_trilinear_rgb_quad4_aniso(
+	sampled_base := memory.texture_sample_trilinear_rgb_quad4(
 		shader.texture,
 		base_u,
 		base_v,
@@ -1283,7 +1283,7 @@ store_pbr_quad :: proc(
 
 	sampled_mr: [4]vmath.Vec3
 	if shader.metallic_roughness_texture != nil {
-		sampled_mr = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_mr = memory.texture_sample_trilinear_rgb_quad4(
 			shader.metallic_roughness_texture,
 			mr_u,
 			mr_v,
@@ -1294,7 +1294,7 @@ store_pbr_quad :: proc(
 	sampled_normal: [4]vmath.Vec3
 	use_normal_map := shader.normal_map != nil
 	if use_normal_map {
-		sampled_normal = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_normal = memory.texture_sample_trilinear_rgb_quad4(
 			shader.normal_map,
 			normal_u,
 			normal_v,
@@ -1304,7 +1304,7 @@ store_pbr_quad :: proc(
 
 	sampled_emissive: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.emissive_texture != nil {
-		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4(
 			shader.emissive_texture,
 			emissive_u,
 			emissive_v,
@@ -1314,7 +1314,7 @@ store_pbr_quad :: proc(
 
 	sampled_occlusion: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.occlusion_texture != nil {
-		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4(
 			shader.occlusion_texture,
 			occlusion_u,
 			occlusion_v,
@@ -1324,7 +1324,7 @@ store_pbr_quad :: proc(
 
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
-		packed_alpha := memory.texture_sample_trilinear_quad4_aniso(
+		packed_alpha := memory.texture_sample_trilinear_quad4(
 			shader.texture,
 			base_u,
 			base_v,
@@ -1337,7 +1337,7 @@ store_pbr_quad :: proc(
 
 	sampled_coat: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.clearcoat_texture != nil {
-		sampled_coat = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_coat = memory.texture_sample_trilinear_rgb_quad4(
 			shader.clearcoat_texture,
 			coat_u,
 			coat_v,
@@ -1347,7 +1347,7 @@ store_pbr_quad :: proc(
 
 	sampled_coat_rough: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.clearcoat_roughness_texture != nil {
-		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4(
 			shader.clearcoat_roughness_texture,
 			coat_rough_u,
 			coat_rough_v,
@@ -1357,7 +1357,7 @@ store_pbr_quad :: proc(
 
 	sampled_specular: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.specular_texture != nil {
-		sampled_specular = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_specular = memory.texture_sample_trilinear_rgb_quad4(
 			shader.specular_texture,
 			spec_u,
 			spec_v,
@@ -1367,7 +1367,7 @@ store_pbr_quad :: proc(
 
 	sampled_spec_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.specular_color_texture != nil {
-		sampled_spec_color = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_spec_color = memory.texture_sample_trilinear_rgb_quad4(
 			shader.specular_color_texture,
 			spec_color_u,
 			spec_color_v,
@@ -1377,7 +1377,7 @@ store_pbr_quad :: proc(
 
 	sampled_sheen_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.sheen_color_texture != nil {
-		sampled_sheen_color = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_sheen_color = memory.texture_sample_trilinear_rgb_quad4(
 			shader.sheen_color_texture,
 			sheen_color_u,
 			sheen_color_v,
@@ -1387,7 +1387,7 @@ store_pbr_quad :: proc(
 
 	sampled_irid: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.iridescence_texture != nil {
-		sampled_irid = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_irid = memory.texture_sample_trilinear_rgb_quad4(
 			shader.iridescence_texture,
 			irid_u,
 			irid_v,
@@ -1397,7 +1397,7 @@ store_pbr_quad :: proc(
 
 	sampled_transmission: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.transmission_factor_texture != nil {
-		sampled_transmission = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_transmission = memory.texture_sample_trilinear_rgb_quad4(
 			shader.transmission_factor_texture,
 			trans_u,
 			trans_v,
@@ -1407,7 +1407,7 @@ store_pbr_quad :: proc(
 
 	sampled_irid_thick: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.iridescence_thickness_texture != nil {
-		sampled_irid_thick = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_irid_thick = memory.texture_sample_trilinear_rgb_quad4(
 			shader.iridescence_thickness_texture,
 			irid_thick_u,
 			irid_thick_v,
@@ -1417,7 +1417,7 @@ store_pbr_quad :: proc(
 
 	sampled_aniso: [4]vmath.Vec3 = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
 	if shader.anisotropy_texture != nil {
-		sampled_aniso = memory.texture_sample_trilinear_rgb_quad4_aniso(
+		sampled_aniso = memory.texture_sample_trilinear_rgb_quad4(
 			shader.anisotropy_texture,
 			aniso_u,
 			aniso_v,
@@ -1428,7 +1428,7 @@ store_pbr_quad :: proc(
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
 	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
 	if shader.sheen_roughness_texture != nil {
-		packed := memory.texture_sample_trilinear_quad4_aniso(
+		packed := memory.texture_sample_trilinear_quad4(
 			shader.sheen_roughness_texture,
 			sheen_rough_u,
 			sheen_rough_v,
@@ -1456,21 +1456,21 @@ store_pbr_quad :: proc(
 		}
 
 		pox, poy, poz := wide.perturb_normals4(
-			transmute(simd.f32x4)pnx,
-			transmute(simd.f32x4)pny,
-			transmute(simd.f32x4)pnz,
-			transmute(simd.f32x4)ptx,
-			transmute(simd.f32x4)pty,
-			transmute(simd.f32x4)ptz,
-			transmute(simd.f32x4)ptw,
-			transmute(simd.f32x4)pmx,
-			transmute(simd.f32x4)pmy,
-			transmute(simd.f32x4)pmz,
+			simd.from_array(pnx),
+			simd.from_array(pny),
+			simd.from_array(pnz),
+			simd.from_array(ptx),
+			simd.from_array(pty),
+			simd.from_array(ptz),
+			simd.from_array(ptw),
+			simd.from_array(pmx),
+			simd.from_array(pmy),
+			simd.from_array(pmz),
 		)
 
-		ox := transmute([4]f32)pox
-		oy := transmute([4]f32)poy
-		oz := transmute([4]f32)poz
+		ox := simd.to_array(pox)
+		oy := simd.to_array(poy)
+		oz := simd.to_array(poz)
 		for lane in 0 ..< 4 {
 			surf_normals[lane] = {ox[lane], oy[lane], oz[lane]}
 		}
@@ -1600,29 +1600,29 @@ store_pbr_quad :: proc(
 			vdx[lane], vdy[lane], vdz[lane] = vd.x, vd.y, vd.z
 		}
 
-		dfg_x, dfg_y := wide.brdf_dfg4(transmute(simd.f32x4)view_dot, transmute(simd.f32x4)rough)
+		dfg_x, dfg_y := wide.brdf_dfg4(simd.from_array(view_dot), simd.from_array(rough))
 		rnx, rny, rnz := wide.reflection4(
-			transmute(simd.f32x4)snx,
-			transmute(simd.f32x4)sny,
-			transmute(simd.f32x4)snz,
-			transmute(simd.f32x4)vdx,
-			transmute(simd.f32x4)vdy,
-			transmute(simd.f32x4)vdz,
-			transmute(simd.f32x4)view_dot,
+			simd.from_array(snx),
+			simd.from_array(sny),
+			simd.from_array(snz),
+			simd.from_array(vdx),
+			simd.from_array(vdy),
+			simd.from_array(vdz),
+			simd.from_array(view_dot),
 		)
 		eu, ev := wide.octahedral_encode4(
-			transmute(simd.f32x4)snx,
-			transmute(simd.f32x4)sny,
-			transmute(simd.f32x4)snz,
+			simd.from_array(snx),
+			simd.from_array(sny),
+			simd.from_array(snz),
 		)
 
 		su, sv := wide.octahedral_encode4(rnx, rny, rnz)
-		ax := transmute([4]f32)dfg_x
-		ay := transmute([4]f32)dfg_y
-		eu_arr := transmute([4]f32)eu
-		ev_arr := transmute([4]f32)ev
-		su_arr := transmute([4]f32)su
-		sv_arr := transmute([4]f32)sv
+		ax := simd.to_array(dfg_x)
+		ay := simd.to_array(dfg_y)
+		eu_arr := simd.to_array(eu)
+		ev_arr := simd.to_array(ev)
+		su_arr := simd.to_array(su)
+		sv_arr := simd.to_array(sv)
 		env_u, env_v: [4]f32
 		spec_u1, spec_v1: [4]f32
 		for lane in 0 ..< 4 {
@@ -1633,7 +1633,7 @@ store_pbr_quad :: proc(
 			spec_v1[lane] = sv_arr[lane]
 		}
 
-		sampled_irradiance := memory.texture_sample_trilinear_rgb_quad4(
+		sampled_irradiance := memory.texture_sample_trilinear_rgb_quad4_lod(
 			&ibl.irradiance,
 			env_u,
 			env_v,
@@ -1686,12 +1686,12 @@ store_pbr_quad :: proc(
 					coat_lods,
 				)
 				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
-					transmute(simd.f32x4)view_dot,
-					transmute(simd.f32x4)coat_roughs,
+					simd.from_array(view_dot),
+					simd.from_array(coat_roughs),
 				)
 
-				coat_xx := transmute([4]f32)coat_dfg_x
-				coat_xy := transmute([4]f32)coat_dfg_y
+				coat_xx := simd.to_array(coat_dfg_x)
+				coat_xy := simd.to_array(coat_dfg_y)
 				for lane in 0 ..< 4 {
 					if quad.visible_mask & (1 << uint(lane)) == 0 {
 						continue
@@ -1706,18 +1706,18 @@ store_pbr_quad :: proc(
 			} else {
 				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
 				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
-				sampled_coat1 := memory.texture_sample_trilinear_rgb_quad4(
+				sampled_coat1 := memory.texture_sample_trilinear_rgb_quad4_lod(
 					&ibl.specular,
 					spec_u1,
 					spec_v1,
 					coat_lod,
 				)
 
-				coat_vdot := transmute(simd.f32x4)view_dot
+				coat_vdot := simd.from_array(view_dot)
 				coat_rough := simd.f32x4(coat_roughness)
 				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
-				coat_xx := transmute([4]f32)coat_dfg_x
-				coat_xy := transmute([4]f32)coat_dfg_y
+				coat_xx := simd.to_array(coat_dfg_x)
+				coat_xy := simd.to_array(coat_dfg_y)
 				for lane in 0 ..< 4 {
 					if quad.visible_mask & (1 << uint(lane)) == 0 {
 						continue
