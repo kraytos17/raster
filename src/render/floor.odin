@@ -15,31 +15,33 @@ Floor_Shading :: enum {
 }
 
 Floor_Shader :: struct {
-	model_view_projection:       vmath.Mat4f,
-	light_view_projection:       vmath.Mat4f,
-	texture:                     ^memory.Texture2D,
-	shadow_map:                  ^Shadow_Map, // nil disables shadowing
-	sun_direction:               vmath.Vec3f, // unit, from surface toward the sun
-	ambient:                     f32,
-	sun_scale:                   f32,
-	shadow_bias:                 f32,
-	shadow_slope:                f32,
+	model_view_projection:         vmath.Mat4f,
+	light_view_projection:         vmath.Mat4f,
+	texture:                       ^memory.Texture2D,
+	shadow_map:                    ^Shadow_Map, // nil disables shadowing
+	sun_direction:                 vmath.Vec3f, // unit, from surface toward the sun
+	ambient:                       f32,
+	sun_scale:                     f32,
+	shadow_bias:                   f32,
+	shadow_slope:                  f32,
 	// PBR uniforms below; ignored on the diffuse path.
-	shading:                     Floor_Shading,
-	material:                    pbr.Material,
-	metallic_roughness_texture:  ^memory.Texture2D, // nil disables the MR map
-	normal_map:                  ^memory.Texture2D, // nil disables normal mapping
-	emissive_texture:            ^memory.Texture2D, // nil = factor only
-	occlusion_texture:           ^memory.Texture2D, // nil = no occlusion
-	clearcoat_texture:           ^memory.Texture2D, // nil = factor only (B channel)
-	clearcoat_roughness_texture: ^memory.Texture2D, // nil = factor only (G channel)
-	specular_texture:            ^memory.Texture2D, // nil = factor only (B channel)
-	specular_color_texture:      ^memory.Texture2D, // nil = factor only (RGB)
-	sheen_color_texture:         ^memory.Texture2D, // nil = factor only (RGB)
-	sheen_roughness_texture:     ^memory.Texture2D, // nil = factor only (A channel)
-	anisotropy_texture:          ^memory.Texture2D, // nil = factor only (RG direction, B strength)
-	environment:                 ^assets.Ibl_Environment, // nil disables IBL
-	eye_position:                vmath.Vec3f,
+	shading:                       Floor_Shading,
+	material:                      pbr.Material,
+	metallic_roughness_texture:    ^memory.Texture2D, // nil disables the MR map
+	normal_map:                    ^memory.Texture2D, // nil disables normal mapping
+	emissive_texture:              ^memory.Texture2D, // nil = factor only
+	occlusion_texture:             ^memory.Texture2D, // nil = no occlusion
+	clearcoat_texture:             ^memory.Texture2D, // nil = factor only (B channel)
+	clearcoat_roughness_texture:   ^memory.Texture2D, // nil = factor only (G channel)
+	specular_texture:              ^memory.Texture2D, // nil = factor only (B channel)
+	specular_color_texture:        ^memory.Texture2D, // nil = factor only (RGB)
+	sheen_color_texture:           ^memory.Texture2D, // nil = factor only (RGB)
+	sheen_roughness_texture:       ^memory.Texture2D, // nil = factor only (A channel)
+	anisotropy_texture:            ^memory.Texture2D, // nil = factor only (RG direction, B strength)
+	iridescence_texture:           ^memory.Texture2D, // nil = factor only (R strength)
+	iridescence_thickness_texture: ^memory.Texture2D, // nil = thickness maximum (G)
+	environment:                   ^assets.Ibl_Environment, // nil disables IBL
+	eye_position:                  vmath.Vec3f,
 }
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
@@ -1116,6 +1118,16 @@ store_pbr_quad :: proc(
 		aniso_u, aniso_v = u1, v1
 	}
 
+	irid_u, irid_v := u, v
+	if shader.material.iridescence_texcoord == 1 {
+		irid_u, irid_v = u1, v1
+	}
+
+	irid_thick_u, irid_thick_v := u, v
+	if shader.material.iridescence_thickness_texcoord == 1 {
+		irid_thick_u, irid_thick_v = u1, v1
+	}
+
 	sheen_rough_u, sheen_rough_v := u, v
 	if shader.material.sheen_roughness_texcoord == 1 {
 		sheen_rough_u, sheen_rough_v = u1, v1
@@ -1133,6 +1145,13 @@ store_pbr_quad :: proc(
 	apply_uv_transform(&sheen_color_u, &sheen_color_v, shader.material.sheen_color_transform)
 	apply_uv_transform(&sheen_rough_u, &sheen_rough_v, shader.material.sheen_roughness_transform)
 	apply_uv_transform(&aniso_u, &aniso_v, shader.material.anisotropy_transform)
+	apply_uv_transform(&irid_u, &irid_v, shader.material.iridescence_transform)
+	apply_uv_transform(
+		&irid_thick_u,
+		&irid_thick_v,
+		shader.material.iridescence_thickness_transform,
+	)
+
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
@@ -1229,6 +1248,26 @@ store_pbr_quad :: proc(
 			shader.sheen_color_texture,
 			sheen_color_u,
 			sheen_color_v,
+			lod,
+		)
+	}
+
+	sampled_irid: [4]vmath.Vec3f = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
+	if shader.iridescence_texture != nil {
+		sampled_irid = memory.texture_sample_trilinear_rgb_quad4(
+			shader.iridescence_texture,
+			irid_u,
+			irid_v,
+			lod,
+		)
+	}
+
+	sampled_irid_thick: [4]vmath.Vec3f = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
+	if shader.iridescence_thickness_texture != nil {
+		sampled_irid_thick = memory.texture_sample_trilinear_rgb_quad4(
+			shader.iridescence_thickness_texture,
+			irid_thick_u,
+			irid_thick_v,
 			lod,
 		)
 	}
@@ -1351,10 +1390,23 @@ store_pbr_quad :: proc(
 		resolved_quads[lane].sheen_roughness_factor = vmath.saturate(
 			resolved_quads[lane].sheen_roughness_factor * sampled_sheen_rough_a[lane],
 		)
+		if shader.iridescence_texture != nil {
+			resolved_quads[lane].iridescence = vmath.saturate(
+				resolved_quads[lane].iridescence * sampled_irid[lane].x,
+			)
+		}
+		if shader.iridescence_thickness_texture != nil {
+			resolved_quads[lane].iridescence_thickness = vmath.lerp(
+				resolved_quads[lane].iridescence_thickness_minimum,
+				resolved_quads[lane].iridescence_thickness_maximum,
+				sampled_irid_thick[lane].y,
+			)
+		}
 		if shader.anisotropy_texture != nil {
 			resolved_quads[lane].anisotropy = vmath.saturate(
 				resolved_quads[lane].anisotropy * sampled_aniso[lane].z,
 			)
+
 			aniso_dir2 := vmath.Vec2f{sampled_aniso[lane].x * 2 - 1, sampled_aniso[lane].y * 2 - 1}
 			aniso_len2 := aniso_dir2.x * aniso_dir2.x + aniso_dir2.y * aniso_dir2.y
 			if aniso_len2 > 0 {

@@ -1820,6 +1820,61 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_iridescence_changes_highlight :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	plain_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	irid_mat := plain_mat
+	irid_mat.iridescence = 1
+	irid_mat.iridescence_ior = 1.3
+	irid_mat.iridescence_thickness_maximum = 400
+
+	plain := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain)
+	irid := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		irid_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&irid)
+
+	differs := false
+	for i in 0 ..< len(plain.color) {
+		if plain.color[i] != irid.color[i] {
+			differs = true
+			break
+		}
+	}
+	testing.expect(t, differs, "iridescence changes the highlight")
+}
+
+@(test)
 test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)

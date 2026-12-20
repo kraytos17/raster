@@ -13,33 +13,37 @@ Ibl_Environment :: struct {
 }
 
 Loaded_Pbr_Material :: struct {
-	factors:                         pbr.Material,
-	base_color_texture:              memory.Texture2D,
-	metallic_roughness_texture:      memory.Texture2D,
-	normal_map_texture:              memory.Texture2D,
-	emissive_texture:                memory.Texture2D,
-	occlusion_texture:               memory.Texture2D,
-	clearcoat_texture:               memory.Texture2D,
-	clearcoat_roughness_texture:     memory.Texture2D,
-	specular_texture:                memory.Texture2D,
-	specular_color_texture:          memory.Texture2D,
-	sheen_color_texture:             memory.Texture2D,
-	sheen_roughness_texture:         memory.Texture2D,
-	anisotropy_texture:              memory.Texture2D,
-	environment:                     Ibl_Environment,
-	has_base_color_texture:          bool,
-	has_metallic_roughness_texture:  bool,
-	has_normal_map_texture:          bool,
-	has_emissive_texture:            bool,
-	has_occlusion_texture:           bool,
-	has_clearcoat_texture:           bool,
-	has_clearcoat_roughness_texture: bool,
-	has_specular_texture:            bool,
-	has_specular_color_texture:      bool,
-	has_sheen_color_texture:         bool,
-	has_sheen_roughness_texture:     bool,
-	has_anisotropy_texture:          bool,
-	has_environment:                 bool,
+	factors:                           pbr.Material,
+	base_color_texture:                memory.Texture2D,
+	metallic_roughness_texture:        memory.Texture2D,
+	normal_map_texture:                memory.Texture2D,
+	emissive_texture:                  memory.Texture2D,
+	occlusion_texture:                 memory.Texture2D,
+	clearcoat_texture:                 memory.Texture2D,
+	clearcoat_roughness_texture:       memory.Texture2D,
+	specular_texture:                  memory.Texture2D,
+	specular_color_texture:            memory.Texture2D,
+	sheen_color_texture:               memory.Texture2D,
+	sheen_roughness_texture:           memory.Texture2D,
+	anisotropy_texture:                memory.Texture2D,
+	iridescence_texture:               memory.Texture2D,
+	iridescence_thickness_texture:     memory.Texture2D,
+	environment:                       Ibl_Environment,
+	has_base_color_texture:            bool,
+	has_metallic_roughness_texture:    bool,
+	has_normal_map_texture:            bool,
+	has_emissive_texture:              bool,
+	has_occlusion_texture:             bool,
+	has_clearcoat_texture:             bool,
+	has_clearcoat_roughness_texture:   bool,
+	has_specular_texture:              bool,
+	has_specular_color_texture:        bool,
+	has_sheen_color_texture:           bool,
+	has_sheen_roughness_texture:       bool,
+	has_anisotropy_texture:            bool,
+	has_iridescence_texture:           bool,
+	has_iridescence_thickness_texture: bool,
+	has_environment:                   bool,
 }
 
 ibl_environment_destroy :: proc(env: ^Ibl_Environment) {
@@ -74,6 +78,12 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 	}
 	if material.has_sheen_color_texture {
 		memory.texture_destroy(&material.sheen_color_texture)
+	}
+	if material.has_iridescence_texture {
+		memory.texture_destroy(&material.iridescence_texture)
+	}
+	if material.has_iridescence_thickness_texture {
+		memory.texture_destroy(&material.iridescence_thickness_texture)
 	}
 	if material.has_anisotropy_texture {
 		memory.texture_destroy(&material.anisotropy_texture)

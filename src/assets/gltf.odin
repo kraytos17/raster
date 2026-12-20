@@ -3563,14 +3563,14 @@ gltf_decode_material :: proc(
 				loaded_pbr_material_destroy(&material)
 				return {}, strength_err
 			}
-			
+
 			material.factors.anisotropy = vmath.saturate(f32(strength))
 			rotation, rotation_err := gltf_factor_number(aniso, "anisotropyRotation", 0)
 			if rotation_err != .None {
 				loaded_pbr_material_destroy(&material)
 				return {}, rotation_err
 			}
-			
+
 			material.factors.anisotropy_rotation = f32(rotation)
 			if info_value, has_info := gltf_field(aniso, "anisotropyTexture"); has_info {
 				info, info_ok := gltf_as_object(info_value)
@@ -3601,6 +3601,116 @@ gltf_decode_material :: proc(
 				}
 				if tf_present {
 					material.factors.anisotropy_transform = tf
+				}
+			}
+		}
+		if irid_value, has_irid := gltf_field(extensions, "KHR_materials_iridescence"); has_irid {
+			irid, irid_ok := gltf_as_object(irid_value)
+			if !irid_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			factor, factor_err := gltf_factor_number(irid, "iridescenceFactor", 0)
+			if factor_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, factor_err
+			}
+
+			material.factors.iridescence = vmath.saturate(f32(factor))
+			ior, ior_err := gltf_factor_number(irid, "iridescenceIor", 1.3)
+			if ior_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, ior_err
+			}
+			if ior < 1 || ior > 3 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			material.factors.iridescence_ior = f32(ior)
+			thickness_min, tmin_err := gltf_factor_number(irid, "iridescenceThicknessMinimum", 100)
+			if tmin_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, tmin_err
+			}
+			if thickness_min < 0 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			material.factors.iridescence_thickness_minimum = f32(thickness_min)
+			thickness_max, tmax_err := gltf_factor_number(irid, "iridescenceThicknessMaximum", 400)
+			if tmax_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, tmax_err
+			}
+			if thickness_max < 0 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			material.factors.iridescence_thickness_maximum = f32(thickness_max)
+			if info_value, has_info := gltf_field(irid, "iridescenceTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.iridescence_texture = tex
+				material.has_iridescence_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.iridescence_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.iridescence_transform = tf
+				}
+			}
+			if info_value, has_info := gltf_field(irid, "iridescenceThicknessTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.iridescence_thickness_texture = tex
+				material.has_iridescence_thickness_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.iridescence_thickness_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.iridescence_thickness_transform = tf
 				}
 			}
 		}
@@ -4012,6 +4122,7 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_unlit" &&
 			   name != "KHR_materials_sheen" &&
 			   name != "KHR_materials_anisotropy" &&
+			   name != "KHR_materials_iridescence" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" {

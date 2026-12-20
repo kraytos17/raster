@@ -105,6 +105,12 @@ render_app_scene :: proc(
 				if sub.material.has_anisotropy_texture {
 					textures.anisotropy = &sub.material.anisotropy_texture
 				}
+				if sub.material.has_iridescence_texture {
+					textures.iridescence = &sub.material.iridescence_texture
+				}
+				if sub.material.has_iridescence_thickness_texture {
+					textures.iridescence_thickness = &sub.material.iridescence_thickness_texture
+				}
 				if sub.material.has_environment {
 					textures.environment = &sub.material.environment
 				}

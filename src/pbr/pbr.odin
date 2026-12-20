@@ -27,52 +27,61 @@ Uv_Transform :: struct {
 }
 
 Material :: struct {
-	base_color:                vmath.Vec3f, // linear-light RGB
-	metallic:                  f32,
-	perceptual_roughness:      f32,
+	base_color:                      vmath.Vec3f, // linear-light RGB
+	metallic:                        f32,
+	perceptual_roughness:            f32,
 	// Image-based specular weight; 0 keeps sun-only highlights.
-	env_specular_scale:        f32,
-	clearcoat:                 f32,
-	clearcoat_roughness:       f32,
-	specular_factor:           f32,
-	specular_texcoord:         int,
-	specular_color_factor:     vmath.Vec3f,
-	specular_color_texcoord:   int,
-	specular_transform:        Uv_Transform,
-	specular_color_transform:  Uv_Transform,
-	unlit:                     bool,
-	ior:                       f32,
-	sheen_color_factor:        vmath.Vec3f,
-	sheen_color_texcoord:      int,
-	sheen_roughness_factor:    f32,
-	sheen_roughness_texcoord:  int,
-	sheen_color_transform:     Uv_Transform,
-	sheen_roughness_transform: Uv_Transform,
-	anisotropy:                f32,
-	anisotropy_rotation:       f32,
-	anisotropy_texcoord:       int,
-	anisotropy_transform:      Uv_Transform,
-	anisotropy_direction:      vmath.Vec2f,
-	emissive:                  vmath.Vec3f,
-	occlusion_strength:        f32,
-	double_sided:              bool,
-	alpha:                     f32,
-	alpha_cutoff:              f32,
-	alpha_mode:                Alpha_Mode,
-	base_texcoord:             int,
-	mr_texcoord:               int,
-	normal_texcoord:           int,
-	occlusion_texcoord:        int,
-	emissive_texcoord:         int,
-	clearcoat_texcoord:        int,
-	coat_rough_texcoord:       int,
-	base_transform:            Uv_Transform,
-	mr_transform:              Uv_Transform,
-	normal_transform:          Uv_Transform,
-	occlusion_transform:       Uv_Transform,
-	emissive_transform:        Uv_Transform,
-	clearcoat_transform:       Uv_Transform,
-	coat_rough_transform:      Uv_Transform,
+	env_specular_scale:              f32,
+	clearcoat:                       f32,
+	clearcoat_roughness:             f32,
+	specular_factor:                 f32,
+	specular_texcoord:               int,
+	specular_color_factor:           vmath.Vec3f,
+	specular_color_texcoord:         int,
+	specular_transform:              Uv_Transform,
+	specular_color_transform:        Uv_Transform,
+	unlit:                           bool,
+	ior:                             f32,
+	sheen_color_factor:              vmath.Vec3f,
+	sheen_color_texcoord:            int,
+	sheen_roughness_factor:          f32,
+	sheen_roughness_texcoord:        int,
+	sheen_color_transform:           Uv_Transform,
+	sheen_roughness_transform:       Uv_Transform,
+	anisotropy:                      f32,
+	anisotropy_rotation:             f32,
+	anisotropy_texcoord:             int,
+	anisotropy_transform:            Uv_Transform,
+	anisotropy_direction:            vmath.Vec2f,
+	iridescence:                     f32,
+	iridescence_ior:                 f32,
+	iridescence_thickness_minimum:   f32,
+	iridescence_thickness_maximum:   f32,
+	iridescence_thickness:           f32,
+	iridescence_texcoord:            int,
+	iridescence_transform:           Uv_Transform,
+	iridescence_thickness_texcoord:  int,
+	iridescence_thickness_transform: Uv_Transform,
+	emissive:                        vmath.Vec3f,
+	occlusion_strength:              f32,
+	double_sided:                    bool,
+	alpha:                           f32,
+	alpha_cutoff:                    f32,
+	alpha_mode:                      Alpha_Mode,
+	base_texcoord:                   int,
+	mr_texcoord:                     int,
+	normal_texcoord:                 int,
+	occlusion_texcoord:              int,
+	emissive_texcoord:               int,
+	clearcoat_texcoord:              int,
+	coat_rough_texcoord:             int,
+	base_transform:                  Uv_Transform,
+	mr_transform:                    Uv_Transform,
+	normal_transform:                Uv_Transform,
+	occlusion_transform:             Uv_Transform,
+	emissive_transform:              Uv_Transform,
+	clearcoat_transform:             Uv_Transform,
+	coat_rough_transform:            Uv_Transform,
 }
 
 @(private = "file")
@@ -205,6 +214,109 @@ smith_ggx_correlated_visibility :: proc(no_v: f32, no_l: f32, alpha: f32) -> f32
 	lambda_l := nv * math.sqrt(nl * nl * (1 - alpha2) + alpha2)
 	denominator := lambda_v + lambda_l
 	return denominator > 0 ? 0.5 / denominator : 0
+}
+
+ior_to_fresnel0 :: proc(transmitted_ior, incident_ior: f32) -> f32 {
+	d := (transmitted_ior - incident_ior) / (transmitted_ior + incident_ior)
+	return d * d
+}
+
+fresnel0_to_ior :: proc(f0: f32) -> f32 {
+	s := math.sqrt(max(f0, 0))
+	return (1 + s) / (1 - s)
+}
+
+eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3f) -> vmath.Vec3f {
+	phase := 2 * PI * opd * 1.0e-9
+	val := vmath.Vec3f{5.4856e-13, 4.4201e-13, 5.2481e-13}
+	pos := vmath.Vec3f{1.6810e6, 1.7953e6, 2.2084e6}
+	var := vmath.Vec3f{4.3278e9, 9.3046e9, 6.6121e9}
+	xyz := vmath.Vec3f {
+		val.x *
+		math.sqrt(2 * PI * var.x) *
+		math.cos(pos.x * phase + shift.x) *
+		math.exp(-phase * phase * var.x),
+		val.y *
+		math.sqrt(2 * PI * var.y) *
+		math.cos(pos.y * phase + shift.y) *
+		math.exp(-phase * phase * var.y),
+		val.z *
+		math.sqrt(2 * PI * var.z) *
+		math.cos(pos.z * phase + shift.z) *
+		math.exp(-phase * phase * var.z),
+	}
+
+	xyz.x +=
+		9.7470e-14 *
+		math.sqrt(2 * PI * 4.5282e9) *
+		math.cos(2.2399e6 * phase + shift.x) *
+		math.exp(-4.5282e9 * phase * phase)
+	xyz /= 1.0685e-7
+	return {
+		3.2404542 * xyz.x - 0.9692660 * xyz.y + 0.0556434 * xyz.z,
+		-1.5371385 * xyz.x + 1.8760108 * xyz.y - 0.2040259 * xyz.z,
+		-0.4985314 * xyz.x + 0.0415560 * xyz.y + 1.0572252 * xyz.z,
+	}
+}
+
+iridescent_fresnel :: proc(
+	outside_ior, iridescence_ior: f32,
+	base_f0: vmath.Vec3f,
+	thickness_nm: f32,
+	cos_theta1: f32,
+) -> vmath.Vec3f {
+	cos1 := clamp(cos_theta1, 0, 1)
+	r0 := ior_to_fresnel0(iridescence_ior, outside_ior)
+	r12 := fresnel_schlick(r0, cos1)
+	t121 := 1 - r12
+	sin_theta2_sq :=
+		(outside_ior / iridescence_ior) * (outside_ior / iridescence_ior) * (1 - cos1 * cos1)
+	cos_theta2_sq := 1 - sin_theta2_sq
+	if cos_theta2_sq < 0 {
+		return {1, 1, 1}
+	}
+
+	cos2 := math.sqrt(cos_theta2_sq)
+	base_ior := vmath.Vec3f {
+		fresnel0_to_ior(clamp(base_f0.x + 0.0001, 0, 0.9999)),
+		fresnel0_to_ior(clamp(base_f0.y + 0.0001, 0, 0.9999)),
+		fresnel0_to_ior(clamp(base_f0.z + 0.0001, 0, 0.9999)),
+	}
+	r23 := vmath.Vec3f {
+		fresnel_schlick(ior_to_fresnel0(base_ior.x, iridescence_ior), cos2),
+		fresnel_schlick(ior_to_fresnel0(base_ior.y, iridescence_ior), cos2),
+		fresnel_schlick(ior_to_fresnel0(base_ior.z, iridescence_ior), cos2),
+	}
+
+	opd := 2 * iridescence_ior * thickness_nm * cos2
+	phi12: f32 = iridescence_ior < outside_ior ? PI : 0
+	phi21 := PI - phi12
+	phi := vmath.Vec3f {
+		phi21 + (base_ior.x < iridescence_ior ? PI : 0),
+		phi21 + (base_ior.y < iridescence_ior ? PI : 0),
+		phi21 + (base_ior.z < iridescence_ior ? PI : 0),
+	}
+	r123 := vmath.Vec3f {
+		clamp(r12 * r23.x, 1e-5, 0.9999),
+		clamp(r12 * r23.y, 1e-5, 0.9999),
+		clamp(r12 * r23.z, 1e-5, 0.9999),
+	}
+
+	r123_sqrt := vmath.Vec3f{math.sqrt(r123.x), math.sqrt(r123.y), math.sqrt(r123.z)}
+	rs := vmath.Vec3f {
+		t121 * t121 * r23.x / (1 - r123.x),
+		t121 * t121 * r23.y / (1 - r123.y),
+		t121 * t121 * r23.z / (1 - r123.z),
+	}
+
+	result := vmath.Vec3f{r12, r12, r12} + rs
+	cm := rs - vmath.Vec3f{t121, t121, t121}
+	for m in 1 ..= 2 {
+		cm *= r123_sqrt
+		sm := eval_sensitivity(f32(m) * opd, f32(m) * phi)
+		result += cm * (sm * 2)
+	}
+	return {max(result.x, 0), max(result.y, 0), max(result.z, 0)}
 }
 
 fresnel_schlick :: proc(f0: f32, vo_h: f32) -> f32 {
@@ -440,6 +552,41 @@ evaluate_brdf :: proc(
 		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale + fresnel.z * specular_scale,
 	}
 
+	irid_strength := vmath.saturate(material.iridescence)
+	if irid_strength > 0 {
+		irid_ior := material.iridescence_ior
+		if irid_ior < 1 {
+			irid_ior = 1.3
+		}
+
+		thickness := material.iridescence_thickness
+		if thickness == 0 {
+			thickness = material.iridescence_thickness_maximum
+			if thickness == 0 {
+				thickness = 400
+			}
+		}
+
+		irid_f := iridescent_fresnel(1, irid_ior, parameters.f0, thickness, vo_h)
+		alpha := vmath.Vec3f {
+			vmath.lerp(fresnel.x, irid_f.x, irid_strength),
+			vmath.lerp(fresnel.y, irid_f.y, irid_strength),
+			vmath.lerp(fresnel.z, irid_f.z, irid_strength),
+		}
+
+		alpha_max := max(alpha.x, max(alpha.y, alpha.z))
+		diffuse_term := vmath.Vec3f {
+			parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale,
+			parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale,
+			parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale,
+		}
+		base_brdf = {
+			(1 - alpha_max) * diffuse_term.x + alpha.x * specular_scale,
+			(1 - alpha_max) * diffuse_term.y + alpha.y * specular_scale,
+			(1 - alpha_max) * diffuse_term.z + alpha.z * specular_scale,
+		}
+	}
+
 	result := base_brdf
 	if max(
 		   material.sheen_color_factor.x,
@@ -578,5 +725,15 @@ resolve_textured_material :: proc(
 		anisotropy_rotation = factors.anisotropy_rotation,
 		anisotropy_texcoord = factors.anisotropy_texcoord,
 		anisotropy_transform = resolve_uv_transform(factors.anisotropy_transform),
+		iridescence = vmath.saturate(factors.iridescence),
+		iridescence_ior = factors.iridescence_ior,
+		iridescence_thickness_minimum = factors.iridescence_thickness_minimum,
+		iridescence_thickness_maximum = factors.iridescence_thickness_maximum,
+		iridescence_texcoord = factors.iridescence_texcoord,
+		iridescence_transform = resolve_uv_transform(factors.iridescence_transform),
+		iridescence_thickness_texcoord = factors.iridescence_thickness_texcoord,
+		iridescence_thickness_transform = resolve_uv_transform(
+			factors.iridescence_thickness_transform,
+		),
 	}
 }

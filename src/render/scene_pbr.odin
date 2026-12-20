@@ -11,19 +11,21 @@ import "src:vmath"
 // no MR map uses factors directly, no normal map skips perturbation, no
 // environment keeps the legacy ambient fill.
 Pbr_Scene_Textures :: struct {
-	base:                ^memory.Texture2D,
-	metallic_roughness:  ^memory.Texture2D,
-	normal_map:          ^memory.Texture2D,
-	emissive:            ^memory.Texture2D,
-	occlusion:           ^memory.Texture2D,
-	clearcoat:           ^memory.Texture2D,
-	clearcoat_roughness: ^memory.Texture2D,
-	specular:            ^memory.Texture2D,
-	specular_color:      ^memory.Texture2D,
-	sheen_color:         ^memory.Texture2D,
-	sheen_roughness:     ^memory.Texture2D,
-	anisotropy:          ^memory.Texture2D,
-	environment:         ^assets.Ibl_Environment,
+	base:                  ^memory.Texture2D,
+	metallic_roughness:    ^memory.Texture2D,
+	normal_map:            ^memory.Texture2D,
+	emissive:              ^memory.Texture2D,
+	occlusion:             ^memory.Texture2D,
+	clearcoat:             ^memory.Texture2D,
+	clearcoat_roughness:   ^memory.Texture2D,
+	specular:              ^memory.Texture2D,
+	specular_color:        ^memory.Texture2D,
+	sheen_color:           ^memory.Texture2D,
+	sheen_roughness:       ^memory.Texture2D,
+	anisotropy:            ^memory.Texture2D,
+	iridescence:           ^memory.Texture2D,
+	iridescence_thickness: ^memory.Texture2D,
+	environment:           ^assets.Ibl_Environment,
 }
 
 // Validated draw state shared by the serial and tiled scene entries:
@@ -125,6 +127,16 @@ pbr_draw_state :: proc(
 				   textures.anisotropy.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.iridescence != nil &&
+		   (len(textures.iridescence.levels) == 0 ||
+				   textures.iridescence.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
+		if textures.iridescence_thickness != nil &&
+		   (len(textures.iridescence_thickness.levels) == 0 ||
+				   textures.iridescence_thickness.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -157,29 +169,31 @@ pbr_draw_state :: proc(
 	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
 	state.light_view_projection = scene_light_view_projection()
 	state.shader = Floor_Shader {
-		model_view_projection       = vmath.mul(projection, view),
-		light_view_projection       = state.light_view_projection,
-		texture                     = textures.base,
-		sun_direction               = sun,
-		ambient                     = SCENE_AMBIENT,
-		sun_scale                   = SCENE_SUN_SCALE,
-		shadow_bias                 = SHADOW_BIAS,
-		shadow_slope                = SHADOW_SLOPE,
-		shading                     = shading,
-		material                    = material,
-		metallic_roughness_texture  = textures.metallic_roughness,
-		normal_map                  = textures.normal_map,
-		emissive_texture            = textures.emissive,
-		occlusion_texture           = textures.occlusion,
-		clearcoat_texture           = textures.clearcoat,
-		clearcoat_roughness_texture = textures.clearcoat_roughness,
-		specular_texture            = textures.specular,
-		specular_color_texture      = textures.specular_color,
-		sheen_color_texture         = textures.sheen_color,
-		sheen_roughness_texture     = textures.sheen_roughness,
-		anisotropy_texture          = textures.anisotropy,
-		environment                 = textures.environment,
-		eye_position                = camera.position,
+		model_view_projection         = vmath.mul(projection, view),
+		light_view_projection         = state.light_view_projection,
+		texture                       = textures.base,
+		sun_direction                 = sun,
+		ambient                       = SCENE_AMBIENT,
+		sun_scale                     = SCENE_SUN_SCALE,
+		shadow_bias                   = SHADOW_BIAS,
+		shadow_slope                  = SHADOW_SLOPE,
+		shading                       = shading,
+		material                      = material,
+		metallic_roughness_texture    = textures.metallic_roughness,
+		normal_map                    = textures.normal_map,
+		emissive_texture              = textures.emissive,
+		occlusion_texture             = textures.occlusion,
+		clearcoat_texture             = textures.clearcoat,
+		clearcoat_roughness_texture   = textures.clearcoat_roughness,
+		specular_texture              = textures.specular,
+		specular_color_texture        = textures.specular_color,
+		sheen_color_texture           = textures.sheen_color,
+		sheen_roughness_texture       = textures.sheen_roughness,
+		anisotropy_texture            = textures.anisotropy,
+		iridescence_texture           = textures.iridescence,
+		iridescence_thickness_texture = textures.iridescence_thickness,
+		environment                   = textures.environment,
+		eye_position                  = camera.position,
 	}
 	return state, true
 }

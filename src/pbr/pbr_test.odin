@@ -369,6 +369,51 @@ test_sheen_layer :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_iridescence_layer :: proc(t: ^testing.T) {
+	f := iridescent_fresnel(1, 1.3, {0.04, 0.04, 0.04}, 400, 1)
+	testing.expect(t, f.x == f.x && f.y == f.y && f.z == f.z, "iridescent fresnel finite")
+	testing.expect(
+		t,
+		f.x >= 0 && f.x <= 1 && f.y >= 0 && f.y <= 1 && f.z >= 0 && f.z <= 1,
+		"iridescent fresnel in range",
+	)
+	testing.expect(
+		t,
+		max(f.x, max(f.y, f.z)) - min(f.x, min(f.y, f.z)) > 0.001,
+		"iridescent fresnel hue spread at 400nm",
+	)
+	testing.expect(
+		t,
+		iridescent_fresnel(1, 1.3, {0.04, 0.04, 0.04}, 200, 1) !=
+		iridescent_fresnel(1, 1.3, {0.04, 0.04, 0.04}, 600, 1),
+		"thickness changes the interference color",
+	)
+
+	plain := Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	n := vmath.Vec3f{0, 0, 1}
+	guarded := plain
+	guarded.iridescence = 1
+	guarded_brdf := evaluate_brdf(guarded, n, n, n)
+	plain_brdf := evaluate_brdf(plain, n, n, n)
+	testing.expect(
+		t,
+		guarded_brdf.x == guarded_brdf.x &&
+		guarded_brdf.y == guarded_brdf.y &&
+		guarded_brdf.z == guarded_brdf.z,
+		"default ior/thickness guards stay finite",
+	)
+	testing.expect(t, guarded_brdf != plain_brdf, "iridescence changes the BRDF")
+	testing.expect(
+		t,
+		guarded_brdf.x >= 0 && guarded_brdf.y >= 0 && guarded_brdf.z >= 0,
+		"guarded BRDF non-negative",
+	)
+}
+
+@(test)
 test_anisotropy_layer :: proc(t: ^testing.T) {
 	testing.expect(
 		t,
