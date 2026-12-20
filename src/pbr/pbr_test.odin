@@ -319,6 +319,24 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_dielectric_f0_from_ior :: proc(t: ^testing.T) {
+	testing.expect_value(t, dielectric_f0(Material{}), f32(0.04))
+	testing.expect(t, abs(dielectric_f0(Material{ior = 1.5}) - 0.04) < 1e-6, "ior 1.5 gives 0.04")
+	testing.expect(t, abs(dielectric_f0(Material{ior = 2}) - 1.0 / 9.0) < 1e-6, "ior 2 gives 1/9")
+	testing.expect_value(t, dielectric_f0(Material{ior = 1}), f32(0))
+	testing.expect_value(
+		t,
+		make_metallic_roughness({1, 1, 1}, 0, 0.5, 0, {1, 1, 1}, 0.25).f0,
+		vmath.Vec3f{0.25, 0.25, 0.25},
+	)
+	testing.expect_value(
+		t,
+		make_metallic_roughness({1, 1, 1}, 1, 0.5, 0, {1, 1, 1}, 0.25).f0,
+		vmath.Vec3f{1, 1, 1},
+	)
+}
+
+@(test)
 test_sheen_layer :: proc(t: ^testing.T) {
 	testing.expect(
 		t,

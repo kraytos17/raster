@@ -1623,6 +1623,73 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	default_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.1,
+	}
+	no_f0_mat := default_mat
+	no_f0_mat.ior = 1
+
+	lit := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		default_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&lit)
+	dark := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		no_f0_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&dark)
+
+	differs := false
+	peak_index := 0
+	peak_red: u32 = 0
+	for i in 0 ..< len(lit.color) {
+		if dark.color[i] != lit.color[i] {
+			differs = true
+		}
+		red := (lit.color[i] >> 16) & 0xFF
+		if red > peak_red {
+			peak_red = red
+			peak_index = i
+		}
+	}
+	testing.expect(t, differs, "ior 1 changes dielectric highlight")
+	shifts := [3]u32{16, 8, 0}
+	for shift in shifts {
+		testing.expect(
+			t,
+			(dark.color[peak_index] >> shift) & 0xFF <= (lit.color[peak_index] >> shift) & 0xFF,
+			"ior 1 dims the highlight peak",
+		)
+	}
+}
+
+@(test)
 test_sheen_adds_lobe :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)

@@ -1013,6 +1013,7 @@ shade_pbr :: proc(
 		resolved.perceptual_roughness,
 		0,
 		pbr.specular_tint(resolved),
+		pbr.dielectric_f0(resolved),
 	)
 	specular := pbr.apply_split_sum_specular(
 		env_specular,

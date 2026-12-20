@@ -3440,6 +3440,45 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
+		if ior_value, has_ior := gltf_field(extensions, "KHR_materials_ior"); has_ior {
+			ior_obj, ior_ok := gltf_as_object(ior_value)
+			if !ior_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			ior, ior_err := gltf_factor_number(ior_obj, "ior", 1.5)
+			if ior_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, ior_err
+			}
+			if ior < 1 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+			material.factors.ior = f32(ior)
+		}
+		if es_value, has_es := gltf_field(extensions, "KHR_materials_emissive_strength"); has_es {
+			es_obj, es_ok := gltf_as_object(es_value)
+			if !es_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			strength, strength_err := gltf_factor_number(es_obj, "emissiveStrength", 1)
+			if strength_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, strength_err
+			}
+			if strength < 0 {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			s := f32(strength)
+			e := material.factors.emissive
+			material.factors.emissive = {e.x * s, e.y * s, e.z * s}
+		}
 		if unlit_value, has_unlit := gltf_field(extensions, "KHR_materials_unlit"); has_unlit {
 			if _, unlit_ok := gltf_as_object(unlit_value); !unlit_ok {
 				loaded_pbr_material_destroy(&material)
@@ -3807,7 +3846,9 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_texture_transform" &&
 			   name != "KHR_materials_specular" &&
 			   name != "KHR_materials_unlit" &&
-			   name != "KHR_materials_sheen" {
+			   name != "KHR_materials_sheen" &&
+			   name != "KHR_materials_ior" &&
+			   name != "KHR_materials_emissive_strength" {
 				return {}, .UnsupportedGltf
 			}
 		}

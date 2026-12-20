@@ -41,6 +41,7 @@ Material :: struct {
 	specular_transform:        Uv_Transform,
 	specular_color_transform:  Uv_Transform,
 	unlit:                     bool,
+	ior:                       f32,
 	sheen_color_factor:        vmath.Vec3f,
 	sheen_color_texcoord:      int,
 	sheen_roughness_factor:    f32,
@@ -113,12 +114,22 @@ specular_tint :: proc(material: Material) -> vmath.Vec3f {
 	}
 }
 
+dielectric_f0 :: proc(material: Material) -> f32 {
+	if material.ior == 0 {
+		return 0.04
+	}
+
+	r := (material.ior - 1) / (material.ior + 1)
+	return r * r
+}
+
 make_metallic_roughness :: proc(
 	base_color: vmath.Vec3f,
 	metallic: f32,
 	perceptual_roughness: f32,
 	clearcoat_roughness: f32 = 0,
 	specular_tint: vmath.Vec3f = {1, 1, 1},
+	dielectric_f0: f32 = 0.04,
 ) -> Parameters {
 	metal := vmath.saturate(metallic)
 	dielectric_weight := 1 - metal
@@ -129,9 +140,9 @@ make_metallic_roughness :: proc(
 			base_color.z * dielectric_weight,
 		},
 		f0 = {
-			0.04 * dielectric_weight * specular_tint.x + base_color.x * metal,
-			0.04 * dielectric_weight * specular_tint.y + base_color.y * metal,
-			0.04 * dielectric_weight * specular_tint.z + base_color.z * metal,
+			dielectric_f0 * dielectric_weight * specular_tint.x + base_color.x * metal,
+			dielectric_f0 * dielectric_weight * specular_tint.y + base_color.y * metal,
+			dielectric_f0 * dielectric_weight * specular_tint.z + base_color.z * metal,
 		},
 		alpha = perceptual_roughness_to_alpha(perceptual_roughness),
 		clearcoat_alpha = perceptual_roughness_to_alpha(clearcoat_roughness),
@@ -337,6 +348,7 @@ evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> v
 		material.perceptual_roughness,
 		material.clearcoat_roughness,
 		specular_tint(material),
+		dielectric_f0(material),
 	)
 
 	distribution := ggx_distribution(no_h, parameters.alpha)
@@ -454,6 +466,7 @@ resolve_textured_material :: proc(
 		occlusion_strength = vmath.saturate(factors.occlusion_strength),
 		double_sided = factors.double_sided,
 		unlit = factors.unlit,
+		ior = factors.ior,
 		alpha = factors.alpha,
 		alpha_cutoff = vmath.saturate(factors.alpha_cutoff),
 		alpha_mode = factors.alpha_mode,

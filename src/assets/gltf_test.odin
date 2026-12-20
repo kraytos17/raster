@@ -2263,6 +2263,41 @@ test_gltf_sheen_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_ior_and_emissive_strength :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"emissiveFactor":[0.5,0.25,1],"extensions":{"KHR_materials_ior":{"ior":2},"KHR_materials_emissive_strength":{"emissiveStrength":4}}}]`,
+	)
+	required := strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_ior","KHR_materials_emissive_strength"]`,
+	)
+	glb := build_glb(required, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.ior, f32(2))
+	testing.expect_value(t, material.factors.emissive, vmath.Vec3f{2, 1, 4})
+
+	bad_json := strings_replace(json_text, `"ior":2`, `"ior":0.5`)
+	bad_glb := build_glb(bad_json, bin)
+	defer delete(bad_glb)
+	_, bad_err := parse_gltf_bytes(bad_glb, ".")
+	testing.expect_value(t, bad_err, Asset_Error.MalformedGltf)
+}
+
+@(test)
 test_gltf_unlit_extension :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)
