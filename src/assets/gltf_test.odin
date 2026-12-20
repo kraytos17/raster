@@ -1608,7 +1608,7 @@ parse_strip_triangle :: proc(
 
 @(test)
 test_gltf_triangle_strip_decomposes :: proc(t: ^testing.T) {
-	indices, err := parse_strip_triangle(t, 4)
+	indices, err := parse_strip_triangle(t, 5)
 	defer delete(indices)
 	testing.expect_value(t, err, Asset_Error.None)
 	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 2, 1, 3}), "strip decomposition")
@@ -1616,7 +1616,7 @@ test_gltf_triangle_strip_decomposes :: proc(t: ^testing.T) {
 
 @(test)
 test_gltf_triangle_fan_decomposes :: proc(t: ^testing.T) {
-	indices, err := parse_strip_triangle(t, 5)
+	indices, err := parse_strip_triangle(t, 6)
 	defer delete(indices)
 	testing.expect_value(t, err, Asset_Error.None)
 	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 0, 2, 3}), "fan decomposition")
@@ -1646,13 +1646,14 @@ test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
 		testing.expect(
 			t,
 			slice.equal(submeshes[0].mesh.indices[:], []u32{0, 1, 2}),
-			"mode 3 indices unchanged",
+			"mode 4 indices unchanged",
 		)
 		return .None
 	}
 
-	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":3`), Asset_Error.None)
+	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":4`), Asset_Error.None)
 	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":0`), Asset_Error.UnsupportedGltf)
+	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":3`), Asset_Error.UnsupportedGltf)
 }
 
 @(private = "file")

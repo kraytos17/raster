@@ -1725,13 +1725,13 @@ gltf_append_primitive :: proc(
 	morph_weights: []f32,
 ) -> Asset_Error {
 	doc := state.doc
-	prim_mode := 3
+	prim_mode := 4
 	if mode_value, present := gltf_field(primitive, "mode"); present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
 			return .MalformedGltf
 		}
-		if mode != 3 && mode != 4 && mode != 5 {
+		if mode != 4 && mode != 5 && mode != 6 {
 			return .UnsupportedGltf
 		}
 		prim_mode = mode
@@ -2193,7 +2193,7 @@ gltf_append_primitive :: proc(
 					if cerr != .None {
 						return cerr
 					}
-					
+
 					cvals = cv
 					c_present = present
 					if !c_present {
@@ -2403,9 +2403,10 @@ gltf_append_primitive :: proc(
 		if indices_err != .None {
 			return indices_err
 		}
+
 		seq_vals = vals
 		seq = seq_vals
-	} else if prim_mode != 3 {
+	} else if prim_mode != 4 {
 		seq = make([]u32, vertex_count, context.temp_allocator)
 		for i in 0 ..< vertex_count {
 			seq[i] = u32(i)
@@ -2418,7 +2419,7 @@ gltf_append_primitive :: proc(
 		}
 	}
 	switch prim_mode {
-	case 3:
+	case 4:
 		if seq != nil {
 			for index in seq {
 				append(&state.mesh.indices, u32(base) + index)
@@ -2428,7 +2429,7 @@ gltf_append_primitive :: proc(
 				append(&state.mesh.indices, u32(base + vertex))
 			}
 		}
-	case 4:
+	case 5:
 		// TRIANGLE_STRIP: alternate winding for odd triangles
 		for i in 0 ..< max(0, len(seq) - 2) {
 			if i % 2 == 0 {
@@ -2447,7 +2448,7 @@ gltf_append_primitive :: proc(
 				)
 			}
 		}
-	case 5:
+	case 6:
 		// TRIANGLE_FAN
 		for i in 1 ..< max(1, len(seq) - 1) {
 			append(
