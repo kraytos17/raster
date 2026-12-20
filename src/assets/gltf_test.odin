@@ -323,18 +323,6 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 		len(png),
 		strings_replace(
 			base,
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}`,
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":3}}}`,
-		),
-		.UnsupportedGltf,
-		"sparse accessor",
-	)
-	mutated(
-		t,
-		bin,
-		len(png),
-		strings_replace(
-			base,
 			`"asset":{"version":"2.0"}`,
 			`"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`,
 		),
@@ -1376,6 +1364,98 @@ test_gltf_uv_transform_parse_and_precedence :: proc(t: ^testing.T) {
 		factors.base_transform,
 		pbr.Uv_Transform{offset = {0.25, 0.5}, rotation = 0.5, scale = {2, 3}},
 	)
+}
+
+@(private = "file")
+sparse_triangle_bin :: proc(sparse_index: u16) -> []byte {
+	bin := make([]byte, 118)
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{sparse_index})
+	put_f32s(bin, 100, []f32{5, 5, 5})
+	put_u16s(bin, 112, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+sparse_triangle_json :: proc(omit_base_view: bool) -> string {
+	base_view_part := `"bufferView":0,` if !omit_base_view else ""
+	sparse_part := `,"sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":4}}`
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":118}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":2},` +
+			`{"buffer":0,"byteOffset":100,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":112,"byteLength":6}],`,
+			`"accessors":[` + `{`,
+			base_view_part,
+			`"componentType":5126,"count":3,"type":"VEC3"`,
+			sparse_part,
+			`},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(private = "file")
+parse_sparse_triangle :: proc(
+	t: ^testing.T,
+	sparse_index: u16,
+	omit_base_view: bool,
+) -> (
+	mesh: Mesh,
+	err: Asset_Error,
+) {
+	bin := sparse_triangle_bin(sparse_index)
+	defer delete(bin)
+	glb := build_glb(sparse_triangle_json(omit_base_view), bin)
+	defer delete(glb)
+	submeshes, parse_err := parse_gltf_bytes(glb, ".")
+	if parse_err != .None {
+		return {}, parse_err
+	}
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	result := submeshes[0].mesh
+	submeshes[0].mesh = {}
+	return result, .None
+}
+
+@(test)
+test_gltf_sparse_override_with_buffer :: proc(t: ^testing.T) {
+	mesh, err := parse_sparse_triangle(t, 1, false)
+	defer mesh_destroy(&mesh)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{5, 5, 5})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 0, 0})
+}
+
+@(test)
+test_gltf_sparse_override_without_buffer :: proc(t: ^testing.T) {
+	mesh, err := parse_sparse_triangle(t, 1, true)
+	defer mesh_destroy(&mesh)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{5, 5, 5})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 0, 0})
+}
+
+@(test)
+test_gltf_sparse_index_out_of_range :: proc(t: ^testing.T) {
+	mesh, err := parse_sparse_triangle(t, 7, false)
+	defer mesh_destroy(&mesh)
+	testing.expect_value(t, err, Asset_Error.MalformedGltf)
 }
 
 @(test)
