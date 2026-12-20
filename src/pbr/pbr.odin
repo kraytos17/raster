@@ -17,6 +17,7 @@ MINIMUM_COSINE :: f32(1.0e-6)
 Alpha_Mode :: enum {
 	Opaque,
 	Mask,
+	Blend,
 }
 
 Material :: struct {

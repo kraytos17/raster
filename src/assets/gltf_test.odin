@@ -1082,8 +1082,12 @@ test_gltf_alpha_cutoff :: proc(t: ^testing.T) {
 	testing.expect_value(t, mask_factors.alpha_cutoff, f32(0.25))
 	testing.expect_value(t, mask_factors.alpha, f32(0.75))
 
-	_, blend_err := parse_alpha(t, bin, png, `"alphaMode":"BLEND"`, false)
-	testing.expect_value(t, blend_err, Asset_Error.UnsupportedGltf)
+	blend_factors, blend_err := parse_alpha(t, bin, png, `"alphaMode":"BLEND"`, false)
+	testing.expect_value(t, blend_err, Asset_Error.None)
+	testing.expect_value(t, blend_factors.alpha_mode, pbr.Alpha_Mode.Blend)
+
+	_, water_err := parse_alpha(t, bin, png, `"alphaMode":"WATER"`, false)
+	testing.expect_value(t, water_err, Asset_Error.MalformedGltf)
 
 	default_factors, default_err := parse_alpha(t, bin, png, "", false)
 	testing.expect_value(t, default_err, Asset_Error.None)

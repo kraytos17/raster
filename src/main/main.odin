@@ -50,51 +50,61 @@ render_app_scene :: proc(
 			   ) {
 			return false
 		}
-		for i in 0 ..< len(scene.submeshes^) {
-			sub := &scene.submeshes^[i]
-			textures := render.Pbr_Scene_Textures{}
-			if sub.material.has_base_color_texture {
-				textures.base = &sub.material.base_color_texture
-			} else {
-				textures.base = scene.white
-			}
-			if sub.material.has_metallic_roughness_texture {
-				textures.metallic_roughness = &sub.material.metallic_roughness_texture
-			}
-			if sub.material.has_normal_map_texture {
-				textures.normal_map = &sub.material.normal_map_texture
-			}
-			if sub.material.has_emissive_texture {
-				textures.emissive = &sub.material.emissive_texture
-			}
-			if sub.material.has_occlusion_texture {
-				textures.occlusion = &sub.material.occlusion_texture
-			}
-			if sub.material.has_clearcoat_texture {
-				textures.clearcoat = &sub.material.clearcoat_texture
-			}
-			if sub.material.has_clearcoat_roughness_texture {
-				textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
-			}
-			if sub.material.has_environment {
-				textures.environment = &sub.material.environment
-			}
-			if !render.render_scene_tiled(
-				fb,
-				&sub.mesh,
-				&textures,
-				sub.material.factors,
-				camera,
-				&scene.tile_renderer.state,
-				true,
-				.Pbr,
-				nil,
-				nil,
-				{},
-				i == 0,
-				true,
-			) {
-				return false
+
+		cleared := false
+		for pass in 0 ..< 2 {
+			for i in 0 ..< len(scene.submeshes^) {
+				sub := &scene.submeshes^[i]
+				is_blend := sub.material.factors.alpha_mode == .Blend
+				if (pass == 1) != is_blend {
+					continue
+				}
+
+				textures := render.Pbr_Scene_Textures{}
+				if sub.material.has_base_color_texture {
+					textures.base = &sub.material.base_color_texture
+				} else {
+					textures.base = scene.white
+				}
+				if sub.material.has_metallic_roughness_texture {
+					textures.metallic_roughness = &sub.material.metallic_roughness_texture
+				}
+				if sub.material.has_normal_map_texture {
+					textures.normal_map = &sub.material.normal_map_texture
+				}
+				if sub.material.has_emissive_texture {
+					textures.emissive = &sub.material.emissive_texture
+				}
+				if sub.material.has_occlusion_texture {
+					textures.occlusion = &sub.material.occlusion_texture
+				}
+				if sub.material.has_clearcoat_texture {
+					textures.clearcoat = &sub.material.clearcoat_texture
+				}
+				if sub.material.has_clearcoat_roughness_texture {
+					textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
+				}
+				if sub.material.has_environment {
+					textures.environment = &sub.material.environment
+				}
+				if !render.render_scene_tiled(
+					fb,
+					&sub.mesh,
+					&textures,
+					sub.material.factors,
+					camera,
+					&scene.tile_renderer.state,
+					true,
+					.Pbr,
+					nil,
+					nil,
+					{},
+					!cleared,
+					true,
+				) {
+					return false
+				}
+				cleared = true
 			}
 		}
 		return true

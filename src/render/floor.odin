@@ -352,14 +352,14 @@ store_diffuse_quad :: proc(
 	ndotl: [4]f32
 	lane_sun: [4]f32
 	discarded: [4]bool
+	lane_alpha: [4]f32
 	for lane in 0 ..< 4 {
 		red[lane] = f32((packed[lane] >> 16) & 0xFF) / 255
 		green[lane] = f32((packed[lane] >> 8) & 0xFF) / 255
 		blue[lane] = f32(packed[lane] & 0xFF) / 255
+		lane_alpha[lane] = f32((packed[lane] >> 24) & 0xFF) / 255 * shader.material.alpha
 		discarded[lane] =
-			shader.material.alpha_mode == .Mask &&
-			f32((packed[lane] >> 24) & 0xFF) / 255 * shader.material.alpha <
-				shader.material.alpha_cutoff
+			shader.material.alpha_mode == .Mask && lane_alpha[lane] < shader.material.alpha_cutoff
 		normal := vmath.normalize(samples[lane].normal)
 		ndotl[lane] = vmath.dot(normal, shader.sun_direction)
 		lit :=
@@ -410,9 +410,16 @@ store_diffuse_quad :: proc(
 			}
 
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			hdr[index] = lit_r[lane]
-			hdr[index + 1] = lit_g[lane]
-			hdr[index + 2] = lit_b[lane]
+			if shader.material.alpha_mode == .Blend {
+				a := lane_alpha[lane]
+				hdr[index] = lit_r[lane] * a + hdr[index] * (1 - a)
+				hdr[index + 1] = lit_g[lane] * a + hdr[index + 1] * (1 - a)
+				hdr[index + 2] = lit_b[lane] * a + hdr[index + 2] * (1 - a)
+			} else {
+				hdr[index] = lit_r[lane]
+				hdr[index + 1] = lit_g[lane]
+				hdr[index + 2] = lit_b[lane]
+			}
 		}
 		return
 	}
@@ -422,7 +429,24 @@ store_diffuse_quad :: proc(
 		if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
 			continue
 		}
-		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = lit_pixels[lane]
+
+		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
+		if shader.material.alpha_mode == .Blend {
+			a := lane_alpha[lane]
+			src := lit_pixels[lane]
+			dst := color[pixel_index]
+			sr := f32((src >> 16) & 0xFF)
+			sg := f32((src >> 8) & 0xFF)
+			sb := f32(src & 0xFF)
+			dr := f32((dst >> 16) & 0xFF)
+			dg := f32((dst >> 8) & 0xFF)
+			db := f32(dst & 0xFF)
+			color[pixel_index] = memory.pack_channels(
+				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
+			)
+		} else {
+			color[pixel_index] = lit_pixels[lane]
+		}
 	}
 }
 
@@ -995,7 +1019,7 @@ store_pbr_quad :: proc(
 	}
 
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
-	if shader.material.alpha_mode == .Mask {
+	if shader.material.alpha_mode != .Opaque {
 		packed_alpha := memory.texture_sample_trilinear_quad4(shader.texture, u, v, lod)
 		for lane in 0 ..< 4 {
 			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
@@ -1284,19 +1308,35 @@ store_pbr_quad :: proc(
 		)
 		if hdr != nil {
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			hdr[index] = shaded.x
-			hdr[index + 1] = shaded.y
-			hdr[index + 2] = shaded.z
+			if resolved_quads[lane].alpha_mode == .Blend {
+				a := resolved_quads[lane].alpha
+				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
+				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
+				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
+			} else {
+				hdr[index] = shaded.x
+				hdr[index + 1] = shaded.y
+				hdr[index + 2] = shaded.z
+			}
 			continue
 		}
-		color[(quad_y + (lane >> 1)) * width + quad_x + (lane & 1)] = memory.pack_channels(
-			{
-				memory.linear_to_srgb(shaded.z) * 255,
-				memory.linear_to_srgb(shaded.y) * 255,
-				memory.linear_to_srgb(shaded.x) * 255,
-				255,
-			},
-		)
+
+		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
+		sr := memory.linear_to_srgb(shaded.x) * 255
+		sg := memory.linear_to_srgb(shaded.y) * 255
+		sb := memory.linear_to_srgb(shaded.z) * 255
+		if resolved_quads[lane].alpha_mode == .Blend {
+			a := resolved_quads[lane].alpha
+			dst := color[pixel_index]
+			dr := f32((dst >> 16) & 0xFF)
+			dg := f32((dst >> 8) & 0xFF)
+			db := f32(dst & 0xFF)
+			color[pixel_index] = memory.pack_channels(
+				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
+			)
+		} else {
+			color[pixel_index] = memory.pack_channels({sb, sg, sr, 255})
+		}
 	}
 }
 

@@ -2176,8 +2176,7 @@ gltf_decode_material :: proc(
 		case "MASK":
 			material.factors.alpha_mode = .Mask
 		case "BLEND":
-			loaded_pbr_material_destroy(&material)
-			return {}, .UnsupportedGltf
+			material.factors.alpha_mode = .Blend
 		case:
 			loaded_pbr_material_destroy(&material)
 			return {}, .MalformedGltf

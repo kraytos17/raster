@@ -579,29 +579,9 @@ test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 		return changed, all_darker
 	}
 
-	plain_shadow := render_pbr_anchor(
-		t,
-		&mesh,
-		&textures,
-		plain,
-		64,
-		64,
-		face_camera,
-		true,
-		.Pbr,
-	)
+	plain_shadow := render_pbr_anchor(t, &mesh, &textures, plain, 64, 64, face_camera, true, .Pbr)
 	defer memory.framebuffer_destroy(&plain_shadow)
-	plain_lit := render_pbr_anchor(
-		t,
-		&mesh,
-		&textures,
-		plain,
-		64,
-		64,
-		face_camera,
-		false,
-		.Pbr,
-	)
+	plain_lit := render_pbr_anchor(t, &mesh, &textures, plain, 64, 64, face_camera, false, .Pbr)
 	defer memory.framebuffer_destroy(&plain_lit)
 	ds_shadow := render_pbr_anchor(
 		t,
@@ -1193,9 +1173,9 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 	mask_material := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.9,
-		alpha = 1,
-		alpha_cutoff = 0.5,
-		alpha_mode = .Mask,
+		alpha                = 1,
+		alpha_cutoff         = 0.5,
+		alpha_mode           = .Mask,
 	}
 
 	pbr_clear := render_pbr_anchor(
@@ -1242,6 +1222,148 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
+	single := assets.Mesh{}
+	defer assets.mesh_destroy(&single)
+	single.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
+	single.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	single.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
+	single.indices = {0, 1, 2}
+
+	double := assets.Mesh{}
+	defer assets.mesh_destroy(&double)
+	double.positions = {
+		{-1, -1, 0},
+		{1, -1, 0},
+		{0, 1, 0},
+		{-0.9, -0.9, 0.5},
+		{0.9, -0.9, 0.5},
+		{0, 0.9, 0.5},
+	}
+	double.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	double.uvs = {{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}
+	double.indices = {0, 1, 2, 3, 4, 5}
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+	blend_half := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+		alpha                = 0.5,
+		alpha_cutoff         = 0.5,
+		alpha_mode           = .Blend,
+	}
+	blend_zero := blend_half
+	blend_zero.alpha = 0
+
+	center_red :: proc(fb: ^memory.Framebuffer) -> int {
+		return int((fb.color[32 * 64 + 32] >> 16) & 0xFF)
+	}
+	clear_red := int((SCENE_CLEAR_COLOR >> 16) & 0xFF)
+
+	shadings := [2]Floor_Shading{Floor_Shading.Pbr, Floor_Shading.Diffuse}
+	for shading in shadings {
+		single_frame := render_pbr_anchor(
+			t,
+			&single,
+			&textures,
+			blend_half,
+			64,
+			64,
+			PBR_ANCHOR_CAMERA,
+			false,
+			shading,
+		)
+		defer memory.framebuffer_destroy(&single_frame)
+		double_frame := render_pbr_anchor(
+			t,
+			&double,
+			&textures,
+			blend_half,
+			64,
+			64,
+			PBR_ANCHOR_CAMERA,
+			false,
+			shading,
+		)
+		defer memory.framebuffer_destroy(&double_frame)
+		testing.expect(
+			t,
+			center_red(&double_frame) > center_red(&single_frame),
+			"second blend layer brightens",
+		)
+		testing.expect(
+			t,
+			center_red(&single_frame) > clear_red,
+			"single blend brightens clear color",
+		)
+	}
+
+	zero_frame := render_pbr_anchor(
+		t,
+		&double,
+		&textures,
+		blend_zero,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&zero_frame)
+	testing.expect_value(t, zero_frame.color[32 * 64 + 32], SCENE_CLEAR_COLOR)
+
+	// HDR plane: same stacking in linear space via the tiled path.
+	renderer: Tile_Renderer
+	testing.expect(t, tile_renderer_init(&renderer, 2))
+	defer tile_renderer_destroy(&renderer)
+	renderer.state.use_deferred_shading = false
+
+	hdr_single, hdr_single_err := memory.framebuffer_init_ex(64, 64, true)
+	testing.expect_value(t, hdr_single_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&hdr_single)
+	testing.expect(
+		t,
+		render_scene_tiled(
+			&hdr_single,
+			&single,
+			&textures,
+			blend_half,
+			PBR_ANCHOR_CAMERA,
+			&renderer.state,
+			false,
+			.Pbr,
+		),
+		"hdr single render ok",
+	)
+	single_hdr := hdr_single.hdr[(32 * 64 + 32) * 3]
+
+	hdr_double, hdr_double_err := memory.framebuffer_init_ex(64, 64, true)
+	testing.expect_value(t, hdr_double_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&hdr_double)
+	testing.expect(
+		t,
+		render_scene_tiled(
+			&hdr_double,
+			&double,
+			&textures,
+			blend_half,
+			PBR_ANCHOR_CAMERA,
+			&renderer.state,
+			false,
+			.Pbr,
+		),
+		"hdr double render ok",
+	)
+	double_hdr := hdr_double.hdr[(32 * 64 + 32) * 3]
+	testing.expect(t, single_hdr > 0, "hdr blend writes over black")
+	testing.expect(t, double_hdr > single_hdr, "hdr second layer brightens")
+}
+
+@(test)
 test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
 	defer assets.mesh_destroy(&mesh)
@@ -1256,8 +1378,8 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	coat_material := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.9,
-		clearcoat = 1,
-		clearcoat_roughness = 0.5,
+		clearcoat            = 1,
+		clearcoat_roughness  = 0.5,
 	}
 	control_material := coat_material
 	control_material.clearcoat = 0
@@ -1299,11 +1421,7 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	)
 	defer memory.framebuffer_destroy(&blue_frame)
 
-	testing.expect_value(
-		t,
-		black_frame.color[32 * 64 + 32],
-		control.color[32 * 64 + 32],
-	)
+	testing.expect_value(t, black_frame.color[32 * 64 + 32], control.color[32 * 64 + 32])
 	differs := false
 	for i in 0 ..< len(control.color) {
 		if blue_frame.color[i] != control.color[i] {
