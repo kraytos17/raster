@@ -4,6 +4,7 @@ import "base:intrinsics"
 import cm "core:math"
 import "core:mem"
 import "core:slice"
+import "src:memory/texture"
 
 CACHE_LINE_SIZE :: 64
 TILE_SIZE :: 16
@@ -207,9 +208,9 @@ clear_tile :: proc(
 		slice.fill(fb.color[row + start_x:row + end_x], clear_color)
 		slice.fill(fb.depth[row + start_x:row + end_x], clear_depth)
 		if fb.hdr != nil {
-			r := srgb_byte_to_linear((clear_color >> 16) & 0xFF)
-			g := srgb_byte_to_linear((clear_color >> 8) & 0xFF)
-			b := srgb_byte_to_linear(clear_color & 0xFF)
+			r := texture.srgb_byte_to_linear((clear_color >> 16) & 0xFF)
+			g := texture.srgb_byte_to_linear((clear_color >> 8) & 0xFF)
+			b := texture.srgb_byte_to_linear(clear_color & 0xFF)
 			for x in start_x ..< end_x {
 				i := (row + x) * 3
 				fb.hdr[i] = r
@@ -228,9 +229,9 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 		return
 	}
 
-	r := srgb_byte_to_linear((clear_color >> 16) & 0xFF)
-	g := srgb_byte_to_linear((clear_color >> 8) & 0xFF)
-	b := srgb_byte_to_linear(clear_color & 0xFF)
+	r := texture.srgb_byte_to_linear((clear_color >> 16) & 0xFF)
+	g := texture.srgb_byte_to_linear((clear_color >> 8) & 0xFF)
+	b := texture.srgb_byte_to_linear(clear_color & 0xFF)
 	for i in 0 ..< len(fb.color) {
 		fb.hdr[i * 3] = r
 		fb.hdr[i * 3 + 1] = g
@@ -268,11 +269,11 @@ present_tonemap :: proc(fb: ^Framebuffer) {
 		r = clamp(r, 0, 65504)
 		g = clamp(g, 0, 65504)
 		b = clamp(b, 0, 65504)
-		fb.color[i] = pack_channels(
+		fb.color[i] = texture.pack_channels(
 			{
-				linear_to_srgb(aces_tonemap(b)) * 255,
-				linear_to_srgb(aces_tonemap(g)) * 255,
-				linear_to_srgb(aces_tonemap(r)) * 255,
+				texture.linear_to_srgb(aces_tonemap(b)) * 255,
+				texture.linear_to_srgb(aces_tonemap(g)) * 255,
+				texture.linear_to_srgb(aces_tonemap(r)) * 255,
 				255,
 			},
 		)

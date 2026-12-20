@@ -4,8 +4,11 @@ import cm "core:math"
 import "core:slice"
 import "core:testing"
 import "src:assets"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
 import "src:memory"
+import tx "src:memory/texture"
 import "src:vmath"
 
 @(private = "file")
@@ -43,9 +46,9 @@ make_single_triangle_mesh :: proc(
 }
 
 @(private = "file")
-make_white_texture :: proc(t: ^testing.T) -> memory.Texture2D {
-	tex, err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
-	testing.expect_value(t, err, memory.Texture_Error.None)
+make_white_texture :: proc(t: ^testing.T) -> tx.Texture2D {
+	tex, err := tx.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, err, tx.Error.None)
 	return tex
 }
 
@@ -54,8 +57,8 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	mesh := make_single_triangle_mesh({{1000, 0, 0}, {1001, 0, 0}, {1000, 1, 0}})
 	defer assets.mesh_destroy(&mesh)
 	texture := make_white_texture(t)
-	defer memory.texture_destroy(&texture)
-	camera := FREE_LOOK_CAMERA {
+	defer tx.destroy(&texture)
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3.5},
 	}
 
@@ -71,7 +74,7 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	diagnostics: floor.Stats
 	testing.expect(
 		t,
-		render_scene_diffuse(
+		scene_diffuse(
 			&fb,
 			&mesh,
 			&texture,
@@ -93,19 +96,19 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	testing.expect_value(t, diagnostics.source_chunks, u64(0))
 	testing.expect_value(t, diagnostics.frustum_rejected_chunks, u64(0))
 	for pixel in fb.color {
-		testing.expect_value(t, pixel, SCENE_CLEAR_COLOR)
+		testing.expect_value(t, pixel, tiled.SCENE_CLEAR_COLOR)
 	}
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 2))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
+	defer tiled.tile_renderer_destroy(&renderer)
 	tiled_diagnostics: floor.Stats
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
 	testing.expect(
 		t,
-		render_scene_tiled(
+		tiled.scene_tiled(
 			&fb,
 			&mesh,
 			&textures,
@@ -131,8 +134,8 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 	mesh := make_single_triangle_mesh({{1, -1, 0}, {4, -1, 0}, {2.5, 2, 0}})
 	defer assets.mesh_destroy(&mesh)
 	texture := make_white_texture(t)
-	defer memory.texture_destroy(&texture)
-	camera := FREE_LOOK_CAMERA {
+	defer tx.destroy(&texture)
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3.5},
 	}
 
@@ -148,7 +151,7 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 	diagnostics: floor.Stats
 	testing.expect(
 		t,
-		render_scene_diffuse(
+		scene_diffuse(
 			&fb,
 			&mesh,
 			&texture,
@@ -174,7 +177,7 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 
 	visible := 0
 	for pixel in fb.color {
-		if pixel != SCENE_CLEAR_COLOR {
+		if pixel != tiled.SCENE_CLEAR_COLOR {
 			visible += 1
 		}
 	}
@@ -187,8 +190,8 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
 	defer assets.mesh_destroy(&mesh)
 	texture := make_white_texture(t)
-	defer memory.texture_destroy(&texture)
-	camera := FREE_LOOK_CAMERA {
+	defer tx.destroy(&texture)
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3.5},
 	}
 
@@ -211,8 +214,8 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 	render_serial :: proc(
 		t: ^testing.T,
 		mesh: ^assets.Mesh,
-		texture: ^memory.Texture2D,
-		camera: FREE_LOOK_CAMERA,
+		tex: ^tx.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
 		chunks: []assets.SceneChunk,
 	) -> (
 		frame: memory.Framebuffer,
@@ -226,17 +229,17 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		defer delete(prepared)
 		testing.expect(
 			t,
-			render_scene_diffuse(
+			scene_diffuse(
 				&fb,
 				mesh,
-				texture,
-				camera,
+				tex,
+				cam,
 				&shadow,
 				&prepared,
 				true,
 				&diagnostics,
 				chunks,
-				camera.position,
+				cam.position,
 			),
 			"serial chunked render ok",
 		)
@@ -262,19 +265,19 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		whole_stats.rasterized_triangle_submissions,
 	)
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 2))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
+	defer tiled.tile_renderer_destroy(&renderer)
 	tiled_frame, tiled_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_frame)
 	tiled_diagnostics: floor.Stats
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
 	testing.expect(
 		t,
-		render_scene_tiled(
+		tiled.scene_tiled(
 			&tiled_frame,
 			&mesh,
 			&textures,
@@ -304,8 +307,8 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 		position.x += 10000
 	}
 	texture := make_white_texture(t)
-	defer memory.texture_destroy(&texture)
-	camera := FREE_LOOK_CAMERA {
+	defer tx.destroy(&texture)
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3.5},
 	}
 
@@ -323,7 +326,7 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	diagnostics: floor.Stats
 	testing.expect(
 		t,
-		render_scene_diffuse(
+		scene_diffuse(
 			&fb,
 			&mesh,
 			&texture,
@@ -344,22 +347,22 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	testing.expect_value(t, diagnostics.prepared_triangles, u64(0))
 	testing.expect_value(t, diagnostics.rasterized_triangle_submissions, u64(0))
 	for pixel in fb.color {
-		testing.expect_value(t, pixel, SCENE_CLEAR_COLOR)
+		testing.expect_value(t, pixel, tiled.SCENE_CLEAR_COLOR)
 	}
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 2))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
+	defer tiled.tile_renderer_destroy(&renderer)
 	tiled_fb, tiled_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_fb)
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
 	tiled_stats: floor.Stats
 	testing.expect(
 		t,
-		render_scene_tiled(
+		tiled.scene_tiled(
 			&tiled_fb,
 			&mesh,
 			&textures,
@@ -379,6 +382,6 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	testing.expect_value(t, tiled_stats.source_triangles, u64(0))
 	testing.expect_value(t, tiled_stats.prepared_triangles, u64(0))
 	for pixel in tiled_fb.color {
-		testing.expect_value(t, pixel, SCENE_CLEAR_COLOR)
+		testing.expect_value(t, pixel, tiled.SCENE_CLEAR_COLOR)
 	}
 }

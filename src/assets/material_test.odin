@@ -1,7 +1,7 @@
 package assets
 
 import "core:testing"
-import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
 import "src:vmath"
 
@@ -25,12 +25,12 @@ test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		material.base_color_texture.color_space,
-		memory.Texture_Color_Space.Srgb,
+		texture.Color_Space.Srgb,
 	)
 	testing.expect_value(
 		t,
 		material.metallic_roughness_texture.color_space,
-		memory.Texture_Color_Space.Encoded_Bytes,
+		texture.Color_Space.Encoded_Bytes,
 	)
 }
 
@@ -77,7 +77,7 @@ test_material_buffer_resolves_sibling_texture_paths :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		material.normal_map_texture.color_space,
-		memory.Texture_Color_Space.Encoded_Bytes,
+		texture.Color_Space.Encoded_Bytes,
 	)
 	testing.expect(t, material.has_environment, "environment present")
 
@@ -123,12 +123,12 @@ test_loaded_textures_use_srgb_only_for_base_color :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		material.base_color_texture.color_space,
-		memory.Texture_Color_Space.Srgb,
+		texture.Color_Space.Srgb,
 	)
 	testing.expect_value(
 		t,
 		material.metallic_roughness_texture.color_space,
-		memory.Texture_Color_Space.Encoded_Bytes,
+		texture.Color_Space.Encoded_Bytes,
 	)
 	testing.expect_value(t, material.base_color_texture.levels[0].width, 2)
 	testing.expect_value(t, material.metallic_roughness_texture.levels[0].width, 2)
@@ -146,43 +146,43 @@ test_authored_chain_rejects_invalid_shapes :: proc(t: ^testing.T) {
 	half := []u32{0}
 
 	// Valid 2x2 -> 1x1 chain.
-	valid := [2]memory.Authored_Image {
+	valid := [2]texture.Authored_Image {
 		{width = 2, height = 2, pixels = pair},
 		{width = 1, height = 1, pixels = half},
 	}
-	ok, ok_err := memory.texture_init_authored(valid[:])
-	testing.expect_value(t, ok_err, memory.Texture_Error.None)
+	ok, ok_err := texture.init_authored(valid[:])
+	testing.expect_value(t, ok_err, texture.Error.None)
 	testing.expect_value(t, len(ok.levels), 2)
-	memory.texture_destroy(&ok)
+	texture.destroy(&ok)
 
 	// A lone 2x2 is complete (it halves to 1x1, as in the C++ check); a chain
 	// that ends at 4x4 leaves 2x2 unmerged and is incomplete.
-	lone := [1]memory.Authored_Image{{width = 2, height = 2, pixels = pair}}
-	lone_tex, lone_err := memory.texture_init_authored(lone[:])
-	testing.expect_value(t, lone_err, memory.Texture_Error.None)
-	memory.texture_destroy(&lone_tex)
+	lone := [1]texture.Authored_Image{{width = 2, height = 2, pixels = pair}}
+	lone_tex, lone_err := texture.init_authored(lone[:])
+	testing.expect_value(t, lone_err, texture.Error.None)
+	texture.destroy(&lone_tex)
 
 	quad := make([]u32, 16)
 	defer delete(quad)
-	incomplete := [1]memory.Authored_Image{{width = 4, height = 4, pixels = quad}}
-	_, incomplete_err := memory.texture_init_authored(incomplete[:])
-	testing.expect_value(t, incomplete_err, memory.Texture_Error.Authored_Chain_Incomplete)
+	incomplete := [1]texture.Authored_Image{{width = 4, height = 4, pixels = quad}}
+	_, incomplete_err := texture.init_authored(incomplete[:])
+	testing.expect_value(t, incomplete_err, texture.Error.Authored_Chain_Incomplete)
 
 	// Trailing level after 1x1.
-	trailing := [2]memory.Authored_Image {
+	trailing := [2]texture.Authored_Image {
 		{width = 1, height = 1, pixels = pixel},
 		{width = 1, height = 1, pixels = pixel},
 	}
-	_, trailing_err := memory.texture_init_authored(trailing[:])
-	testing.expect_value(t, trailing_err, memory.Texture_Error.Authored_Trailing_Levels)
+	_, trailing_err := texture.init_authored(trailing[:])
+	testing.expect_value(t, trailing_err, texture.Error.Authored_Trailing_Levels)
 
 	// Pixel count mismatch.
-	bad := [1]memory.Authored_Image{{width = 2, height = 2, pixels = pixel}}
-	_, bad_err := memory.texture_init_authored(bad[:])
-	testing.expect_value(t, bad_err, memory.Texture_Error.Authored_Dimensions)
+	bad := [1]texture.Authored_Image{{width = 2, height = 2, pixels = pixel}}
+	_, bad_err := texture.init_authored(bad[:])
+	testing.expect_value(t, bad_err, texture.Error.Authored_Dimensions)
 
-	_, empty_err := memory.texture_init_authored({})
-	testing.expect_value(t, empty_err, memory.Texture_Error.Authored_Chain_Empty)
+	_, empty_err := texture.init_authored({})
+	testing.expect_value(t, empty_err, texture.Error.Authored_Chain_Empty)
 }
 
 @(test)

@@ -3,6 +3,8 @@ package render
 import "core:testing"
 import "src:assets"
 import "src:memory"
+import "src:memory/texture"
+import "src:render/camera"
 import "src:render/floor"
 
 gate_checksum :: proc(pixels: []u32) -> u64 {
@@ -23,19 +25,19 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 	testing.expect_value(t, tga_err, assets.Asset_Error.None)
 	defer delete(image.pixels)
 
-	color_space := memory.Texture_Color_Space.Encoded_Bytes
+	color_space := texture.Color_Space.Encoded_Bytes
 	if srgb {
 		color_space = .Srgb
 	}
-	tex, tex_err := memory.texture_init(
+	tex, tex_err := texture.init(
 		image.width,
 		image.height,
 		image.pixels,
 		.Tiled_4x4,
 		color_space,
 	)
-	testing.expect_value(t, tex_err, memory.Texture_Error.None)
-	defer memory.texture_destroy(&tex)
+	testing.expect_value(t, tex_err, texture.Error.None)
+	defer texture.destroy(&tex)
 
 	fb, fb_err := memory.framebuffer_init(640, 480)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
@@ -46,12 +48,12 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
-	camera := FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
-	ok := render_scene_diffuse(&fb, &mesh, &tex, camera, &shadow, &prepared, true)
+	ok := scene_diffuse(&fb, &mesh, &tex, camera, &shadow, &prepared, true)
 	testing.expect(t, ok, "render ok")
 	return gate_checksum(fb.color)
 }

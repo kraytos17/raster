@@ -6,6 +6,7 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 import "src:memory"
+import "src:memory/texture"
 
 // Quadrant glyphs indexed by the foreground subpixel mask. Bits: 1=top-left,
 // 2=top-right, 4=bottom-left (bit 8, bottom-right, is always background, so
@@ -321,17 +322,17 @@ box_average_frac :: proc(fb: ^memory.Framebuffer, fx0, fy0, fx1, fy1: f32) -> u3
 
 			w := wx * wy
 			pixel := fb.color[sy * fb.width + sx]
-			sum_r += memory.srgb_byte_to_linear((pixel >> 16) & 0xFF) * w
-			sum_g += memory.srgb_byte_to_linear((pixel >> 8) & 0xFF) * w
-			sum_b += memory.srgb_byte_to_linear(pixel & 0xFF) * w
+			sum_r += texture.srgb_byte_to_linear((pixel >> 16) & 0xFF) * w
+			sum_g += texture.srgb_byte_to_linear((pixel >> 8) & 0xFF) * w
+			sum_b += texture.srgb_byte_to_linear(pixel & 0xFF) * w
 			total += w
 		}
 	}
 
 	inv := 1 / total
-	r := memory.quantize_channel(memory.linear_to_srgb(sum_r * inv) * 255)
-	g := memory.quantize_channel(memory.linear_to_srgb(sum_g * inv) * 255)
-	b := memory.quantize_channel(memory.linear_to_srgb(sum_b * inv) * 255)
+	r := texture.quantize_channel(texture.linear_to_srgb(sum_r * inv) * 255)
+	g := texture.quantize_channel(texture.linear_to_srgb(sum_g * inv) * 255)
+	b := texture.quantize_channel(texture.linear_to_srgb(sum_b * inv) * 255)
 	return (min(r, 255) << 16) | (min(g, 255) << 8) | min(b, 255)
 }
 

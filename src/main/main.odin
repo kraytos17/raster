@@ -7,8 +7,11 @@ import "core:strconv"
 import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
+import "src:memory/texture"
 import "src:render"
+import cam "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
 import "src:terminal"
 import "src:vmath"
 import "vendor:sdl3"
@@ -20,10 +23,10 @@ MAX_FRAME_DT :: 0.25
 
 App_Scene :: struct {
 	mesh:          ^assets.Mesh,
-	tex:           ^memory.Texture2D,
+	tex:           ^texture.Texture2D,
 	submeshes:     ^[dynamic]gltf.Submesh,
-	white:         ^memory.Texture2D,
-	tile_renderer: ^render.Tile_Renderer,
+	white:         ^texture.Texture2D,
+	tile_renderer: ^tiled.Tile_Renderer,
 	shadow:        ^floor.Shadow_Map,
 	prepared:      ^[dynamic]floor.Prepared_Triangle,
 	use_gltf:      bool,
@@ -67,8 +70,8 @@ resolve_variant_arg :: proc(
 
 bind_gltf_submesh_textures :: proc(
 	material: ^assets.Loaded_Pbr_Material,
-	textures: ^render.Pbr_Scene_Textures,
-	white: ^memory.Texture2D,
+	textures: ^tiled.Pbr_Scene_Textures,
+	white: ^texture.Texture2D,
 	lights: []gltf.Light,
 ) {
 	textures.lights = lights
@@ -127,7 +130,7 @@ bind_gltf_submesh_textures :: proc(
 render_app_scene :: proc(
 	scene: ^App_Scene,
 	fb: ^memory.Framebuffer,
-	camera: render.FREE_LOOK_CAMERA,
+	camera: cam.FREE_LOOK_CAMERA,
 ) -> bool {
 	if scene.use_gltf {
 		animated := false
@@ -143,11 +146,11 @@ render_app_scene :: proc(
 			}
 		}
 
-		sun_toward, _, _ := render.authored_sun(scene.lights[:])
+		sun_toward, _, _ := tiled.authored_sun(scene.lights[:])
 		if animated &&
-		   !render.render_shadow_map_tiled_multi(
+		   !tiled.shadow_map_tiled_multi(
 				   &scene.tile_renderer.state,
-				   render.scene_light_view_projection(sun_toward),
+				   tiled.scene_light_view_projection(sun_toward),
 				   scene.submeshes,
 			   ) {
 			return false
@@ -184,14 +187,14 @@ render_app_scene :: proc(
 					continue
 				}
 
-				textures := render.Pbr_Scene_Textures{}
+				textures := tiled.Pbr_Scene_Textures{}
 				bind_gltf_submesh_textures(
 					active_material,
 					&textures,
 					scene.white,
 					scene.lights[:],
 				)
-				if !render.render_scene_tiled(
+				if !tiled.scene_tiled(
 					fb,
 					&sub.mesh,
 					&textures,
@@ -214,7 +217,7 @@ render_app_scene :: proc(
 		if has_transmissive {
 			trans_tex, trans_ok := render.make_transmission_texture(fb)
 			if trans_ok {
-				defer memory.texture_destroy(&trans_tex)
+				defer texture.destroy(&trans_tex)
 			}
 
 			prepared_scratch: [dynamic]floor.Prepared_Triangle
@@ -229,7 +232,7 @@ render_app_scene :: proc(
 					continue
 				}
 
-				textures := render.Pbr_Scene_Textures{}
+				textures := tiled.Pbr_Scene_Textures{}
 				bind_gltf_submesh_textures(
 					active_material,
 					&textures,
@@ -239,7 +242,7 @@ render_app_scene :: proc(
 				if trans_ok {
 					textures.transmission = &trans_tex
 				}
-				if !render.render_scene_pbr(
+				if !render.scene_pbr(
 					fb,
 					&sub.mesh,
 					&textures,
@@ -260,7 +263,7 @@ render_app_scene :: proc(
 		}
 		return true
 	}
-	return render.render_scene_diffuse(
+	return render.scene_diffuse(
 		fb,
 		scene.mesh,
 		scene.tex,
@@ -271,9 +274,9 @@ render_app_scene :: proc(
 	)
 }
 
-framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> render.FREE_LOOK_CAMERA {
+framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> cam.FREE_LOOK_CAMERA {
 	center := (mins + maxs) * 0.5
-	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
+	tan_half_y := f32(math.tan(tiled.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * aspect
 	xs := [2]f32{mins.x, maxs.x}
 	ys := [2]f32{mins.y, maxs.y}
@@ -293,7 +296,7 @@ framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> render
 	return {position = {center.x, center.y, center.z + dist}, focus = center, has_focus = true}
 }
 
-gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_CAMERA {
+gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> cam.FREE_LOOK_CAMERA {
 	mins := mesh.positions[0]
 	maxs := mins
 	for position in mesh.positions {
@@ -310,7 +313,7 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_
 gltf_scene_framed_camera :: proc(
 	submeshes: ^[dynamic]gltf.Submesh,
 	aspect: f32,
-) -> render.FREE_LOOK_CAMERA {
+) -> cam.FREE_LOOK_CAMERA {
 	mins := submeshes[0].mesh.positions[0]
 	maxs := mins
 	for i in 0 ..< len(submeshes^) {
@@ -419,17 +422,17 @@ main :: proc() {
 	}
 
 	variant_index := -1
-	tex: memory.Texture2D
-	white: memory.Texture2D
+	tex: texture.Texture2D
+	white: texture.Texture2D
 	image_pixels: []u32
-	tile_renderer: render.Tile_Renderer
-	camera := render.FREE_LOOK_CAMERA {
+	tile_renderer: tiled.Tile_Renderer
+	camera := cam.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
 	if gltf_path != "" {
-		loaded_subs, load_err := gltf.Load(
+		loaded_subs, load_err := gltf.load(
 			gltf_path,
 			authored_camera = &authored_cam,
 			lights = &lights,
@@ -456,29 +459,29 @@ main :: proc() {
 		}
 
 		submeshes = loaded_subs
-		white_tex, white_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+		white_tex, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 		if white_err != .None {
 			fmt.eprintln("raster-odin: texture setup failed:", white_err)
 			return
 		}
 
 		white = white_tex
-		if !render.tile_renderer_init(&tile_renderer, 4) {
+		if !tiled.tile_renderer_init(&tile_renderer, 4) {
 			fmt.eprintln("raster-odin: tile renderer setup failed")
 			return
 		}
 
-		initial_sun_toward, _, _ := render.authored_sun(lights[:])
-		if !render.render_shadow_map_tiled_multi(
+		initial_sun_toward, _, _ := tiled.authored_sun(lights[:])
+		if !tiled.shadow_map_tiled_multi(
 			&tile_renderer.state,
-			render.scene_light_view_projection(initial_sun_toward),
+			tiled.scene_light_view_projection(initial_sun_toward),
 			&submeshes,
 		) {
 			fmt.eprintln("raster-odin: shadow map setup failed")
 			return
 		}
 		if authored_cam.fov_y > 0 {
-			camera = render.free_look_camera_from_forward(
+			camera = cam.free_look_camera_from_forward(
 				authored_cam.position,
 				authored_cam.forward,
 				authored_cam.fov_y,
@@ -506,7 +509,7 @@ main :: proc() {
 		}
 
 		image_pixels = image.pixels
-		loaded_tex, tex_err := memory.texture_init(
+		loaded_tex, tex_err := texture.init(
 			image.width,
 			image.height,
 			image.pixels,
@@ -521,14 +524,14 @@ main :: proc() {
 	}
 	defer if gltf_path != "" {
 		gltf.destroy_submeshes(&submeshes)
-		render.tile_renderer_destroy(&tile_renderer)
+		tiled.tile_renderer_destroy(&tile_renderer)
 	}
 	defer if gltf_path == "" {
 		assets.mesh_destroy(&mesh)
-		memory.texture_destroy(&tex)
+		texture.destroy(&tex)
 	}
 	defer if gltf_path != "" {
-		memory.texture_destroy(&white)
+		texture.destroy(&white)
 	}
 
 	defer delete(image_pixels)
@@ -620,7 +623,7 @@ main :: proc() {
 		keys := sdl3.GetKeyboardState(nil)
 		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
-		speed := render.free_look_movement_speed(camera) * frame_dt
+		speed := cam.free_look_movement_speed(camera) * frame_dt
 		if keys[int(sdl3.Scancode.W)] {
 			camera.position = camera.position + forward * speed
 		}

@@ -4,34 +4,34 @@ import vmem "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
-import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
 import "src:vmath"
 
 Ibl_Environment :: struct {
-	irradiance: memory.Texture2D, // cosine-convolved, divided by pi
-	specular:   memory.Texture2D, // GGX-prefiltered mip chain, roughness 0..1
+	irradiance: texture.Texture2D, // cosine-convolved, divided by pi
+	specular:   texture.Texture2D, // GGX-prefiltered mip chain, roughness 0..1
 }
 
 Loaded_Pbr_Material :: struct {
 	arena:                             ^vmem.Arena,
 	arena_owned:                       bool,
 	factors:                           pbr.Material,
-	base_color_texture:                memory.Texture2D,
-	metallic_roughness_texture:        memory.Texture2D,
-	normal_map_texture:                memory.Texture2D,
-	emissive_texture:                  memory.Texture2D,
-	occlusion_texture:                 memory.Texture2D,
-	clearcoat_texture:                 memory.Texture2D,
-	clearcoat_roughness_texture:       memory.Texture2D,
-	specular_texture:                  memory.Texture2D,
-	specular_color_texture:            memory.Texture2D,
-	sheen_color_texture:               memory.Texture2D,
-	sheen_roughness_texture:           memory.Texture2D,
-	anisotropy_texture:                memory.Texture2D,
-	transmission_texture:              memory.Texture2D,
-	iridescence_texture:               memory.Texture2D,
-	iridescence_thickness_texture:     memory.Texture2D,
+	base_color_texture:                texture.Texture2D,
+	metallic_roughness_texture:        texture.Texture2D,
+	normal_map_texture:                texture.Texture2D,
+	emissive_texture:                  texture.Texture2D,
+	occlusion_texture:                 texture.Texture2D,
+	clearcoat_texture:                 texture.Texture2D,
+	clearcoat_roughness_texture:       texture.Texture2D,
+	specular_texture:                  texture.Texture2D,
+	specular_color_texture:            texture.Texture2D,
+	sheen_color_texture:               texture.Texture2D,
+	sheen_roughness_texture:           texture.Texture2D,
+	anisotropy_texture:                texture.Texture2D,
+	transmission_texture:              texture.Texture2D,
+	iridescence_texture:               texture.Texture2D,
+	iridescence_thickness_texture:     texture.Texture2D,
 	environment:                       Ibl_Environment,
 	has_base_color_texture:            bool,
 	has_metallic_roughness_texture:    bool,
@@ -52,8 +52,8 @@ Loaded_Pbr_Material :: struct {
 }
 
 ibl_environment_destroy :: proc(env: ^Ibl_Environment) {
-	memory.texture_destroy(&env.irradiance)
-	memory.texture_destroy(&env.specular)
+	texture.destroy(&env.irradiance)
+	texture.destroy(&env.specular)
 }
 
 loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
@@ -67,49 +67,49 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 		return
 	}
 	if material.has_base_color_texture {
-		memory.texture_destroy(&material.base_color_texture)
+		texture.destroy(&material.base_color_texture)
 	}
 	if material.has_metallic_roughness_texture {
-		memory.texture_destroy(&material.metallic_roughness_texture)
+		texture.destroy(&material.metallic_roughness_texture)
 	}
 	if material.has_normal_map_texture {
-		memory.texture_destroy(&material.normal_map_texture)
+		texture.destroy(&material.normal_map_texture)
 	}
 	if material.has_emissive_texture {
-		memory.texture_destroy(&material.emissive_texture)
+		texture.destroy(&material.emissive_texture)
 	}
 	if material.has_occlusion_texture {
-		memory.texture_destroy(&material.occlusion_texture)
+		texture.destroy(&material.occlusion_texture)
 	}
 	if material.has_clearcoat_texture {
-		memory.texture_destroy(&material.clearcoat_texture)
+		texture.destroy(&material.clearcoat_texture)
 	}
 	if material.has_specular_texture {
-		memory.texture_destroy(&material.specular_texture)
+		texture.destroy(&material.specular_texture)
 	}
 	if material.has_specular_color_texture {
-		memory.texture_destroy(&material.specular_color_texture)
+		texture.destroy(&material.specular_color_texture)
 	}
 	if material.has_sheen_color_texture {
-		memory.texture_destroy(&material.sheen_color_texture)
+		texture.destroy(&material.sheen_color_texture)
 	}
 	if material.has_iridescence_texture {
-		memory.texture_destroy(&material.iridescence_texture)
+		texture.destroy(&material.iridescence_texture)
 	}
 	if material.has_iridescence_thickness_texture {
-		memory.texture_destroy(&material.iridescence_thickness_texture)
+		texture.destroy(&material.iridescence_thickness_texture)
 	}
 	if material.has_transmission_texture {
-		memory.texture_destroy(&material.transmission_texture)
+		texture.destroy(&material.transmission_texture)
 	}
 	if material.has_anisotropy_texture {
-		memory.texture_destroy(&material.anisotropy_texture)
+		texture.destroy(&material.anisotropy_texture)
 	}
 	if material.has_sheen_roughness_texture {
-		memory.texture_destroy(&material.sheen_roughness_texture)
+		texture.destroy(&material.sheen_roughness_texture)
 	}
 	if material.has_clearcoat_roughness_texture {
-		memory.texture_destroy(&material.clearcoat_roughness_texture)
+		texture.destroy(&material.clearcoat_roughness_texture)
 	}
 	if material.has_environment {
 		ibl_environment_destroy(&material.environment)
@@ -177,7 +177,7 @@ map_pbr_parse_error :: proc(err: pbr.Material_Parse_Error) -> Asset_Error {
 	return err == .None ? .None : .MalformedMaterial
 }
 
-map_authored_error :: proc(err: memory.Texture_Error) -> Asset_Error {
+map_authored_error :: proc(err: texture.Error) -> Asset_Error {
 	switch err {
 	case .None:
 		return .None
@@ -212,7 +212,7 @@ load_ibl_environment_buffer :: proc(
 	env: Ibl_Environment,
 	err: Asset_Error,
 ) {
-	irradiance: memory.Texture2D
+	irradiance: texture.Texture2D
 	have_irradiance := false
 	images: [dynamic]Tga_Image
 	defer release_images(&images)
@@ -247,7 +247,7 @@ load_ibl_environment_buffer :: proc(
 				return {}, fail_ibl(&irradiance, .MalformedMaterial)
 			}
 
-			tex, tex_err := memory.texture_init(
+			tex, tex_err := texture.init(
 				image.width,
 				image.height,
 				image.pixels,
@@ -272,17 +272,17 @@ load_ibl_environment_buffer :: proc(
 		return {}, fail_ibl(&irradiance, .MalformedMaterial)
 	}
 
-	authored := make([]memory.Authored_Image, len(images))
+	authored := make([]texture.Authored_Image, len(images))
 	defer delete(authored)
 	for image, index in images {
-		authored[index] = memory.Authored_Image {
+		authored[index] = texture.Authored_Image {
 			width  = image.width,
 			height = image.height,
 			pixels = image.pixels,
 		}
 	}
 
-	specular, specular_err := memory.texture_init_authored(authored, .Tiled_4x4, .Encoded_Bytes)
+	specular, specular_err := texture.init_authored(authored, .Tiled_4x4, .Encoded_Bytes)
 	if specular_err != .None {
 		return {}, fail_ibl(&irradiance, map_authored_error(specular_err))
 	}
@@ -290,8 +290,8 @@ load_ibl_environment_buffer :: proc(
 }
 
 @(private = "file")
-fail_ibl :: proc(irradiance: ^memory.Texture2D, err: Asset_Error) -> Asset_Error {
-	memory.texture_destroy(irradiance)
+fail_ibl :: proc(irradiance: ^texture.Texture2D, err: Asset_Error) -> Asset_Error {
+	texture.destroy(irradiance)
 	return err
 }
 
@@ -416,9 +416,8 @@ load_pbr_material_buffer :: proc(
 			}
 
 			defer delete(image.pixels)
-			space: memory.Texture_Color_Space =
-				key == "base_color_texture" ? .Srgb : .Encoded_Bytes
-			tex, tex_err := memory.texture_init(
+			space: texture.Color_Space = key == "base_color_texture" ? .Srgb : .Encoded_Bytes
+			tex, tex_err := texture.init(
 				image.width,
 				image.height,
 				image.pixels,

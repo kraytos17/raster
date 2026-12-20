@@ -5,8 +5,10 @@ import "core:slice"
 import "core:time"
 import "src:assets"
 import "src:memory"
+import tex "src:memory/texture"
 import "src:raster"
 import "src:render"
+import "src:render/camera"
 import "src:render/floor"
 
 run_shade_only :: proc(args: []string) {
@@ -15,15 +17,15 @@ run_shade_only :: proc(args: []string) {
 	height := parse_extent(args, 4, 480)
 	repetitions := max(parse_extent(args, 5, 11), 3)
 	checker := make_checker_4k(context.temp_allocator)
-	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("shade-only texture build failed")
 	}
 
-	defer memory.texture_destroy(&texture)
+	defer tex.destroy(&texture)
 	mesh := assets.make_grid_mesh(columns, columns, 30, -0.5, -90, 8)
 	defer assets.mesh_destroy(&mesh)
-	camera := render.FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 6, 6},
 		yaw      = 0,
 		pitch    = -0.19,
@@ -43,12 +45,12 @@ run_shade_only :: proc(args: []string) {
 	render_once :: proc(
 		fb: ^memory.Framebuffer,
 		mesh: ^assets.Mesh,
-		texture: ^memory.Texture2D,
-		camera: render.FREE_LOOK_CAMERA,
+		texture: ^tex.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
 		shadow: ^floor.Shadow_Map,
 		prepared: ^[dynamic]floor.Prepared_Triangle,
 	) -> bool {
-		return render.render_scene_diffuse(fb, mesh, texture, camera, shadow, prepared, true)
+		return render.scene_diffuse(fb, mesh, texture, cam, shadow, prepared, true)
 	}
 
 	for _ in 0 ..< 2 {

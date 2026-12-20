@@ -124,7 +124,7 @@ test_gltf_glb_triangle_with_texture :: proc(t: ^testing.T) {
 	glb := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -161,7 +161,7 @@ test_gltf_node_translation_scale :: proc(t: ^testing.T) {
 	)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -184,7 +184,7 @@ test_gltf_node_quaternion :: proc(t: ^testing.T) {
 	)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -215,7 +215,7 @@ test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -243,7 +243,7 @@ test_gltf_missing_normals_computed :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -261,7 +261,7 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	defer delete(bin)
 
 	expect_err :: proc(t: ^testing.T, glb: []u8, want: assets.Asset_Error, label: string) {
-		_, err := Parse_Bytes(glb, ".")
+		_, err := parse_bytes(glb, ".")
 		testing.expect(t, err == want, label)
 	}
 
@@ -281,7 +281,7 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	) {
 		glb := build_glb(json_text, bin)
 		defer delete(glb)
-		_, err := Parse_Bytes(glb, ".")
+		_, err := parse_bytes(glb, ".")
 		testing.expect(t, err == want, label)
 		_ = png_length
 	}
@@ -368,7 +368,7 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	)
 	two_glb := build_glb(two_materials, bin)
 	defer delete(two_glb)
-	multi_subs, multi_err := Parse_Bytes(two_glb, ".")
+	multi_subs, multi_err := parse_bytes(two_glb, ".")
 	testing.expect_value(t, multi_err, assets.Asset_Error.None)
 	defer destroy_submeshes(&multi_subs)
 	testing.expect_value(t, len(multi_subs), 2)
@@ -385,7 +385,7 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	)
 	mixed_glb := build_glb(mixed_defaults, bin)
 	defer delete(mixed_glb)
-	mixed_subs, mixed_err := Parse_Bytes(mixed_glb, ".")
+	mixed_subs, mixed_err := parse_bytes(mixed_glb, ".")
 	testing.expect_value(t, mixed_err, assets.Asset_Error.None)
 	defer destroy_submeshes(&mixed_subs)
 	testing.expect_value(t, len(mixed_subs), 2)
@@ -471,7 +471,7 @@ test_gltf_external_files :: proc(t: ^testing.T) {
 	copy(json_bytes, json_text)
 	testing.expect(t, os.write_entire_file(json_path, json_bytes) == nil, "write json")
 
-	submeshes, err := Load(json_path)
+	submeshes, err := load(json_path)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -695,7 +695,7 @@ test_gltf_cubicspline_output_count_mismatch :: proc(t: ^testing.T) {
 	glb := build_glb(skin_cubic_json(4), bin)
 	defer delete(glb)
 
-	_, err := Parse_Bytes(glb, ".")
+	_, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
 }
 
@@ -884,7 +884,7 @@ test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
 	) {
 		glb := build_glb(texcoord_triangle_json(len(bin), len(png), with_texcoord), bin)
 		defer delete(glb)
-		submeshes, err := Parse_Bytes(glb, ".")
+		submeshes, err := parse_bytes(glb, ".")
 		if err != .None {
 			return {}, nil, err
 		}
@@ -927,7 +927,7 @@ test_gltf_uv_transform_parse_and_precedence :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -994,7 +994,7 @@ parse_sparse_triangle :: proc(
 	defer delete(bin)
 	glb := build_glb(sparse_triangle_json(omit_base_view), bin)
 	defer delete(glb)
-	submeshes, parse_err := Parse_Bytes(glb, ".")
+	submeshes, parse_err := parse_bytes(glb, ".")
 	if parse_err != .None {
 		return {}, parse_err
 	}
@@ -1133,7 +1133,7 @@ parse_strip_triangle :: proc(
 	defer delete(bin)
 	glb := build_glb(strip_triangle_json(mode), bin)
 	defer delete(glb)
-	submeshes, parse_err := Parse_Bytes(glb, ".")
+	submeshes, parse_err := parse_bytes(glb, ".")
 	if parse_err != .None {
 		return nil, parse_err
 	}
@@ -1175,7 +1175,7 @@ test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
 	) -> assets.Asset_Error {
 		glb := build_glb(triangle_json(len(bin), len(png), "", mode_extra), bin)
 		defer delete(glb)
-		submeshes, err := Parse_Bytes(glb, ".")
+		submeshes, err := parse_bytes(glb, ".")
 		if err != .None {
 			return err
 		}
@@ -1298,7 +1298,7 @@ test_gltf_int32_normalized_positions :: proc(t: ^testing.T) {
 	glb := build_glb(int32_triangle_json(true), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -1353,7 +1353,7 @@ test_gltf_quantized_attributes_raw :: proc(t: ^testing.T) {
 	glb := build_glb(quantized_triangle_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -1376,7 +1376,7 @@ test_gltf_quantized_attributes_raw :: proc(t: ^testing.T) {
 	)
 	bad_glb := build_glb(int_normals, bin)
 	defer delete(bad_glb)
-	_, bad_err := Parse_Bytes(bad_glb, ".")
+	_, bad_err := parse_bytes(bad_glb, ".")
 	testing.expect_value(t, bad_err, assets.Asset_Error.UnsupportedGltf)
 }
 
@@ -1416,7 +1416,7 @@ test_gltf_sparse_normalized_values :: proc(t: ^testing.T) {
 	glb := build_glb(json_text, bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -1433,7 +1433,7 @@ test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
 	glb := build_glb(int32_triangle_json(false), bin)
 	defer delete(glb)
 
-	_, err := Parse_Bytes(glb, ".")
+	_, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.UnsupportedGltf)
 }
 
@@ -1567,7 +1567,7 @@ test_gltf_punctual_lights :: proc(t: ^testing.T) {
 
 	lights: [dynamic]Light
 	defer delete(lights)
-	submeshes, err := Parse_Bytes(glb, ".", lights = &lights)
+	submeshes, err := parse_bytes(glb, ".", lights = &lights)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(lights), 3)
@@ -1586,19 +1586,19 @@ test_gltf_punctual_lights :: proc(t: ^testing.T) {
 	bad_type := strings_replace(punctual_lights_json(), `"type":"directional"`, `"type":"laser"`)
 	bad_type_glb := build_glb(bad_type, bin)
 	defer delete(bad_type_glb)
-	_, type_err := Parse_Bytes(bad_type_glb, ".", lights = &lights)
+	_, type_err := parse_bytes(bad_type_glb, ".", lights = &lights)
 	testing.expect_value(t, type_err, assets.Asset_Error.MalformedGltf)
 
 	bad_index := strings_replace(punctual_lights_json(), `"light":0`, `"light":9`)
 	bad_index_glb := build_glb(bad_index, bin)
 	defer delete(bad_index_glb)
-	_, index_err := Parse_Bytes(bad_index_glb, ".", lights = &lights)
+	_, index_err := parse_bytes(bad_index_glb, ".", lights = &lights)
 	testing.expect_value(t, index_err, assets.Asset_Error.MalformedGltf)
 
 	bad_intensity := strings_replace(punctual_lights_json(), `"intensity":2`, `"intensity":-1`)
 	bad_intensity_glb := build_glb(bad_intensity, bin)
 	defer delete(bad_intensity_glb)
-	_, intensity_err := Parse_Bytes(bad_intensity_glb, ".", lights = &lights)
+	_, intensity_err := parse_bytes(bad_intensity_glb, ".", lights = &lights)
 	testing.expect_value(t, intensity_err, assets.Asset_Error.MalformedGltf)
 }
 
@@ -1645,7 +1645,7 @@ test_gltf_material_variants :: proc(t: ^testing.T) {
 		}
 		delete(names)
 	}
-	submeshes, err := Parse_Bytes(glb, ".", variant_names = &names)
+	submeshes, err := parse_bytes(glb, ".", variant_names = &names)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 2)
@@ -1689,7 +1689,7 @@ test_gltf_material_variants :: proc(t: ^testing.T) {
 	)
 	dup_glb := build_glb(duplicate, bin)
 	defer delete(dup_glb)
-	_, dup_err := Parse_Bytes(dup_glb, ".")
+	_, dup_err := parse_bytes(dup_glb, ".")
 	testing.expect_value(t, dup_err, assets.Asset_Error.MalformedGltf)
 }
 
@@ -1701,7 +1701,7 @@ test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
 	defer delete(glb)
 
 	cam: Authored_Camera
-	submeshes, err := Parse_Bytes(glb, ".", authored_camera = &cam)
+	submeshes, err := parse_bytes(glb, ".", authored_camera = &cam)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 5})
@@ -1719,7 +1719,7 @@ test_gltf_authored_camera_orthographic_skipped :: proc(t: ^testing.T) {
 	defer delete(glb)
 
 	cam: Authored_Camera
-	submeshes, err := Parse_Bytes(glb, ".", authored_camera = &cam)
+	submeshes, err := parse_bytes(glb, ".", authored_camera = &cam)
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, cam.fov_y, f32(0))
@@ -1733,6 +1733,6 @@ test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	glb := build_glb(skin_triangle_json(false), bin)
 	defer delete(glb)
 
-	_, err := Parse_Bytes(glb, ".")
+	_, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
 }

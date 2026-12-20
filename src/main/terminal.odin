@@ -8,7 +8,7 @@ import posix "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
 import "src:memory"
-import "src:render"
+import cam "src:render/camera"
 import "src:terminal"
 import "src:vmath"
 
@@ -41,7 +41,7 @@ write_all_string :: proc(text: string) {
 // Camera for the current render aspect: the whole model is framed and
 // centered with margin for any mesh (including the OBJ "clipping sphere",
 // whose curated SDL pose deliberately crosses the viewport edge).
-camera_for_aspect :: proc(scene: ^App_Scene, aspect: f32) -> render.FREE_LOOK_CAMERA {
+camera_for_aspect :: proc(scene: ^App_Scene, aspect: f32) -> cam.FREE_LOOK_CAMERA {
 	if scene.use_gltf {
 		return gltf_scene_framed_camera(scene.submeshes, aspect)
 	}
@@ -89,7 +89,7 @@ kitty_query_supported :: proc() -> bool {
 run_terminal :: proc(
 	fb: ^memory.Framebuffer,
 	scene: ^App_Scene,
-	initial_camera: render.FREE_LOOK_CAMERA,
+	initial_camera: cam.FREE_LOOK_CAMERA,
 	frame_limit: int,
 	initial_glyphs: terminal.Glyph_Mode,
 	protocol_override: string,
@@ -194,7 +194,7 @@ run_terminal :: proc(
 		}
 
 		terminal.input_tick(&parser, &keys)
-		step := render.free_look_movement_speed(camera) * (1.0 / 30.0)
+		step := cam.free_look_movement_speed(camera) * (1.0 / 30.0)
 		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
 		for key in keys {

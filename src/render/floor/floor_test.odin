@@ -1,7 +1,7 @@
 package floor
 
 import "core:testing"
-import "src:memory"
+import "src:memory/texture"
 import "src:raster"
 import "src:vmath"
 
@@ -10,9 +10,9 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 	// One-texel texture of mid gray; normal along +Z, sun from (0,3,4)/5 so
 	// n.l = 0.8. Gain = 0.4 + 0.8 * 0.6 = 0.88 (no shadow map: always lit).
 	texels := []u32{0xFF808080}
-	tex, tex_err := memory.texture_init(1, 1, texels)
-	testing.expect_value(t, tex_err, memory.Texture_Error.None)
-	defer memory.texture_destroy(&tex)
+	tex, tex_err := texture.init(1, 1, texels)
+	testing.expect_value(t, tex_err, texture.Error.None)
+	defer texture.destroy(&tex)
 
 	shader := Shader {
 		texture       = &tex,

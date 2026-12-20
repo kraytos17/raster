@@ -6,8 +6,10 @@ import "core:testing"
 import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
 import "src:render/floor"
+import "src:render/tiled"
 import "src:vmath"
 @(test)
 test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
@@ -16,8 +18,8 @@ test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	uncoated := pbr.Material {
@@ -81,8 +83,8 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	full_mat := pbr.Material {
@@ -150,8 +152,8 @@ test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	default_mat := pbr.Material {
@@ -217,8 +219,8 @@ test_sheen_adds_lobe :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	plain_mat := pbr.Material {
@@ -271,8 +273,8 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	a_mat := pbr.Material {
@@ -360,12 +362,12 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
+	defer texture.destroy(&base)
 	plain_mat := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
 	}
-	plain_textures := Pbr_Scene_Textures {
+	plain_textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	plain := render_pbr_anchor(
@@ -388,7 +390,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		direction = vmath.normalize(vmath.Vec3{0, -3, -4}),
 	}
 	dir_lights := [1]gltf.Light{dir_light}
-	dir_textures := Pbr_Scene_Textures {
+	dir_textures := tiled.Pbr_Scene_Textures {
 		base   = &base,
 		lights = dir_lights[:],
 	}
@@ -409,7 +411,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		dir_light,
 		{kind = .Point, color = {1, 1, 1}, intensity = 100, position = {0, 5, 0}},
 	}
-	point_textures := Pbr_Scene_Textures {
+	point_textures := tiled.Pbr_Scene_Textures {
 		base   = &base,
 		lights = point_lights[:],
 	}
@@ -447,12 +449,12 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
+	defer texture.destroy(&base)
 	plain_mat := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
 	}
-	plain_textures := Pbr_Scene_Textures {
+	plain_textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	plain := render_pbr_anchor(
@@ -470,11 +472,11 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 
 	trans_tex, tex_ok := make_transmission_texture(&plain)
 	testing.expect(t, tex_ok, "transmission texture built")
-	defer memory.texture_destroy(&trans_tex)
+	defer texture.destroy(&trans_tex)
 
 	trans_mat := plain_mat
 	trans_mat.transmission = 1
-	trans_textures := Pbr_Scene_Textures {
+	trans_textures := tiled.Pbr_Scene_Textures {
 		base         = &base,
 		transmission = &trans_tex,
 	}
@@ -491,7 +493,7 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 	)
 	defer memory.framebuffer_destroy(&trans)
 
-	nil_textures := Pbr_Scene_Textures {
+	nil_textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	guarded := render_pbr_anchor(
@@ -528,8 +530,8 @@ test_iridescence_changes_highlight :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	plain_mat := pbr.Material {
@@ -583,8 +585,8 @@ test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
 	defer assets.mesh_destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer memory.texture_destroy(&base)
-	textures := Pbr_Scene_Textures {
+	defer texture.destroy(&base)
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	iso_mat := pbr.Material {

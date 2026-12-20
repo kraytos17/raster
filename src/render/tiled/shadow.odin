@@ -1,8 +1,9 @@
-package render
+package tiled
 
 import "src:assets"
 import "src:raster"
 import "src:render/floor"
+import "src:render/meshprep"
 import "src:vmath"
 
 Depth_Shader :: struct {
@@ -48,7 +49,7 @@ rasterize_shadow_setup :: proc(
 // Rasterizes `mesh` from the light's point of view into `shadow`.
 // Chunked prepare culls whole chunks in light space; diagnostics stay nil
 // here (scoped to the visible camera pass). Returns false on a clip error.
-render_shadow_map :: proc(
+shadow_map :: proc(
 	shadow: ^floor.Shadow_Map,
 	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
@@ -63,7 +64,7 @@ render_shadow_map :: proc(
 
 	ok := false
 	if len(chunks) == 0 {
-		ok = prepare_mesh(
+		ok = meshprep.prepare_mesh(
 			Depth_Shader,
 			depth_vertex,
 			&shader,
@@ -76,7 +77,7 @@ render_shadow_map :: proc(
 			double_sided,
 		)
 	} else {
-		ok = prepare_mesh_chunked(
+		ok = meshprep.prepare_mesh_chunked(
 			Depth_Shader,
 			depth_vertex,
 			&shader,

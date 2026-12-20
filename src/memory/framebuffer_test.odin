@@ -2,6 +2,7 @@ package memory
 
 import cm "core:math"
 import "core:testing"
+import "src:memory/texture"
 
 @(test)
 test_storage_is_cache_line_aligned :: proc(t: ^testing.T) {
@@ -121,11 +122,11 @@ test_present_tonemap_aces_values :: proc(t: ^testing.T) {
 	aces :: proc(x: f32) -> f32 {
 		return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
 	}
-	expected_one := pack_channels(
+	expected_one := texture.pack_channels(
 		{
-			linear_to_srgb(aces(1)) * 255,
-			linear_to_srgb(aces(1)) * 255,
-			linear_to_srgb(aces(1)) * 255,
+			texture.linear_to_srgb(aces(1)) * 255,
+			texture.linear_to_srgb(aces(1)) * 255,
+			texture.linear_to_srgb(aces(1)) * 255,
 			255,
 		},
 	)

@@ -3,10 +3,10 @@ package bench
 import "core:fmt"
 import "core:slice"
 import "core:time"
-import "src:memory"
+import "src:memory/texture"
 
 run_fetch_pass :: proc(
-	layout: memory.Texture_Layout,
+	layout: texture.Layout,
 	order: []Quad_Origin,
 	texels: []u32,
 	checksum: ^u64,
@@ -15,22 +15,22 @@ run_fetch_pass :: proc(
 	for quad in order {
 		x := int(quad.x)
 		y := int(quad.y)
-		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)])
-		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x + 1)])
-		checksum^ += u64(texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x)])
+		checksum^ += u64(texels[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)])
+		checksum^ += u64(texels[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x + 1)])
+		checksum^ += u64(texels[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x)])
 		checksum^ += u64(
-			texels[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x + 1)],
+			texels[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x + 1)],
 		)
 	}
 	return time.duration_milliseconds(time.since(start))
 }
 
-run_fetch_layout :: proc(name: string, layout: memory.Texture_Layout, order: []Quad_Origin) {
-	span := memory.layout_span(layout, FETCH_WIDTH, FETCH_HEIGHT)
+run_fetch_layout :: proc(name: string, layout: texture.Layout, order: []Quad_Origin) {
+	span := texture.layout_span(layout, FETCH_WIDTH, FETCH_HEIGHT)
 	storage := make([]u32, span, context.temp_allocator)
 	for y in 0 ..< FETCH_HEIGHT {
 		for x in 0 ..< FETCH_WIDTH {
-			storage[memory.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)] =
+			storage[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y, x)] =
 				u32(x * 17) ~ u32(y * 31)
 		}
 	}

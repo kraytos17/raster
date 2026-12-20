@@ -118,7 +118,7 @@ test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
 	glb := build_glb(skin_triangle_json(true), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -139,7 +139,7 @@ test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
 	glb := build_glb(skin_anim_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -170,7 +170,7 @@ test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
 	glb := build_glb(skin_anim_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -211,7 +211,7 @@ test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
 	glb := build_glb(skin_cubic_json(6), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -238,7 +238,7 @@ test_gltf_morph_applies_node_weights :: proc(t: ^testing.T) {
 	glb := build_glb(morph_triangle_json("0.5", ""), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -260,7 +260,7 @@ test_gltf_morph_mesh_weights_fallback :: proc(t: ^testing.T) {
 	glb := build_glb(morph_triangle_json("", "1"), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -276,7 +276,7 @@ test_gltf_morph_weight_count_mismatch :: proc(t: ^testing.T) {
 	glb := build_glb(morph_triangle_json("0.5,0.5", ""), bin)
 	defer delete(glb)
 
-	_, err := Parse_Bytes(glb, ".")
+	_, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.MalformedGltf)
 }
 
@@ -287,7 +287,7 @@ test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
 	glb := build_glb(skin_morph_anim_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -327,7 +327,7 @@ test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
 	glb := build_glb(skin_multi_anim_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -363,7 +363,7 @@ test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
 	glb := build_glb(morph_unskinned_anim_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
@@ -393,7 +393,7 @@ test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
 	glb := build_glb(morph_uv_color_json(), bin)
 	defer delete(glb)
 
-	submeshes, err := Parse_Bytes(glb, ".")
+	submeshes, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)

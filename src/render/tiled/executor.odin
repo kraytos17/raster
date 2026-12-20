@@ -1,4 +1,4 @@
-package render
+package tiled
 
 import "base:runtime"
 import "core:os"

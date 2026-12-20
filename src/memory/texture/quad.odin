@@ -1,4 +1,4 @@
-package memory
+package texture
 
 import cm "core:math"
 import simd "core:simd"
@@ -47,11 +47,11 @@ aniso_plan :: proc(
 // per lane, matching the scalar path exactly.
 // Explicit-LOD form of the packed quad entry (legacy lod callers: env/IBL
 // sampling where LOD is chosen, not derived from derivatives).
-texture_sample_trilinear_quad4_lod :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [4]u32 {
+sample_trilinear_quad4_lod :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [4]u32 {
 	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
 		out: [4]u32
 		for lane in 0 ..< 4 {
-			out[lane] = texture_sample_trilinear(tex, u[lane], v[lane], lod)
+			out[lane] = sample_trilinear(tex, u[lane], v[lane], lod)
 		}
 		return out
 	}
@@ -184,14 +184,14 @@ Authored_Image :: struct {
 // prefiltered environment). Levels are taken as-is, never regenerated. The
 // chain must start at the given size, halve down to 1x1, and end there.
 // Mirrors the C++ span constructor's checks and their order.
-texture_init_authored :: proc(
+init_authored :: proc(
 	images: []Authored_Image,
-	layout: Texture_Layout = .Tiled_4x4,
-	color_space: Texture_Color_Space = .Encoded_Bytes,
+	layout: Layout = .Tiled_4x4,
+	color_space: Color_Space = .Encoded_Bytes,
 	allocator := context.allocator,
 ) -> (
 	tex: Texture2D,
-	err: Texture_Error,
+	err: Error,
 ) {
 	if len(images) == 0 {
 		return {}, .Authored_Chain_Empty
@@ -199,13 +199,13 @@ texture_init_authored :: proc(
 
 	tex.color_space = color_space
 	tex.allocator = allocator
-	tex.levels = make([dynamic]Texture_Level, 0, len(images), allocator)
+	tex.levels = make([dynamic]Level, 0, len(images), allocator)
 	expected_width := images[0].width
 	expected_height := images[0].height
 	for index in 0 ..< len(images) {
 		image := images[index]
 		if index != 0 && images[index - 1].width == 1 && images[index - 1].height == 1 {
-			texture_destroy(&tex)
+			destroy(&tex)
 			return {}, .Authored_Trailing_Levels
 		}
 		if image.width <= 0 ||
@@ -213,13 +213,13 @@ texture_init_authored :: proc(
 		   image.width != expected_width ||
 		   image.height != expected_height ||
 		   len(image.pixels) != image.width * image.height {
-			texture_destroy(&tex)
+			destroy(&tex)
 			return {}, .Authored_Dimensions
 		}
 
 		level, level_err := make_level(image.width, image.height, layout, allocator)
 		if level_err != .None {
-			texture_destroy(&tex)
+			destroy(&tex)
 			return {}, level_err
 		}
 		for row in 0 ..< image.height {
@@ -234,7 +234,7 @@ texture_init_authored :: proc(
 		expected_height = max((expected_height + 1) / 2, 1)
 	}
 	if expected_width != 1 || expected_height != 1 {
-		texture_destroy(&tex)
+		destroy(&tex)
 		return {}, .Authored_Chain_Incomplete
 	}
 	return tex, .None
@@ -272,9 +272,9 @@ sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f3
 // Per-lane bilinear corners and fractions for one mip level of a quad.
 // Corner order per lane: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
 quad4_gather :: proc(
-	mip: Texture_Level,
+	mip: Level,
 	u, v: [4]f32,
-	wrap_s, wrap_t: Texture_Wrap,
+	wrap_s, wrap_t: Wrap,
 ) -> (
 	corners: [4][4]u32,
 	fx, fy: [4]f32,
@@ -393,7 +393,7 @@ sample_bilinear_rgb_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32)
 // is R,G,B per lane. Alpha is never sampled.
 // Explicit-LOD form of the RGB quad entry (legacy lod callers: env/IBL
 // sampling where LOD is chosen, not derived from derivatives).
-texture_sample_trilinear_rgb_quad4_lod :: proc(
+sample_trilinear_rgb_quad4_lod :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	lod: f32,
@@ -401,7 +401,7 @@ texture_sample_trilinear_rgb_quad4_lod :: proc(
 	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
 		out: [4]vmath.Vec3
 		for lane in 0 ..< 4 {
-			out[lane] = texture_sample_trilinear_rgb(tex, u[lane], v[lane], lod)
+			out[lane] = sample_trilinear_rgb(tex, u[lane], v[lane], lod)
 		}
 		return out
 	}
@@ -427,14 +427,14 @@ texture_sample_trilinear_rgb_quad4_lod :: proc(
 // Four-lane RGB trilinear with anisotropic multi-tap sampling along the
 // footprint major axis. Ineligible textures take the plain entry at the
 // derivative LOD, bit-identical to the historical path.
-texture_sample_trilinear_rgb_quad4 :: proc(
+sample_trilinear_rgb_quad4 :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	derivatives: Quad_Derivatives,
 ) -> [4]vmath.Vec3 {
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible {
-		return texture_sample_trilinear_rgb_quad4_lod(
+		return sample_trilinear_rgb_quad4_lod(
 			tex,
 			u,
 			v,
@@ -453,7 +453,7 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 			v_off[lane] = v[lane] + off.y
 		}
 
-		s := texture_sample_trilinear_rgb_quad4_lod(tex, u_off, v_off, lod_tap)
+		s := sample_trilinear_rgb_quad4_lod(tex, u_off, v_off, lod_tap)
 		for lane in 0 ..< 4 {
 			acc[lane] += s[lane]
 		}
@@ -468,14 +468,14 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 
 // Packed four-lane anisotropic variant. Byte-domain averaging is exact only
 // for Encoded_Bytes textures; others fall back to the plain packed entry.
-texture_sample_trilinear_quad4 :: proc(
+sample_trilinear_quad4 :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	derivatives: Quad_Derivatives,
 ) -> [4]u32 {
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible || tex.color_space != .Encoded_Bytes {
-		return texture_sample_trilinear_quad4_lod(
+		return sample_trilinear_quad4_lod(
 			tex,
 			u,
 			v,
@@ -494,7 +494,7 @@ texture_sample_trilinear_quad4 :: proc(
 			v_off[lane] = v[lane] + off.y
 		}
 
-		s := texture_sample_trilinear_quad4_lod(tex, u_off, v_off, lod_tap)
+		s := sample_trilinear_quad4_lod(tex, u_off, v_off, lod_tap)
 		for lane in 0 ..< 4 {
 			for shift in ([4]u32{24, 16, 8, 0}) {
 				sums[lane][shift / 8] += (s[lane] >> shift) & 0xFF
@@ -528,18 +528,18 @@ quad4_swizzle :: proc(levels: [3]simd.f32x4) -> [4]vmath.Vec3 {
 // Four-lane RGB trilinear with independently selected LODs, for
 // roughness-prefiltered specular IBL where each fragment's roughness picks
 // its own mip pair. Uniform LODs share one gather via the uniform path.
-texture_sample_trilinear_rgb_quad4_per_lane_lod :: proc(
+sample_trilinear_rgb_quad4_per_lane_lod :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	lods: [4]f32,
 ) -> [4]vmath.Vec3 {
 	if lods[0] == lods[1] && lods[0] == lods[2] && lods[0] == lods[3] {
-		return texture_sample_trilinear_rgb_quad4_lod(tex, u, v, lods[0])
+		return sample_trilinear_rgb_quad4_lod(tex, u, v, lods[0])
 	}
 	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
 		out: [4]vmath.Vec3
 		for lane in 0 ..< 4 {
-			out[lane] = texture_sample_trilinear_rgb(tex, u[lane], v[lane], lods[lane])
+			out[lane] = sample_trilinear_rgb(tex, u[lane], v[lane], lods[lane])
 		}
 		return out
 	}

@@ -9,9 +9,11 @@ import "core:time"
 import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
-import "src:render"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
 
 matches_variant :: proc(key: string, variant: Variant) -> bool {
 	switch key {
@@ -41,10 +43,10 @@ matches_variant :: proc(key: string, variant: Variant) -> bool {
 // parse_extent.
 variant_textures :: proc(
 	loaded: ^assets.Loaded_Pbr_Material,
-	encoded_base: ^memory.Texture2D,
+	encoded_base: ^texture.Texture2D,
 	variant: Variant,
 ) -> (
-	textures: render.Pbr_Scene_Textures,
+	textures: tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
 ) {
 	base := &loaded.base_color_texture
@@ -52,7 +54,7 @@ variant_textures :: proc(
 		base = encoded_base
 	}
 
-	textures = render.Pbr_Scene_Textures {
+	textures = tiled.Pbr_Scene_Textures {
 		base = base,
 	}
 	if variant.use_mr {
@@ -76,7 +78,7 @@ run_gltf :: proc(args: []string) {
 	}
 
 	path := args[2]
-	submeshes, load_err := gltf.Load(path)
+	submeshes, load_err := gltf.load(path)
 	if load_err != .None {
 		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
 	}
@@ -118,7 +120,7 @@ run_gltf :: proc(args: []string) {
 	}
 
 	center := (mins + maxs) * 0.5
-	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
+	tan_half_y := f32(math.tan(tiled.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * (f32(640) / f32(480))
 	xs := [2]f32{mins.x, maxs.x}
 	ys := [2]f32{mins.y, maxs.y}
@@ -135,7 +137,7 @@ run_gltf :: proc(args: []string) {
 			}
 		}
 	}
-	camera := render.FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {center.x, center.y, center.z + dist},
 	}
 
@@ -145,51 +147,51 @@ run_gltf :: proc(args: []string) {
 	}
 
 	defer memory.framebuffer_destroy(&fb)
-	renderer: render.Tile_Renderer
-	if !render.tile_renderer_init(&renderer, 4) {
+	renderer: tiled.Tile_Renderer
+	if !tiled.tile_renderer_init(&renderer, 4) {
 		bench_fail("gltf render failed")
 	}
 
-	defer render.tile_renderer_destroy(&renderer)
+	defer tiled.tile_renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
-	if !render.render_shadow_map_tiled_multi(
+	if !tiled.shadow_map_tiled_multi(
 		&renderer.state,
-		render.scene_light_view_projection(),
+		tiled.scene_light_view_projection(),
 		&submeshes,
 	) {
 		bench_fail("gltf render failed")
 	}
 
-	white_tex, tex_err := memory.texture_init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	white_tex, tex_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
 		bench_fail("gltf texture build failed")
 	}
 
 	white := white_tex
-	defer memory.texture_destroy(&white)
+	defer texture.destroy(&white)
 
 	render_all := proc(
 		fb: ^memory.Framebuffer,
 		submeshes: ^[dynamic]gltf.Submesh,
-		white: ^memory.Texture2D,
-		camera: render.FREE_LOOK_CAMERA,
-		renderer: ^render.Tile_Renderer,
+		white: ^texture.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
+		renderer: ^tiled.Tile_Renderer,
 	) -> bool {
 		for i in 0 ..< len(submeshes^) {
 			sub := &submeshes^[i]
-			textures := render.Pbr_Scene_Textures{}
+			textures := tiled.Pbr_Scene_Textures{}
 			if sub.material.has_base_color_texture {
 				textures.base = &sub.material.base_color_texture
 			} else {
 				textures.base = white
 			}
-			if !render.render_scene_tiled(
+			if !tiled.scene_tiled(
 				fb,
 				&sub.mesh,
 				&textures,
 				{},
-				camera,
+				cam,
 				&renderer.state,
 				true,
 				.Diffuse,
@@ -268,11 +270,11 @@ run_pbr_profile :: proc(args: []string) {
 	for row in 0 ..< base_level.height {
 		for col in 0 ..< base_level.width {
 			pixels[row * base_level.width + col] =
-				base_level.texels[memory.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col)]
+				base_level.texels[texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col)]
 		}
 	}
 
-	encoded_base, encoded_err := memory.texture_init(
+	encoded_base, encoded_err := texture.init(
 		base_level.width,
 		base_level.height,
 		pixels,
@@ -284,7 +286,7 @@ run_pbr_profile :: proc(args: []string) {
 		os.exit(1)
 	}
 
-	defer memory.texture_destroy(&encoded_base)
+	defer texture.destroy(&encoded_base)
 	_, no_shadow := os.lookup_env_alloc("RASTER_NO_SHADOW", context.temp_allocator)
 	shadows_enabled := !no_shadow
 	dump_directory := os.get_env_alloc("RASTER_PBR_DUMP_DIR", context.temp_allocator)
@@ -295,7 +297,7 @@ run_pbr_profile :: proc(args: []string) {
 		}
 	}
 
-	camera := render.FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
@@ -318,10 +320,10 @@ run_pbr_profile :: proc(args: []string) {
 		execution,
 	)
 
-	renderer: render.Tile_Renderer
+	renderer: tiled.Tile_Renderer
 	renderer_active := false
 	if workers > 0 {
-		if !render.tile_renderer_init(&renderer, workers) {
+		if !tiled.tile_renderer_init(&renderer, workers) {
 			fmt.eprintln("could not start tile renderer")
 			os.exit(1)
 		}
@@ -331,7 +333,7 @@ run_pbr_profile :: proc(args: []string) {
 		renderer_active = true
 	}
 	defer if renderer_active {
-		render.tile_renderer_destroy(&renderer)
+		tiled.tile_renderer_destroy(&renderer)
 	}
 	if renderer_active {
 		// Warm the shared pool once up front so early variants don't

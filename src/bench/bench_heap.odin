@@ -6,7 +6,9 @@ import "core:slice"
 import "core:time"
 import "src:assets"
 import "src:memory"
-import "src:render"
+import tex "src:memory/texture"
+import "src:render/camera"
+import "src:render/tiled"
 
 make_compact_heap_chain :: proc(count: int, seed: u64) -> []Heap_Node {
 	nodes := make([]Heap_Node, count, context.allocator)
@@ -179,7 +181,7 @@ report_heap_paired :: proc(label: string, times_in: [HEAP_SAMPLES]u64) -> u64 {
 
 Aging_Renderer :: struct {
 	fb:       memory.Framebuffer,
-	renderer: render.Tile_Renderer,
+	renderer: tiled.Tile_Renderer,
 }
 
 aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool {
@@ -189,7 +191,7 @@ aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool 
 	}
 
 	aging.fb = fb
-	if !render.tile_renderer_init(&aging.renderer, 4) {
+	if !tiled.tile_renderer_init(&aging.renderer, 4) {
 		memory.framebuffer_destroy(&aging.fb)
 		return false
 	}
@@ -200,22 +202,22 @@ aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool 
 }
 
 aging_renderer_destroy :: proc(aging: ^Aging_Renderer) {
-	render.tile_renderer_destroy(&aging.renderer)
+	tiled.tile_renderer_destroy(&aging.renderer)
 	memory.framebuffer_destroy(&aging.fb)
 }
 
 aging_render :: proc(
 	aging: ^Aging_Renderer,
 	mesh: ^assets.Mesh,
-	textures: ^render.Pbr_Scene_Textures,
-	camera: render.FREE_LOOK_CAMERA,
+	textures: ^tiled.Pbr_Scene_Textures,
+	cam: camera.FREE_LOOK_CAMERA,
 ) -> bool {
-	return render.render_scene_tiled(
+	return tiled.scene_tiled(
 		&aging.fb,
 		mesh,
 		textures,
 		{},
-		camera,
+ cam,
 		&aging.renderer.state,
 		true,
 		.Diffuse,
@@ -253,12 +255,12 @@ run_heap_aging :: proc(args: []string) {
 		}
 	}
 
-	texture, tex_err := memory.texture_init(16, 16, pixels, .Tiled_4x4, .Srgb)
+	texture, tex_err := tex.init(16, 16, pixels, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
 		bench_fail("heap-aging texture build failed")
 	}
 
-	defer memory.texture_destroy(&texture)
+	defer tex.destroy(&texture)
 	width := parse_heap_extent(args, 2, 640)
 	height := parse_heap_extent(args, 3, 480)
 	chain_nodes := parse_heap_extent(args, 4, 65536)
@@ -282,12 +284,12 @@ run_heap_aging :: proc(args: []string) {
 	}
 
 	defer assets.mesh_destroy(&mesh)
-	camera := render.FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
-	textures := render.Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
 

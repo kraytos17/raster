@@ -173,13 +173,7 @@ decode_data_uri :: proc(
 }
 
 @(private)
-join_relative :: proc(
-	doc: ^Doc,
-	relative: string,
-) -> (
-	path: string,
-	err: assets.Asset_Error,
-) {
+join_relative :: proc(doc: ^Doc, relative: string) -> (path: string, err: assets.Asset_Error) {
 	if strings.contains(relative, "://") || strings.has_prefix(relative, "/") {
 		return "", .UnsupportedGltf
 	}
@@ -221,10 +215,7 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error {
 				return .MalformedGltf
 			}
 			if strings.has_prefix(string(uri), "data:") {
-				decoded, dec_err := decode_data_uri(
-					string(uri),
-					doc_scratch_allocator(doc),
-				)
+				decoded, dec_err := decode_data_uri(string(uri), doc_scratch_allocator(doc))
 				if dec_err != .None {
 					return dec_err
 				}
@@ -376,13 +367,7 @@ camera_node_search :: proc(
 				return false, .MalformedGltf
 			}
 
-			child_found, child_err := camera_node_search(
-				state,
-				nodes,
-				child_index,
-				depth + 1,
-				out,
-			)
+			child_found, child_err := camera_node_search(state, nodes, child_index, depth + 1, out)
 			if child_err != .None {
 				return false, child_err
 			}
@@ -526,20 +511,12 @@ light_node_search :: proc(
 							return .MalformedGltf
 						}
 
-						inner, inner_err := factor_number(
-							spot_obj,
-							"innerConeAngle",
-							0.7853982,
-						)
+						inner, inner_err := factor_number(spot_obj, "innerConeAngle", 0.7853982)
 						if inner_err != .None {
 							return inner_err
 						}
 
-						outer, outer_err := factor_number(
-							spot_obj,
-							"outerConeAngle",
-							1.5707963,
-						)
+						outer, outer_err := factor_number(spot_obj, "outerConeAngle", 1.5707963)
 						if outer_err != .None {
 							return outer_err
 						}
@@ -573,14 +550,7 @@ light_node_search :: proc(
 				return .MalformedGltf
 			}
 
-			child_err := light_node_search(
-				state,
-				nodes,
-				lights_array,
-				child_index,
-				depth + 1,
-				out,
-			)
+			child_err := light_node_search(state, nodes, lights_array, child_index, depth + 1, out)
 			if child_err != .None {
 				return child_err
 			}
@@ -634,7 +604,7 @@ collect_lights :: proc(
 	return .None
 }
 
-Parse_Bytes :: proc(
+parse_bytes :: proc(
 	data: []byte,
 	base_directory: string,
 	allocator := context.allocator,
@@ -769,8 +739,7 @@ Parse_Bytes :: proc(
 		has_anims_field = anims_is_array
 	}
 	if skins_err == .None && (len(skins_array) > 0 || has_anims_field) {
-		if rig_err := build_rigs(&state, nodes_array, skins_array, allocator);
-		   rig_err != .None {
+		if rig_err := build_rigs(&state, nodes_array, skins_array, allocator); rig_err != .None {
 			build_destroy(&state)
 			return {}, rig_err
 		}
@@ -901,8 +870,7 @@ Parse_Bytes :: proc(
 				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
 					if variants_value, has_variants := field(root_pl_obj, "variants");
 					   has_variants {
-						if variants_arr, variants_ok := as_array(variants_value);
-						   variants_ok {
+						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
 							variant_count = len(variants_arr)
 						}
 					}
@@ -1171,7 +1139,7 @@ Parse_Bytes :: proc(
 	return sub_list, .None
 }
 
-Load :: proc(
+load :: proc(
 	path: string,
 	allocator := context.allocator,
 	authored_camera: ^Authored_Camera = nil,
@@ -1191,14 +1159,11 @@ Load :: proc(
 	if len(directory) == 0 {
 		directory = "."
 	}
-	return Parse_Bytes(data, directory, allocator, authored_camera, lights, variant_names)
+	return parse_bytes(data, directory, allocator, authored_camera, lights, variant_names)
 }
 
 @(private)
-extract_variant_names :: proc(
-	state: ^Build_State,
-	out: ^[dynamic]string,
-) -> assets.Asset_Error {
+extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> assets.Asset_Error {
 	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
 		ext_obj, ext_ok := as_object(ext_value)
 		if !ext_ok {

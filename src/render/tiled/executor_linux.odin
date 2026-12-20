@@ -1,5 +1,5 @@
 #+build linux
-package render
+package tiled
 
 import sys "core:sys/linux"
 

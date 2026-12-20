@@ -1,4 +1,4 @@
-package render
+package meshprep
 
 import "src:assets"
 import "src:raster"

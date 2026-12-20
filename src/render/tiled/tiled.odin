@@ -1,4 +1,4 @@
-package render
+package tiled
 
 import "base:runtime"
 import "core:sync"
@@ -7,7 +7,9 @@ import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:raster"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/meshprep"
 import "src:vmath"
 
 // Persistent per-worker scratch plus the executor and bins, retained across
@@ -86,7 +88,7 @@ tile_render_state_reserve :: proc(state: ^Tile_Render_State, width, height, tria
 }
 
 Tiled_Prepare_Ctx :: struct {
-	vertex_fn:    Vertex_Fn,
+	vertex_fn:    meshprep.Vertex_Fn,
 	user:         rawptr,
 	mesh:         ^assets.Mesh,
 	width:        int,
@@ -153,7 +155,7 @@ tiled_prepare_worker_impl :: proc(
 		local = &c.diagnostics[worker]
 	}
 	if len(c.chunks) == 0 {
-		if !prepare_mesh_range_tracked(
+		if !meshprep.prepare_mesh_range_tracked(
 			Ctx,
 			vertex_fn,
 			user,
@@ -184,7 +186,7 @@ tiled_prepare_worker_impl :: proc(
 
 		_ = assets.chunk_distance_to(chunk, c.lod)
 		last := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
-		if !prepare_mesh_range_tracked(
+		if !meshprep.prepare_mesh_range_tracked(
 			Ctx,
 			vertex_fn,
 			user,
@@ -242,7 +244,7 @@ draw_tiled_mesh :: proc(
 		thread_diagnostics = &state.thread_diagnostics
 	}
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(Vertex_Fn)floor.vertex,
+		vertex_fn    = cast(meshprep.Vertex_Fn)floor.vertex,
 		user         = shader,
 		mesh         = mesh,
 		width        = width,
@@ -384,7 +386,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 // Depth-only shadow pass over tiles: parallel prepare into per-worker
 // scratch, CSR binning, then one worker per shadow-map tile rasterizing
 // depth with a no-op fragment.
-render_shadow_map_tiled :: proc(
+shadow_map_tiled :: proc(
 	shadow: ^floor.Shadow_Map,
 	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
@@ -411,7 +413,7 @@ render_shadow_map_tiled :: proc(
 
 	failed := 0
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(Vertex_Fn)depth_vertex,
+		vertex_fn    = cast(meshprep.Vertex_Fn)depth_vertex,
 		is_depth     = true,
 		user         = &depth_shader,
 		mesh         = mesh,
@@ -467,13 +469,13 @@ render_shadow_map_tiled :: proc(
 
 // Renders every submesh's depth into the shared shadow map (cleared once
 // before the first), so parts shadow each other correctly.
-render_shadow_map_tiled_multi :: proc(
+shadow_map_tiled_multi :: proc(
 	state: ^Tile_Render_State,
 	light_view_projection: vmath.Mat4,
 	submeshes: ^[dynamic]gltf.Submesh,
 ) -> bool {
 	for i in 0 ..< len(submeshes^) {
-		if !render_shadow_map_tiled(
+		if !shadow_map_tiled(
 			&state.shadow_map,
 			light_view_projection,
 			&submeshes^[i].mesh,
@@ -516,13 +518,13 @@ tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 }
 
 // Serial-equivalent scene render through the tile state. Setup matches
-// render_scene_pbr exactly; only preparation and rasterization are tiled.
-render_scene_tiled :: proc(
+// scene_pbr exactly; only preparation and rasterization are tiled.
+scene_tiled :: proc(
 	fb: ^memory.Framebuffer,
 	mesh: ^assets.Mesh,
 	textures: ^Pbr_Scene_Textures,
 	material: pbr.Material,
-	camera: FREE_LOOK_CAMERA,
+	cam: camera.FREE_LOOK_CAMERA,
 	state: ^Tile_Render_State,
 	shadows_enabled: bool,
 	shading: floor.Shading,
@@ -539,13 +541,13 @@ render_scene_tiled :: proc(
 		return false
 	}
 
-	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading, clear_framebuffer)
+	draw_state, ok := pbr_draw_state(fb, textures, material, cam, shading, clear_framebuffer)
 	if !ok {
 		return false
 	}
 	if shadows_enabled {
 		if !shadows_pre_rendered {
-			if !render_shadow_map_tiled(
+			if !shadow_map_tiled(
 				&state.shadow_map,
 				draw_state.light_view_projection,
 				mesh,

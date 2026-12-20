@@ -1,9 +1,11 @@
-package render
+package tiled
 
 import "core:slice"
 import "src:memory"
+import "src:memory/texture"
 import "src:raster"
 import "src:render/floor"
+import "src:render/tiled"
 import "src:vmath"
 
 // Tile-local G-buffers for deferred shading. Geometry pass fills covered
@@ -42,15 +44,15 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 }
 
 Deferred_Diffuse_Buffer :: struct {
-	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Deferred_Diffuse_Sample,
-	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2,
-	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
+	samples:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]Deferred_Diffuse_Sample,
+	quad_uvs: [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE][4]vmath.Vec2,
+	covered:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]bool,
 }
 
 Deferred_Pbr_Buffer :: struct {
-	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]floor.Pbr_Sample,
-	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2,
-	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
+	samples:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]floor.Pbr_Sample,
+	quad_uvs: [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE][4]vmath.Vec2,
+	covered:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]bool,
 }
 
 // Reusable per-thread G-buffer scratch. Only `covered` is reset per tile;
@@ -102,11 +104,11 @@ gbuffer_diffuse_emit :: proc(
 
 		lx := quad_x + (lane & 1) - ctx.origin_x
 		ly := quad_y + (lane >> 1) - ctx.origin_y
-		if lx < 0 || lx >= RASTER_TILE_SIZE || ly < 0 || ly >= RASTER_TILE_SIZE {
+		if lx < 0 || lx >= tiled.RASTER_TILE_SIZE || ly < 0 || ly >= tiled.RASTER_TILE_SIZE {
 			continue
 		}
 
-		index := ly * RASTER_TILE_SIZE + lx
+		index := ly * tiled.RASTER_TILE_SIZE + lx
 		ctx.buffer.samples[index] = samples[lane]
 		ctx.buffer.quad_uvs[index] = u
 		ctx.buffer.covered[index] = true
@@ -132,11 +134,11 @@ gbuffer_pbr_emit :: proc(
 
 		lx := quad_x + (lane & 1) - ctx.origin_x
 		ly := quad_y + (lane >> 1) - ctx.origin_y
-		if lx < 0 || lx >= RASTER_TILE_SIZE || ly < 0 || ly >= RASTER_TILE_SIZE {
+		if lx < 0 || lx >= tiled.RASTER_TILE_SIZE || ly < 0 || ly >= tiled.RASTER_TILE_SIZE {
 			continue
 		}
 
-		index := ly * RASTER_TILE_SIZE + lx
+		index := ly * tiled.RASTER_TILE_SIZE + lx
 		ctx.buffer.samples[index] = samples[lane]
 		ctx.buffer.quad_uvs[index] = u
 		ctx.buffer.covered[index] = true
@@ -217,15 +219,15 @@ shade_deferred_diffuse_tile :: proc(
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Diffuse_Buffer,
 ) {
-	for gy in 0 ..< RASTER_TILE_SIZE / 2 {
-		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
+	for gy in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
+		for gx in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
 			mask: u32
 			samples: [4]floor.Diffuse_Sample
 			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
 				ly := gy * 2 + (lane >> 1)
-				index := ly * RASTER_TILE_SIZE + lx
+				index := ly * tiled.RASTER_TILE_SIZE + lx
 				if buffer.covered[index] {
 					mask |= 1 << uint(lane)
 					slim := buffer.samples[index]
@@ -306,15 +308,15 @@ shade_deferred_pbr_tile :: proc(
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Pbr_Buffer,
 ) {
-	for gy in 0 ..< RASTER_TILE_SIZE / 2 {
-		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
+	for gy in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
+		for gx in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
 			mask: u32
 			samples: [4]floor.Pbr_Sample
 			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
 				ly := gy * 2 + (lane >> 1)
-				index := ly * RASTER_TILE_SIZE + lx
+				index := ly * tiled.RASTER_TILE_SIZE + lx
 				if buffer.covered[index] {
 					mask |= 1 << uint(lane)
 					samples[lane] = buffer.samples[index]
@@ -366,7 +368,7 @@ shade_deferred_pbr_tile :: proc(
 					visible_mask  = group_mask[g],
 				}
 
-				derivatives := memory.quad_derivatives(group_uvs[g])
+				derivatives := texture.quad_derivatives(group_uvs[g])
 				floor.store_pbr_quad(
 					fb.color,
 					fb.hdr,

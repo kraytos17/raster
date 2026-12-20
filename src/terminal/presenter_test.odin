@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "src:memory"
+import "src:memory/texture"
 
 @(private = "file")
 encode_to_string :: proc(
@@ -109,7 +110,7 @@ test_encode_frame_averages_in_linear_light :: proc(t: ^testing.T) {
 	encoded := encode_to_string(&p, &fb, 1, 2, 1)
 	defer delete(encoded)
 
-	mixed := memory.quantize_channel(memory.linear_to_srgb(0.5) * 255)
+	mixed := texture.quantize_channel(texture.linear_to_srgb(0.5) * 255)
 	expected := fmt.tprintf("\x1b[1;1H\x1b[38;2;%d;0;%dm\x1b[48;2;0;0;0m▘", mixed, mixed)
 	testing.expect_value(t, encoded, expected)
 	// Gamma-correct mixing is brighter than the naive sRGB average (127).

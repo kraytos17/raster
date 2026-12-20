@@ -6,8 +6,11 @@ import "core:slice"
 import "core:time"
 import "src:assets"
 import "src:memory"
+import tex "src:memory/texture"
 import "src:render"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
 
 make_quad_order :: proc(randomized: bool, allocator := context.allocator) -> [dynamic]Quad_Origin {
 	order := make([dynamic]Quad_Origin, 0, FETCH_QUADS, allocator)
@@ -39,18 +42,18 @@ make_quad_order :: proc(randomized: bool, allocator := context.allocator) -> [dy
 
 run_scene_layout :: proc(
 	name: string,
-	layout: memory.Texture_Layout,
+	layout: tex.Layout,
 	checker: []u32,
 	mesh: ^assets.Mesh,
 	width, height: int,
 ) -> f64 {
-	texture, tex_err := memory.texture_init(4096, 4096, checker, layout, .Encoded_Bytes)
+	texture, tex_err := tex.init(4096, 4096, checker, layout, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("scene texture build failed")
 	}
-	defer memory.texture_destroy(&texture)
+	defer tex.destroy(&texture)
 
-	camera := render.FREE_LOOK_CAMERA {
+	cam := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3},
 	}
 	fb, fb_err := memory.framebuffer_init(width, height)
@@ -66,22 +69,22 @@ run_scene_layout :: proc(
 	render_once :: proc(
 		fb: ^memory.Framebuffer,
 		mesh: ^assets.Mesh,
-		texture: ^memory.Texture2D,
-		camera: render.FREE_LOOK_CAMERA,
+		texture: ^tex.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
 		shadow: ^floor.Shadow_Map,
 		prepared: ^[dynamic]floor.Prepared_Triangle,
 	) -> bool {
-		return render.render_scene_diffuse(fb, mesh, texture, camera, shadow, prepared, true)
+		return render.scene_diffuse(fb, mesh, texture, cam, shadow, prepared, true)
 	}
 	for _ in 0 ..< 1 {
-		if !render_once(&fb, mesh, &texture, camera, &shadow, &prepared) {
+		if !render_once(&fb, mesh, &texture, cam, &shadow, &prepared) {
 			bench_fail("scene benchmark warmup render failed")
 		}
 	}
 	times := make([]f64, 3, context.temp_allocator)
 	for i in 0 ..< 3 {
 		start := time.now()
-		if !render_once(&fb, mesh, &texture, camera, &shadow, &prepared) {
+		if !render_once(&fb, mesh, &texture, cam, &shadow, &prepared) {
 			bench_fail("scene benchmark render failed")
 		}
 		times[i] = time.duration_milliseconds(time.since(start))
@@ -132,21 +135,21 @@ run_scene :: proc(args: []string) {
 run_thread_scaling :: proc(
 	label: string,
 	mesh: ^assets.Mesh,
-	texture: ^memory.Texture2D,
-	camera: render.FREE_LOOK_CAMERA,
+	texture: ^tex.Texture2D,
+	cam: camera.FREE_LOOK_CAMERA,
 	width, height, warmups, measured: int,
 ) {
 	serial_render :: proc(
 		fb: ^memory.Framebuffer,
 		mesh: ^assets.Mesh,
-		texture: ^memory.Texture2D,
-		camera: render.FREE_LOOK_CAMERA,
+		texture: ^tex.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
 	) -> bool {
 		shadow := floor.shadow_map_init()
 		defer floor.shadow_map_destroy(&shadow)
 		prepared: [dynamic]floor.Prepared_Triangle
 		defer delete(prepared)
-		return render.render_scene_diffuse(fb, mesh, texture, camera, &shadow, &prepared, true)
+		return render.scene_diffuse(fb, mesh, texture, cam, &shadow, &prepared, true)
 	}
 
 	fb, fb_err := memory.framebuffer_init(width, height)
@@ -155,14 +158,14 @@ run_thread_scaling :: proc(
 	}
 	defer memory.framebuffer_destroy(&fb)
 	for _ in 0 ..< warmups {
-		if !serial_render(&fb, mesh, texture, camera) {
+		if !serial_render(&fb, mesh, texture, cam) {
 			bench_fail("serial render failed")
 		}
 	}
 	times := make([]f64, measured, context.temp_allocator)
 	for i in 0 ..< measured {
 		start := time.now()
-		if !serial_render(&fb, mesh, texture, camera) {
+		if !serial_render(&fb, mesh, texture, cam) {
 			bench_fail("serial render failed")
 		}
 		times[i] = time.duration_milliseconds(time.since(start))
@@ -181,44 +184,44 @@ run_thread_scaling :: proc(
 
 	concurrency_levels := [?]int{1, 2, 4, 8}
 	for concurrency in concurrency_levels {
-		renderer: render.Tile_Renderer
-		if !render.tile_renderer_init(&renderer, concurrency) {
+		renderer: tiled.Tile_Renderer
+		if !tiled.tile_renderer_init(&renderer, concurrency) {
 			bench_fail("threaded render failed")
 		}
 
 		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 		renderer.state.use_deferred_shading = bench_deferred_enabled()
-		defer render.tile_renderer_destroy(&renderer)
+		defer tiled.tile_renderer_destroy(&renderer)
 		tiled_fb, tiled_err := memory.framebuffer_init(width, height)
 		if tiled_err != .None {
 			bench_fail("threaded render failed")
 		}
 
 		defer memory.framebuffer_destroy(&tiled_fb)
-		textures := render.Pbr_Scene_Textures {
+		textures := tiled.Pbr_Scene_Textures {
 			base = texture,
 		}
 
 		tiled_render :: proc(
 			fb: ^memory.Framebuffer,
 			mesh: ^assets.Mesh,
-			textures: ^render.Pbr_Scene_Textures,
-			camera: render.FREE_LOOK_CAMERA,
-			renderer: ^render.Tile_Renderer,
+			textures: ^tiled.Pbr_Scene_Textures,
+			cam: camera.FREE_LOOK_CAMERA,
+			renderer: ^tiled.Tile_Renderer,
 		) -> bool {
-			return render.render_scene_tiled(
+			return tiled.scene_tiled(
 				fb,
 				mesh,
 				textures,
 				{},
-				camera,
+				cam,
 				&renderer.state,
 				true,
 				.Diffuse,
 			)
 		}
 		for _ in 0 ..< warmups {
-			if !tiled_render(&tiled_fb, mesh, &textures, camera, &renderer) {
+			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {
 				bench_fail("threaded render failed")
 			}
 		}
@@ -226,7 +229,7 @@ run_thread_scaling :: proc(
 		tiled_times := make([]f64, measured, context.temp_allocator)
 		for i in 0 ..< measured {
 			start := time.now()
-			if !tiled_render(&tiled_fb, mesh, &textures, camera, &renderer) {
+			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {
 				bench_fail("threaded render failed")
 			}
 			tiled_times[i] = time.duration_milliseconds(time.since(start))
@@ -252,16 +255,16 @@ run_scene_threads :: proc() {
 
 	defer assets.mesh_destroy(&mesh)
 	checker := make_checker_4k(context.temp_allocator)
-	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("scene-threads texture build failed")
 	}
 
-	defer memory.texture_destroy(&texture)
-	camera := render.FREE_LOOK_CAMERA {
+	defer tex.destroy(&texture)
+	cam := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3},
 	}
-	run_thread_scaling("tiled-layout baseline", &mesh, &texture, camera, 640, 480, 2, 7)
+	run_thread_scaling("tiled-layout baseline", &mesh, &texture, cam, 640, 480, 2, 7)
 }
 
 CULL_WARMUP_DEFAULT :: 1
@@ -270,8 +273,8 @@ CULL_MEASURED :: 5
 run_scene_cull_config :: proc(
 	label: string,
 	mesh: ^assets.Mesh,
-	texture: ^memory.Texture2D,
-	camera: render.FREE_LOOK_CAMERA,
+	texture: ^tex.Texture2D,
+	cam: camera.FREE_LOOK_CAMERA,
 	chunks: []assets.SceneChunk,
 	threads: int,
 	width, height, warmups: int,
@@ -291,28 +294,28 @@ run_scene_cull_config :: proc(
 		run_once :: proc(
 			fb: ^memory.Framebuffer,
 			mesh: ^assets.Mesh,
-			texture: ^memory.Texture2D,
-			camera: render.FREE_LOOK_CAMERA,
+			texture: ^tex.Texture2D,
+			cam: camera.FREE_LOOK_CAMERA,
 			shadow: ^floor.Shadow_Map,
 			prepared: ^[dynamic]floor.Prepared_Triangle,
 			diagnostics: ^floor.Stats,
 			chunks: []assets.SceneChunk,
 		) -> bool {
-			return render.render_scene_diffuse(
+			return render.scene_diffuse(
 				fb,
 				mesh,
 				texture,
-				camera,
+				cam,
 				shadow,
 				prepared,
 				true,
 				diagnostics,
 				chunks,
-				camera.position,
+				cam.position,
 			)
 		}
 		for _ in 0 ..< warmups {
-			if !run_once(&fb, mesh, texture, camera, &shadow, &prepared, diagnostics, chunks) {
+			if !run_once(&fb, mesh, texture, cam, &shadow, &prepared, diagnostics, chunks) {
 				bench_fail("scene-cull render failed")
 			}
 		}
@@ -320,7 +323,7 @@ run_scene_cull_config :: proc(
 		times := make([]f64, CULL_MEASURED, context.temp_allocator)
 		for i in 0 ..< CULL_MEASURED {
 			start := time.now()
-			if !run_once(&fb, mesh, texture, camera, &shadow, &prepared, diagnostics, chunks) {
+			if !run_once(&fb, mesh, texture, cam, &shadow, &prepared, diagnostics, chunks) {
 				bench_fail("scene-cull render failed")
 			}
 			times[i] = time.duration_milliseconds(time.since(start))
@@ -345,43 +348,43 @@ run_scene_cull_config :: proc(
 		return median
 	}
 
-	renderer: render.Tile_Renderer
-	if !render.tile_renderer_init(&renderer, threads) {
+	renderer: tiled.Tile_Renderer
+	if !tiled.tile_renderer_init(&renderer, threads) {
 		bench_fail("scene-cull render failed")
 	}
 
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
-	defer render.tile_renderer_destroy(&renderer)
-	textures := render.Pbr_Scene_Textures {
+	defer tiled.tile_renderer_destroy(&renderer)
+	textures := tiled.Pbr_Scene_Textures {
 		base = texture,
 	}
 
 	run_once := proc(
 		fb: ^memory.Framebuffer,
 		mesh: ^assets.Mesh,
-		textures: ^render.Pbr_Scene_Textures,
-		camera: render.FREE_LOOK_CAMERA,
-		renderer: ^render.Tile_Renderer,
+		textures: ^tiled.Pbr_Scene_Textures,
+		cam: camera.FREE_LOOK_CAMERA,
+		renderer: ^tiled.Tile_Renderer,
 		diagnostics: ^floor.Stats,
 		chunks: []assets.SceneChunk,
 	) -> bool {
-		return render.render_scene_tiled(
+		return tiled.scene_tiled(
 			fb,
 			mesh,
 			textures,
 			{},
-			camera,
+			cam,
 			&renderer.state,
 			true,
 			.Diffuse,
 			diagnostics,
 			chunks,
-			camera.position,
+			cam.position,
 		)
 	}
 	for _ in 0 ..< warmups {
-		if !run_once(&fb, mesh, &textures, camera, &renderer, diagnostics, chunks) {
+		if !run_once(&fb, mesh, &textures, cam, &renderer, diagnostics, chunks) {
 			bench_fail("scene-cull render failed")
 		}
 	}
@@ -389,7 +392,7 @@ run_scene_cull_config :: proc(
 	times := make([]f64, CULL_MEASURED, context.temp_allocator)
 	for i in 0 ..< CULL_MEASURED {
 		start := time.now()
-		if !run_once(&fb, mesh, &textures, camera, &renderer, diagnostics, chunks) {
+		if !run_once(&fb, mesh, &textures, cam, &renderer, diagnostics, chunks) {
 			bench_fail("scene-cull render failed")
 		}
 		times[i] = time.duration_milliseconds(time.since(start))
@@ -423,12 +426,12 @@ run_scene_cull :: proc(args: []string) {
 	threads := 0 if len(args) <= 7 else parse_extent(args, 7, 0)
 	warmups := 1 if len(args) <= 8 else parse_extent(args, 8, 1)
 	checker := make_checker_4k(context.temp_allocator)
-	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("scene-cull texture build failed")
 	}
 
-	defer memory.texture_destroy(&texture)
+	defer tex.destroy(&texture)
 	mesh := assets.make_grid_mesh_tiled(columns, columns, 30, -0.5, -90, 8, 8)
 	defer assets.mesh_destroy(&mesh)
 	chunks := assets.make_scene_chunks(&mesh, triangles_per_chunk)
@@ -443,12 +446,12 @@ run_scene_cull :: proc(args: []string) {
 		height,
 	)
 
-	facing_camera := render.FREE_LOOK_CAMERA {
+	facing_camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 6, 6},
 		yaw      = 0,
 		pitch    = -0.19,
 	}
-	behind_camera := render.FREE_LOOK_CAMERA {
+	behind_camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 6, 6},
 		yaw      = math.PI,
 		pitch    = -0.19,
@@ -461,16 +464,16 @@ run_scene_cull :: proc(args: []string) {
 		label: string,
 		mesh: ^assets.Mesh,
 		chunks: []assets.SceneChunk,
-		camera: render.FREE_LOOK_CAMERA,
+		cam: camera.FREE_LOOK_CAMERA,
 		threads, width, height, warmups: int,
-		texture: ^memory.Texture2D,
+		texture: ^tex.Texture2D,
 	) -> f64 {
 		diagnostics: floor.Stats
 		return run_scene_cull_config(
 			label,
 			mesh,
 			texture,
-			camera,
+			cam,
 			chunks,
 			threads,
 			width,
@@ -569,16 +572,16 @@ run_scene_stress :: proc(args: []string) {
 	defer assets.mesh_destroy(&mesh)
 
 	checker := make_checker_4k(context.temp_allocator)
-	texture, tex_err := memory.texture_init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("scene-stress texture build failed")
 	}
 
-	defer memory.texture_destroy(&texture)
-	camera := render.FREE_LOOK_CAMERA {
+	defer tex.destroy(&texture)
+	cam := camera.FREE_LOOK_CAMERA {
 		position = {0, 6, 6},
 		yaw      = 0,
 		pitch    = -0.19,
 	}
-	run_thread_scaling("grid stress", &mesh, &texture, camera, width, height, 1, 3)
+	run_thread_scaling("grid stress", &mesh, &texture, cam, width, height, 1, 3)
 }

@@ -4,6 +4,7 @@ import "core:math"
 import simd "core:simd"
 import "src:assets"
 import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
 import "src:raster"
 import "src:vmath"
@@ -262,7 +263,7 @@ shade_pbr :: proc(
 				tt := shader.transmission_texture
 				rough := vmath.saturate(resolved.perceptual_roughness)
 				lod_t := rough * rough * f32(len(tt.levels) - 1)
-				sampled := memory.texture_sample_trilinear_linear(tt, suv.x, suv.y, lod_t)
+				sampled := texture.sample_trilinear_linear(tt, suv.x, suv.y, lod_t)
 				att := vmath.Vec3{1, 1, 1}
 				if resolved.attenuation_distance > 0 {
 					att_c := resolved.attenuation_color
@@ -321,7 +322,7 @@ store_pbr_quad :: proc(
 	quad: ^raster.Quad_Barycentrics,
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
-	derivatives: memory.Quad_Derivatives,
+	derivatives: texture.Quad_Derivatives,
 ) {
 	u: [4]f32
 	v: [4]f32
@@ -429,7 +430,7 @@ store_pbr_quad :: proc(
 	)
 	apply_uv_transform(&trans_u, &trans_v, shader.material.transmission_transform)
 
-	sampled_base := memory.texture_sample_trilinear_rgb_quad4(
+	sampled_base := texture.sample_trilinear_rgb_quad4(
 		shader.texture,
 		base_u,
 		base_v,
@@ -438,7 +439,7 @@ store_pbr_quad :: proc(
 
 	sampled_mr: [4]vmath.Vec3
 	if shader.metallic_roughness_texture != nil {
-		sampled_mr = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_mr = texture.sample_trilinear_rgb_quad4(
 			shader.metallic_roughness_texture,
 			mr_u,
 			mr_v,
@@ -449,7 +450,7 @@ store_pbr_quad :: proc(
 	sampled_normal: [4]vmath.Vec3
 	use_normal_map := shader.normal_map != nil
 	if use_normal_map {
-		sampled_normal = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_normal = texture.sample_trilinear_rgb_quad4(
 			shader.normal_map,
 			normal_u,
 			normal_v,
@@ -459,7 +460,7 @@ store_pbr_quad :: proc(
 
 	sampled_emissive: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.emissive_texture != nil {
-		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_emissive = texture.sample_trilinear_rgb_quad4(
 			shader.emissive_texture,
 			emissive_u,
 			emissive_v,
@@ -469,7 +470,7 @@ store_pbr_quad :: proc(
 
 	sampled_occlusion: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.occlusion_texture != nil {
-		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_occlusion = texture.sample_trilinear_rgb_quad4(
 			shader.occlusion_texture,
 			occlusion_u,
 			occlusion_v,
@@ -479,7 +480,7 @@ store_pbr_quad :: proc(
 
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
-		packed_alpha := memory.texture_sample_trilinear_quad4(
+		packed_alpha := texture.sample_trilinear_quad4(
 			shader.texture,
 			base_u,
 			base_v,
@@ -492,7 +493,7 @@ store_pbr_quad :: proc(
 
 	sampled_coat: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.clearcoat_texture != nil {
-		sampled_coat = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_coat = texture.sample_trilinear_rgb_quad4(
 			shader.clearcoat_texture,
 			coat_u,
 			coat_v,
@@ -502,7 +503,7 @@ store_pbr_quad :: proc(
 
 	sampled_coat_rough: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.clearcoat_roughness_texture != nil {
-		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_coat_rough = texture.sample_trilinear_rgb_quad4(
 			shader.clearcoat_roughness_texture,
 			coat_rough_u,
 			coat_rough_v,
@@ -512,7 +513,7 @@ store_pbr_quad :: proc(
 
 	sampled_specular: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.specular_texture != nil {
-		sampled_specular = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_specular = texture.sample_trilinear_rgb_quad4(
 			shader.specular_texture,
 			spec_u,
 			spec_v,
@@ -522,7 +523,7 @@ store_pbr_quad :: proc(
 
 	sampled_spec_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.specular_color_texture != nil {
-		sampled_spec_color = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_spec_color = texture.sample_trilinear_rgb_quad4(
 			shader.specular_color_texture,
 			spec_color_u,
 			spec_color_v,
@@ -532,7 +533,7 @@ store_pbr_quad :: proc(
 
 	sampled_sheen_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.sheen_color_texture != nil {
-		sampled_sheen_color = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_sheen_color = texture.sample_trilinear_rgb_quad4(
 			shader.sheen_color_texture,
 			sheen_color_u,
 			sheen_color_v,
@@ -542,7 +543,7 @@ store_pbr_quad :: proc(
 
 	sampled_irid: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.iridescence_texture != nil {
-		sampled_irid = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_irid = texture.sample_trilinear_rgb_quad4(
 			shader.iridescence_texture,
 			irid_u,
 			irid_v,
@@ -552,7 +553,7 @@ store_pbr_quad :: proc(
 
 	sampled_transmission: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.transmission_factor_texture != nil {
-		sampled_transmission = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_transmission = texture.sample_trilinear_rgb_quad4(
 			shader.transmission_factor_texture,
 			trans_u,
 			trans_v,
@@ -562,7 +563,7 @@ store_pbr_quad :: proc(
 
 	sampled_irid_thick: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.iridescence_thickness_texture != nil {
-		sampled_irid_thick = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_irid_thick = texture.sample_trilinear_rgb_quad4(
 			shader.iridescence_thickness_texture,
 			irid_thick_u,
 			irid_thick_v,
@@ -572,7 +573,7 @@ store_pbr_quad :: proc(
 
 	sampled_aniso: [4]vmath.Vec3 = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
 	if shader.anisotropy_texture != nil {
-		sampled_aniso = memory.texture_sample_trilinear_rgb_quad4(
+		sampled_aniso = texture.sample_trilinear_rgb_quad4(
 			shader.anisotropy_texture,
 			aniso_u,
 			aniso_v,
@@ -583,7 +584,7 @@ store_pbr_quad :: proc(
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
 	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
 	if shader.sheen_roughness_texture != nil {
-		packed := memory.texture_sample_trilinear_quad4(
+		packed := texture.sample_trilinear_quad4(
 			shader.sheen_roughness_texture,
 			sheen_rough_u,
 			sheen_rough_v,
@@ -788,7 +789,7 @@ store_pbr_quad :: proc(
 			spec_v1[lane] = sv_arr[lane]
 		}
 
-		sampled_irradiance := memory.texture_sample_trilinear_rgb_quad4_lod(
+		sampled_irradiance := texture.sample_trilinear_rgb_quad4_lod(
 			&ibl.irradiance,
 			env_u,
 			env_v,
@@ -811,7 +812,7 @@ store_pbr_quad :: proc(
 			}
 		}
 		if do_specular {
-			env_specular = memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
+			env_specular = texture.sample_trilinear_rgb_quad4_per_lane_lod(
 				&ibl.specular,
 				spec_u1,
 				spec_v1,
@@ -834,7 +835,7 @@ store_pbr_quad :: proc(
 					)
 				}
 
-				sampled_coat_env := memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
+				sampled_coat_env := texture.sample_trilinear_rgb_quad4_per_lane_lod(
 					&ibl.specular,
 					spec_u1,
 					spec_v1,
@@ -861,7 +862,7 @@ store_pbr_quad :: proc(
 			} else {
 				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
 				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
-				sampled_coat1 := memory.texture_sample_trilinear_rgb_quad4_lod(
+				sampled_coat1 := texture.sample_trilinear_rgb_quad4_lod(
 					&ibl.specular,
 					spec_u1,
 					spec_v1,
@@ -927,20 +928,20 @@ store_pbr_quad :: proc(
 		}
 
 		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		sr := memory.linear_to_srgb(shaded.x) * 255
-		sg := memory.linear_to_srgb(shaded.y) * 255
-		sb := memory.linear_to_srgb(shaded.z) * 255
+		sr := texture.linear_to_srgb(shaded.x) * 255
+		sg := texture.linear_to_srgb(shaded.y) * 255
+		sb := texture.linear_to_srgb(shaded.z) * 255
 		if resolved_quads[lane].alpha_mode == .Blend {
 			a := resolved_quads[lane].alpha
 			dst := color[pixel_index]
 			dr := f32((dst >> 16) & 0xFF)
 			dg := f32((dst >> 8) & 0xFF)
 			db := f32(dst & 0xFF)
-			color[pixel_index] = memory.pack_channels(
+			color[pixel_index] = texture.pack_channels(
 				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
 			)
 		} else {
-			color[pixel_index] = memory.pack_channels({sb, sg, sr, 255})
+			color[pixel_index] = texture.pack_channels({sb, sg, sr, 255})
 		}
 	}
 }
@@ -969,7 +970,7 @@ store_pbr_samples :: proc(
 		u[lane] = samples[lane].uv
 	}
 
-	derivatives := memory.quad_derivatives(u)
+	derivatives := texture.quad_derivatives(u)
 	store_pbr_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives)
 }
 

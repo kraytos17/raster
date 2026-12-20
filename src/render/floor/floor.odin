@@ -3,7 +3,7 @@ package floor
 import "core:math"
 import simd "core:simd"
 import "src:assets"
-import "src:memory"
+import tex "src:memory/texture"
 import "src:pbr"
 import "src:raster"
 import "src:vmath"
@@ -16,7 +16,7 @@ Shading :: enum {
 Shader :: struct {
 	model_view_projection:         vmath.Mat4,
 	light_view_projection:         vmath.Mat4,
-	texture:                       ^memory.Texture2D,
+	texture:                       ^tex.Texture2D,
 	shadow_map:                    ^Shadow_Map, // nil disables shadowing
 	sun_direction:                 vmath.Vec3, // unit, from surface toward the sun
 	ambient:                       f32,
@@ -29,21 +29,21 @@ Shader :: struct {
 	// PBR uniforms below; ignored on the diffuse path.
 	shading:                       Shading,
 	material:                      pbr.Material,
-	metallic_roughness_texture:    ^memory.Texture2D, // nil disables the MR map
-	normal_map:                    ^memory.Texture2D, // nil disables normal mapping
-	emissive_texture:              ^memory.Texture2D, // nil = factor only
-	occlusion_texture:             ^memory.Texture2D, // nil = no occlusion
-	clearcoat_texture:             ^memory.Texture2D, // nil = factor only (B channel)
-	clearcoat_roughness_texture:   ^memory.Texture2D, // nil = factor only (G channel)
-	specular_texture:              ^memory.Texture2D, // nil = factor only (B channel)
-	specular_color_texture:        ^memory.Texture2D, // nil = factor only (RGB)
-	sheen_color_texture:           ^memory.Texture2D, // nil = factor only (RGB)
-	sheen_roughness_texture:       ^memory.Texture2D, // nil = factor only (A channel)
-	anisotropy_texture:            ^memory.Texture2D, // nil = factor only (RG direction, B strength)
-	iridescence_texture:           ^memory.Texture2D, // nil = factor only (R strength)
-	iridescence_thickness_texture: ^memory.Texture2D, // nil = thickness maximum (G)
-	transmission_texture:          ^memory.Texture2D, // nil = opaque transmission
-	transmission_factor_texture:   ^memory.Texture2D, // nil = factor only (R channel)
+	metallic_roughness_texture:    ^tex.Texture2D, // nil disables the MR map
+	normal_map:                    ^tex.Texture2D, // nil disables normal mapping
+	emissive_texture:              ^tex.Texture2D, // nil = factor only
+	occlusion_texture:             ^tex.Texture2D, // nil = no occlusion
+	clearcoat_texture:             ^tex.Texture2D, // nil = factor only (B channel)
+	clearcoat_roughness_texture:   ^tex.Texture2D, // nil = factor only (G channel)
+	specular_texture:              ^tex.Texture2D, // nil = factor only (B channel)
+	specular_color_texture:        ^tex.Texture2D, // nil = factor only (RGB)
+	sheen_color_texture:           ^tex.Texture2D, // nil = factor only (RGB)
+	sheen_roughness_texture:       ^tex.Texture2D, // nil = factor only (A channel)
+	anisotropy_texture:            ^tex.Texture2D, // nil = factor only (RG direction, B strength)
+	iridescence_texture:           ^tex.Texture2D, // nil = factor only (R strength)
+	iridescence_thickness_texture: ^tex.Texture2D, // nil = thickness maximum (G)
+	transmission_texture:          ^tex.Texture2D, // nil = opaque transmission
+	transmission_factor_texture:   ^tex.Texture2D, // nil = factor only (R channel)
 	environment:                   ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:                  vmath.Vec3,
 }

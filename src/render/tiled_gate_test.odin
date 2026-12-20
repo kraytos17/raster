@@ -5,23 +5,72 @@ import "core:slice"
 import "core:testing"
 import "src:assets"
 import "src:memory"
+import tex "src:memory/texture"
 import "src:pbr"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
+
+Pbr_Gate_Variant :: struct {
+	name:               string,
+	base_encoded:       bool, // use the re-encoded base (diffuse controls)
+	use_mr:             bool,
+	use_normal:         bool,
+	use_env:            bool,
+	env_specular_scale: f32,
+	shading:            floor.Shading,
+	checksum:           u64,
+}
+
+PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
+	{name = "direct only", shading = .Pbr, checksum = 0xfe23087f57cbf7ea},
+	{
+		name = "metallic-roughness only",
+		use_mr = true,
+		shading = .Pbr,
+		checksum = 0xedc7cc941a2b1a3a,
+	},
+	{name = "normal map only", use_normal = true, shading = .Pbr, checksum = 0xe236de371151c24c},
+	{name = "diffuse IBL only", use_env = true, shading = .Pbr, checksum = 0x06d88ad8d4a9f40a},
+	{
+		name = "specular IBL only",
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+		checksum = 0x94a34111999c22ce,
+	},
+	{
+		name = "full material",
+		use_mr = true,
+		use_normal = true,
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+		checksum = 0x9beff7c1d4f42477,
+	},
+	{
+		name = "diffuse baseline",
+		base_encoded = true,
+		shading = .Diffuse,
+		checksum = 0xa67d2cd1c07d52a4,
+	},
+	{name = "diffuse with sRGB base", shading = .Diffuse, checksum = 0x7cd70c3b974807f5},
+}
 
 render_tiled_gate_variant :: proc(
 	t: ^testing.T,
 	mesh: ^assets.Mesh,
 	loaded: ^assets.Loaded_Pbr_Material,
-	encoded_base: ^memory.Texture2D,
+	encoded_base: ^tex.Texture2D,
 	variant: Pbr_Gate_Variant,
-	renderer: ^Tile_Renderer,
+	renderer: ^tiled.Tile_Renderer,
 ) -> u64 {
 	textures, material := pbr_gate_variant_setup(loaded, encoded_base, variant)
 	fb, fb_err := memory.framebuffer_init(640, 480)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
 
-	ok := render_scene_tiled(
+	ok := tiled.scene_tiled(
 		&fb,
 		mesh,
 		&textures,
@@ -42,11 +91,11 @@ test_m6_gate_tiled_matches_serial :: proc(t: ^testing.T) {
 	mesh, loaded, encoded_base := load_pbr_gate_scene(t)
 	defer assets.mesh_destroy(&mesh)
 	defer assets.loaded_pbr_material_destroy(&loaded)
-	defer memory.texture_destroy(&encoded_base)
+	defer tex.destroy(&encoded_base)
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 4))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 4))
+	defer tiled.tile_renderer_destroy(&renderer)
 
 	for variant in PBR_GATE_VARIANTS {
 		serial := render_pbr_gate_variant(t, &mesh, &loaded, &encoded_base, variant)
@@ -68,10 +117,10 @@ test_tiled_loaded_material_matches_serial :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
 	defer assets.mesh_destroy(&mesh)
 
-	camera := FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3.5},
 	}
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &loaded.base_color_texture,
 	}
 	if loaded.has_metallic_roughness_texture {
@@ -87,7 +136,7 @@ test_tiled_loaded_material_matches_serial :: proc(t: ^testing.T) {
 	defer delete(prepared)
 	testing.expect(
 		t,
-		render_scene_pbr(
+		scene_pbr(
 			&serial_frame,
 			&mesh,
 			&textures,
@@ -101,15 +150,15 @@ test_tiled_loaded_material_matches_serial :: proc(t: ^testing.T) {
 		"serial render ok",
 	)
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 3))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 3))
+	defer tiled.tile_renderer_destroy(&renderer)
 	tiled_frame, tiled_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_frame)
 	testing.expect(
 		t,
-		render_scene_tiled(
+		tiled.scene_tiled(
 			&tiled_frame,
 			&mesh,
 			&textures,
@@ -126,7 +175,7 @@ test_tiled_loaded_material_matches_serial :: proc(t: ^testing.T) {
 	testing.expect(t, slice.equal(tiled_frame.depth, serial_frame.depth), "depth parity")
 	covered := 0
 	for pixel in serial_frame.color {
-		if pixel != SCENE_CLEAR_COLOR {
+		if pixel != tiled.SCENE_CLEAR_COLOR {
 			covered += 1
 		}
 	}
@@ -142,20 +191,20 @@ test_tiled_diffuse_matches_serial :: proc(t: ^testing.T) {
 			pixels[y * 8 + x] = 0xFFFFAA33 if (x + y) % 2 == 0 else 0xFF3377DD
 		}
 	}
-	texture, tex_err := memory.texture_init(8, 8, pixels, .Tiled_4x4, .Encoded_Bytes)
-	testing.expect_value(t, tex_err, memory.Texture_Error.None)
-	defer memory.texture_destroy(&texture)
+	texture, tex_err := tex.init(8, 8, pixels, .Tiled_4x4, .Encoded_Bytes)
+	testing.expect_value(t, tex_err, tex.Error.None)
+	defer tex.destroy(&texture)
 
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
 	defer assets.mesh_destroy(&mesh)
 
-	camera := FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
 	material := pbr.Material{}
@@ -169,7 +218,7 @@ test_tiled_diffuse_matches_serial :: proc(t: ^testing.T) {
 	defer delete(prepared)
 	testing.expect(
 		t,
-		render_scene_pbr(
+		scene_pbr(
 			&serial_frame,
 			&mesh,
 			&textures,
@@ -183,15 +232,15 @@ test_tiled_diffuse_matches_serial :: proc(t: ^testing.T) {
 		"serial render ok",
 	)
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 4))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 4))
+	defer tiled.tile_renderer_destroy(&renderer)
 	tiled_frame, tiled_err := memory.framebuffer_init(96, 80)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_frame)
 	testing.expect(
 		t,
-		render_scene_tiled(
+		tiled.scene_tiled(
 			&tiled_frame,
 			&mesh,
 			&textures,
@@ -213,9 +262,9 @@ test_tiled_diffuse_matches_serial :: proc(t: ^testing.T) {
 @(test)
 test_tiled_repeat_render_allocates_nothing :: proc(t: ^testing.T) {
 	backing := context.allocator
-	base, base_err := memory.texture_init(1, 1, []u32{0xFF336699}, .Tiled_4x4, .Srgb)
-	testing.expect_value(t, base_err, memory.Texture_Error.None)
-	defer memory.texture_destroy(&base)
+	base, base_err := tex.init(1, 1, []u32{0xFF336699}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, base_err, tex.Error.None)
+	defer tex.destroy(&base)
 
 	mesh := assets.Mesh{}
 	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
@@ -224,20 +273,20 @@ test_tiled_repeat_render_allocates_nothing :: proc(t: ^testing.T) {
 	append(&mesh.indices, 0, 1, 2, 0, 2, 1)
 	defer assets.mesh_destroy(&mesh)
 
-	textures := Pbr_Scene_Textures {
+	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
 	material := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 1,
 	}
-	camera := FREE_LOOK_CAMERA {
+	camera := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3},
 	}
 
-	renderer: Tile_Renderer
-	testing.expect(t, tile_renderer_init(&renderer, 4, backing))
-	defer tile_renderer_destroy(&renderer)
+	renderer: tiled.Tile_Renderer
+	testing.expect(t, tiled.tile_renderer_init(&renderer, 4, backing))
+	defer tiled.tile_renderer_destroy(&renderer)
 
 	fb, fb_err := memory.framebuffer_init(64, 64, backing)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
@@ -245,7 +294,7 @@ test_tiled_repeat_render_allocates_nothing :: proc(t: ^testing.T) {
 
 	testing.expect(
 		t,
-		render_scene_tiled(&fb, &mesh, &textures, material, camera, &renderer.state, true, .Pbr),
+		tiled.scene_tiled(&fb, &mesh, &textures, material, camera, &renderer.state, true, .Pbr),
 		"warm render ok",
 	)
 
@@ -257,7 +306,7 @@ test_tiled_repeat_render_allocates_nothing :: proc(t: ^testing.T) {
 	bytes_before := tracker.total_memory_allocated
 	testing.expect(
 		t,
-		render_scene_tiled(&fb, &mesh, &textures, material, camera, &renderer.state, true, .Pbr),
+		tiled.scene_tiled(&fb, &mesh, &textures, material, camera, &renderer.state, true, .Pbr),
 		"repeat render ok",
 	)
 	testing.expect_value(t, tracker.total_allocation_count, allocations_before)

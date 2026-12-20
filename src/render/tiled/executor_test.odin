@@ -1,4 +1,4 @@
-package render
+package tiled
 
 import "core:sync"
 import "core:testing"

@@ -6,7 +6,9 @@ import "src:assets"
 import "src:memory"
 import "src:pbr"
 import "src:render"
+import "src:render/camera"
 import "src:render/floor"
+import "src:render/tiled"
 
 @(private)
 bench_hierarchical_z_enabled :: proc() -> bool {
@@ -113,12 +115,12 @@ checksum_framebuffer :: proc(pixels: []u32) -> u64 {
 Render_Task :: struct {
 	fb:              ^memory.Framebuffer,
 	mesh:            ^assets.Mesh,
-	textures:        ^render.Pbr_Scene_Textures,
+	textures:        ^tiled.Pbr_Scene_Textures,
 	material:        pbr.Material,
-	camera:          render.FREE_LOOK_CAMERA,
+	camera:          camera.FREE_LOOK_CAMERA,
 	shadow:          ^floor.Shadow_Map,
 	prepared:        ^[dynamic]floor.Prepared_Triangle,
-	renderer:        ^render.Tile_Renderer,
+	renderer:        ^tiled.Tile_Renderer,
 	shadows_enabled: bool,
 	workers:         int,
 	shading:         floor.Shading,
@@ -126,7 +128,7 @@ Render_Task :: struct {
 
 render_task_once :: proc(task: ^Render_Task) -> bool {
 	if task.workers == 0 {
-		return render.render_scene_pbr(
+		return render.scene_pbr(
 			task.fb,
 			task.mesh,
 			task.textures,
@@ -138,7 +140,7 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 			task.shading,
 		)
 	}
-	return render.render_scene_tiled(
+	return tiled.scene_tiled(
 		task.fb,
 		task.mesh,
 		task.textures,

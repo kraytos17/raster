@@ -7,7 +7,7 @@ import "core:image/png"
 import "core:os"
 import "core:strings"
 import "src:assets"
-import "src:memory"
+import "src:memory/texture"
 import "src:pbr"
 import "src:vmath"
 
@@ -229,9 +229,9 @@ image_pixels_to_u32 :: proc(
 load_texture :: proc(
 	doc: ^Doc,
 	texture_info: json.Object,
-	color_space: memory.Texture_Color_Space,
+	color_space: texture.Color_Space,
 ) -> (
-	memory.Texture2D,
+	texture.Texture2D,
 	assets.Asset_Error,
 ) {
 	texture_index, index_err := int_field(texture_info, "index", -1)
@@ -254,9 +254,9 @@ load_texture :: proc(
 		return {}, .MalformedGltf
 	}
 
-	wrap_s, wrap_t := memory.Texture_Wrap.Repeat, memory.Texture_Wrap.Repeat
-	mag_filter := memory.Texture_Filter.Linear
-	min_filter := memory.Texture_Min_Filter.Linear_Mipmap_Linear
+	wrap_s, wrap_t := texture.Wrap.Repeat, texture.Wrap.Repeat
+	mag_filter := texture.Filter.Linear
+	min_filter := texture.Min_Filter.Linear_Mipmap_Linear
 	anisotropy := f32(1)
 	sampler_index, sampler_err := int_field(texture_obj, "sampler", -1)
 	if sampler_err != .None {
@@ -405,14 +405,7 @@ load_texture :: proc(
 	}
 
 	defer delete(pixels, doc.allocator)
-	tex, tex_err := memory.texture_init(
-		width,
-		height,
-		pixels,
-		.Tiled_4x4,
-		color_space,
-		doc.allocator,
-	)
+	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, color_space, doc.allocator)
 	if tex_err != .None {
 		return {}, assets.map_authored_error(tex_err)
 	}
@@ -426,13 +419,7 @@ load_texture :: proc(
 }
 
 @(private = "file")
-sampler_wrap :: proc(
-	sampler: json.Object,
-	key: string,
-) -> (
-	memory.Texture_Wrap,
-	assets.Asset_Error,
-) {
+sampler_wrap :: proc(sampler: json.Object, key: string) -> (texture.Wrap, assets.Asset_Error) {
 	mode, err := int_field(sampler, key, 10497)
 	if err != .None {
 		return .Repeat, err
@@ -449,14 +436,7 @@ sampler_wrap :: proc(
 }
 
 @(private)
-factor_number :: proc(
-	obj: json.Object,
-	key: string,
-	fallback: f64,
-) -> (
-	f64,
-	assets.Asset_Error,
-) {
+factor_number :: proc(obj: json.Object, key: string, fallback: f64) -> (f64, assets.Asset_Error) {
 	value, present := field(obj, key)
 	if !present {
 		return fallback, .None
@@ -477,9 +457,9 @@ factor_number :: proc(
 decode_material_texture :: proc(
 	doc: ^Doc,
 	info_value: json.Value,
-	color_space: memory.Texture_Color_Space,
+	color_space: texture.Color_Space,
 ) -> (
-	tex: memory.Texture2D,
+	tex: texture.Texture2D,
 	coord: int,
 	transform: pbr.Uv_Transform,
 	transform_present: bool,
@@ -498,14 +478,14 @@ decode_material_texture :: proc(
 	coord_err: assets.Asset_Error
 	coord, coord_err = texture_info_coord(info)
 	if coord_err != .None {
-		memory.texture_destroy(&tex)
+		texture.destroy(&tex)
 		return {}, 0, {}, false, coord_err
 	}
 
 	transform_err: assets.Asset_Error
 	transform, transform_present, transform_err = texture_info_transform(info)
 	if transform_err != .None {
-		memory.texture_destroy(&tex)
+		texture.destroy(&tex)
 		return {}, 0, {}, false, transform_err
 	}
 	return tex, coord, transform, transform_present, .None
@@ -837,8 +817,7 @@ decode_material :: proc(
 				}
 			}
 		}
-		if aniso_value, has_aniso := field(extensions, "KHR_materials_anisotropy");
-		   has_aniso {
+		if aniso_value, has_aniso := field(extensions, "KHR_materials_anisotropy"); has_aniso {
 			aniso, aniso_ok := as_object(aniso_value)
 			if !aniso_ok {
 				assets.loaded_pbr_material_destroy(&material)
@@ -962,8 +941,7 @@ decode_material :: proc(
 				}
 			}
 		}
-		if trans_value, has_trans := field(extensions, "KHR_materials_transmission");
-		   has_trans {
+		if trans_value, has_trans := field(extensions, "KHR_materials_transmission"); has_trans {
 			trans, trans_ok := as_object(trans_value)
 			if !trans_ok {
 				assets.loaded_pbr_material_destroy(&material)
@@ -1141,7 +1119,7 @@ decode_material :: proc(
 
 	Texture_Slot :: struct {
 		key:         string,
-		color_space: memory.Texture_Color_Space,
+		color_space: texture.Color_Space,
 	}
 
 	slots := [3]Texture_Slot {

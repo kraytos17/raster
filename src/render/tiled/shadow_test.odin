@@ -1,4 +1,4 @@
-package render
+package tiled
 
 import "core:testing"
 import "src:assets"
@@ -32,7 +32,7 @@ test_shadow_pass_writes_reverse_z_depth_inside_triangle :: proc(t: ^testing.T) {
 	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
-	testing.expect(t, render_shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")
+	testing.expect(t, shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")
 	testing.expect_value(t, len(prepared), 1)
 
 	covered := 0
@@ -58,7 +58,7 @@ test_shadow_pass_far_triangle_writes_nothing :: proc(t: ^testing.T) {
 	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
-	testing.expect(t, render_shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")
+	testing.expect(t, shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")
 	for value in shadow.depth {
 		testing.expect_value(t, value, f32(0))
 	}

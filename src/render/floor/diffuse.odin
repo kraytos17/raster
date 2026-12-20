@@ -3,6 +3,7 @@ package floor
 import simd "core:simd"
 import "src:assets"
 import "src:memory"
+import "src:memory/texture"
 import "src:raster"
 import "src:vmath"
 import "src:wide"
@@ -63,7 +64,7 @@ store_diffuse_quad :: proc(
 	}
 
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
-	packed := memory.texture_sample_trilinear_quad4_lod(shader.texture, base_u, base_v, lod)
+	packed := texture.sample_trilinear_quad4_lod(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
 	ndotl: [4]f32
 	lane_sun: [4]f32
@@ -157,7 +158,7 @@ store_diffuse_quad :: proc(
 			dr := f32((dst >> 16) & 0xFF)
 			dg := f32((dst >> 8) & 0xFF)
 			db := f32(dst & 0xFF)
-			color[pixel_index] = memory.pack_channels(
+			color[pixel_index] = texture.pack_channels(
 				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
 			)
 		} else {
@@ -177,8 +178,8 @@ Draw_Context :: struct {
 }
 
 diffuse_quad_lod :: proc(shader: ^Shader, u: [4]vmath.Vec2) -> f32 {
-	derivatives := memory.quad_derivatives(u)
-	return memory.mip_lod(
+	derivatives := texture.quad_derivatives(u)
+	return texture.mip_lod(
 		derivatives,
 		shader.texture.levels[0].width,
 		shader.texture.levels[0].height,

@@ -15,11 +15,24 @@ build:
 	mkdir -p bin
 	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed
 
-# Parse and type-check every package with an entry point (lib packages are
-# covered by `odin test` compilation).
+# Parse, type-check, and vet every package (examples-repo CI flags).
 check:
-	{{ odin }} check src/main {{ collection }}
-	{{ odin }} check src/bench {{ collection }}
+	{{ odin }} check src/main {{ collection }} -strict-style -vet -warnings-as-errors
+	{{ odin }} check src/bench {{ collection }} -strict-style -vet -warnings-as-errors
+	{{ odin }} check src/vmath {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/assets {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/assets/gltf {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/memory {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/memory/texture {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/raster {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/render {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/render/floor {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/render/meshprep {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/render/camera {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/render/tiled {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/pbr {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/wide {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/terminal {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
@@ -30,9 +43,11 @@ test:
 	{{ odin }} test src/assets {{ collection }}
 	{{ odin }} test src/assets/gltf {{ collection }}
 	{{ odin }} test src/memory {{ collection }}
+	{{ odin }} test src/memory/texture {{ collection }}
 	{{ odin }} test src/raster {{ collection }}
 	{{ odin }} test src/render {{ collection }}
 	{{ odin }} test src/render/floor {{ collection }}
+	{{ odin }} test src/render/tiled {{ collection }}
 	{{ odin }} test src/pbr {{ collection }}
 	{{ odin }} test src/wide {{ collection }}
 	{{ odin }} test src/terminal {{ collection }}
