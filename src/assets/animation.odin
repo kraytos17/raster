@@ -42,20 +42,20 @@ Gltf_Animation :: struct {
 
 Skin_Rig :: struct {
 	parents:         []int,
-	rest_t:          []vmath.Vec3f,
-	rest_r:          []vmath.Vec4f,
-	rest_s:          []vmath.Vec3f,
-	rest_local:      []vmath.Mat4f,
+	rest_t:          []vmath.Vec3,
+	rest_r:          []vmath.Vec4,
+	rest_s:          []vmath.Vec3,
+	rest_local:      []vmath.Mat4,
 	joint_nodes:     []int,
-	ibms:            []vmath.Mat4f,
+	ibms:            []vmath.Mat4,
 	anims:           []Gltf_Animation,
 	has_anim:        bool,
 	owns_shared:     bool, // parents/rest/anim shared with other rigs; only rig 0 owns
-	scratch_t:       []vmath.Vec3f,
-	scratch_r:       []vmath.Vec4f,
-	scratch_s:       []vmath.Vec3f,
-	scratch_locals:  []vmath.Mat4f,
-	scratch_mats:    []vmath.Mat4f,
+	scratch_t:       []vmath.Vec3,
+	scratch_r:       []vmath.Vec4,
+	scratch_s:       []vmath.Vec3,
+	scratch_locals:  []vmath.Mat4,
+	scratch_mats:    []vmath.Mat4,
 	scratch_path:    []int,
 	scratch_weights: []f32,
 	cached_time:     f32,
@@ -98,8 +98,8 @@ gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 	free(rig)
 }
 
-@(private = "file")
-gltf_slerp :: proc(a, b: vmath.Vec4f, t: f32) -> vmath.Vec4f {
+@(private)
+gltf_slerp :: proc(a, b: vmath.Vec4, t: f32) -> vmath.Vec4 {
 	dot := a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
 	end := b
 	if dot < 0 {
@@ -107,7 +107,7 @@ gltf_slerp :: proc(a, b: vmath.Vec4f, t: f32) -> vmath.Vec4f {
 		end = {-end.x, -end.y, -end.z, -end.w}
 	}
 	if dot > 0.9995 {
-		lerped := vmath.Vec4f {
+		lerped := vmath.Vec4 {
 			a.x + (end.x - a.x) * t,
 			a.y + (end.y - a.y) * t,
 			a.z + (end.z - a.z) * t,
@@ -139,7 +139,7 @@ gltf_slerp :: proc(a, b: vmath.Vec4f, t: f32) -> vmath.Vec4f {
 // Finds the segment containing time_s; returns (index, alpha) with the
 // sample taken between keys index and index+1 (alpha 0 at/before the first
 // key, 1 past the last).
-@(private = "file")
+@(private)
 gltf_sampler_segment :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> (int, f32) {
 	if len(sampler.times) <= 1 || time_s <= sampler.times[0] {
 		return 0, 0
@@ -161,8 +161,8 @@ gltf_sampler_segment :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> (int, f32) 
 
 // Cubic Hermite over [inTangent, value, outTangent] triplets per key.
 // Returns components in x..w by index; untouched components are 1.
-@(private = "file")
-gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
+@(private)
+gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
 	comps := sampler.components
 	stride := comps * 3
 	values := [4]f32{1, 1, 1, 1}
@@ -201,7 +201,7 @@ gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
 
 // Generic per-component sampling into out (morph weights: arbitrary
 // component counts). Linear/Step/CUBICSPLINE per component.
-@(private = "file")
+@(private)
 gltf_sample_all :: proc(sampler: ^Gltf_Sampler, time_s: f32, out: []f32) {
 	comps := min(len(out), sampler.components)
 	if sampler.interpolation == .CubicSpline {
@@ -252,7 +252,7 @@ gltf_sample_all :: proc(sampler: ^Gltf_Sampler, time_s: f32, out: []f32) {
 }
 
 @(private = "file")
-gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
+gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
 		return gltf_sample_cubic(sampler, time_s)
 	}
@@ -266,7 +266,7 @@ gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
 		factor = 0
 	}
 
-	out: vmath.Vec4f
+	out: vmath.Vec4
 	values := [4]f32{1, 1, 1, 1}
 	for c in 0 ..< comps {
 		values[c] = sampler.output[base + c] * (1 - factor) + sampler.output[next + c] * factor
@@ -277,7 +277,7 @@ gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
 }
 
 @(private = "file")
-gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f {
+gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
 		raw := gltf_sample_cubic(sampler, time_s)
 		len_sq := raw.x * raw.x + raw.y * raw.y + raw.z * raw.z + raw.w * raw.w
@@ -293,7 +293,7 @@ gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f
 	comps := sampler.components
 	base := index * comps
 	next := min(index + 1, len(sampler.times) - 1) * comps
-	a := vmath.Vec4f {
+	a := vmath.Vec4 {
 		sampler.output[base],
 		sampler.output[base + 1],
 		sampler.output[base + 2],
@@ -302,7 +302,7 @@ gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f
 	if sampler.interpolation == .Step || alpha == 0 {
 		return a
 	}
-	b := vmath.Vec4f {
+	b := vmath.Vec4 {
 		sampler.output[next],
 		sampler.output[next + 1],
 		sampler.output[next + 2],
@@ -384,7 +384,7 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 				node = rig.parents[node]
 			}
 
-			world := vmath.identity4f()
+			world := vmath.identity()
 			for k := depth - 1; k >= 0; k -= 1 {
 				n := rig.scratch_path[k]
 				world = vmath.mul_mat_mat(world, rig.scratch_locals[n])
@@ -408,9 +408,9 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 		weights = rig.scratch_weights[:sub.morph_count]
 	}
 	for vertex in 0 ..< vertex_count {
-		blended: vmath.Mat4f
+		blended: vmath.Mat4
 		if len(rig.joint_nodes) == 0 {
-			blended = vmath.identity4f()
+			blended = vmath.identity()
 		} else {
 			for c in 0 ..< 4 {
 				w := sub.bind_weights[vertex * 4 + c]
@@ -433,9 +433,9 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 		}
 
 		bp := sub.bind_positions[vertex]
-		bn := sub.bind_normals[vertex] if vertex < len(sub.bind_normals) else vmath.Vec3f{}
+		bn := sub.bind_normals[vertex] if vertex < len(sub.bind_normals) else vmath.Vec3{}
 		bt :=
-			sub.bind_tangents[vertex] if vertex < len(sub.bind_tangents) else vmath.Vec4f{1, 0, 0, 1}
+			sub.bind_tangents[vertex] if vertex < len(sub.bind_tangents) else vmath.Vec4{1, 0, 0, 1}
 		if sub.morph_count > 0 {
 			for ti in 0 ..< sub.morph_count {
 				w := weights[ti]
@@ -460,11 +460,11 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 		sub.mesh.positions[vertex] = {p.x, p.y, p.z}
 		if sub.bind_normals_valid && vertex < len(sub.mesh.normals) {
 			n := vmath.mul_mat_vec(blended, {bn.x, bn.y, bn.z, 0})
-			sub.mesh.normals[vertex] = vmath.normalize(vmath.Vec3f{n.x, n.y, n.z})
+			sub.mesh.normals[vertex] = vmath.normalize(vmath.Vec3{n.x, n.y, n.z})
 		}
 		if sub.bind_tangents_valid && vertex < len(sub.mesh.tangents) {
 			tv := vmath.mul_mat_vec(blended, {bt.x, bt.y, bt.z, 0})
-			nt := vmath.normalize(vmath.Vec3f{tv.x, tv.y, tv.z})
+			nt := vmath.normalize(vmath.Vec3{tv.x, tv.y, tv.z})
 			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, bt.w}
 		}
 		if sub.morph_count > 0 &&

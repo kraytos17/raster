@@ -2,9 +2,9 @@ package vmath
 
 import cm "core:math"
 
-Vec2f :: distinct [2]f32
-Vec3f :: distinct [3]f32
-Vec4f :: distinct [4]f32
+Vec2 :: distinct [2]f32
+Vec3 :: distinct [3]f32
+Vec4 :: distinct [4]f32
 
 dot :: proc {
 	dot2,
@@ -12,27 +12,27 @@ dot :: proc {
 	dot4,
 }
 
-dot2 :: proc(a, b: Vec2f) -> f32 {
+dot2 :: proc(a, b: Vec2) -> f32 {
 	return a.x * b.x + a.y * b.y
 }
 
-dot3 :: proc(a, b: Vec3f) -> f32 {
+dot3 :: proc(a, b: Vec3) -> f32 {
 	return a.x * b.x + a.y * b.y + a.z * b.z
 }
 
-dot4 :: proc(a, b: Vec4f) -> f32 {
+dot4 :: proc(a, b: Vec4) -> f32 {
 	return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
 }
 
-cross :: proc(a, b: Vec3f) -> Vec3f {
+cross :: proc(a, b: Vec3) -> Vec3 {
 	return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
 }
 
-length_squared :: proc(a: Vec3f) -> f32 {
+length_squared :: proc(a: Vec3) -> f32 {
 	return dot(a, a)
 }
 
-length :: proc(a: Vec3f) -> f32 {
+length :: proc(a: Vec3) -> f32 {
 	return cm.sqrt(length_squared(a))
 }
 
@@ -40,7 +40,7 @@ length :: proc(a: Vec3f) -> f32 {
 // instead of producing NaNs (callers rely on well-defined output).
 // NOTE: per-component division, not multiplication by a reciprocal:
 // x * (1/len) rounds twice and is not bit-identical to x / len.
-normalize :: proc(a: Vec3f) -> Vec3f {
+normalize :: proc(a: Vec3) -> Vec3 {
 	len := length(a)
 	if len == 0 {
 		return {}
@@ -59,7 +59,7 @@ lerp :: proc(a, b: $T, t: f32) -> T {
 	return a + (b - a) * t
 }
 
-xyz :: proc(v: Vec4f) -> Vec3f {
+xyz :: proc(v: Vec4) -> Vec3 {
 	return {v.x, v.y, v.z}
 }
 

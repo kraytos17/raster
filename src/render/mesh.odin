@@ -8,10 +8,10 @@ import "src:vmath"
 // interpolated attributes. `user` carries the shader's uniforms.
 Vertex_Fn :: proc(
 	user: rawptr,
-	position: vmath.Vec3f,
-	uv: vmath.Vec2f,
-	normal: vmath.Vec3f,
-	tangent: vmath.Vec4f,
+	position: vmath.Vec3,
+	uv: vmath.Vec2,
+	normal: vmath.Vec3,
+	tangent: vmath.Vec4,
 ) -> raster.Clip_Vertex
 
 Prepared_Triangle :: struct {
@@ -20,7 +20,7 @@ Prepared_Triangle :: struct {
 }
 
 // Per-vertex tangent, or (1,0,0,1) when the mesh has no frames.
-tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
+tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4 {
 	if len(mesh.tangents) == len(mesh.positions) {
 		return mesh.tangents[vertex]
 	}
@@ -28,14 +28,14 @@ tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
 }
 
 // Per-vertex color, or white when the mesh carries no COLOR_0 data.
-uv1_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec2f {
+uv1_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec2 {
 	if len(mesh.uv1s) == len(mesh.positions) {
 		return mesh.uv1s[vertex]
 	}
 	return {0, 0}
 }
 
-color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4f {
+color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4 {
 	if len(mesh.colors) == len(mesh.positions) {
 		return mesh.colors[vertex]
 	}
@@ -250,9 +250,9 @@ prepare_mesh_chunked :: proc(
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
-	model_view_projection: vmath.Mat4f,
+	model_view_projection: vmath.Mat4,
 	chunks: []assets.SceneChunk,
-	lod: vmath.Vec3f,
+	lod: vmath.Vec3,
 	prepared: ^[dynamic]Prepared_Triangle,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	double_sided: bool = false,

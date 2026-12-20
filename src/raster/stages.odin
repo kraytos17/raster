@@ -37,20 +37,55 @@ raster_stage_render :: proc(
 	region := Raster_Region{0, 0, width, height}
 	switch kind {
 	case .No_Op:
-		rasterize_triangle_quads(tri, width, height, depth, nil, emit_stage_noop, region)
+		rasterize_triangle_quads(
+			Raster_Stage_Counters,
+			tri,
+			width,
+			height,
+			depth,
+			nil,
+			emit_stage_noop,
+			region,
+		)
 	case .Mask_Count:
-		rasterize_triangle_quads(tri, width, height, depth, counters, emit_stage_mask, region)
+		rasterize_triangle_quads(
+			Raster_Stage_Counters,
+			tri,
+			width,
+			height,
+			depth,
+			counters,
+			emit_stage_mask,
+			region,
+		)
 	case .Quad_Count:
-		rasterize_triangle_quads(tri, width, height, depth, counters, emit_stage_count, region)
+		rasterize_triangle_quads(
+			Raster_Stage_Counters,
+			tri,
+			width,
+			height,
+			depth,
+			counters,
+			emit_stage_count,
+			region,
+		)
 	}
 }
 
 @(private = "file")
-emit_stage_noop :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {  }
+emit_stage_noop :: proc(
+	user: ^Raster_Stage_Counters,
+	quad_x, quad_y: int,
+	quad: ^Quad_Barycentrics,
+) {  }
 
 @(private = "file")
-emit_stage_mask :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
-	counters := (^Raster_Stage_Counters)(user)
+emit_stage_mask :: proc(
+	user: ^Raster_Stage_Counters,
+	quad_x, quad_y: int,
+	quad: ^Quad_Barycentrics,
+) {
+	counters := user
 	bits := quad.visible_mask
 	for lane in 0 ..< 4 {
 		if bits & (1 << uint(lane)) != 0 {
@@ -60,7 +95,11 @@ emit_stage_mask :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentr
 }
 
 @(private = "file")
-emit_stage_count :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
-	counters := (^Raster_Stage_Counters)(user)
+emit_stage_count :: proc(
+	user: ^Raster_Stage_Counters,
+	quad_x, quad_y: int,
+	quad: ^Quad_Barycentrics,
+) {
+	counters := user
 	counters.quads += 1
 }

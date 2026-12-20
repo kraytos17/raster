@@ -1,16 +1,9 @@
 package pbr
 
 import "core:math"
+import "core:math/linalg"
 import "src:vmath"
 
-foreign import libm "system:m"
-
-@(private = "file")
-foreign libm {
-	exp2f :: proc "c" (x: f32) -> f32 ---
-}
-
-PI :: f32(math.PI)
 MINIMUM_ALPHA :: f32(0.045)
 MINIMUM_COSINE :: f32(1.0e-6)
 
@@ -21,13 +14,13 @@ Alpha_Mode :: enum {
 }
 
 Uv_Transform :: struct {
-	offset:   vmath.Vec2f,
+	offset:   vmath.Vec2,
 	rotation: f32,
-	scale:    vmath.Vec2f,
+	scale:    vmath.Vec2,
 }
 
 Material :: struct {
-	base_color:                      vmath.Vec3f, // linear-light RGB
+	base_color:                      vmath.Vec3, // linear-light RGB
 	metallic:                        f32,
 	perceptual_roughness:            f32,
 	// Image-based specular weight; 0 keeps sun-only highlights.
@@ -36,13 +29,13 @@ Material :: struct {
 	clearcoat_roughness:             f32,
 	specular_factor:                 f32,
 	specular_texcoord:               int,
-	specular_color_factor:           vmath.Vec3f,
+	specular_color_factor:           vmath.Vec3,
 	specular_color_texcoord:         int,
 	specular_transform:              Uv_Transform,
 	specular_color_transform:        Uv_Transform,
 	unlit:                           bool,
 	ior:                             f32,
-	sheen_color_factor:              vmath.Vec3f,
+	sheen_color_factor:              vmath.Vec3,
 	sheen_color_texcoord:            int,
 	sheen_roughness_factor:          f32,
 	sheen_roughness_texcoord:        int,
@@ -52,7 +45,7 @@ Material :: struct {
 	anisotropy_rotation:             f32,
 	anisotropy_texcoord:             int,
 	anisotropy_transform:            Uv_Transform,
-	anisotropy_direction:            vmath.Vec2f,
+	anisotropy_direction:            vmath.Vec2,
 	iridescence:                     f32,
 	iridescence_ior:                 f32,
 	iridescence_thickness_minimum:   f32,
@@ -63,11 +56,11 @@ Material :: struct {
 	iridescence_thickness_texcoord:  int,
 	iridescence_thickness_transform: Uv_Transform,
 	transmission:                    f32,
-	attenuation_color:               vmath.Vec3f,
+	attenuation_color:               vmath.Vec3,
 	attenuation_distance:            f32,
 	transmission_texcoord:           int,
 	transmission_transform:          Uv_Transform,
-	emissive:                        vmath.Vec3f,
+	emissive:                        vmath.Vec3,
 	occlusion_strength:              f32,
 	double_sided:                    bool,
 	alpha:                           f32,
@@ -112,8 +105,8 @@ material_default :: proc() -> Material {
 }
 
 Parameters :: struct {
-	diffuse_color:   vmath.Vec3f,
-	f0:              vmath.Vec3f,
+	diffuse_color:   vmath.Vec3,
+	f0:              vmath.Vec3,
 	alpha:           f32,
 	clearcoat_alpha: f32,
 }
@@ -123,7 +116,7 @@ perceptual_roughness_to_alpha :: proc(perceptual_roughness: f32) -> f32 {
 	return max(roughness * roughness, MINIMUM_ALPHA)
 }
 
-specular_tint :: proc(material: Material) -> vmath.Vec3f {
+specular_tint :: proc(material: Material) -> vmath.Vec3 {
 	factor := material.specular_factor if material.specular_factor != 0 else f32(1)
 	cf := material.specular_color_factor
 	return {
@@ -143,11 +136,11 @@ dielectric_f0 :: proc(material: Material) -> f32 {
 }
 
 make_metallic_roughness :: proc(
-	base_color: vmath.Vec3f,
+	base_color: vmath.Vec3,
 	metallic: f32,
 	perceptual_roughness: f32,
 	clearcoat_roughness: f32 = 0,
-	specular_tint: vmath.Vec3f = {1, 1, 1},
+	specular_tint: vmath.Vec3 = {1, 1, 1},
 	dielectric_f0: f32 = 0.04,
 ) -> Parameters {
 	metal := vmath.saturate(metallic)
@@ -174,7 +167,7 @@ ggx_distribution :: proc(no_h: f32, alpha: f32) -> f32 {
 	a := max(alpha, MINIMUM_ALPHA)
 	alpha2 := a * a
 	denominator_base := nh * nh * (alpha2 - 1) + 1
-	denominator := PI * denominator_base * denominator_base
+	denominator := f32(math.PI) * denominator_base * denominator_base
 	return alpha2 / denominator
 }
 
@@ -183,14 +176,14 @@ ggx_distribution_anisotropic :: proc(no_h, t_dot_h, b_dot_h, at, ab: f32) -> f32
 	at_c := max(at, MINIMUM_ALPHA)
 	ab_c := max(ab, MINIMUM_ALPHA)
 	a2 := at_c * ab_c
-	f := vmath.Vec3f{ab_c * t_dot_h, at_c * b_dot_h, a2 * no_h}
+	f := vmath.Vec3{ab_c * t_dot_h, at_c * b_dot_h, a2 * no_h}
 	denominator := vmath.dot(f, f)
 	if denominator <= 0 {
 		return 0
 	}
 
 	w2 := a2 / denominator
-	return a2 * w2 * w2 / PI
+	return a2 * w2 * w2 / f32(math.PI)
 }
 
 // Anisotropic GGX visibility, clamped per spec.
@@ -199,8 +192,8 @@ ggx_visibility_anisotropic :: proc(
 ) -> f32 {
 	at_c := max(at, MINIMUM_ALPHA)
 	ab_c := max(ab, MINIMUM_ALPHA)
-	ggxv := no_l * vmath.length(vmath.Vec3f{at_c * t_dot_v, ab_c * b_dot_v, no_v})
-	ggxl := no_v * vmath.length(vmath.Vec3f{at_c * t_dot_l, ab_c * b_dot_l, no_l})
+	ggxv := no_l * vmath.length(vmath.Vec3{at_c * t_dot_v, ab_c * b_dot_v, no_v})
+	ggxl := no_v * vmath.length(vmath.Vec3{at_c * t_dot_l, ab_c * b_dot_l, no_l})
 	denominator := ggxv + ggxl
 	return denominator > 0 ? clamp(0.5 / denominator, 0, 1) : 0
 }
@@ -231,29 +224,29 @@ fresnel0_to_ior :: proc(f0: f32) -> f32 {
 	return (1 + s) / (1 - s)
 }
 
-eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3f) -> vmath.Vec3f {
-	phase := 2 * PI * opd * 1.0e-9
-	val := vmath.Vec3f{5.4856e-13, 4.4201e-13, 5.2481e-13}
-	pos := vmath.Vec3f{1.6810e6, 1.7953e6, 2.2084e6}
-	var := vmath.Vec3f{4.3278e9, 9.3046e9, 6.6121e9}
-	xyz := vmath.Vec3f {
+eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3) -> vmath.Vec3 {
+	phase := 2 * f32(math.PI) * opd * 1.0e-9
+	val := vmath.Vec3{5.4856e-13, 4.4201e-13, 5.2481e-13}
+	pos := vmath.Vec3{1.6810e6, 1.7953e6, 2.2084e6}
+	var := vmath.Vec3{4.3278e9, 9.3046e9, 6.6121e9}
+	xyz := vmath.Vec3 {
 		val.x *
-		math.sqrt(2 * PI * var.x) *
+		math.sqrt(2 * f32(math.PI) * var.x) *
 		math.cos(pos.x * phase + shift.x) *
 		math.exp(-phase * phase * var.x),
 		val.y *
-		math.sqrt(2 * PI * var.y) *
+		math.sqrt(2 * f32(math.PI) * var.y) *
 		math.cos(pos.y * phase + shift.y) *
 		math.exp(-phase * phase * var.y),
 		val.z *
-		math.sqrt(2 * PI * var.z) *
+		math.sqrt(2 * f32(math.PI) * var.z) *
 		math.cos(pos.z * phase + shift.z) *
 		math.exp(-phase * phase * var.z),
 	}
 
 	xyz.x +=
 		9.7470e-14 *
-		math.sqrt(2 * PI * 4.5282e9) *
+		math.sqrt(2 * f32(math.PI) * 4.5282e9) *
 		math.cos(2.2399e6 * phase + shift.x) *
 		math.exp(-4.5282e9 * phase * phase)
 	xyz /= 1.0685e-7
@@ -266,10 +259,10 @@ eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3f) -> vmath.Vec3f {
 
 iridescent_fresnel :: proc(
 	outside_ior, iridescence_ior: f32,
-	base_f0: vmath.Vec3f,
+	base_f0: vmath.Vec3,
 	thickness_nm: f32,
 	cos_theta1: f32,
-) -> vmath.Vec3f {
+) -> vmath.Vec3 {
 	cos1 := clamp(cos_theta1, 0, 1)
 	r0 := ior_to_fresnel0(iridescence_ior, outside_ior)
 	r12 := fresnel_schlick(r0, cos1)
@@ -282,40 +275,40 @@ iridescent_fresnel :: proc(
 	}
 
 	cos2 := math.sqrt(cos_theta2_sq)
-	base_ior := vmath.Vec3f {
+	base_ior := vmath.Vec3 {
 		fresnel0_to_ior(clamp(base_f0.x + 0.0001, 0, 0.9999)),
 		fresnel0_to_ior(clamp(base_f0.y + 0.0001, 0, 0.9999)),
 		fresnel0_to_ior(clamp(base_f0.z + 0.0001, 0, 0.9999)),
 	}
-	r23 := vmath.Vec3f {
+	r23 := vmath.Vec3 {
 		fresnel_schlick(ior_to_fresnel0(base_ior.x, iridescence_ior), cos2),
 		fresnel_schlick(ior_to_fresnel0(base_ior.y, iridescence_ior), cos2),
 		fresnel_schlick(ior_to_fresnel0(base_ior.z, iridescence_ior), cos2),
 	}
 
 	opd := 2 * iridescence_ior * thickness_nm * cos2
-	phi12: f32 = iridescence_ior < outside_ior ? PI : 0
-	phi21 := PI - phi12
-	phi := vmath.Vec3f {
-		phi21 + (base_ior.x < iridescence_ior ? PI : 0),
-		phi21 + (base_ior.y < iridescence_ior ? PI : 0),
-		phi21 + (base_ior.z < iridescence_ior ? PI : 0),
+	phi12: f32 = iridescence_ior < outside_ior ? f32(math.PI) : 0
+	phi21 := f32(math.PI) - phi12
+	phi := vmath.Vec3 {
+		phi21 + (base_ior.x < iridescence_ior ? f32(math.PI) : 0),
+		phi21 + (base_ior.y < iridescence_ior ? f32(math.PI) : 0),
+		phi21 + (base_ior.z < iridescence_ior ? f32(math.PI) : 0),
 	}
-	r123 := vmath.Vec3f {
+	r123 := vmath.Vec3 {
 		clamp(r12 * r23.x, 1e-5, 0.9999),
 		clamp(r12 * r23.y, 1e-5, 0.9999),
 		clamp(r12 * r23.z, 1e-5, 0.9999),
 	}
 
-	r123_sqrt := vmath.Vec3f{math.sqrt(r123.x), math.sqrt(r123.y), math.sqrt(r123.z)}
-	rs := vmath.Vec3f {
+	r123_sqrt := vmath.Vec3{math.sqrt(r123.x), math.sqrt(r123.y), math.sqrt(r123.z)}
+	rs := vmath.Vec3 {
 		t121 * t121 * r23.x / (1 - r123.x),
 		t121 * t121 * r23.y / (1 - r123.y),
 		t121 * t121 * r23.z / (1 - r123.z),
 	}
 
-	result := vmath.Vec3f{r12, r12, r12} + rs
-	cm := rs - vmath.Vec3f{t121, t121, t121}
+	result := vmath.Vec3{r12, r12, r12} + rs
+	cm := rs - vmath.Vec3{t121, t121, t121}
 	for m in 1 ..= 2 {
 		cm *= r123_sqrt
 		sm := eval_sensitivity(f32(m) * opd, f32(m) * phi)
@@ -333,20 +326,20 @@ fresnel_schlick :: proc(f0: f32, vo_h: f32) -> f32 {
 	return f0 + (1 - f0) * x5
 }
 
-fresnel_schlick_vec :: proc(f0: vmath.Vec3f, vo_h: f32) -> vmath.Vec3f {
+fresnel_schlick_vec :: proc(f0: vmath.Vec3, vo_h: f32) -> vmath.Vec3 {
 	return {fresnel_schlick(f0.x, vo_h), fresnel_schlick(f0.y, vo_h), fresnel_schlick(f0.z, vo_h)}
 }
 
 // Split-sum GGX preintegrated DFG approximation (Lazarov/Karis fit).
 // Returns (A, B) for prefiltered_env * (F0 * A + B).
-integrate_brdf_approx :: proc(no_v: f32, perceptual_roughness: f32) -> vmath.Vec2f {
+integrate_brdf_approx :: proc(no_v: f32, perceptual_roughness: f32) -> vmath.Vec2 {
 	nv := vmath.saturate(no_v)
 	roughness := vmath.saturate(perceptual_roughness)
 	r_x := 1 - roughness
 	r_y := f32(0.0425) - f32(0.0275) * roughness
 	r_z := f32(1.04) - f32(0.572) * roughness
 	r_w := f32(-0.04) + f32(0.022) * roughness
-	a004 := min(r_x * r_x, exp2f(f32(-9.28) * nv)) * r_x + r_y
+	a004 := min(r_x * r_x, linalg.exp2(f32(-9.28) * nv)) * r_x + r_y
 	return {
 		max(f32(-1.04) * a004 + r_z, 0),
 		// Clamped at zero: a negative DFG bias would subtract reflected energy.
@@ -355,11 +348,11 @@ integrate_brdf_approx :: proc(no_v: f32, perceptual_roughness: f32) -> vmath.Vec
 }
 
 apply_split_sum_specular :: proc(
-	prefiltered_environment: vmath.Vec3f,
-	f0: vmath.Vec3f,
-	dfg: vmath.Vec2f,
+	prefiltered_environment: vmath.Vec3,
+	f0: vmath.Vec3,
+	dfg: vmath.Vec2,
 	scale: f32 = 1,
-) -> vmath.Vec3f {
+) -> vmath.Vec3 {
 	return {
 		prefiltered_environment.x * (f0.x * dfg.x + dfg.y) * scale,
 		prefiltered_environment.y * (f0.y * dfg.x + dfg.y) * scale,
@@ -369,11 +362,11 @@ apply_split_sum_specular :: proc(
 
 // Clearcoat split-sum IBL: dielectric F0 = 0.04, weighted by the coat factor.
 apply_coat_specular_irradiance :: proc(
-	prefiltered_environment: vmath.Vec3f,
-	dfg: vmath.Vec2f,
+	prefiltered_environment: vmath.Vec3,
+	dfg: vmath.Vec2,
 	clearcoat: f32,
 	scale: f32 = 1,
-) -> vmath.Vec3f {
+) -> vmath.Vec3 {
 	specular := apply_split_sum_specular(prefiltered_environment, {0.04, 0.04, 0.04}, dfg, scale)
 	return {specular.x * clearcoat, specular.y * clearcoat, specular.z * clearcoat}
 }
@@ -381,14 +374,14 @@ apply_coat_specular_irradiance :: proc(
 // Dielectric clearcoat lobe over the base BRDF; base attenuated by the coat
 // transmission (1 - Fcc * clearcoat).
 apply_clearcoat_layer :: proc(
-	base_brdf: vmath.Vec3f,
+	base_brdf: vmath.Vec3,
 	no_h: f32,
 	no_v: f32,
 	no_l: f32,
 	vo_h: f32,
 	clearcoat_alpha: f32,
 	clearcoat: f32,
-) -> vmath.Vec3f {
+) -> vmath.Vec3 {
 	coat_fresnel := fresnel_schlick(0.04, vo_h)
 	base_attenuation := 1 - coat_fresnel * clearcoat
 	coat_distribution := ggx_distribution(no_h, clearcoat_alpha)
@@ -407,7 +400,7 @@ charlie_distribution :: proc(no_h, sheen_roughness: f32) -> f32 {
 	inv_r := 1 / alpha_g
 	nh := vmath.saturate(no_h)
 	sin2h := 1 - nh * nh
-	return (2 + inv_r) * math.pow(sin2h, inv_r * 0.5) / (2 * PI)
+	return (2 + inv_r) * math.pow(sin2h, inv_r * 0.5) / (2 * f32(math.PI))
 }
 
 sheen_lambda_l :: proc(x, alpha_g: f32) -> f32 {
@@ -443,10 +436,10 @@ sheen_energy :: proc(cos_theta, sheen_roughness: f32) -> f32 {
 }
 
 apply_sheen_layer :: proc(
-	base_brdf, sheen_color: vmath.Vec3f,
+	base_brdf, sheen_color: vmath.Vec3,
 	sheen_roughness, no_h, no_v, no_l: f32,
-) -> vmath.Vec3f {
-	color := vmath.Vec3f {
+) -> vmath.Vec3 {
+	color := vmath.Vec3 {
 		vmath.saturate(sheen_color.x),
 		vmath.saturate(sheen_color.y),
 		vmath.saturate(sheen_color.z),
@@ -475,9 +468,9 @@ apply_sheen_layer :: proc(
 // source. Not multiplied by radiance or NoL; evaluate_direct does that.
 evaluate_brdf :: proc(
 	material: Material,
-	normal, view, light: vmath.Vec3f,
-	tangent: vmath.Vec4f = {},
-) -> vmath.Vec3f {
+	normal, view, light: vmath.Vec3,
+	tangent: vmath.Vec4 = {},
+) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	no_v := vmath.saturate(vmath.dot(normal, view))
 	if no_l <= 0 || no_v <= 0 {
@@ -515,7 +508,7 @@ evaluate_brdf :: proc(
 
 		tangent_len2 := tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z
 		if tangent_len2 > 0 {
-			axis := vmath.normalize(vmath.Vec3f{tangent.x, tangent.y, tangent.z})
+			axis := vmath.normalize(vmath.Vec3{tangent.x, tangent.y, tangent.z})
 			bitangent_raw := vmath.cross(normal, axis) * tangent.w
 			if vmath.length_squared(bitangent_raw) > 0 {
 				bitangent := vmath.normalize(bitangent_raw)
@@ -549,9 +542,9 @@ evaluate_brdf :: proc(
 
 	fresnel := fresnel_schlick_vec(parameters.f0, vo_h)
 	specular_scale := distribution * visibility
-	diffuse_scale := 1 / PI
+	diffuse_scale := 1 / f32(math.PI)
 	coat := vmath.saturate(material.clearcoat)
-	base_brdf := vmath.Vec3f {
+	base_brdf := vmath.Vec3 {
 		parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale + fresnel.x * specular_scale,
 		parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale + fresnel.y * specular_scale,
 		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale + fresnel.z * specular_scale,
@@ -573,14 +566,14 @@ evaluate_brdf :: proc(
 		}
 
 		irid_f := iridescent_fresnel(1, irid_ior, parameters.f0, thickness, vo_h)
-		alpha := vmath.Vec3f {
+		alpha := vmath.Vec3 {
 			vmath.lerp(fresnel.x, irid_f.x, irid_strength),
 			vmath.lerp(fresnel.y, irid_f.y, irid_strength),
 			vmath.lerp(fresnel.z, irid_f.z, irid_strength),
 		}
 
 		alpha_max := max(alpha.x, max(alpha.y, alpha.z))
-		diffuse_term := vmath.Vec3f {
+		diffuse_term := vmath.Vec3 {
 			parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale,
 			parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale,
 			parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale,
@@ -617,11 +610,11 @@ evaluate_brdf :: proc(
 // radiance only, not the BRDF or albedo.
 evaluate_direct :: proc(
 	material: Material,
-	normal, view, light: vmath.Vec3f,
-	sun_radiance: vmath.Vec3f = {1, 1, 1},
+	normal, view, light: vmath.Vec3,
+	sun_radiance: vmath.Vec3 = {1, 1, 1},
 	visibility: f32 = 1,
-	tangent: vmath.Vec4f = {},
-) -> vmath.Vec3f {
+	tangent: vmath.Vec4 = {},
+) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	if no_l <= 0 || vmath.saturate(visibility) <= 0 {
 		return {}
@@ -638,7 +631,7 @@ evaluate_direct :: proc(
 
 // Octahedral direction encoding to [0, 1]^2 with lower-hemisphere fold.
 // sign(0) is +1; a zero vector maps to the center.
-octahedral_encode :: proc(direction: vmath.Vec3f) -> vmath.Vec2f {
+octahedral_encode :: proc(direction: vmath.Vec3) -> vmath.Vec2 {
 	extent := abs(direction.x) + abs(direction.y) + abs(direction.z)
 	scale: f32 = extent > 0 ? 1 / extent : 0
 	folded_x := direction.x * scale
@@ -667,8 +660,8 @@ env_specular_lod :: proc(perceptual_roughness: f32, levels: int) -> f32 {
 // B = metallic (R/A ignored). Clearcoat stays factors-only.
 resolve_textured_material :: proc(
 	factors: Material,
-	base_linear: vmath.Vec3f,
-	mr_linear: vmath.Vec3f,
+	base_linear: vmath.Vec3,
+	mr_linear: vmath.Vec3,
 	has_mr_texture: bool,
 ) -> Material {
 	metallic := vmath.saturate(factors.metallic * (has_mr_texture ? mr_linear.z : 1))

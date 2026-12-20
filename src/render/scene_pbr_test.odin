@@ -15,7 +15,7 @@ import "src:vmath"
 // Double-wound triangle facing `normal`, all UVs centered (filtering
 // irrelevant), default tangent frames.
 @(private = "file")
-make_test_triangle :: proc(normal: vmath.Vec3f, allocator := context.allocator) -> assets.Mesh {
+make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -> assets.Mesh {
 	mesh := assets.Mesh{}
 	mesh.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
 	mesh.normals = {normal, normal, normal}
@@ -28,12 +28,12 @@ make_test_triangle :: proc(normal: vmath.Vec3f, allocator := context.allocator) 
 // square perpendicular to the sun, behind the main camera.
 @(private = "file")
 make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
-	sun := vmath.Vec3f{0, 0.6, 0.8}
-	center := vmath.Vec3f{0, 3, 4}
-	side := vmath.normalize(vmath.cross(sun, vmath.Vec3f{0, 1, 0}))
+	sun := vmath.Vec3{0, 0.6, 0.8}
+	center := vmath.Vec3{0, 3, 4}
+	side := vmath.normalize(vmath.cross(sun, vmath.Vec3{0, 1, 0}))
 	up := vmath.normalize(vmath.cross(sun, side))
 	half := f32(3)
-	corners := [4]vmath.Vec3f {
+	corners := [4]vmath.Vec3 {
 		{
 			center.x - half * side.x - half * up.x,
 			center.y - half * side.y - half * up.y,
@@ -55,7 +55,7 @@ make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
 			center.z - half * side.z + half * up.z,
 		},
 	}
-	facing := vmath.Vec3f{0, 0.6, 0.8}
+	facing := vmath.Vec3{0, 0.6, 0.8}
 	mesh := assets.Mesh{}
 	mesh.positions = {
 		{-1, -1, 0},
@@ -825,7 +825,7 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-make_color_tint_triangle :: proc(tint: vmath.Vec4f) -> assets.Mesh {
+make_color_tint_triangle :: proc(tint: vmath.Vec4) -> assets.Mesh {
 	mesh := assets.Mesh{}
 	mesh.positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}
 	mesh.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
@@ -1860,7 +1860,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		kind      = .Directional,
 		color     = {1, 1, 1},
 		intensity = 0.6,
-		direction = vmath.normalize(vmath.Vec3f{0, -3, -4}),
+		direction = vmath.normalize(vmath.Vec3{0, -3, -4}),
 	}
 	dir_lights := []assets.Gltf_Light{dir_light}
 	dir_textures := Pbr_Scene_Textures {
@@ -2099,7 +2099,7 @@ test_free_look_camera_from_forward :: proc(t: ^testing.T) {
 	cam := free_look_camera_from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
 	testing.expect_value(t, cam.yaw, f32(0))
 	testing.expect_value(t, cam.pitch, f32(0))
-	testing.expect_value(t, cam.focus, vmath.Vec3f{0, 0, 4})
+	testing.expect_value(t, cam.focus, vmath.Vec3{0, 0, 4})
 	testing.expect(t, cam.has_focus, "authored camera has focus")
 	testing.expect_value(t, cam.fov_y, f32(0.5))
 	testing.expect_value(t, cam.near_plane, f32(0.1))

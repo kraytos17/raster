@@ -16,10 +16,7 @@ Raster_Region :: struct {
 // Unrestricted walk: clamped to the viewport below.
 FULL_REGION :: Raster_Region{0, 0, max(int), max(int)}
 
-// Called once per quad that has at least one visible lane.
-Quad_Emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics)
-
-// Per-visible-pixel callback, built on Quad_Emit by rasterize_triangle.
+// Per-visible-pixel callback, built on the quad walk by rasterize_triangle.
 Pixel_Sink :: struct {
 	fn:   proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics),
 	user: rawptr,
@@ -27,14 +24,15 @@ Pixel_Sink :: struct {
 
 @(private)
 shade_covered_quad :: proc(
+	$Ctx: typeid,
 	tri: Screen_Triangle,
 	depth: []f32,
 	viewport_width: int,
 	quad_x, quad_y: int,
 	weights: ^[4][3]f32,
 	coverage: u32,
-	user: rawptr,
-	emit: Quad_Emit,
+	user: ^Ctx,
+	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
 	hiz: ^HiZ_Pyramid = nil,
 ) {
 	visible := coverage
@@ -115,11 +113,12 @@ shade_covered_quad :: proc(
 // and `region`. depth, when non-nil, is a row-major reverse-Z plane of
 // viewport_width.
 rasterize_triangle_quads :: proc(
+	$Ctx: typeid,
 	tri: Screen_Triangle,
 	viewport_width, viewport_height: int,
 	depth: []f32,
-	user: rawptr,
-	emit: Quad_Emit,
+	user: ^Ctx,
+	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
 	region: Raster_Region = FULL_REGION,
 	hiz: ^HiZ_Pyramid = nil,
 ) {
@@ -211,6 +210,7 @@ rasterize_triangle_quads :: proc(
 					transmute(simd.f32x8)e2,
 					tri.inv_area,
 				)
+
 				a0 := transmute([8]f32)l0
 				a1 := transmute([8]f32)l1
 				a2 := transmute([8]f32)l2
@@ -237,11 +237,13 @@ rasterize_triangle_quads :: proc(
 					for edge in 0 ..< 3 {
 						quad_accumulator[edge] += 4 * tri.step_x[edge]
 					}
+
 					quad_x += 2
 					continue
 				}
 				if coverage_a != 0 {
 					shade_covered_quad(
+						Ctx,
 						tri,
 						depth,
 						viewport_width,
@@ -256,6 +258,7 @@ rasterize_triangle_quads :: proc(
 				}
 				if coverage_b != 0 {
 					shade_covered_quad(
+						Ctx,
 						tri,
 						depth,
 						viewport_width,
@@ -305,6 +308,7 @@ rasterize_triangle_quads :: proc(
 			}
 
 			shade_covered_quad(
+				Ctx,
 				tri,
 				depth,
 				viewport_width,
@@ -327,8 +331,8 @@ rasterize_triangle_quads :: proc(
 }
 
 @(private)
-pixel_adapter :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
-	sink := (^Pixel_Sink)(user)
+pixel_adapter :: proc(user: ^Pixel_Sink, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
+	sink := user
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
@@ -346,6 +350,7 @@ rasterize_triangle :: proc(
 	region: Raster_Region = FULL_REGION,
 ) {
 	rasterize_triangle_quads(
+		Pixel_Sink,
 		tri,
 		viewport_width,
 		viewport_height,

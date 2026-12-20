@@ -132,10 +132,10 @@ test_weights8_match_scalar :: proc(t: ^testing.T) {
 
 @(test)
 test_perturb_matches_scalar :: proc(t: ^testing.T) {
-	n := [4]vmath.Vec3f{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0, 0, 0}}
-	axis := [4]vmath.Vec3f{{1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}
+	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0, 0, 0}}
+	axis := [4]vmath.Vec3{{1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}
 	w := [4]f32{1, 1, -1, 1}
-	m := [4]vmath.Vec3f{{0, 0, 1}, {0.5, -0.5, 0.5}, {0, 0, 1}, {0, 0, 0}}
+	m := [4]vmath.Vec3{{0, 0, 1}, {0.5, -0.5, 0.5}, {0, 0, 1}, {0, 0, 0}}
 	nx := vec4(n[0].x, n[1].x, n[2].x, n[3].x)
 	ny := vec4(n[0].y, n[1].y, n[2].y, n[3].y)
 	nz := vec4(n[0].z, n[1].z, n[2].z, n[3].z)
@@ -151,7 +151,7 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	for lane in 0 ..< 4 {
 		a := vmath.normalize(axis[lane])
 		b := vmath.cross(n[lane], a) * w[lane]
-		c := vmath.Vec3f {
+		c := vmath.Vec3 {
 			a.x * m[lane].x + b.x * m[lane].y + n[lane].x * m[lane].z,
 			a.y * m[lane].x + b.y * m[lane].y + n[lane].y * m[lane].z,
 			a.z * m[lane].x + b.z * m[lane].y + n[lane].z * m[lane].z,
@@ -171,8 +171,8 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 
 @(test)
 test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
-	n := [4]vmath.Vec3f{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0.3, -0.4, 0.5}}
-	d := [4]vmath.Vec3f{{0, 0, -1}, {0.1, 0.2, -0.9}, {-1, 0, 0}, {0, 0, 1}}
+	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0.3, -0.4, 0.5}}
+	d := [4]vmath.Vec3{{0, 0, -1}, {0.1, 0.2, -0.9}, {-1, 0, 0}, {0, 0, 1}}
 	nx := vec4(n[0].x, n[1].x, n[2].x, n[3].x)
 	ny := vec4(n[0].y, n[1].y, n[2].y, n[3].y)
 	nz := vec4(n[0].z, n[1].z, n[2].z, n[3].z)

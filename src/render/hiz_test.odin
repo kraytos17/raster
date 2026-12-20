@@ -11,9 +11,9 @@ HIZ_TEST_LAYERS :: [4]f32{0, -0.5, -1, -1.5}
 @(private = "file")
 make_hiz_layered_quads :: proc(allocator := context.allocator) -> assets.Mesh {
 	mesh := assets.Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, allocator),
+		positions = make([dynamic]vmath.Vec3, 0, allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
 		indices   = make([dynamic]u32, 0, allocator),
 	}
 
@@ -21,25 +21,19 @@ make_hiz_layered_quads :: proc(allocator := context.allocator) -> assets.Mesh {
 		base := u32(len(mesh.positions))
 		append(
 			&mesh.positions,
-			vmath.Vec3f{-1.5, -1.5, z},
-			vmath.Vec3f{1.5, -1.5, z},
-			vmath.Vec3f{1.5, 1.5, z},
-			vmath.Vec3f{-1.5, 1.5, z},
+			vmath.Vec3{-1.5, -1.5, z},
+			vmath.Vec3{1.5, -1.5, z},
+			vmath.Vec3{1.5, 1.5, z},
+			vmath.Vec3{-1.5, 1.5, z},
 		)
 		append(
 			&mesh.normals,
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
 		)
-		append(
-			&mesh.uvs,
-			vmath.Vec2f{0, 0},
-			vmath.Vec2f{1, 0},
-			vmath.Vec2f{1, 1},
-			vmath.Vec2f{0, 1},
-		)
+		append(&mesh.uvs, vmath.Vec2{0, 0}, vmath.Vec2{1, 0}, vmath.Vec2{1, 1}, vmath.Vec2{0, 1})
 		append(&mesh.indices, base, base + 1, base + 2, base, base + 2, base + 3)
 	}
 	return mesh

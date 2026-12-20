@@ -133,11 +133,11 @@ test_gltf_glb_triangle_with_texture :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, len(mesh.positions), 3)
 	testing.expect_value(t, len(mesh.indices), 3)
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
-	testing.expect_value(t, mesh.normals[0], vmath.Vec3f{0, 0, 1})
-	testing.expect_value(t, mesh.uvs[2], vmath.Vec2f{0, 1})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
+	testing.expect_value(t, mesh.normals[0], vmath.Vec3{0, 0, 1})
+	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{0, 1})
 	testing.expect_value(t, mesh.indices[2], u32(2))
-	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, material.factors.metallic, f32(0.25))
 	testing.expect_value(t, material.factors.perceptual_roughness, f32(0.5))
 	testing.expect(t, material.has_base_color_texture, "base texture loaded")
@@ -145,7 +145,7 @@ test_gltf_glb_triangle_with_texture :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.base_color_texture.levels[0].height, 1)
 	testing.expect_value(t, len(mesh.tangents), 3)
 	for tangent in mesh.tangents {
-		testing.expect_value(t, tangent, vmath.Vec4f{1, 0, 0, 1})
+		testing.expect_value(t, tangent, vmath.Vec4{1, 0, 0, 1})
 	}
 }
 
@@ -166,10 +166,10 @@ test_gltf_node_translation_scale :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{10, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{12, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{10, 2, 0})
-	testing.expect_value(t, mesh.normals[0], vmath.Vec3f{0, 0, 1})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{10, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{12, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{10, 2, 0})
+	testing.expect_value(t, mesh.normals[0], vmath.Vec3{0, 0, 1})
 }
 
 @(test)
@@ -221,9 +221,9 @@ test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
 	material := &submeshes[0].material
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
-	testing.expect_value(t, mesh.normals[2], vmath.Vec3f{0, 0, 1})
-	testing.expect_value(t, mesh.uvs[1], vmath.Vec2f{0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
+	testing.expect_value(t, mesh.normals[2], vmath.Vec3{0, 0, 1})
+	testing.expect_value(t, mesh.uvs[1], vmath.Vec2{0, 0})
 	testing.expect_value(t, mesh.indices[2], u32(2))
 	testing.expect_value(t, material.factors, pbr.material_default())
 }
@@ -249,7 +249,7 @@ test_gltf_missing_normals_computed :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
 	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3f{0, 0, 1})
+		testing.expect_value(t, normal, vmath.Vec3{0, 0, 1})
 	}
 }
 
@@ -372,10 +372,10 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 	testing.expect_value(t, multi_err, Asset_Error.None)
 	defer gltf_submeshes_destroy(&multi_subs)
 	testing.expect_value(t, len(multi_subs), 2)
-	testing.expect_value(t, multi_subs[0].material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, multi_subs[0].material.factors.base_color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, multi_subs[1].material.factors.metallic, f32(0.5))
 	testing.expect_value(t, len(multi_subs[0].mesh.indices) + len(multi_subs[1].mesh.indices), 6)
-	testing.expect_value(t, multi_subs[1].mesh.positions[1], vmath.Vec3f{1, 0, 0})
+	testing.expect_value(t, multi_subs[1].mesh.positions[1], vmath.Vec3{1, 0, 0})
 
 	// Mixed absent/present material: material-0 bucket plus default bucket.
 	mixed_defaults := strings_replace(
@@ -479,7 +479,7 @@ test_gltf_external_files :: proc(t: ^testing.T) {
 	material := &submeshes[0].material
 	testing.expect_value(t, len(mesh.positions), 3)
 	testing.expect(t, material.has_base_color_texture, "external png texture loaded")
-	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3{1, 0.5, 0.25})
 }
 
 @(private = "file")
@@ -548,9 +548,9 @@ test_gltf_color0_vec3 :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
 	testing.expect_value(t, len(mesh.colors), 3)
-	testing.expect_value(t, mesh.colors[0], vmath.Vec4f{1, 0, 0, 1})
-	testing.expect_value(t, mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
-	testing.expect_value(t, mesh.colors[2], vmath.Vec4f{0, 0, 1, 1})
+	testing.expect_value(t, mesh.colors[0], vmath.Vec4{1, 0, 0, 1})
+	testing.expect_value(t, mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
+	testing.expect_value(t, mesh.colors[2], vmath.Vec4{0, 0, 1, 1})
 }
 
 @(test)
@@ -566,9 +566,9 @@ test_gltf_color0_vec4_alpha_preserved :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
 	testing.expect_value(t, len(mesh.colors), 3)
-	testing.expect_value(t, mesh.colors[0], vmath.Vec4f{1, 0, 0, 0.5})
-	testing.expect_value(t, mesh.colors[1], vmath.Vec4f{0, 1, 0, 0.25})
-	testing.expect_value(t, mesh.colors[2], vmath.Vec4f{0, 0, 1, 0.75})
+	testing.expect_value(t, mesh.colors[0], vmath.Vec4{1, 0, 0, 0.5})
+	testing.expect_value(t, mesh.colors[1], vmath.Vec4{0, 1, 0, 0.25})
+	testing.expect_value(t, mesh.colors[2], vmath.Vec4{0, 0, 1, 0.75})
 }
 
 @(test)
@@ -605,9 +605,9 @@ test_gltf_color0_grouped_buckets :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 2)
 	testing.expect_value(t, len(submeshes[0].mesh.colors), 3)
-	testing.expect_value(t, submeshes[0].mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
+	testing.expect_value(t, submeshes[0].mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
 	testing.expect_value(t, len(submeshes[1].mesh.colors), 3)
-	testing.expect_value(t, submeshes[1].mesh.colors[1], vmath.Vec4f{0, 1, 0, 1})
+	testing.expect_value(t, submeshes[1].mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
 }
 
 @(test)
@@ -626,7 +626,7 @@ test_gltf_color0_absent_is_white :: proc(t: ^testing.T) {
 	mesh := &submeshes[0].mesh
 	testing.expect_value(t, len(mesh.colors), len(mesh.positions))
 	for color in mesh.colors {
-		testing.expect_value(t, color, vmath.Vec4f{1, 1, 1, 1})
+		testing.expect_value(t, color, vmath.Vec4{1, 1, 1, 1})
 	}
 }
 
@@ -649,7 +649,7 @@ test_gltf_emissive_factor_and_texture :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3f{0.5, 0.25, 0.125})
+	testing.expect_value(t, material.factors.emissive, vmath.Vec3{0.5, 0.25, 0.125})
 	testing.expect(t, material.has_emissive_texture, "emissive texture loaded")
 	testing.expect_value(t, material.emissive_texture.levels[0].width, 1)
 	testing.expect_value(t, material.emissive_texture.levels[0].height, 1)
@@ -674,7 +674,7 @@ test_gltf_emissive_factor_only :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3f{0.5, 0.25, 0.125})
+	testing.expect_value(t, material.factors.emissive, vmath.Vec3{0.5, 0.25, 0.125})
 	testing.expect(t, !material.has_emissive_texture, "no emissive texture")
 }
 
@@ -821,11 +821,11 @@ test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
 	testing.expect_value(t, len(mesh.positions), 3)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{10, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{6, 10, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 21, 0})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{10, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{6, 10, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 21, 0})
 	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3f{0, 0, 1})
+		testing.expect_value(t, normal, vmath.Vec3{0, 0, 1})
 	}
 }
 
@@ -893,21 +893,21 @@ test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
 	sub := &submeshes[0]
 	testing.expect(t, sub.skin_rig != nil, "skin rig built")
 	testing.expect(t, sub.skin_rig.has_anim, "animation parsed")
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 
 	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	gltf_apply_animation(sub, 3)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{8.5, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
 }
 
 @(test)
@@ -936,9 +936,9 @@ test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
 	testing.expect_value(t, rig.eval_count, 1)
 	gltf_apply_animation(&subs[1], 1)
 	testing.expect_value(t, rig.eval_count, 1)
-	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3f{15, 0, 5})
-	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3f{8.5, 10, 5})
-	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	gltf_apply_animation(&subs[0], 1)
 	testing.expect_value(t, rig.eval_count, 1)
@@ -1026,9 +1026,9 @@ test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
 	// t=0.5 is u=0.25 with zero tangents: x = 0.84375*10 + 0.15625*20
 	// = 11.5625 (linear would give 12.5).
 	gltf_apply_animation(sub, 0.5)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{11.5625, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6.78125, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{11.5625, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6.78125, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 }
 
 @(test)
@@ -1217,31 +1217,31 @@ test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
 	testing.expect_value(t, sub.morph_count, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{15, 0, 7.5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{8.5, 10, 7.5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 7.5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 7.5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 7.5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 7.5})
 
 	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	// t=2 wraps to t=0 (duration 2): static weights and rest translation.
 	gltf_apply_animation(sub, 2)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 
 	// t=1.5: translation x=17.5, weights 0.75 -> morph z += 3.75.
 	gltf_apply_animation(sub, 1.5)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{17.5, 0, 8.75})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{9.75, 10, 8.75})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 8.75})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{17.5, 0, 8.75})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{9.75, 10, 8.75})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 8.75})
 }
 
 @(private = "file")
@@ -1307,7 +1307,7 @@ test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
 		with_texcoord: bool,
 	) -> (
 		pbr.Material,
-		[dynamic]vmath.Vec2f,
+		[dynamic]vmath.Vec2,
 		Asset_Error,
 	) {
 		glb := build_glb(texcoord_triangle_json(len(bin), len(png), with_texcoord), bin)
@@ -1318,7 +1318,7 @@ test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
 		}
 		defer gltf_submeshes_destroy(&submeshes)
 		testing.expect_value(t, len(submeshes), 1)
-		uv1s := make([dynamic]vmath.Vec2f, 0, context.allocator)
+		uv1s := make([dynamic]vmath.Vec2, 0, context.allocator)
 		append(&uv1s, ..submeshes[0].mesh.uv1s[:])
 		return submeshes[0].material.factors, uv1s, .None
 	}
@@ -1328,7 +1328,7 @@ test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Asset_Error.None)
 	testing.expect_value(t, factors.base_texcoord, 1)
 	testing.expect_value(t, len(uv1s), 3)
-	testing.expect_value(t, uv1s[1], vmath.Vec2f{0.5, 0.5})
+	testing.expect_value(t, uv1s[1], vmath.Vec2{0.5, 0.5})
 
 	default_factors, default_uv1s, default_err := parse_tc(t, bin, png, false)
 	defer delete(default_uv1s)
@@ -1438,9 +1438,9 @@ test_gltf_sparse_override_with_buffer :: proc(t: ^testing.T) {
 	mesh, err := parse_sparse_triangle(t, 1, false)
 	defer mesh_destroy(&mesh)
 	testing.expect_value(t, err, Asset_Error.None)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{5, 5, 5})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{5, 5, 5})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 0, 0})
 }
 
 @(test)
@@ -1448,9 +1448,9 @@ test_gltf_sparse_override_without_buffer :: proc(t: ^testing.T) {
 	mesh, err := parse_sparse_triangle(t, 1, true)
 	defer mesh_destroy(&mesh)
 	testing.expect_value(t, err, Asset_Error.None)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{5, 5, 5})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{5, 5, 5})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 0, 0})
 }
 
 @(test)
@@ -1529,15 +1529,15 @@ test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(sub.skin_rig.anims), 2)
 
 	gltf_apply_animation(sub, 1, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 21, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
 	testing.expect_value(t, sub.skin_rig.eval_count, 1)
 
 	gltf_apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{6, 15, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 31, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 15, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
 	testing.expect_value(t, sub.skin_rig.eval_count, 2)
 
 	gltf_apply_animation(sub, 1, 1)
@@ -1545,8 +1545,8 @@ test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
 
 	gltf_apply_animation(sub, 1, 5)
 	testing.expect_value(t, sub.skin_rig.eval_count, 2)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 31, 5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
 }
 
 @(private = "file")
@@ -1723,9 +1723,9 @@ test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
 	}
 
 	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3f{0, 0, 2.5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3f{1, 0, 2.5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3f{0, 1, 2.5})
+	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{0, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 2.5})
+	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 1, 2.5})
 
 	gltf_apply_animation(sub, 0)
 	for position in sub.mesh.positions {
@@ -1787,9 +1787,9 @@ test_gltf_int32_normalized_positions :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{-1, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 1, 0})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-1, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
 }
 
 @(private = "file")
@@ -1842,11 +1842,11 @@ test_gltf_quantized_attributes_raw :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{-100, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{100, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 100, 0})
-	testing.expect_value(t, mesh.uvs[1], vmath.Vec2f{255, 0})
-	testing.expect_value(t, mesh.uvs[2], vmath.Vec2f{0, 255})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-100, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{100, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 100, 0})
+	testing.expect_value(t, mesh.uvs[1], vmath.Vec2{255, 0})
+	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{0, 255})
 
 	int_normals := strings_replace(
 		quantized_triangle_json(),
@@ -1905,9 +1905,9 @@ test_gltf_sparse_normalized_values :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{-1, -1, -1})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 1, 0})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3{-1, -1, -1})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
 }
 
 @(test)
@@ -2053,22 +2053,22 @@ test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2f{0, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4f{0.5, 0.5, 0.5, 1})
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
 	for position in sub.mesh.positions {
 		testing.expect_value(t, position.z, f32(0))
 	}
 
 	gltf_apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2f{0.25, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4f{0.75, 0.5, 0.5, 1})
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0.25, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.75, 0.5, 0.5, 1})
 	for position in sub.mesh.positions {
 		testing.expect_value(t, position.z, f32(2.5))
 	}
 
 	gltf_apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2f{0, 0})
-	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4f{0.5, 0.5, 0.5, 1})
+	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
+	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
 }
 
 @(private = "file")
@@ -2150,12 +2150,12 @@ test_gltf_punctual_lights :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(lights), 3)
 	testing.expect_value(t, lights[0].kind, Gltf_Light_Kind.Directional)
-	testing.expect_value(t, lights[0].color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, lights[0].color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, lights[0].intensity, f32(2))
-	testing.expect_value(t, lights[0].direction, vmath.Vec3f{0, 0, -1})
-	testing.expect_value(t, lights[0].position, vmath.Vec3f{1, 2, 3})
+	testing.expect_value(t, lights[0].direction, vmath.Vec3{0, 0, -1})
+	testing.expect_value(t, lights[0].position, vmath.Vec3{1, 2, 3})
 	testing.expect_value(t, lights[1].kind, Gltf_Light_Kind.Point)
-	testing.expect_value(t, lights[1].position, vmath.Vec3f{0, 5, 0})
+	testing.expect_value(t, lights[1].position, vmath.Vec3{0, 5, 0})
 	testing.expect_value(t, lights[1].range, f32(7))
 	testing.expect_value(t, lights[2].kind, Gltf_Light_Kind.Spot)
 	testing.expect_value(t, lights[2].inner_cone, f32(0.25))
@@ -2251,10 +2251,10 @@ test_gltf_material_variants :: proc(t: ^testing.T) {
 	)
 	variant_a, a_ok := gltf_submesh_variant_material(mapped, 0)
 	testing.expect(t, a_ok, "variant A present")
-	testing.expect_value(t, variant_a.factors.base_color, vmath.Vec3f{1, 0, 0})
+	testing.expect_value(t, variant_a.factors.base_color, vmath.Vec3{1, 0, 0})
 	variant_b, b_ok := gltf_submesh_variant_material(mapped, 1)
 	testing.expect(t, b_ok, "variant B present")
-	testing.expect_value(t, variant_b.factors.base_color, vmath.Vec3f{0, 1, 0})
+	testing.expect_value(t, variant_b.factors.base_color, vmath.Vec3{0, 1, 0})
 
 	plain := &submeshes[plain_index]
 	_, plain_ok := gltf_submesh_variant_material(plain, 0)
@@ -2282,8 +2282,8 @@ test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
 	submeshes, err := parse_gltf_bytes(glb, ".", authored_camera = &cam)
 	testing.expect_value(t, err, Asset_Error.None)
 	defer gltf_submeshes_destroy(&submeshes)
-	testing.expect_value(t, cam.position, vmath.Vec3f{0, 0, 5})
-	testing.expect_value(t, cam.forward, vmath.Vec3f{0, 0, -1})
+	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 5})
+	testing.expect_value(t, cam.forward, vmath.Vec3{0, 0, -1})
 	testing.expect_value(t, cam.fov_y, f32(0.5))
 	testing.expect_value(t, cam.near, f32(0.1))
 	testing.expect_value(t, cam.far, f32(50))
@@ -2301,7 +2301,7 @@ test_gltf_authored_camera_orthographic_skipped :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Asset_Error.None)
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, cam.fov_y, f32(0))
-	testing.expect_value(t, cam.position, vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 0})
 }
 
 @(test)
@@ -2501,7 +2501,7 @@ test_gltf_specular_extension :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	material := &submeshes[0].material
 	testing.expect_value(t, material.factors.specular_factor, f32(0.5))
-	testing.expect_value(t, material.factors.specular_color_factor, vmath.Vec3f{0.25, 0.5, 0.75})
+	testing.expect_value(t, material.factors.specular_color_factor, vmath.Vec3{0.25, 0.5, 0.75})
 	testing.expect(t, material.has_specular_texture, "specular texture loaded")
 	testing.expect(t, material.has_specular_color_texture, "specular color texture loaded")
 	testing.expect_value(t, material.specular_texture.levels[0].width, 1)
@@ -2533,7 +2533,7 @@ test_gltf_sheen_extension :: proc(t: ^testing.T) {
 	defer gltf_submeshes_destroy(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.sheen_color_factor, vmath.Vec3f{0.75, 0.5, 0.25})
+	testing.expect_value(t, material.factors.sheen_color_factor, vmath.Vec3{0.75, 0.5, 0.25})
 	testing.expect_value(t, material.factors.sheen_roughness_factor, f32(0.5))
 	testing.expect(t, material.has_sheen_color_texture, "sheen color texture loaded")
 	testing.expect(t, material.has_sheen_roughness_texture, "sheen roughness texture loaded")
@@ -2567,7 +2567,7 @@ test_gltf_ior_and_emissive_strength :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(submeshes), 1)
 	material := &submeshes[0].material
 	testing.expect_value(t, material.factors.ior, f32(2))
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3f{2, 1, 4})
+	testing.expect_value(t, material.factors.emissive, vmath.Vec3{2, 1, 4})
 
 	bad_json := strings_replace(json_text, `"ior":2`, `"ior":0.5`)
 	bad_glb := build_glb(bad_json, bin)
@@ -2778,7 +2778,7 @@ test_gltf_transmission_extension :: proc(t: ^testing.T) {
 	material := &submeshes[0].material
 	testing.expect_value(t, material.factors.transmission, f32(0.8))
 	testing.expect(t, material.has_transmission_texture, "transmission texture loaded")
-	testing.expect_value(t, material.factors.attenuation_color, vmath.Vec3f{0.5, 0.25, 0.125})
+	testing.expect_value(t, material.factors.attenuation_color, vmath.Vec3{0.5, 0.25, 0.125})
 	testing.expect_value(t, material.factors.attenuation_distance, f32(0.5))
 
 	bad_dist := strings_replace(json_text, `"attenuationDistance":0.5`, `"attenuationDistance":0`)

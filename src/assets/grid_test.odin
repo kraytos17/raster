@@ -21,19 +21,19 @@ test_grid_mesh_layout :: proc(t: ^testing.T) {
 		testing.expect(t, position.x >= -30 && position.x <= 30, "x within extent")
 	}
 	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3f{0, 1, 0})
+		testing.expect_value(t, normal, vmath.Vec3{0, 1, 0})
 	}
 	for tangent in mesh.tangents {
-		testing.expect_value(t, tangent, vmath.Vec4f{1, 0, 0, -1})
+		testing.expect_value(t, tangent, vmath.Vec4{1, 0, 0, -1})
 	}
 
 	// Corners: u/v extremes map to extent and repeat extremes.
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{-30, 0, -90})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{30, 0, -90})
-	testing.expect_value(t, mesh.positions[9], vmath.Vec3f{-30, 0, -0.5})
-	testing.expect_value(t, mesh.uvs[0], vmath.Vec2f{0, 0})
-	testing.expect_value(t, mesh.uvs[2], vmath.Vec2f{8, 0})
-	testing.expect_value(t, mesh.uvs[11], vmath.Vec2f{8, 8})
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-30, 0, -90})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3{30, 0, -90})
+	testing.expect_value(t, mesh.positions[9], vmath.Vec3{-30, 0, -0.5})
+	testing.expect_value(t, mesh.uvs[0], vmath.Vec2{0, 0})
+	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{8, 0})
+	testing.expect_value(t, mesh.uvs[11], vmath.Vec2{8, 8})
 
 	// First cell winding mirrors the C++ oracle verbatim.
 	testing.expect(
@@ -86,7 +86,7 @@ test_tiled_grid_and_chunks :: proc(t: ^testing.T) {
 
 	// A small chunk around the origin survives identity; a far-away one is
 	// rejected; NaN radius keeps the chunk conservatively.
-	identity := vmath.Mat4f{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
+	identity := vmath.Mat4{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
 	near_chunk := SceneChunk {
 		first_triangle = 0,
 		triangle_count = 1,

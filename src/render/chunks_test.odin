@@ -8,7 +8,7 @@ import "src:memory"
 import "src:vmath"
 
 @(private = "file")
-is_finite_vec3 :: proc(v: vmath.Vec3f) -> bool {
+is_finite_vec3 :: proc(v: vmath.Vec3) -> bool {
 	return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z)
 }
 
@@ -23,19 +23,19 @@ is_finite_f32 :: proc(x: f32) -> bool {
 
 @(private = "file")
 make_single_triangle_mesh :: proc(
-	positions: [3]vmath.Vec3f,
+	positions: [3]vmath.Vec3,
 	allocator := context.allocator,
 ) -> assets.Mesh {
 	mesh := assets.Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, allocator),
+		positions = make([dynamic]vmath.Vec3, 0, allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
 		indices   = make([dynamic]u32, 0, allocator),
 	}
 	for position in positions {
 		append(&mesh.positions, position)
-		append(&mesh.normals, vmath.Vec3f{0, 0, 1})
-		append(&mesh.uvs, vmath.Vec2f{0.5, 0.5})
+		append(&mesh.normals, vmath.Vec3{0, 0, 1})
+		append(&mesh.uvs, vmath.Vec2{0.5, 0.5})
 	}
 	append(&mesh.indices, 0, 1, 2)
 	return mesh

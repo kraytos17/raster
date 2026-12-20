@@ -31,7 +31,7 @@ Clip_Error :: enum {
 }
 
 Clip_Vertex :: struct {
-	pos:   vmath.Vec4f,
+	pos:   vmath.Vec4,
 	attrs: [CLIP_ATTR_CAPACITY]f32,
 }
 
@@ -40,7 +40,7 @@ Clip_Fan :: struct {
 	count:     int,
 }
 
-@(private)
+@(private = "file")
 Clip_Polygon :: struct {
 	vertices: [CLIP_POLYGON_CAPACITY]Clip_Vertex,
 	size:     int,
@@ -53,8 +53,8 @@ is_finite_f32 :: proc(value: f32) -> bool {
 	return !cm.is_nan(value) && !cm.is_inf(value)
 }
 
-@(private)
-is_finite_vec4 :: proc(value: vmath.Vec4f) -> bool {
+@(private = "file")
+is_finite_vec4 :: proc(value: vmath.Vec4) -> bool {
 	return(
 		is_finite_f32(value.x) &&
 		is_finite_f32(value.y) &&
@@ -64,7 +64,7 @@ is_finite_vec4 :: proc(value: vmath.Vec4f) -> bool {
 }
 
 // Signed distance to a plane; >= 0 is inside. Guard band widens X/Y only.
-clip_plane_distance :: proc(point: vmath.Vec4f, plane: Clip_Plane, guard_band: f32 = 1) -> f32 {
+clip_plane_distance :: proc(point: vmath.Vec4, plane: Clip_Plane, guard_band: f32 = 1) -> f32 {
 	switch plane {
 	case .Left:
 		return point.x + guard_band * point.w
@@ -83,7 +83,7 @@ clip_plane_distance :: proc(point: vmath.Vec4f, plane: Clip_Plane, guard_band: f
 }
 
 // Bit i set when the point is outside plane i (Clip_Plane order).
-clip_outcode :: proc(point: vmath.Vec4f, guard_band: f32 = 1) -> u8 {
+clip_outcode :: proc(point: vmath.Vec4, guard_band: f32 = 1) -> u8 {
 	scaled_w := guard_band * point.w
 	code: u8
 	if point.x + scaled_w < 0 { code |= 1 << 0 }
@@ -95,15 +95,15 @@ clip_outcode :: proc(point: vmath.Vec4f, guard_band: f32 = 1) -> u8 {
 	return code
 }
 
-@(private)
+@(private = "file")
 intersection_t :: proc(distance_a, distance_b: f32) -> f32 {
 	return distance_a / (distance_a - distance_b)
 }
 
 // Pins the crossed coordinate exactly onto its plane so round-off cannot
 // leave a survivor slightly outside.
-@(private)
-snap_intersection_to_plane :: proc(point: ^vmath.Vec4f, plane: Clip_Plane, guard_band: f32) {
+@(private = "file")
+snap_intersection_to_plane :: proc(point: ^vmath.Vec4, plane: Clip_Plane, guard_band: f32) {
 	switch plane {
 	case .Left:
 		point.x = -guard_band * point.w
@@ -121,7 +121,7 @@ snap_intersection_to_plane :: proc(point: ^vmath.Vec4f, plane: Clip_Plane, guard
 }
 
 // Accepts a value within a few ulps outside [lower, upper] and clamps it in.
-@(private)
+@(private = "file")
 snap_roundoff_to_interval :: proc(value: ^f32, lower, upper: f32) -> bool {
 	scale := max(max(abs(value^), abs(lower)), max(abs(upper), F32_MIN_NORMAL))
 	tolerance := 4 * cm.F32_EPSILON * scale
@@ -139,7 +139,7 @@ snap_roundoff_to_interval :: proc(value: ^f32, lower, upper: f32) -> bool {
 	return true
 }
 
-@(private)
+@(private = "file")
 interpolate_edge :: proc(a, b: Clip_Vertex, t: f32) -> Clip_Vertex {
 	result := a
 	result.pos = vmath.lerp(a.pos, b.pos, t)

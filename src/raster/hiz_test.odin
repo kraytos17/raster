@@ -79,8 +79,8 @@ Hiz_Emit_Count :: struct {
 }
 
 @(private = "file")
-hiz_count_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
-	count := (^Hiz_Emit_Count)(user)
+hiz_count_emit :: proc(user: ^Hiz_Emit_Count, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
+	count := user
 	if quad.visible_mask != 0 {
 		count.calls += 1
 	}
@@ -111,7 +111,7 @@ test_depth_hierarchy_culling_is_conservative :: proc(t: ^testing.T) {
 	defer delete(depth_copy)
 	copy(depth_copy, depth)
 	count: Hiz_Emit_Count
-	rasterize_triangle_quads(far, 16, 16, depth_copy, &count, hiz_count_emit)
+	rasterize_triangle_quads(Hiz_Emit_Count, far, 16, 16, depth_copy, &count, hiz_count_emit)
 	testing.expect_value(t, count.calls, 0)
 
 	near := far
@@ -124,7 +124,7 @@ test_depth_hierarchy_culling_is_conservative :: proc(t: ^testing.T) {
 	testing.expect(t, !depth_hierarchy_culls_triangle(&hiz, far), "depth hole prevents culling")
 	count = {}
 	copy(depth_copy, depth)
-	rasterize_triangle_quads(far, 16, 16, depth_copy, &count, hiz_count_emit)
+	rasterize_triangle_quads(Hiz_Emit_Count, far, 16, 16, depth_copy, &count, hiz_count_emit)
 	testing.expect(t, count.calls > 0, "hole admits a visible sample")
 
 	uncertain := far

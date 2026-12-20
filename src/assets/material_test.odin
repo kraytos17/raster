@@ -6,7 +6,7 @@ import "src:pbr"
 import "src:vmath"
 
 // Ports tests/test_material_loader.cpp, except the serial/tiled scene parity
-// case (needs the PBR scene shader, a later M5 step).
+// case
 
 @(test)
 test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
@@ -17,7 +17,7 @@ test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
 		return
 	}
 
-	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 1, 1})
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3{1, 1, 1})
 	testing.expect_value(t, material.factors.metallic, f32(0))
 	testing.expect_value(t, material.factors.perceptual_roughness, f32(0.65))
 	testing.expect(t, material.has_base_color_texture, "base color texture present")
@@ -40,7 +40,7 @@ test_material_sidecar_defaults_leave_textures_absent :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Asset_Error.None)
 	defer loaded_pbr_material_destroy(&material)
 
-	testing.expect_value(t, material.factors.base_color, vmath.Vec3f{1, 1, 1})
+	testing.expect_value(t, material.factors.base_color, vmath.Vec3{1, 1, 1})
 	testing.expect_value(t, material.factors.metallic, f32(0))
 	testing.expect_value(t, material.factors.perceptual_roughness, f32(1))
 	testing.expect_value(t, material.factors.env_specular_scale, f32(0))

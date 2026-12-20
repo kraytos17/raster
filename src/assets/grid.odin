@@ -9,11 +9,11 @@ import "src:vmath"
 SceneChunk :: struct {
 	first_triangle: int,
 	triangle_count: int,
-	bounds_center:  vmath.Vec3f,
+	bounds_center:  vmath.Vec3,
 	bounds_radius:  f32,
 }
 
-chunk_distance_to :: proc(chunk: SceneChunk, point: vmath.Vec3f) -> f32 {
+chunk_distance_to :: proc(chunk: SceneChunk, point: vmath.Vec3) -> f32 {
 	return max(vmath.length(point - chunk.bounds_center) - chunk.bounds_radius, 0)
 }
 
@@ -28,7 +28,7 @@ make_chunk_bounds :: proc(mesh: ^Mesh, first_triangle, triangle_count: int) -> S
 		return SceneChunk{first_triangle = first_triangle}
 	}
 
-	minimum := vmath.Vec3f{cm.inf_f32(1), cm.inf_f32(1), cm.inf_f32(1)}
+	minimum := vmath.Vec3{cm.inf_f32(1), cm.inf_f32(1), cm.inf_f32(1)}
 	maximum := -minimum
 	for triangle in first_triangle ..< first_triangle + triangle_count {
 		for corner in 0 ..< 3 {
@@ -109,7 +109,7 @@ valid_scene_chunks :: proc(chunks: []SceneChunk, triangle_count: int) -> bool {
 // distance is center_distance + radius * |plane.xyz|. Non-finite inputs and
 // invalid bounds conservatively keep the chunk.
 chunk_outside_clip_frustum :: proc(
-	model_view_projection: vmath.Mat4f,
+	model_view_projection: vmath.Mat4,
 	chunk: SceneChunk,
 	guard_band: f32 = 1.0,
 ) -> bool {
@@ -122,7 +122,7 @@ chunk_outside_clip_frustum :: proc(
 
 	center_clip := vmath.mul(
 		model_view_projection,
-		vmath.Vec4f{chunk.bounds_center.x, chunk.bounds_center.y, chunk.bounds_center.z, 1},
+		vmath.Vec4{chunk.bounds_center.x, chunk.bounds_center.y, chunk.bounds_center.z, 1},
 	)
 	if !is_finite_f32(center_clip.x) ||
 	   !is_finite_f32(center_clip.y) ||
@@ -212,10 +212,10 @@ make_grid_mesh :: proc(
 	allocator := context.allocator,
 ) -> Mesh {
 	mesh := Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, allocator),
-		tangents  = make([dynamic]vmath.Vec4f, 0, allocator),
+		positions = make([dynamic]vmath.Vec3, 0, allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
+		tangents  = make([dynamic]vmath.Vec4, 0, allocator),
 		indices   = make([dynamic]u32, 0, allocator),
 	}
 	if columns == 0 || rows == 0 {
@@ -227,11 +227,11 @@ make_grid_mesh :: proc(
 			u := f32(column) / f32(columns)
 			append(
 				&mesh.positions,
-				vmath.Vec3f{(u * 2 - 1) * half_extent, 0, far_z + (near_z - far_z) * v},
+				vmath.Vec3{(u * 2 - 1) * half_extent, 0, far_z + (near_z - far_z) * v},
 			)
-			append(&mesh.normals, vmath.Vec3f{0, 1, 0})
-			append(&mesh.uvs, vmath.Vec2f{u * uv_repeat, v * uv_repeat})
-			append(&mesh.tangents, vmath.Vec4f{1, 0, 0, -1})
+			append(&mesh.normals, vmath.Vec3{0, 1, 0})
+			append(&mesh.uvs, vmath.Vec2{u * uv_repeat, v * uv_repeat})
+			append(&mesh.tangents, vmath.Vec4{1, 0, 0, -1})
 		}
 	}
 
@@ -261,10 +261,10 @@ make_grid_mesh_tiled :: proc(
 	allocator := context.allocator,
 ) -> Mesh {
 	mesh := Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, allocator),
-		tangents  = make([dynamic]vmath.Vec4f, 0, allocator),
+		positions = make([dynamic]vmath.Vec3, 0, allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
+		tangents  = make([dynamic]vmath.Vec4, 0, allocator),
 		indices   = make([dynamic]u32, 0, allocator),
 	}
 	if columns == 0 || rows == 0 || tile_quads == 0 {
@@ -276,11 +276,11 @@ make_grid_mesh_tiled :: proc(
 			u := f32(column) / f32(columns)
 			append(
 				&mesh.positions,
-				vmath.Vec3f{(u * 2 - 1) * half_extent, 0, far_z + (near_z - far_z) * v},
+				vmath.Vec3{(u * 2 - 1) * half_extent, 0, far_z + (near_z - far_z) * v},
 			)
-			append(&mesh.normals, vmath.Vec3f{0, 1, 0})
-			append(&mesh.uvs, vmath.Vec2f{u * uv_repeat, v * uv_repeat})
-			append(&mesh.tangents, vmath.Vec4f{1, 0, 0, -1})
+			append(&mesh.normals, vmath.Vec3{0, 1, 0})
+			append(&mesh.uvs, vmath.Vec2{u * uv_repeat, v * uv_repeat})
+			append(&mesh.tangents, vmath.Vec4{1, 0, 0, -1})
 		}
 	}
 

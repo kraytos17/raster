@@ -96,8 +96,8 @@ Tiled_Prepare_Ctx :: struct {
 	failed:       ^int, // atomic flag
 	diagnostics:  ^[dynamic]SceneRenderDiagnostics_Local,
 	chunks:       []assets.SceneChunk,
-	mvp:          vmath.Mat4f,
-	lod:          vmath.Vec3f,
+	mvp:          vmath.Mat4,
+	lod:          vmath.Vec3,
 	double_sided: bool,
 }
 
@@ -179,7 +179,7 @@ draw_tiled_mesh :: proc(
 	allow_allocation: bool,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 ) -> bool {
 	width, height := fb.width, fb.height
 	triangle_count := len(mesh.indices) / 3
@@ -338,11 +338,11 @@ tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
 // depth with a no-op fragment.
 render_shadow_map_tiled :: proc(
 	shadow: ^Shadow_Map,
-	light_view_projection: vmath.Mat4f,
+	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
 	state: ^Tile_Render_State,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 	clear_map := true,
 	double_sided: bool = false,
 ) -> bool {
@@ -413,7 +413,7 @@ render_shadow_map_tiled :: proc(
 // before the first), so parts shadow each other correctly.
 render_shadow_map_tiled_multi :: proc(
 	state: ^Tile_Render_State,
-	light_view_projection: vmath.Mat4f,
+	light_view_projection: vmath.Mat4,
 	submeshes: ^[dynamic]assets.Gltf_Submesh,
 ) -> bool {
 	for i in 0 ..< len(submeshes^) {
@@ -472,7 +472,7 @@ render_scene_tiled :: proc(
 	shading: Floor_Shading,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 	shadows_pre_rendered := false,
 ) -> bool {

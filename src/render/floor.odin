@@ -15,14 +15,14 @@ Floor_Shading :: enum {
 }
 
 Floor_Shader :: struct {
-	model_view_projection:         vmath.Mat4f,
-	light_view_projection:         vmath.Mat4f,
+	model_view_projection:         vmath.Mat4,
+	light_view_projection:         vmath.Mat4,
 	texture:                       ^memory.Texture2D,
 	shadow_map:                    ^Shadow_Map, // nil disables shadowing
-	sun_direction:                 vmath.Vec3f, // unit, from surface toward the sun
+	sun_direction:                 vmath.Vec3, // unit, from surface toward the sun
 	ambient:                       f32,
 	sun_scale:                     f32,
-	sun_radiance:                  vmath.Vec3f,
+	sun_radiance:                  vmath.Vec3,
 	punctual:                      [MAX_PUNCTUAL_LIGHTS]Punctual_Light,
 	punctual_count:                int,
 	shadow_bias:                   f32,
@@ -46,7 +46,7 @@ Floor_Shader :: struct {
 	transmission_texture:          ^memory.Texture2D, // nil = opaque transmission
 	transmission_factor_texture:   ^memory.Texture2D, // nil = factor only (R channel)
 	environment:                   ^assets.Ibl_Environment, // nil disables IBL
-	eye_position:                  vmath.Vec3f,
+	eye_position:                  vmath.Vec3,
 }
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
@@ -73,35 +73,35 @@ ATTR_COLOR :: 16
 ATTR_UV1 :: 20
 
 @(private = "file")
-attr_vec2 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec2f {
+attr_vec2 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec2 {
 	return {attrs[offset], attrs[offset + 1]}
 }
 
 @(private = "file")
-attr_vec3 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec3f {
+attr_vec3 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec3 {
 	return {attrs[offset], attrs[offset + 1], attrs[offset + 2]}
 }
 
 @(private = "file")
-attr_vec4 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec4f {
+attr_vec4 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec4 {
 	return {attrs[offset], attrs[offset + 1], attrs[offset + 2], attrs[offset + 3]}
 }
 
 @(private = "file")
-put_vec2 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec2f) {
+put_vec2 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec2) {
 	attrs[offset] = value.x
 	attrs[offset + 1] = value.y
 }
 
 @(private = "file")
-put_vec3 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec3f) {
+put_vec3 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec3) {
 	attrs[offset] = value.x
 	attrs[offset + 1] = value.y
 	attrs[offset + 2] = value.z
 }
 
 @(private = "file")
-put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec4f) {
+put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec4) {
 	attrs[offset] = value.x
 	attrs[offset + 1] = value.y
 	attrs[offset + 2] = value.z
@@ -110,13 +110,13 @@ put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vma
 
 floor_vertex :: proc(
 	user: rawptr,
-	position: vmath.Vec3f,
-	uv: vmath.Vec2f,
-	normal: vmath.Vec3f,
-	tangent: vmath.Vec4f,
+	position: vmath.Vec3,
+	uv: vmath.Vec2,
+	normal: vmath.Vec3,
+	tangent: vmath.Vec4,
 ) -> raster.Clip_Vertex {
 	shader := (^Floor_Shader)(user)
-	world := vmath.Vec4f{position.x, position.y, position.z, 1}
+	world := vmath.Vec4{position.x, position.y, position.z, 1}
 	out: raster.Clip_Vertex
 	out.pos = vmath.mul(shader.model_view_projection, world)
 
@@ -131,135 +131,51 @@ floor_vertex :: proc(
 // Diffuse interpolation: uv, normal, light clip, and tangent at perspective
 // weights a0..a2. Position is skipped (the diffuse path never reads it).
 Diffuse_Sample :: struct {
-	uv:      vmath.Vec2f,
-	normal:  vmath.Vec3f,
-	light:   vmath.Vec4f,
-	tangent: vmath.Vec4f,
-	color:   vmath.Vec4f,
-	uv1:     vmath.Vec2f,
+	uv:      vmath.Vec2,
+	normal:  vmath.Vec3,
+	light:   vmath.Vec4,
+	tangent: vmath.Vec4,
+	color:   vmath.Vec4,
+	uv1:     vmath.Vec2,
 }
 
-floor_interpolate_diffuse_quad :: proc(
+// Shared quad interpolation pieces for the diffuse/PBR/deferred stores.
+// Op order matches the historical per-proc copies exactly.
+@(private)
+floor_quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: simd.f32x4) {
+	w0 = {lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
+	w1 = {lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
+	w2 = {lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
+	return
+}
+
+@(private)
+floor_quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
+	return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
+}
+
+// Constant vertex color interpolates to itself exactly; the weighted sum
+// of a constant can drift by ulps and flip quantized pixels on meshes with
+// no COLOR_0 (white default must stay bit-identical).
+@(private)
+floor_quad_color :: proc(
 	a, b, c: raster.Clip_Vertex,
-	lanes: [4]raster.Pixel_Barycentrics,
-) -> [4]Diffuse_Sample {
-	w0 := simd.f32x4{lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
-	w1 := simd.f32x4{lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
-	w2 := simd.f32x4{lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
-	// One attribute component across four lanes: a*w0 + b*w1 + c*w2,
-	// the scalar lerp3 order per lane.
-	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
-		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
-	}
-
-	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
-	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
-	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
-	ny := lerp4(
-		a.attrs[ATTR_NORMAL + 1],
-		b.attrs[ATTR_NORMAL + 1],
-		c.attrs[ATTR_NORMAL + 1],
-		w0,
-		w1,
-		w2,
-	)
-	nz := lerp4(
-		a.attrs[ATTR_NORMAL + 2],
-		b.attrs[ATTR_NORMAL + 2],
-		c.attrs[ATTR_NORMAL + 2],
-		w0,
-		w1,
-		w2,
-	)
-
-	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
-	ly := lerp4(
-		a.attrs[ATTR_LIGHT + 1],
-		b.attrs[ATTR_LIGHT + 1],
-		c.attrs[ATTR_LIGHT + 1],
-		w0,
-		w1,
-		w2,
-	)
-	lz := lerp4(
-		a.attrs[ATTR_LIGHT + 2],
-		b.attrs[ATTR_LIGHT + 2],
-		c.attrs[ATTR_LIGHT + 2],
-		w0,
-		w1,
-		w2,
-	)
-	lw := lerp4(
-		a.attrs[ATTR_LIGHT + 3],
-		b.attrs[ATTR_LIGHT + 3],
-		c.attrs[ATTR_LIGHT + 3],
-		w0,
-		w1,
-		w2,
-	)
-
-	tx := lerp4(a.attrs[ATTR_TANGENT], b.attrs[ATTR_TANGENT], c.attrs[ATTR_TANGENT], w0, w1, w2)
-	ty := lerp4(
-		a.attrs[ATTR_TANGENT + 1],
-		b.attrs[ATTR_TANGENT + 1],
-		c.attrs[ATTR_TANGENT + 1],
-		w0,
-		w1,
-		w2,
-	)
-	tz := lerp4(
-		a.attrs[ATTR_TANGENT + 2],
-		b.attrs[ATTR_TANGENT + 2],
-		c.attrs[ATTR_TANGENT + 2],
-		w0,
-		w1,
-		w2,
-	)
-	tw := lerp4(
-		a.attrs[ATTR_TANGENT + 3],
-		b.attrs[ATTR_TANGENT + 3],
-		c.attrs[ATTR_TANGENT + 3],
-		w0,
-		w1,
-		w2,
-	)
-
-	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
-	cg := lerp4(
-		a.attrs[ATTR_COLOR + 1],
-		b.attrs[ATTR_COLOR + 1],
-		c.attrs[ATTR_COLOR + 1],
-		w0,
-		w1,
-		w2,
-	)
-	cb := lerp4(
-		a.attrs[ATTR_COLOR + 2],
-		b.attrs[ATTR_COLOR + 2],
-		c.attrs[ATTR_COLOR + 2],
-		w0,
-		w1,
-		w2,
-	)
-	ca := lerp4(
-		a.attrs[ATTR_COLOR + 3],
-		b.attrs[ATTR_COLOR + 3],
-		c.attrs[ATTR_COLOR + 3],
-		w0,
-		w1,
-		w2,
-	)
-	// Constant vertex color interpolates to itself exactly; the weighted
-	// sum of a constant can drift by ulps and flip quantized pixels on
-	// meshes with no COLOR_0 (white default must stay bit-identical).
+	cr, cg, cb, ca: [4]f32,
+) -> (
+	out_r, out_g, out_b, out_a: [4]f32,
+) {
+	out_r, out_g, out_b, out_a = cr, cg, cb, ca
 	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
-		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
+		out_r = {
+			a.attrs[ATTR_COLOR],
+			a.attrs[ATTR_COLOR],
+			a.attrs[ATTR_COLOR],
+			a.attrs[ATTR_COLOR],
+		}
 	}
 	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
 	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
-		cg = {
+		out_g = {
 			a.attrs[ATTR_COLOR + 1],
 			a.attrs[ATTR_COLOR + 1],
 			a.attrs[ATTR_COLOR + 1],
@@ -268,7 +184,7 @@ floor_interpolate_diffuse_quad :: proc(
 	}
 	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
 	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
-		cb = {
+		out_b = {
 			a.attrs[ATTR_COLOR + 2],
 			a.attrs[ATTR_COLOR + 2],
 			a.attrs[ATTR_COLOR + 2],
@@ -277,14 +193,162 @@ floor_interpolate_diffuse_quad :: proc(
 	}
 	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
 	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
-		ca = {
+		out_a = {
 			a.attrs[ATTR_COLOR + 3],
 			a.attrs[ATTR_COLOR + 3],
 			a.attrs[ATTR_COLOR + 3],
 			a.attrs[ATTR_COLOR + 3],
 		}
 	}
+	return
+}
 
+floor_interpolate_diffuse_quad :: proc(
+	a, b, c: raster.Clip_Vertex,
+	lanes: [4]raster.Pixel_Barycentrics,
+) -> [4]Diffuse_Sample {
+	w0, w1, w2 := floor_quad_weights(lanes)
+	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
+	uvy := floor_quad_lerp4(
+		a.attrs[ATTR_UV + 1],
+		b.attrs[ATTR_UV + 1],
+		c.attrs[ATTR_UV + 1],
+		w0,
+		w1,
+		w2,
+	)
+
+	u1x := floor_quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := floor_quad_lerp4(
+		a.attrs[ATTR_UV1 + 1],
+		b.attrs[ATTR_UV1 + 1],
+		c.attrs[ATTR_UV1 + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nx := floor_quad_lerp4(
+		a.attrs[ATTR_NORMAL],
+		b.attrs[ATTR_NORMAL],
+		c.attrs[ATTR_NORMAL],
+		w0,
+		w1,
+		w2,
+	)
+	ny := floor_quad_lerp4(
+		a.attrs[ATTR_NORMAL + 1],
+		b.attrs[ATTR_NORMAL + 1],
+		c.attrs[ATTR_NORMAL + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nz := floor_quad_lerp4(
+		a.attrs[ATTR_NORMAL + 2],
+		b.attrs[ATTR_NORMAL + 2],
+		c.attrs[ATTR_NORMAL + 2],
+		w0,
+		w1,
+		w2,
+	)
+	lx := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT],
+		b.attrs[ATTR_LIGHT],
+		c.attrs[ATTR_LIGHT],
+		w0,
+		w1,
+		w2,
+	)
+	ly := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT + 1],
+		b.attrs[ATTR_LIGHT + 1],
+		c.attrs[ATTR_LIGHT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	lz := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT + 2],
+		b.attrs[ATTR_LIGHT + 2],
+		c.attrs[ATTR_LIGHT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	lw := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT + 3],
+		b.attrs[ATTR_LIGHT + 3],
+		c.attrs[ATTR_LIGHT + 3],
+		w0,
+		w1,
+		w2,
+	)
+	tx := floor_quad_lerp4(
+		a.attrs[ATTR_TANGENT],
+		b.attrs[ATTR_TANGENT],
+		c.attrs[ATTR_TANGENT],
+		w0,
+		w1,
+		w2,
+	)
+	ty := floor_quad_lerp4(
+		a.attrs[ATTR_TANGENT + 1],
+		b.attrs[ATTR_TANGENT + 1],
+		c.attrs[ATTR_TANGENT + 1],
+		w0,
+		w1,
+		w2,
+	)
+	tz := floor_quad_lerp4(
+		a.attrs[ATTR_TANGENT + 2],
+		b.attrs[ATTR_TANGENT + 2],
+		c.attrs[ATTR_TANGENT + 2],
+		w0,
+		w1,
+		w2,
+	)
+	tw := floor_quad_lerp4(
+		a.attrs[ATTR_TANGENT + 3],
+		b.attrs[ATTR_TANGENT + 3],
+		c.attrs[ATTR_TANGENT + 3],
+		w0,
+		w1,
+		w2,
+	)
+	cr := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR],
+		b.attrs[ATTR_COLOR],
+		c.attrs[ATTR_COLOR],
+		w0,
+		w1,
+		w2,
+	)
+	cg := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR + 1],
+		b.attrs[ATTR_COLOR + 1],
+		c.attrs[ATTR_COLOR + 1],
+		w0,
+		w1,
+		w2,
+	)
+	cb := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR + 2],
+		b.attrs[ATTR_COLOR + 2],
+		c.attrs[ATTR_COLOR + 2],
+		w0,
+		w1,
+		w2,
+	)
+	ca := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR + 3],
+		b.attrs[ATTR_COLOR + 3],
+		c.attrs[ATTR_COLOR + 3],
+		w0,
+		w1,
+		w2,
+	)
+
+	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
 	out: [4]Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -301,7 +365,7 @@ floor_interpolate_diffuse_quad :: proc(
 
 // Single-sample shadow test given dot(normalize(normal), sun). Outside the
 // shadow frustum, or with no shadow map, the point counts as lit.
-shadow_lit_dot :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4f, dot: f32) -> bool {
+shadow_lit_dot :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4, dot: f32) -> bool {
 	if shader.shadow_map == nil || light_clip.w <= 0 {
 		return true
 	}
@@ -397,8 +461,8 @@ store_diffuse_quad :: proc(
 	if shader.material.base_texcoord == 1 {
 		base_u, base_v = u1, v1
 	}
-	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 
+	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	packed := memory.texture_sample_trilinear_quad4(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
 	ndotl: [4]f32
@@ -419,6 +483,7 @@ store_diffuse_quad :: proc(
 			shadow_lit_dot(shader, samples[lane].light, ndotl[lane])
 		lane_sun[lane] = lit ? shader.sun_scale : 0
 	}
+
 	// One normalize + dot per lane shared by the shadow slope and the
 	// diffuse term; the light application and packing run wide.
 	lit_red, lit_green, lit_blue := wide.apply_light_dot4(
@@ -429,7 +494,6 @@ store_diffuse_quad :: proc(
 		shader.ambient,
 		transmute(simd.f32x4)lane_sun,
 	)
-
 	color_r := [4]f32 {
 		samples[0].color.x,
 		samples[1].color.x,
@@ -512,7 +576,7 @@ Draw_Context :: struct {
 	a, b, c: raster.Clip_Vertex,
 }
 
-diffuse_quad_lod :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2f) -> f32 {
+diffuse_quad_lod :: proc(shader: ^Floor_Shader, u: [4]vmath.Vec2) -> f32 {
 	derivatives := memory.quad_derivatives(u)
 	return memory.mip_lod(
 		derivatives,
@@ -530,7 +594,7 @@ store_diffuse_samples :: proc(
 	quad_x, quad_y: int,
 	samples: ^[4]Diffuse_Sample,
 ) {
-	u: [4]vmath.Vec2f
+	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
@@ -548,8 +612,8 @@ store_diffuse_samples :: proc(
 }
 
 @(private = "file")
-draw_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Draw_Context)(user)
+draw_quad_emit :: proc(user: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
+	ctx := user
 	samples := floor_interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	store_diffuse_samples(
 		ctx.color,
@@ -582,6 +646,7 @@ rasterize_prepared_diffuse :: proc(
 		c      = tri.vertices[2],
 	}
 	raster.rasterize_triangle_quads(
+		Draw_Context,
 		tri.setup,
 		fb.width,
 		fb.height,
@@ -646,7 +711,7 @@ draw_floor_mesh :: proc(
 	mesh: ^assets.Mesh,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 ) -> bool {
 	local: SceneRenderDiagnostics_Local
 	triangle_count := len(mesh.indices) / 3
@@ -704,34 +769,48 @@ draw_floor_triangle_indexed :: proc(
 // PBR interpolation: uv, normal, position, light clip, and tangent at
 // perspective weights a0..a2.
 Pbr_Sample :: struct {
-	uv:       vmath.Vec2f,
-	normal:   vmath.Vec3f,
-	position: vmath.Vec3f,
-	light:    vmath.Vec4f,
-	tangent:  vmath.Vec4f,
-	color:    vmath.Vec4f,
-	uv1:      vmath.Vec2f,
+	uv:       vmath.Vec2,
+	normal:   vmath.Vec3,
+	position: vmath.Vec3,
+	light:    vmath.Vec4,
+	tangent:  vmath.Vec4,
+	color:    vmath.Vec4,
+	uv1:      vmath.Vec2,
 }
 
 floor_interpolate_pbr_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Pbr_Sample {
-	w0 := simd.f32x4{lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
-	w1 := simd.f32x4{lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
-	w2 := simd.f32x4{lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
-	// One attribute component across four lanes: a*w0 + b*w1 + c*w2,
-	// the scalar lerp3 order per lane.
-	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
-		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
-	}
+	w0, w1, w2 := floor_quad_weights(lanes)
+	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
+	uvy := floor_quad_lerp4(
+		a.attrs[ATTR_UV + 1],
+		b.attrs[ATTR_UV + 1],
+		c.attrs[ATTR_UV + 1],
+		w0,
+		w1,
+		w2,
+	)
 
-	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
-	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
-	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
-	ny := lerp4(
+	u1x := floor_quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := floor_quad_lerp4(
+		a.attrs[ATTR_UV1 + 1],
+		b.attrs[ATTR_UV1 + 1],
+		c.attrs[ATTR_UV1 + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nx := floor_quad_lerp4(
+		a.attrs[ATTR_NORMAL],
+		b.attrs[ATTR_NORMAL],
+		c.attrs[ATTR_NORMAL],
+		w0,
+		w1,
+		w2,
+	)
+	ny := floor_quad_lerp4(
 		a.attrs[ATTR_NORMAL + 1],
 		b.attrs[ATTR_NORMAL + 1],
 		c.attrs[ATTR_NORMAL + 1],
@@ -739,7 +818,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	nz := lerp4(
+	nz := floor_quad_lerp4(
 		a.attrs[ATTR_NORMAL + 2],
 		b.attrs[ATTR_NORMAL + 2],
 		c.attrs[ATTR_NORMAL + 2],
@@ -747,9 +826,15 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-
-	px := lerp4(a.attrs[ATTR_POSITION], b.attrs[ATTR_POSITION], c.attrs[ATTR_POSITION], w0, w1, w2)
-	py := lerp4(
+	px := floor_quad_lerp4(
+		a.attrs[ATTR_POSITION],
+		b.attrs[ATTR_POSITION],
+		c.attrs[ATTR_POSITION],
+		w0,
+		w1,
+		w2,
+	)
+	py := floor_quad_lerp4(
 		a.attrs[ATTR_POSITION + 1],
 		b.attrs[ATTR_POSITION + 1],
 		c.attrs[ATTR_POSITION + 1],
@@ -757,7 +842,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	pz := lerp4(
+	pz := floor_quad_lerp4(
 		a.attrs[ATTR_POSITION + 2],
 		b.attrs[ATTR_POSITION + 2],
 		c.attrs[ATTR_POSITION + 2],
@@ -765,9 +850,15 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-
-	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
-	ly := lerp4(
+	lx := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT],
+		b.attrs[ATTR_LIGHT],
+		c.attrs[ATTR_LIGHT],
+		w0,
+		w1,
+		w2,
+	)
+	ly := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 1],
 		b.attrs[ATTR_LIGHT + 1],
 		c.attrs[ATTR_LIGHT + 1],
@@ -775,7 +866,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	lz := lerp4(
+	lz := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 2],
 		b.attrs[ATTR_LIGHT + 2],
 		c.attrs[ATTR_LIGHT + 2],
@@ -783,7 +874,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	lw := lerp4(
+	lw := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 3],
 		b.attrs[ATTR_LIGHT + 3],
 		c.attrs[ATTR_LIGHT + 3],
@@ -791,9 +882,15 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-
-	tx := lerp4(a.attrs[ATTR_TANGENT], b.attrs[ATTR_TANGENT], c.attrs[ATTR_TANGENT], w0, w1, w2)
-	ty := lerp4(
+	tx := floor_quad_lerp4(
+		a.attrs[ATTR_TANGENT],
+		b.attrs[ATTR_TANGENT],
+		c.attrs[ATTR_TANGENT],
+		w0,
+		w1,
+		w2,
+	)
+	ty := floor_quad_lerp4(
 		a.attrs[ATTR_TANGENT + 1],
 		b.attrs[ATTR_TANGENT + 1],
 		c.attrs[ATTR_TANGENT + 1],
@@ -801,7 +898,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	tz := lerp4(
+	tz := floor_quad_lerp4(
 		a.attrs[ATTR_TANGENT + 2],
 		b.attrs[ATTR_TANGENT + 2],
 		c.attrs[ATTR_TANGENT + 2],
@@ -809,7 +906,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	tw := lerp4(
+	tw := floor_quad_lerp4(
 		a.attrs[ATTR_TANGENT + 3],
 		b.attrs[ATTR_TANGENT + 3],
 		c.attrs[ATTR_TANGENT + 3],
@@ -817,9 +914,15 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-
-	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
-	cg := lerp4(
+	cr := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR],
+		b.attrs[ATTR_COLOR],
+		c.attrs[ATTR_COLOR],
+		w0,
+		w1,
+		w2,
+	)
+	cg := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 1],
 		b.attrs[ATTR_COLOR + 1],
 		c.attrs[ATTR_COLOR + 1],
@@ -827,7 +930,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	cb := lerp4(
+	cb := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 2],
 		b.attrs[ATTR_COLOR + 2],
 		c.attrs[ATTR_COLOR + 2],
@@ -835,7 +938,7 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	ca := lerp4(
+	ca := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 3],
 		b.attrs[ATTR_COLOR + 3],
 		c.attrs[ATTR_COLOR + 3],
@@ -843,40 +946,8 @@ floor_interpolate_pbr_quad :: proc(
 		w1,
 		w2,
 	)
-	// Constant vertex color interpolates to itself exactly; the weighted
-	// sum of a constant can drift by ulps and flip quantized pixels on
-	// meshes with no COLOR_0 (white default must stay bit-identical).
-	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
-		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
-	}
-	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
-	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
-		cg = {
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
-	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
-		cb = {
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
-	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
-		ca = {
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-		}
-	}
 
+	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
 	out: [4]Pbr_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -895,7 +966,7 @@ floor_interpolate_pbr_quad :: proc(
 // Single-sample shadow test with an inner normalize, matching
 // FloorShader::shadow_lit. Used by the PBR quad path; the diffuse path
 // shares one normalize via shadow_lit_dot instead.
-shadow_lit :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4f, normal: vmath.Vec3f) -> bool {
+shadow_lit :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4, normal: vmath.Vec3) -> bool {
 	if shader.shadow_map == nil || light_clip.w <= 0 {
 		return true
 	}
@@ -930,14 +1001,14 @@ shadow_lit :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4f, normal: vmath
 // (linear 0..1 channels). With a flat (0.5, 0.5, 1.0) sample the result is
 // the input normal.
 perturb_normal :: proc(
-	normal: vmath.Vec3f,
-	tangent: vmath.Vec4f,
-	normal_sample: vmath.Vec3f,
-) -> vmath.Vec3f {
-	axis := vmath.normalize(vmath.Vec3f{tangent.x, tangent.y, tangent.z})
+	normal: vmath.Vec3,
+	tangent: vmath.Vec4,
+	normal_sample: vmath.Vec3,
+) -> vmath.Vec3 {
+	axis := vmath.normalize(vmath.Vec3{tangent.x, tangent.y, tangent.z})
 	bitangent := vmath.cross(normal, axis) * tangent.w
 	return vmath.normalize(
-		vmath.Vec3f {
+		vmath.Vec3 {
 			axis.x * normal_sample.x + bitangent.x * normal_sample.y + normal.x * normal_sample.z,
 			axis.y * normal_sample.x + bitangent.y * normal_sample.y + normal.y * normal_sample.z,
 			axis.z * normal_sample.x + bitangent.z * normal_sample.y + normal.z * normal_sample.z,
@@ -946,8 +1017,8 @@ perturb_normal :: proc(
 }
 
 // Decodes one byte-domain normal texel to signed tangent space.
-decode_normal_sample :: proc(texel: u32) -> vmath.Vec3f {
-	return vmath.Vec3f {
+decode_normal_sample :: proc(texel: u32) -> vmath.Vec3 {
+	return vmath.Vec3 {
 		f32((texel >> 16) & 0xFF) / 255 * 2 - 1,
 		f32((texel >> 8) & 0xFF) / 255 * 2 - 1,
 		f32(texel & 0xFF) / 255 * 2 - 1,
@@ -985,14 +1056,14 @@ spot_cone_falloff :: proc(cos_view, inner_cosine, outer_cosine: f32) -> f32 {
 shade_pbr :: proc(
 	shader: ^Floor_Shader,
 	resolved: pbr.Material,
-	position, normal: vmath.Vec3f,
-	tangent: vmath.Vec4f,
+	position, normal: vmath.Vec3,
+	tangent: vmath.Vec4,
 	lit: bool,
-	irradiance, env_specular: vmath.Vec3f,
-	dfg: vmath.Vec2f,
-	coat_light: vmath.Vec3f,
+	irradiance, env_specular: vmath.Vec3,
+	dfg: vmath.Vec2,
+	coat_light: vmath.Vec3,
 	ambient_occlusion: f32,
-) -> vmath.Vec3f {
+) -> vmath.Vec3 {
 	if resolved.unlit {
 		return resolved.base_color
 	}
@@ -1065,7 +1136,7 @@ shade_pbr :: proc(
 	}
 
 	dielectric := 1 - vmath.saturate(resolved.metallic)
-	diffuse := vmath.Vec3f {
+	diffuse := vmath.Vec3 {
 		resolved.base_color.x * (irradiance.x * dielectric) * ambient_occlusion,
 		resolved.base_color.y * (irradiance.y * dielectric) * ambient_occlusion,
 		resolved.base_color.z * (irradiance.z * dielectric) * ambient_occlusion,
@@ -1113,7 +1184,7 @@ shade_pbr :: proc(
 	specular.y *= ambient_occlusion
 	specular.z *= ambient_occlusion
 	transmission_amount := vmath.saturate(resolved.transmission)
-	transmitted_contrib: vmath.Vec3f = {}
+	transmitted_contrib: vmath.Vec3 = {}
 	if transmission_amount > 0 && shader.transmission_texture != nil {
 		ior := resolved.ior
 		if ior < 1 {
@@ -1135,12 +1206,12 @@ shade_pbr :: proc(
 			probe := position + refr * probe_dist
 			clip := vmath.mul_mat_vec(shader.model_view_projection, {probe.x, probe.y, probe.z, 1})
 			if clip.w > 0 {
-				suv := vmath.Vec2f{clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5}
+				suv := vmath.Vec2{clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5}
 				tt := shader.transmission_texture
 				rough := vmath.saturate(resolved.perceptual_roughness)
 				lod_t := rough * rough * f32(len(tt.levels) - 1)
 				sampled := memory.texture_sample_trilinear_linear(tt, suv.x, suv.y, lod_t)
-				att := vmath.Vec3f{1, 1, 1}
+				att := vmath.Vec3{1, 1, 1}
 				if resolved.attenuation_distance > 0 {
 					att_c := resolved.attenuation_color
 					if att_c.x == 0 && att_c.y == 0 && att_c.z == 0 {
@@ -1163,7 +1234,7 @@ shade_pbr :: proc(
 			}
 		}
 	}
-	return vmath.Vec3f {
+	return vmath.Vec3 {
 		direct.x +
 		diffuse.x +
 		specular.x +
@@ -1313,7 +1384,7 @@ store_pbr_quad :: proc(
 		derivatives,
 	)
 
-	sampled_mr: [4]vmath.Vec3f
+	sampled_mr: [4]vmath.Vec3
 	if shader.metallic_roughness_texture != nil {
 		sampled_mr = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.metallic_roughness_texture,
@@ -1323,7 +1394,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_normal: [4]vmath.Vec3f
+	sampled_normal: [4]vmath.Vec3
 	use_normal_map := shader.normal_map != nil
 	if use_normal_map {
 		sampled_normal = memory.texture_sample_trilinear_rgb_quad4_aniso(
@@ -1334,7 +1405,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_emissive: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	sampled_emissive: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.emissive_texture != nil {
 		sampled_emissive = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.emissive_texture,
@@ -1344,7 +1415,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_occlusion: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	sampled_occlusion: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.occlusion_texture != nil {
 		sampled_occlusion = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.occlusion_texture,
@@ -1367,7 +1438,7 @@ store_pbr_quad :: proc(
 		}
 	}
 
-	sampled_coat: [4]vmath.Vec3f = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	sampled_coat: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.clearcoat_texture != nil {
 		sampled_coat = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.clearcoat_texture,
@@ -1377,7 +1448,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_coat_rough: [4]vmath.Vec3f = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
+	sampled_coat_rough: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.clearcoat_roughness_texture != nil {
 		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.clearcoat_roughness_texture,
@@ -1387,7 +1458,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_specular: [4]vmath.Vec3f = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	sampled_specular: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
 	if shader.specular_texture != nil {
 		sampled_specular = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.specular_texture,
@@ -1397,7 +1468,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_spec_color: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	sampled_spec_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.specular_color_texture != nil {
 		sampled_spec_color = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.specular_color_texture,
@@ -1407,7 +1478,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_sheen_color: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	sampled_sheen_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
 	if shader.sheen_color_texture != nil {
 		sampled_sheen_color = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.sheen_color_texture,
@@ -1417,7 +1488,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_irid: [4]vmath.Vec3f = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
+	sampled_irid: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.iridescence_texture != nil {
 		sampled_irid = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.iridescence_texture,
@@ -1427,7 +1498,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_transmission: [4]vmath.Vec3f = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
+	sampled_transmission: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
 	if shader.transmission_factor_texture != nil {
 		sampled_transmission = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.transmission_factor_texture,
@@ -1437,7 +1508,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_irid_thick: [4]vmath.Vec3f = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
+	sampled_irid_thick: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
 	if shader.iridescence_thickness_texture != nil {
 		sampled_irid_thick = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.iridescence_thickness_texture,
@@ -1447,7 +1518,7 @@ store_pbr_quad :: proc(
 		)
 	}
 
-	sampled_aniso: [4]vmath.Vec3f = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
+	sampled_aniso: [4]vmath.Vec3 = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
 	if shader.anisotropy_texture != nil {
 		sampled_aniso = memory.texture_sample_trilinear_rgb_quad4_aniso(
 			shader.anisotropy_texture,
@@ -1471,7 +1542,7 @@ store_pbr_quad :: proc(
 		}
 	}
 
-	surf_normals: [4]vmath.Vec3f
+	surf_normals: [4]vmath.Vec3
 	if use_normal_map {
 		// Transpose to SoA, perturb all four lanes identically, transpose
 		// back. Invisible lanes compute defined values that are never read.
@@ -1587,7 +1658,7 @@ store_pbr_quad :: proc(
 				resolved_quads[lane].anisotropy * sampled_aniso[lane].z,
 			)
 
-			aniso_dir2 := vmath.Vec2f{sampled_aniso[lane].x * 2 - 1, sampled_aniso[lane].y * 2 - 1}
+			aniso_dir2 := vmath.Vec2{sampled_aniso[lane].x * 2 - 1, sampled_aniso[lane].y * 2 - 1}
 			aniso_len2 := aniso_dir2.x * aniso_dir2.x + aniso_dir2.y * aniso_dir2.y
 			if aniso_len2 > 0 {
 				aniso_inv_len := 1 / math.sqrt(aniso_len2)
@@ -1601,18 +1672,18 @@ store_pbr_quad :: proc(
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
-	ambient_irradiance := vmath.Vec3f{shader.ambient, shader.ambient, shader.ambient}
-	irradiance: [4]vmath.Vec3f
-	env_specular: [4]vmath.Vec3f
-	dfg: [4]vmath.Vec2f
-	coat_light: [4]vmath.Vec3f
+	ambient_irradiance := vmath.Vec3{shader.ambient, shader.ambient, shader.ambient}
+	irradiance: [4]vmath.Vec3
+	env_specular: [4]vmath.Vec3
+	dfg: [4]vmath.Vec2
+	coat_light: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
 		irradiance[lane] = ambient_irradiance
 	}
 	if shader.environment != nil {
 		ibl := shader.environment
-		shading_normal: [4]vmath.Vec3f
-		view_direction: [4]vmath.Vec3f
+		shading_normal: [4]vmath.Vec3
+		view_direction: [4]vmath.Vec3
 		view_dot: [4]f32
 		rough: [4]f32
 		// SoA copies for the vector block below; invisible lanes hold zeros.
@@ -1841,7 +1912,7 @@ store_pbr_samples :: proc(
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
 ) {
-	u: [4]vmath.Vec2f
+	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
@@ -1851,8 +1922,12 @@ store_pbr_samples :: proc(
 }
 
 @(private = "file")
-draw_pbr_quad_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Pbr_Draw_Context)(user)
+draw_pbr_quad_emit :: proc(
+	user: ^Pbr_Draw_Context,
+	quad_x, quad_y: int,
+	quad: ^raster.Quad_Barycentrics,
+) {
+	ctx := user
 	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	store_pbr_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
 }
@@ -1876,6 +1951,7 @@ rasterize_prepared_pbr :: proc(
 		c      = tri.vertices[2],
 	}
 	raster.rasterize_triangle_quads(
+		Pbr_Draw_Context,
 		tri.setup,
 		fb.width,
 		fb.height,
@@ -1940,7 +2016,7 @@ draw_pbr_mesh :: proc(
 	mesh: ^assets.Mesh,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 ) -> bool {
 	local: SceneRenderDiagnostics_Local
 	triangle_count := len(mesh.indices) / 3

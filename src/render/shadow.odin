@@ -5,23 +5,23 @@ import "src:raster"
 import "src:vmath"
 
 Depth_Shader :: struct {
-	model_view_projection: vmath.Mat4f,
+	model_view_projection: vmath.Mat4,
 }
 
 depth_vertex :: proc(
 	user: rawptr,
-	position: vmath.Vec3f,
-	uv: vmath.Vec2f,
-	normal: vmath.Vec3f,
-	tangent: vmath.Vec4f,
+	position: vmath.Vec3,
+	uv: vmath.Vec2,
+	normal: vmath.Vec3,
+	tangent: vmath.Vec4,
 ) -> raster.Clip_Vertex {
 	shader := (^Depth_Shader)(user)
-	world := vmath.Vec4f{position.x, position.y, position.z, 1}
+	world := vmath.Vec4{position.x, position.y, position.z, 1}
 	return raster.Clip_Vertex{pos = vmath.mul(shader.model_view_projection, world)}
 }
 
 @(private)
-record_nothing :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {  }
+record_nothing :: proc(user: ^int, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {  }
 
 // Rasterizes one prepared triangle's depth into the plane, restricted to
 // `region`.
@@ -32,7 +32,17 @@ rasterize_shadow_setup :: proc(
 	region: raster.Raster_Region = raster.FULL_REGION,
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
-	raster.rasterize_triangle_quads(tri.setup, size, size, depth, nil, record_nothing, region, hiz)
+	raster.rasterize_triangle_quads(
+		int,
+		tri.setup,
+		size,
+		size,
+		depth,
+		nil,
+		record_nothing,
+		region,
+		hiz,
+	)
 }
 
 // Rasterizes `mesh` from the light's point of view into `shadow`.
@@ -40,11 +50,11 @@ rasterize_shadow_setup :: proc(
 // here (scoped to the visible camera pass). Returns false on a clip error.
 render_shadow_map :: proc(
 	shadow: ^Shadow_Map,
-	light_view_projection: vmath.Mat4f,
+	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
 	prepared: ^[dynamic]Prepared_Triangle,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 	double_sided: bool = false,
 ) -> bool {
 	shader := Depth_Shader {

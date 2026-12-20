@@ -7,12 +7,12 @@ import "core:strings"
 import "src:vmath"
 
 Mesh :: struct {
-	positions: [dynamic]vmath.Vec3f,
-	normals:   [dynamic]vmath.Vec3f,
-	uvs:       [dynamic]vmath.Vec2f,
-	uv1s:      [dynamic]vmath.Vec2f,
-	tangents:  [dynamic]vmath.Vec4f, // xyz tangent, w handedness (+1 / -1)
-	colors:    [dynamic]vmath.Vec4f,
+	positions: [dynamic]vmath.Vec3,
+	normals:   [dynamic]vmath.Vec3,
+	uvs:       [dynamic]vmath.Vec2,
+	uv1s:      [dynamic]vmath.Vec2,
+	tangents:  [dynamic]vmath.Vec4, // xyz tangent, w handedness (+1 / -1)
+	colors:    [dynamic]vmath.Vec4,
 	indices:   [dynamic]u32,
 }
 
@@ -130,22 +130,17 @@ resolve_obj_index :: proc(index: i32, count: int) -> (resolved: u32, err: Asset_
 	return u32(position), .None
 }
 
-@(private = "file")
-trim_obj :: proc(text: string) -> string {
-	return strings.trim(text, " \t\r\n")
-}
-
 @(private)
 Tangent_Pair :: struct {
-	direction, bitangent: vmath.Vec3f,
+	direction, bitangent: vmath.Vec3,
 }
 
 @(private)
-triangle_tangents :: proc(p0, p1, p2: vmath.Vec3f, uv0, uv1, uv2: vmath.Vec2f) -> Tangent_Pair {
+triangle_tangents :: proc(p0, p1, p2: vmath.Vec3, uv0, uv1, uv2: vmath.Vec2) -> Tangent_Pair {
 	edge1 := p1 - p0
 	edge2 := p2 - p0
-	delta1 := vmath.Vec2f{uv1.x - uv0.x, uv1.y - uv0.y}
-	delta2 := vmath.Vec2f{uv2.x - uv0.x, uv2.y - uv0.y}
+	delta1 := vmath.Vec2{uv1.x - uv0.x, uv1.y - uv0.y}
+	delta2 := vmath.Vec2{uv2.x - uv0.x, uv2.y - uv0.y}
 	denominator := delta1.x * delta2.y - delta2.x * delta1.y
 	if denominator == 0 {
 		return {}
@@ -167,16 +162,16 @@ triangle_tangents :: proc(p0, p1, p2: vmath.Vec3f, uv0, uv1, uv2: vmath.Vec2f) -
 }
 
 @(private)
-fallback_tangent :: proc(normal: vmath.Vec3f) -> vmath.Vec3f {
-	helper: vmath.Vec3f = abs(normal.y) < 0.99 ? {0, 1, 0} : {1, 0, 0}
+fallback_tangent :: proc(normal: vmath.Vec3) -> vmath.Vec3 {
+	helper: vmath.Vec3 = abs(normal.y) < 0.99 ? {0, 1, 0} : {1, 0, 0}
 	return vmath.normalize(vmath.cross(helper, normal))
 }
 
 @(private)
 compute_tangent_frames :: proc(mesh: ^Mesh) {
 	vertex_count := len(mesh.positions)
-	acc_tan := make([]vmath.Vec3f, vertex_count, context.temp_allocator)
-	acc_bit := make([]vmath.Vec3f, vertex_count, context.temp_allocator)
+	acc_tan := make([]vmath.Vec3, vertex_count, context.temp_allocator)
+	acc_bit := make([]vmath.Vec3, vertex_count, context.temp_allocator)
 	for base := 0; base + 3 <= len(mesh.indices); base += 3 {
 		i0 := int(mesh.indices[base])
 		i1 := int(mesh.indices[base + 1])
@@ -208,7 +203,7 @@ compute_tangent_frames :: proc(mesh: ^Mesh) {
 		if vmath.dot(vmath.cross(normal, tangent), acc_bit[vertex]) < 0 {
 			handedness = -1
 		}
-		append(&mesh.tangents, vmath.Vec4f{tangent.x, tangent.y, tangent.z, handedness})
+		append(&mesh.tangents, vmath.Vec4{tangent.x, tangent.y, tangent.z, handedness})
 	}
 }
 
@@ -233,9 +228,9 @@ parse_obj_buffer :: proc(
 @(private = "file")
 parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -> Asset_Error {
 	context.allocator = allocator
-	source_positions: [dynamic]vmath.Vec3f
-	source_normals: [dynamic]vmath.Vec3f
-	source_uvs: [dynamic]vmath.Vec2f
+	source_positions: [dynamic]vmath.Vec3
+	source_normals: [dynamic]vmath.Vec3
+	source_uvs: [dynamic]vmath.Vec2
 
 	defer delete(source_positions)
 	defer delete(source_normals)
@@ -248,8 +243,8 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		raw: Raw_Face_Index,
 		mesh: ^Mesh,
 		unified: ^map[Obj_Vertex_Key]u32,
-		source_positions, source_normals: []vmath.Vec3f,
-		source_uvs: []vmath.Vec2f,
+		source_positions, source_normals: []vmath.Vec3,
+		source_uvs: []vmath.Vec2,
 	) -> (
 		u32,
 		Asset_Error,
@@ -277,20 +272,8 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		return index, .None
 	}
 
-	lines := strings.split_lines(content)
-	defer delete(lines)
-	for raw_line in lines {
-		line := trim_obj(raw_line)
-		if line == "" || line[0] == '#' {
-			continue
-		}
-		if hash := strings.index_byte(line, '#'); hash >= 0 {
-			line = trim_obj(line[:hash])
-		}
-		if line == "" {
-			continue
-		}
-
+	rest := content
+	for line, ok := next_text_line(&rest); ok; line, ok = next_text_line(&rest) {
 		tokens := strings.fields_proc(line, is_obj_space, context.temp_allocator)
 		keyword := tokens[0]
 		args := tokens[1:]
@@ -306,7 +289,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 			if !x_ok || !y_ok || !z_ok {
 				return .MalformedVertex
 			}
-			append(&source_positions, vmath.Vec3f{x, y, z})
+			append(&source_positions, vmath.Vec3{x, y, z})
 		case "vt":
 			if len(args) < 2 {
 				return .MalformedVertex
@@ -317,7 +300,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 			if !u_ok || !v_ok {
 				return .MalformedVertex
 			}
-			append(&source_uvs, vmath.Vec2f{u, v})
+			append(&source_uvs, vmath.Vec2{u, v})
 		case "vn":
 			if len(args) < 3 {
 				return .MalformedVertex
@@ -329,7 +312,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 			if !x_ok || !y_ok || !z_ok {
 				return .MalformedVertex
 			}
-			append(&source_normals, vmath.Vec3f{x, y, z})
+			append(&source_normals, vmath.Vec3{x, y, z})
 		case "f":
 			face: [dynamic]u32
 			defer delete(face)

@@ -1,6 +1,5 @@
 package render
 
-import simd "core:simd"
 import "core:slice"
 import "src:memory"
 import "src:raster"
@@ -15,11 +14,11 @@ import "src:vmath"
 // (only PBR normal perturbation does), so the deferred diffuse G-buffer
 // skips interpolating and storing it.
 Deferred_Diffuse_Sample :: struct {
-	uv:     vmath.Vec2f,
-	normal: vmath.Vec3f,
-	light:  vmath.Vec4f,
-	color:  vmath.Vec4f,
-	uv1:    vmath.Vec2f,
+	uv:     vmath.Vec2,
+	normal: vmath.Vec3,
+	light:  vmath.Vec4,
+	color:  vmath.Vec4,
+	uv1:    vmath.Vec2,
 }
 
 @(private = "file")
@@ -27,19 +26,35 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Deferred_Diffuse_Sample {
-	w0 := simd.f32x4{lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
-	w1 := simd.f32x4{lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
-	w2 := simd.f32x4{lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
-	lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
-		return transmute([4]f32)(simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2)
-	}
+	w0, w1, w2 := floor_quad_weights(lanes)
+	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
+	uvy := floor_quad_lerp4(
+		a.attrs[ATTR_UV + 1],
+		b.attrs[ATTR_UV + 1],
+		c.attrs[ATTR_UV + 1],
+		w0,
+		w1,
+		w2,
+	)
 
-	uvx := lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := lerp4(a.attrs[ATTR_UV + 1], b.attrs[ATTR_UV + 1], c.attrs[ATTR_UV + 1], w0, w1, w2)
-	u1x := lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := lerp4(a.attrs[ATTR_UV1 + 1], b.attrs[ATTR_UV1 + 1], c.attrs[ATTR_UV1 + 1], w0, w1, w2)
-	nx := lerp4(a.attrs[ATTR_NORMAL], b.attrs[ATTR_NORMAL], c.attrs[ATTR_NORMAL], w0, w1, w2)
-	ny := lerp4(
+	u1x := floor_quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
+	u1y := floor_quad_lerp4(
+		a.attrs[ATTR_UV1 + 1],
+		b.attrs[ATTR_UV1 + 1],
+		c.attrs[ATTR_UV1 + 1],
+		w0,
+		w1,
+		w2,
+	)
+	nx := floor_quad_lerp4(
+		a.attrs[ATTR_NORMAL],
+		b.attrs[ATTR_NORMAL],
+		c.attrs[ATTR_NORMAL],
+		w0,
+		w1,
+		w2,
+	)
+	ny := floor_quad_lerp4(
 		a.attrs[ATTR_NORMAL + 1],
 		b.attrs[ATTR_NORMAL + 1],
 		c.attrs[ATTR_NORMAL + 1],
@@ -47,7 +62,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	nz := lerp4(
+	nz := floor_quad_lerp4(
 		a.attrs[ATTR_NORMAL + 2],
 		b.attrs[ATTR_NORMAL + 2],
 		c.attrs[ATTR_NORMAL + 2],
@@ -55,9 +70,15 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-
-	lx := lerp4(a.attrs[ATTR_LIGHT], b.attrs[ATTR_LIGHT], c.attrs[ATTR_LIGHT], w0, w1, w2)
-	ly := lerp4(
+	lx := floor_quad_lerp4(
+		a.attrs[ATTR_LIGHT],
+		b.attrs[ATTR_LIGHT],
+		c.attrs[ATTR_LIGHT],
+		w0,
+		w1,
+		w2,
+	)
+	ly := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 1],
 		b.attrs[ATTR_LIGHT + 1],
 		c.attrs[ATTR_LIGHT + 1],
@@ -65,7 +86,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	lz := lerp4(
+	lz := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 2],
 		b.attrs[ATTR_LIGHT + 2],
 		c.attrs[ATTR_LIGHT + 2],
@@ -73,7 +94,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	lw := lerp4(
+	lw := floor_quad_lerp4(
 		a.attrs[ATTR_LIGHT + 3],
 		b.attrs[ATTR_LIGHT + 3],
 		c.attrs[ATTR_LIGHT + 3],
@@ -81,9 +102,15 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-
-	cr := lerp4(a.attrs[ATTR_COLOR], b.attrs[ATTR_COLOR], c.attrs[ATTR_COLOR], w0, w1, w2)
-	cg := lerp4(
+	cr := floor_quad_lerp4(
+		a.attrs[ATTR_COLOR],
+		b.attrs[ATTR_COLOR],
+		c.attrs[ATTR_COLOR],
+		w0,
+		w1,
+		w2,
+	)
+	cg := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 1],
 		b.attrs[ATTR_COLOR + 1],
 		c.attrs[ATTR_COLOR + 1],
@@ -91,7 +118,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	cb := lerp4(
+	cb := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 2],
 		b.attrs[ATTR_COLOR + 2],
 		c.attrs[ATTR_COLOR + 2],
@@ -99,7 +126,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	ca := lerp4(
+	ca := floor_quad_lerp4(
 		a.attrs[ATTR_COLOR + 3],
 		b.attrs[ATTR_COLOR + 3],
 		c.attrs[ATTR_COLOR + 3],
@@ -107,37 +134,8 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 		w1,
 		w2,
 	)
-	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
-		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
-	}
-	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
-	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
-		cg = {
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
-	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
-		cb = {
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
-	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
-		ca = {
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-		}
-	}
 
+	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -153,13 +151,13 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 
 Deferred_Diffuse_Buffer :: struct {
 	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Deferred_Diffuse_Sample,
-	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2f,
+	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2,
 	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
 }
 
 Deferred_Pbr_Buffer :: struct {
 	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Pbr_Sample,
-	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2f,
+	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2,
 	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
 }
 
@@ -194,10 +192,14 @@ Deferred_Pbr_Geometry_Ctx :: struct {
 }
 
 @(private = "file")
-gbuffer_diffuse_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Deferred_Diffuse_Geometry_Ctx)(user)
+gbuffer_diffuse_emit :: proc(
+	user: ^Deferred_Diffuse_Geometry_Ctx,
+	quad_x, quad_y: int,
+	quad: ^raster.Quad_Barycentrics,
+) {
+	ctx := user
 	samples := floor_interpolate_deferred_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	u: [4]vmath.Vec2f
+	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
@@ -220,10 +222,14 @@ gbuffer_diffuse_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Qu
 }
 
 @(private = "file")
-gbuffer_pbr_emit :: proc(user: rawptr, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := (^Deferred_Pbr_Geometry_Ctx)(user)
+gbuffer_pbr_emit :: proc(
+	user: ^Deferred_Pbr_Geometry_Ctx,
+	quad_x, quad_y: int,
+	quad: ^raster.Quad_Barycentrics,
+) {
+	ctx := user
 	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	u: [4]vmath.Vec2f
+	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
 	}
@@ -265,6 +271,7 @@ rasterize_prepared_deferred_diffuse :: proc(
 		buffer   = buffer,
 	}
 	raster.rasterize_triangle_quads(
+		Deferred_Diffuse_Geometry_Ctx,
 		tri.setup,
 		fb.width,
 		fb.height,
@@ -292,6 +299,7 @@ rasterize_prepared_deferred_pbr :: proc(
 		buffer   = buffer,
 	}
 	raster.rasterize_triangle_quads(
+		Deferred_Pbr_Geometry_Ctx,
 		tri.setup,
 		fb.width,
 		fb.height,
@@ -321,7 +329,7 @@ shade_deferred_diffuse_tile :: proc(
 		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
 			mask: u32
 			samples: [4]Diffuse_Sample
-			lane_uvs: [4][4]vmath.Vec2f
+			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
 				ly := gy * 2 + (lane >> 1)
@@ -348,7 +356,7 @@ shade_deferred_diffuse_tile :: proc(
 			quad_y := region.min_y + gy * 2
 
 			group_mask: [4]u32
-			group_uvs: [4][4]vmath.Vec2f
+			group_uvs: [4][4]vmath.Vec2
 			group_first: [4]int
 			group_count := 0
 			for lane in 0 ..< 4 {
@@ -410,7 +418,7 @@ shade_deferred_pbr_tile :: proc(
 		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
 			mask: u32
 			samples: [4]Pbr_Sample
-			lane_uvs: [4][4]vmath.Vec2f
+			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
 				ly := gy * 2 + (lane >> 1)
@@ -429,7 +437,7 @@ shade_deferred_pbr_tile :: proc(
 			quad_y := region.min_y + gy * 2
 
 			group_mask: [4]u32
-			group_uvs: [4][4]vmath.Vec2f
+			group_uvs: [4][4]vmath.Vec2
 			group_first: [4]int
 			group_count := 0
 			for lane in 0 ..< 4 {

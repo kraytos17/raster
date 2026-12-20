@@ -7,9 +7,9 @@ import "src:memory"
 import "src:vmath"
 
 FREE_LOOK_CAMERA :: struct {
-	position:   vmath.Vec3f,
+	position:   vmath.Vec3,
 	yaw, pitch: f32,
-	focus:      vmath.Vec3f,
+	focus:      vmath.Vec3,
 	has_focus:  bool,
 	fov_y:      f32,
 	near_plane: f32,
@@ -17,7 +17,7 @@ FREE_LOOK_CAMERA :: struct {
 }
 
 free_look_camera_from_forward :: proc(
-	position, forward: vmath.Vec3f,
+	position, forward: vmath.Vec3,
 	fov_y, near_plane, far_plane: f32,
 ) -> FREE_LOOK_CAMERA {
 	return {
@@ -52,7 +52,7 @@ render_scene_diffuse :: proc(
 	shadows_enabled: bool,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 ) -> bool {
 	if diagnostics != nil {
 		diagnostics_reset(diagnostics)
@@ -62,7 +62,7 @@ render_scene_diffuse :: proc(
 	}
 
 	lod_point := lod
-	if lod_point == (vmath.Vec3f{}) {
+	if lod_point == (vmath.Vec3{}) {
 		lod_point = camera.position
 	}
 
@@ -71,28 +71,28 @@ render_scene_diffuse :: proc(
 	slice.fill(fb.depth, 0)
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
 	cosine_pitch := math.cos(camera.pitch)
-	direction := vmath.Vec3f {
+	direction := vmath.Vec3 {
 		math.sin(camera.yaw) * cosine_pitch,
 		math.sin(camera.pitch),
 		-math.cos(camera.yaw) * cosine_pitch,
 	}
 
-	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
-	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
+	camera_up: vmath.Vec3 = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	view := vmath.look_at(camera.position, camera.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
 	fov_y := camera.fov_y if camera.fov_y > 0 else SCENE_FOV_Y
 	near_plane := camera.near_plane if camera.near_plane > 0 else SCENE_NEAR
 	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
-	projection := vmath.perspective_reverse_z4f(fov_y, aspect, near_plane, far_plane)
-	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
-	light_eye := vmath.Vec3f {
+	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
+	sun := vmath.normalize(vmath.Vec3{0, 3, 4})
+	light_eye := vmath.Vec3 {
 		sun.x * SHADOW_EYE_DISTANCE,
 		sun.y * SHADOW_EYE_DISTANCE,
 		sun.z * SHADOW_EYE_DISTANCE,
 	}
 
-	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
-	light_projection := vmath.ortho_reverse_z4f(
+	light_view := vmath.look_at(light_eye, {0, 0, 0}, {0, 1, 0})
+	light_projection := vmath.ortho_reverse_z(
 		-SHADOW_HALF_EXTENT,
 		SHADOW_HALF_EXTENT,
 		-SHADOW_HALF_EXTENT,

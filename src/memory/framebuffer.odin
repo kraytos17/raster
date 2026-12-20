@@ -22,7 +22,7 @@ Framebuffer :: struct {
 	allocator:     mem.Allocator,
 }
 
-@(private)
+@(private = "file")
 alloc_aligned :: proc($T: typeid, count: int, allocator: mem.Allocator) -> ([]T, bool) {
 	size, overflowed := intrinsics.overflow_mul(count, size_of(T))
 	if overflowed {
@@ -36,7 +36,7 @@ alloc_aligned :: proc($T: typeid, count: int, allocator: mem.Allocator) -> ([]T,
 	return ([^]T)(raw_data(bytes))[:count], true
 }
 
-@(private)
+@(private = "file")
 alloc_filled_planes :: proc(pixel_count: int, allocator: mem.Allocator) -> ([]u32, []f32, bool) {
 	color, color_ok := alloc_aligned(u32, pixel_count, allocator)
 	if !color_ok {
@@ -90,16 +90,24 @@ framebuffer_init_ex :: proc(
 	}
 
 	hdr: []f32
+	success := false
+	defer if !success {
+		mem.free(raw_data(color), allocator)
+		mem.free(raw_data(depth), allocator)
+		if hdr != nil {
+			mem.free(raw_data(hdr), allocator)
+		}
+	}
 	if use_hdr {
 		hdr_ok: bool
 		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, allocator)
 		if !hdr_ok {
-			mem.free(raw_data(color), allocator)
-			mem.free(raw_data(depth), allocator)
 			return {}, .Out_Of_Memory
 		}
 		slice.fill(hdr, f32(0))
 	}
+
+	success = true
 	return Framebuffer {
 			width = width,
 			height = height,
@@ -144,18 +152,22 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 	}
 
 	hdr: []f32
+	success := false
+	defer if !success {
+		mem.free(raw_data(color), fb.allocator)
+		mem.free(raw_data(depth), fb.allocator)
+		if hdr != nil {
+			mem.free(raw_data(hdr), fb.allocator)
+		}
+	}
 	if fb.hdr != nil {
 		if pixel_count > max(int) / 3 {
-			mem.free(raw_data(color), fb.allocator)
-			mem.free(raw_data(depth), fb.allocator)
 			return .Out_Of_Memory
 		}
 
 		hdr_ok: bool
 		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, fb.allocator)
 		if !hdr_ok {
-			mem.free(raw_data(color), fb.allocator)
-			mem.free(raw_data(depth), fb.allocator)
 			return .Out_Of_Memory
 		}
 		slice.fill(hdr, f32(0))
@@ -167,6 +179,7 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 	fb.color = color
 	fb.depth = depth
 	fb.hdr = hdr
+	success = true
 	return .None
 }
 
@@ -225,7 +238,7 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 	}
 }
 
-@(private)
+@(private = "file")
 aces_tonemap :: proc(x: f32) -> f32 {
 	return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
 }

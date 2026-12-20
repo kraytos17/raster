@@ -1,10 +1,9 @@
 package wide
 
+import "core:math/linalg"
 import simd "core:simd"
 import "core:sync"
 import "core:sys/info"
-
-foreign import libm "system:m"
 
 @(private)
 _avx2_once: sync.Once
@@ -32,11 +31,6 @@ barycentric_weights8 :: proc(e1, e2: simd.f32x8, inv_area: f32) -> (w0, w1, w2: 
 	w1 = e2 * inv_area
 	w2 = 1 - (w0 + w1)
 	return w0, w1, w2
-}
-
-@(private = "file")
-foreign libm {
-	exp2f :: proc "c" (x: f32) -> f32 ---
 }
 
 // Four-lane quad math with the exact scalar operation order per lane, so
@@ -162,7 +156,7 @@ brdf_dfg4 :: proc(view_dot, roughness: simd.f32x4) -> (dfg_x, dfg_y: simd.f32x4)
 	exponent := transmute([4]f32)(-9.28 * nv)
 	fitted: [4]f32
 	for lane in 0 ..< 4 {
-		fitted[lane] = exp2f(exponent[lane])
+		fitted[lane] = linalg.exp2(exponent[lane])
 	}
 
 	exp_fit := transmute(simd.f32x4)fitted

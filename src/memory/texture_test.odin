@@ -134,7 +134,7 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 				ref := texture_sample_trilinear_linear(&tex, u[lane], v[lane], 0)
 				testing.expectf(
 					t,
-					rgb[lane] == vmath.Vec3f{ref.x, ref.y, ref.z},
+					rgb[lane] == vmath.Vec3{ref.x, ref.y, ref.z},
 					"lane %d space %v modes %v: got %v want %v",
 					lane,
 					space,
@@ -283,7 +283,7 @@ test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
 	}
 	got := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
 
-	expected: [4]vmath.Vec3f
+	expected: [4]vmath.Vec3
 	for i in 0 ..< 16 {
 		off_x := ((f32(i) + 0.5) / 16 - 0.5) * 0.25
 		u_off: [4]f32
@@ -438,10 +438,10 @@ test_mip_chain_reaches_1x1_and_nearest_wraps :: proc(t: ^testing.T) {
 
 @(test)
 test_quad_uv_derivatives_are_exact_for_axis_aligned_quad :: proc(t: ^testing.T) {
-	uv := [4]vmath.Vec2f{{0, 0}, {0.25, 0}, {0, 0.5}, {0.25, 0.5}}
+	uv := [4]vmath.Vec2{{0, 0}, {0.25, 0}, {0, 0.5}, {0.25, 0.5}}
 	d := quad_derivatives(uv)
-	testing.expect_value(t, d.duv_dx, vmath.Vec2f{0.25, 0})
-	testing.expect_value(t, d.duv_dy, vmath.Vec2f{0, 0.5})
+	testing.expect_value(t, d.duv_dx, vmath.Vec2{0.25, 0})
+	testing.expect_value(t, d.duv_dy, vmath.Vec2{0, 0.5})
 }
 
 @(test)
@@ -516,7 +516,7 @@ test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
 				ref := texture_sample_trilinear_linear(&tex, u[lane], v[lane], lod)
 				testing.expectf(
 					t,
-					rgb[lane] == vmath.Vec3f{ref.x, ref.y, ref.z},
+					rgb[lane] == vmath.Vec3{ref.x, ref.y, ref.z},
 					"lane %d lod %v space %v: got %v want %v",
 					lane,
 					lod,
@@ -577,7 +577,7 @@ test_rgb_quad4_per_lane_lod_matches_scalar :: proc(t: ^testing.T) {
 			scalar := texture_sample_trilinear_linear(&tex, u[lane], v[lane], lods[lane])
 			testing.expectf(
 				t,
-				quad[lane] == vmath.Vec3f{scalar.x, scalar.y, scalar.z},
+				quad[lane] == vmath.Vec3{scalar.x, scalar.y, scalar.z},
 				"lane %d space %v: got %v want %v",
 				lane,
 				space,

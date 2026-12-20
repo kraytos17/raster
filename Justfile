@@ -34,6 +34,7 @@ test:
 	{{ odin }} test src/pbr {{ collection }}
 	{{ odin }} test src/wide {{ collection }}
 	{{ odin }} test src/terminal {{ collection }}
+	{{ odin }} test src/main {{ collection }}
 
 # Run one package's tests: `just test-one render`, `just test-one assets`.
 test-one pkg:

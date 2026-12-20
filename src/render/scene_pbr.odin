@@ -17,9 +17,9 @@ Punctual_Kind :: enum u8 {
 }
 
 Punctual_Light :: struct {
-	radiance:     vmath.Vec3f,
-	position:     vmath.Vec3f,
-	direction:    vmath.Vec3f,
+	radiance:     vmath.Vec3,
+	position:     vmath.Vec3,
+	direction:    vmath.Vec3,
 	range:        f32,
 	inner_cosine: f32,
 	outer_cosine: f32,
@@ -31,8 +31,8 @@ MAX_PUNCTUAL_LIGHTS :: 8
 authored_sun :: proc(
 	lights: []assets.Gltf_Light,
 ) -> (
-	toward: vmath.Vec3f,
-	radiance: vmath.Vec3f,
+	toward: vmath.Vec3,
+	radiance: vmath.Vec3,
 	found: bool,
 ) {
 	for light in lights {
@@ -69,22 +69,22 @@ Pbr_Scene_Textures :: struct {
 // (no shadow map bound yet).
 Pbr_Draw_State :: struct {
 	shader:                Floor_Shader,
-	light_view_projection: vmath.Mat4f,
+	light_view_projection: vmath.Mat4,
 }
 
 // Fixed sun light rig (camera-independent): light view-projection matrix
 // shared by serial and tiled shadow rendering.
-scene_light_view_projection :: proc(sun_toward: vmath.Vec3f = {}) -> vmath.Mat4f {
+scene_light_view_projection :: proc(sun_toward: vmath.Vec3 = {}) -> vmath.Mat4 {
 	sun :=
-		vmath.length_squared(sun_toward) > 0 ? vmath.normalize(sun_toward) : vmath.normalize(vmath.Vec3f{0, 3, 4})
-	light_eye := vmath.Vec3f {
+		vmath.length_squared(sun_toward) > 0 ? vmath.normalize(sun_toward) : vmath.normalize(vmath.Vec3{0, 3, 4})
+	light_eye := vmath.Vec3 {
 		sun.x * SHADOW_EYE_DISTANCE,
 		sun.y * SHADOW_EYE_DISTANCE,
 		sun.z * SHADOW_EYE_DISTANCE,
 	}
 
-	light_view := vmath.look_at4f(light_eye, {0, 0, 0}, {0, 1, 0})
-	light_projection := vmath.ortho_reverse_z4f(
+	light_view := vmath.look_at(light_eye, {0, 0, 0}, {0, 1, 0})
+	light_projection := vmath.ortho_reverse_z(
 		-SHADOW_HALF_EXTENT,
 		SHADOW_HALF_EXTENT,
 		-SHADOW_HALF_EXTENT,
@@ -230,21 +230,21 @@ pbr_draw_state :: proc(
 
 	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
 	cosine_pitch := math.cos(camera.pitch)
-	direction := vmath.Vec3f {
+	direction := vmath.Vec3 {
 		math.sin(camera.yaw) * cosine_pitch,
 		math.sin(camera.pitch),
 		-math.cos(camera.yaw) * cosine_pitch,
 	}
 
-	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
-	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
+	camera_up: vmath.Vec3 = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	view := vmath.look_at(camera.position, camera.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
 	fov_y := camera.fov_y if camera.fov_y > 0 else SCENE_FOV_Y
 	near_plane := camera.near_plane if camera.near_plane > 0 else SCENE_NEAR
 	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
-	projection := vmath.perspective_reverse_z4f(fov_y, aspect, near_plane, far_plane)
-	sun_toward := vmath.normalize(vmath.Vec3f{0, 3, 4})
-	sun_radiance := vmath.Vec3f{SCENE_SUN_SCALE, SCENE_SUN_SCALE, SCENE_SUN_SCALE}
+	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
+	sun_toward := vmath.normalize(vmath.Vec3{0, 3, 4})
+	sun_radiance := vmath.Vec3{SCENE_SUN_SCALE, SCENE_SUN_SCALE, SCENE_SUN_SCALE}
 	sun_scale: f32 = SCENE_SUN_SCALE
 	punctual: [MAX_PUNCTUAL_LIGHTS]Punctual_Light
 	punctual_count := 0
@@ -337,7 +337,7 @@ render_scene_pbr :: proc(
 	shading: Floor_Shading,
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3f = {},
+	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
@@ -348,7 +348,7 @@ render_scene_pbr :: proc(
 	}
 
 	lod_point := lod
-	if lod_point == (vmath.Vec3f{}) {
+	if lod_point == (vmath.Vec3{}) {
 		lod_point = camera.position
 	}
 

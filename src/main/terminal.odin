@@ -195,8 +195,8 @@ run_terminal :: proc(
 
 		terminal.input_tick(&parser, &keys)
 		step := render.free_look_movement_speed(camera) * (1.0 / 30.0)
-		forward := vmath.Vec3f{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
-		right := vmath.Vec3f{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
+		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
+		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
 		for key in keys {
 			switch key {
 			case .Quit:

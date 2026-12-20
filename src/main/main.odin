@@ -32,6 +32,37 @@ App_Scene :: struct {
 	variant_index: int,
 }
 
+Variant_Resolve :: enum {
+	Ok,
+	Index_Out_Of_Range,
+	Unknown_Name,
+}
+
+@(private)
+resolve_variant_arg :: proc(
+	arg: string,
+	names: []string,
+) -> (
+	index: int,
+	result: Variant_Resolve,
+) {
+	if arg == "" {
+		return -1, .Ok
+	}
+	if parsed, ok_parse := strconv.parse_int(arg); ok_parse {
+		if parsed < 0 || parsed >= len(names) {
+			return -1, .Index_Out_Of_Range
+		}
+		return parsed, .Ok
+	}
+	for name, name_index in names {
+		if name == arg {
+			return name_index, .Ok
+		}
+	}
+	return -1, .Unknown_Name
+}
+
 bind_gltf_submesh_textures :: proc(
 	material: ^assets.Loaded_Pbr_Material,
 	textures: ^render.Pbr_Scene_Textures,
@@ -238,10 +269,7 @@ render_app_scene :: proc(
 	)
 }
 
-framed_camera_from_bounds :: proc(
-	mins, maxs: vmath.Vec3f,
-	aspect: f32,
-) -> render.FREE_LOOK_CAMERA {
+framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> render.FREE_LOOK_CAMERA {
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(render.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * aspect
@@ -410,25 +438,18 @@ main :: proc() {
 			return
 		}
 		if variant_arg != "" {
-			if parsed, ok_parse := strconv.parse_int(variant_arg); ok_parse {
-				if parsed < 0 || parsed >= len(variant_names) {
-					fmt.eprintln(fmt.tprintf("raster-odin: variant index out of range: %s", variant_arg))
-					return
-				}
-				variant_index = parsed
-			} else {
-				found_variant := false
-				for name, name_index in variant_names {
-					if name == variant_arg {
-						variant_index = name_index
-						found_variant = true
-						break
-					}
-				}
-				if !found_variant {
-					fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", variant_arg))
-					return
-				}
+			resolved_index, resolve_result := resolve_variant_arg(variant_arg, variant_names[:])
+			switch resolve_result {
+			case .Index_Out_Of_Range:
+				fmt.eprintln(
+					fmt.tprintf("raster-odin: variant index out of range: %s", variant_arg),
+				)
+				return
+			case .Unknown_Name:
+				fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", variant_arg))
+				return
+			case .Ok:
+				variant_index = resolved_index
 			}
 		}
 
@@ -595,8 +616,8 @@ main :: proc() {
 		frame_dt := clamp(f32(f64(now - previous_ns) * 1e-9), 0, MAX_FRAME_DT)
 		previous_ns = now
 		keys := sdl3.GetKeyboardState(nil)
-		forward := vmath.Vec3f{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
-		right := vmath.Vec3f{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
+		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
+		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
 		speed := render.free_look_movement_speed(camera) * frame_dt
 		if keys[int(sdl3.Scancode.W)] {
 			camera.position = camera.position + forward * speed

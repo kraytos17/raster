@@ -5,7 +5,7 @@ import "core:testing"
 import "src:vmath"
 
 @(private = "file")
-make_vertex :: proc(pos: vmath.Vec4f, uv: [2]f32 = {}, color: [3]f32 = {}) -> Clip_Vertex {
+make_vertex :: proc(pos: vmath.Vec4, uv: [2]f32 = {}, color: [3]f32 = {}) -> Clip_Vertex {
 	v := Clip_Vertex {
 		pos = pos,
 	}
@@ -19,7 +19,7 @@ make_vertex :: proc(pos: vmath.Vec4f, uv: [2]f32 = {}, color: [3]f32 = {}) -> Cl
 }
 
 @(private = "file")
-inside_all_planes :: proc(p: vmath.Vec4f) -> bool {
+inside_all_planes :: proc(p: vmath.Vec4) -> bool {
 	for plane in Clip_Plane {
 		if clip_plane_distance(p, plane) < 0 {
 			return false
@@ -29,7 +29,7 @@ inside_all_planes :: proc(p: vmath.Vec4f) -> bool {
 }
 
 @(private = "file")
-near_vec4 :: proc(a, b: vmath.Vec4f, eps: f32 = 1e-6) -> bool {
+near_vec4 :: proc(a, b: vmath.Vec4, eps: f32 = 1e-6) -> bool {
 	return(
 		abs(a.x - b.x) < eps &&
 		abs(a.y - b.y) < eps &&
@@ -54,7 +54,7 @@ test_clipper_trivially_accepts_in_frustum :: proc(t: ^testing.T) {
 
 @(test)
 test_clipper_trivially_rejects_each_plane :: proc(t: ^testing.T) {
-	outside := [CLIP_PLANE_COUNT]vmath.Vec4f {
+	outside := [CLIP_PLANE_COUNT]vmath.Vec4 {
 		{-2, 0, 0.5, 1}, // left
 		{2, 0, 0.5, 1}, // right
 		{0, -2, 0.5, 1}, // bottom
@@ -73,7 +73,7 @@ test_clipper_trivially_rejects_each_plane :: proc(t: ^testing.T) {
 @(test)
 test_clipper_intersects_every_canonical_plane :: proc(t: ^testing.T) {
 	Crossing :: struct {
-		outside, inside_a, inside_b, expected: vmath.Vec4f,
+		outside, inside_a, inside_b, expected: vmath.Vec4,
 	}
 	cases := [CLIP_PLANE_COUNT]Crossing {
 		{{-2, 0, 0.5, 1}, {0, -0.5, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-1, -0.25, 0.5, 1}},

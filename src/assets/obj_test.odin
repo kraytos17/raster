@@ -23,7 +23,7 @@ f 1/1/1 2/2/2 3/3/3
 	defer mesh_destroy(&mesh)
 	testing.expect_value(t, len(mesh.tangents), 3)
 	for tangent in mesh.tangents {
-		testing.expect_value(t, tangent, vmath.Vec4f{1, 0, 0, 1})
+		testing.expect_value(t, tangent, vmath.Vec4{1, 0, 0, 1})
 	}
 }
 
@@ -49,9 +49,9 @@ f 1/1/1 2/2/2 3/3/3
 	testing.expect_value(t, len(mesh.tangents), 3)
 	for tangent in mesh.tangents {
 		testing.expect_value(t, tangent.w, f32(1))
-		xyz := vmath.Vec3f{tangent.x, tangent.y, tangent.z}
+		xyz := vmath.Vec3{tangent.x, tangent.y, tangent.z}
 		testing.expect_value(t, vmath.length_squared(xyz), f32(1))
-		testing.expect_value(t, vmath.dot(xyz, vmath.Vec3f{0, 0, 1}), f32(0))
+		testing.expect_value(t, vmath.dot(xyz, vmath.Vec3{0, 0, 1}), f32(0))
 	}
 }
 

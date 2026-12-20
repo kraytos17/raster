@@ -10,10 +10,10 @@ import "src:vmath"
 @(private = "file")
 make_deferred_test_mesh :: proc(allocator := context.allocator) -> assets.Mesh {
 	mesh := assets.Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, allocator),
-		tangents  = make([dynamic]vmath.Vec4f, 0, allocator),
+		positions = make([dynamic]vmath.Vec3, 0, allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
+		tangents  = make([dynamic]vmath.Vec4, 0, allocator),
 		indices   = make([dynamic]u32, 0, allocator),
 	}
 	layers := [4]f32{0, -0.5, -1, -1.5}
@@ -21,31 +21,25 @@ make_deferred_test_mesh :: proc(allocator := context.allocator) -> assets.Mesh {
 		base := u32(len(mesh.positions))
 		append(
 			&mesh.positions,
-			vmath.Vec3f{-1.5, -1.5, z},
-			vmath.Vec3f{1.5, -1.5, z},
-			vmath.Vec3f{1.5, 1.5, z},
-			vmath.Vec3f{-1.5, 1.5, z},
+			vmath.Vec3{-1.5, -1.5, z},
+			vmath.Vec3{1.5, -1.5, z},
+			vmath.Vec3{1.5, 1.5, z},
+			vmath.Vec3{-1.5, 1.5, z},
 		)
 		append(
 			&mesh.normals,
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
-			vmath.Vec3f{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
+			vmath.Vec3{0, 0, 1},
 		)
-		append(
-			&mesh.uvs,
-			vmath.Vec2f{0, 0},
-			vmath.Vec2f{1, 0},
-			vmath.Vec2f{1, 1},
-			vmath.Vec2f{0, 1},
-		)
+		append(&mesh.uvs, vmath.Vec2{0, 0}, vmath.Vec2{1, 0}, vmath.Vec2{1, 1}, vmath.Vec2{0, 1})
 		append(
 			&mesh.tangents,
-			vmath.Vec4f{1, 0, 0, 1},
-			vmath.Vec4f{1, 0, 0, 1},
-			vmath.Vec4f{1, 0, 0, 1},
-			vmath.Vec4f{1, 0, 0, 1},
+			vmath.Vec4{1, 0, 0, 1},
+			vmath.Vec4{1, 0, 0, 1},
+			vmath.Vec4{1, 0, 0, 1},
+			vmath.Vec4{1, 0, 0, 1},
 		)
 		append(&mesh.indices, base, base + 1, base + 2, base, base + 2, base + 3)
 	}
@@ -298,12 +292,12 @@ test_tiled_hdr_matches_forward_deferred :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-make_shadow_quad :: proc(center: vmath.Vec3f, half_w, half_h: f32) -> assets.Mesh {
+make_shadow_quad :: proc(center: vmath.Vec3, half_w, half_h: f32) -> assets.Mesh {
 	mesh := assets.Mesh {
-		positions = make([dynamic]vmath.Vec3f, 0, context.allocator),
-		normals   = make([dynamic]vmath.Vec3f, 0, context.allocator),
-		uvs       = make([dynamic]vmath.Vec2f, 0, context.allocator),
-		tangents  = make([dynamic]vmath.Vec4f, 0, context.allocator),
+		positions = make([dynamic]vmath.Vec3, 0, context.allocator),
+		normals   = make([dynamic]vmath.Vec3, 0, context.allocator),
+		uvs       = make([dynamic]vmath.Vec2, 0, context.allocator),
+		tangents  = make([dynamic]vmath.Vec4, 0, context.allocator),
 		indices   = make([dynamic]u32, 0, context.allocator),
 	}
 	append(
@@ -315,18 +309,18 @@ make_shadow_quad :: proc(center: vmath.Vec3f, half_w, half_h: f32) -> assets.Mes
 	)
 	append(
 		&mesh.normals,
-		vmath.Vec3f{0, 0, 1},
-		vmath.Vec3f{0, 0, 1},
-		vmath.Vec3f{0, 0, 1},
-		vmath.Vec3f{0, 0, 1},
+		vmath.Vec3{0, 0, 1},
+		vmath.Vec3{0, 0, 1},
+		vmath.Vec3{0, 0, 1},
+		vmath.Vec3{0, 0, 1},
 	)
-	append(&mesh.uvs, vmath.Vec2f{0, 0}, vmath.Vec2f{1, 0}, vmath.Vec2f{1, 1}, vmath.Vec2f{0, 1})
+	append(&mesh.uvs, vmath.Vec2{0, 0}, vmath.Vec2{1, 0}, vmath.Vec2{1, 1}, vmath.Vec2{0, 1})
 	append(
 		&mesh.tangents,
-		vmath.Vec4f{1, 0, 0, 1},
-		vmath.Vec4f{1, 0, 0, 1},
-		vmath.Vec4f{1, 0, 0, 1},
-		vmath.Vec4f{1, 0, 0, 1},
+		vmath.Vec4{1, 0, 0, 1},
+		vmath.Vec4{1, 0, 0, 1},
+		vmath.Vec4{1, 0, 0, 1},
+		vmath.Vec4{1, 0, 0, 1},
 	)
 	append(&mesh.indices, 0, 1, 2, 0, 2, 3)
 	return mesh

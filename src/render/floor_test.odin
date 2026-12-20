@@ -16,7 +16,7 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 
 	shader := Floor_Shader {
 		texture       = &tex,
-		sun_direction = vmath.normalize(vmath.Vec3f{0, 3, 4}),
+		sun_direction = vmath.normalize(vmath.Vec3{0, 3, 4}),
 		ambient       = SCENE_AMBIENT,
 		sun_scale     = SCENE_SUN_SCALE,
 	}
@@ -51,7 +51,7 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 		shadow_bias = SHADOW_BIAS,
 	}
 	// Light clip (0, 0, 0.5, 1) maps to the map center.
-	light_clip := vmath.Vec4f{0, 0, 0.5, 1}
+	light_clip := vmath.Vec4{0, 0, 0.5, 1}
 
 	// Empty map (all 0): the point is in front of every occluder, lit.
 	testing.expect(t, shadow_lit_dot(&shader, light_clip, 1), "empty map is lit")

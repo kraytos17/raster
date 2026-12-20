@@ -8,6 +8,7 @@ import "core:image/jpeg"
 import "core:image/png"
 import cm "core:math"
 import "core:mem"
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -27,6 +28,7 @@ Gltf_Buffer_Data :: struct {
 
 @(private = "file")
 Gltf_Doc :: struct {
+	arena:          vmem.Arena,
 	root:           json.Object,
 	buffers:        [dynamic]Gltf_Buffer_Data,
 	base_directory: string,
@@ -34,13 +36,17 @@ Gltf_Doc :: struct {
 	is_glb:         bool,
 }
 
+// Scratch allocator for doc-internal parse allocations (buffers, sparse
+// temp indices/values, image decode storage). Freed wholesale by
+// gltf_doc_destroy; escaping allocations keep using doc.allocator.
+@(private = "file")
+gltf_doc_scratch_allocator :: proc(doc: ^Gltf_Doc) -> mem.Allocator {
+	return vmem.arena_allocator(&doc.arena)
+}
+
 gltf_doc_destroy :: proc(doc: ^Gltf_Doc) {
-	for index in 0 ..< len(doc.buffers) {
-		if doc.buffers[index].owned {
-			delete(doc.buffers[index].data, doc.allocator)
-		}
-	}
-	delete(doc.buffers)
+	vmem.arena_destroy(&doc.arena)
+	free(doc, doc.allocator)
 }
 
 @(private = "file")
@@ -185,7 +191,7 @@ gltf_resolve_buffers :: proc(doc: ^Gltf_Doc, bin_data: []byte) -> Asset_Error {
 		return arr_err
 	}
 
-	doc.buffers = make([dynamic]Gltf_Buffer_Data, 0, len(arr), doc.allocator)
+	doc.buffers = make([dynamic]Gltf_Buffer_Data, 0, len(arr), gltf_doc_scratch_allocator(doc))
 	for index in 0 ..< len(arr) {
 		entry, obj_err := gltf_object_at(arr, index)
 		if obj_err != .None {
@@ -208,7 +214,10 @@ gltf_resolve_buffers :: proc(doc: ^Gltf_Doc, bin_data: []byte) -> Asset_Error {
 				return .MalformedGltf
 			}
 			if strings.has_prefix(string(uri), "data:") {
-				decoded, dec_err := gltf_decode_data_uri(string(uri), doc.allocator)
+				decoded, dec_err := gltf_decode_data_uri(
+					string(uri),
+					gltf_doc_scratch_allocator(doc),
+				)
 				if dec_err != .None {
 					return dec_err
 				}
@@ -223,7 +232,7 @@ gltf_resolve_buffers :: proc(doc: ^Gltf_Doc, bin_data: []byte) -> Asset_Error {
 				}
 
 				defer delete(path, doc.allocator)
-				contents, read_err := os.read_entire_file(path, doc.allocator)
+				contents, read_err := os.read_entire_file(path, gltf_doc_scratch_allocator(doc))
 				if read_err != nil {
 					return .FileNotFound
 				}
@@ -236,15 +245,9 @@ gltf_resolve_buffers :: proc(doc: ^Gltf_Doc, bin_data: []byte) -> Asset_Error {
 
 		byte_length, length_err := gltf_int_field(entry, "byteLength", -1)
 		if length_err != .None {
-			if buffer_data.owned {
-				delete(buffer_data.data, doc.allocator)
-			}
 			return length_err
 		}
 		if byte_length > len(buffer_data.data) {
-			if buffer_data.owned {
-				delete(buffer_data.data, doc.allocator)
-			}
 			return .MalformedGltf
 		}
 		append(&doc.buffers, buffer_data)
@@ -421,7 +424,7 @@ gltf_sparse_override_data :: proc(
 		return nil, nil, .MalformedGltf
 	}
 
-	indices = make([]u32, count, doc.allocator)
+	indices = make([]u32, count, gltf_doc_scratch_allocator(doc))
 	for i in 0 ..< count {
 		at := idx_off + i * idx_size
 		switch idx_type {
@@ -437,23 +440,16 @@ gltf_sparse_override_data :: proc(
 }
 
 @(private = "file")
-gltf_accessor_info :: proc(doc: ^Gltf_Doc, index: int) -> (Gltf_Accessor_Info, Asset_Error) {
-	arr, arr_err := gltf_array_field(doc.root, "accessors")
-	if arr_err != .None {
-		return {}, arr_err
-	}
-
-	accessor, obj_err := gltf_object_at(arr, index)
-	if obj_err != .None {
-		return {}, obj_err
-	}
-
-	info: Gltf_Accessor_Info
-	component_type, ct_err := gltf_int_field(accessor, "componentType", -1)
-	if ct_err != .None {
-		return {}, ct_err
-	}
-
+gltf_accessor_info :: proc(
+	doc: ^Gltf_Doc,
+	index: int,
+) -> (
+	info: Gltf_Accessor_Info,
+	err: Asset_Error,
+) {
+	arr := gltf_array_field(doc.root, "accessors") or_return
+	accessor := gltf_object_at(arr, index) or_return
+	component_type := gltf_int_field(accessor, "componentType", -1) or_return
 	component_size, size_ok := gltf_component_size(component_type)
 	if !size_ok {
 		return {}, .MalformedGltf
@@ -471,25 +467,15 @@ gltf_accessor_info :: proc(doc: ^Gltf_Doc, index: int) -> (Gltf_Accessor_Info, A
 		return {}, .MalformedGltf
 	}
 
-	components, comp_err := gltf_component_count(string(type_name))
-	if comp_err != .None {
-		return {}, comp_err
-	}
-
+	components := gltf_component_count(string(type_name)) or_return
 	info.components = components
-	count, count_err := gltf_int_field(accessor, "count", -1)
-	if count_err != .None {
-		return {}, count_err
-	}
+	count := gltf_int_field(accessor, "count", -1) or_return
 	if count < 1 {
 		return {}, .MalformedGltf
 	}
 
 	info.count = count
-	view_index, view_err := gltf_int_field(accessor, "bufferView", -1)
-	if view_err != .None {
-		return {}, view_err
-	}
+	view_index := gltf_int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
 		if _, has_sparse := gltf_field(accessor, "sparse"); !has_sparse {
 			return {}, .MalformedGltf
@@ -508,20 +494,9 @@ gltf_accessor_info :: proc(doc: ^Gltf_Doc, index: int) -> (Gltf_Accessor_Info, A
 		return info, .None
 	}
 
-	views, views_err := gltf_array_field(doc.root, "bufferViews")
-	if views_err != .None {
-		return {}, views_err
-	}
-
-	view, view_obj_err := gltf_object_at(views, view_index)
-	if view_obj_err != .None {
-		return {}, view_obj_err
-	}
-
-	buffer_index, buffer_err := gltf_int_field(view, "buffer", -1)
-	if buffer_err != .None {
-		return {}, buffer_err
-	}
+	views := gltf_array_field(doc.root, "bufferViews") or_return
+	view := gltf_object_at(views, view_index) or_return
+	buffer_index := gltf_int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
 		return {}, .MalformedGltf
 	}
@@ -586,7 +561,19 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_I
 	return 0
 }
 
+// Shared buffer-bounds pre-check for the accessor decoders: negative offset
+// or an end past the buffer is malformed. Arithmetic matches the historical
+// inline checks exactly (including count == 0 underflow to a huge end).
 @(private = "file")
+gltf_accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -> bool {
+	if offset < 0 {
+		return false
+	}
+
+	end := u64(offset) + u64(count - 1) * u64(stride) + u64(packed)
+	return end <= u64(len(buffer))
+}
+
 gltf_accessor_f32 :: proc(
 	doc: ^Gltf_Doc,
 	index: int,
@@ -597,11 +584,7 @@ gltf_accessor_f32 :: proc(
 	components: int,
 	err: Asset_Error,
 ) {
-	info, info_err := gltf_accessor_info(doc, index)
-	if info_err != .None {
-		return nil, 0, 0, info_err
-	}
-
+	info := gltf_accessor_info(doc, index) or_return
 	raw_ok := raw_integers && info.component_type >= 5120 && info.component_type <= 5123
 	if info.component_type != 5126 && !info.normalized && !raw_ok {
 		return nil, 0, 0, .UnsupportedGltf
@@ -611,13 +594,7 @@ gltf_accessor_f32 :: proc(
 	values = make([]f32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if info.offset < 0 {
-			delete(values, doc.allocator)
-			return nil, 0, 0, .MalformedGltf
-		}
-
-		end := u64(info.offset) + u64(info.count - 1) * u64(info.stride) + u64(packed)
-		if end > u64(len(buffer)) {
+		if !gltf_accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
 			delete(values, doc.allocator)
 			return nil, 0, 0, .MalformedGltf
 		}
@@ -643,7 +620,7 @@ gltf_accessor_f32 :: proc(
 		return nil, 0, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, doc.allocator)
+		defer delete(sidx, gltf_doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -665,10 +642,7 @@ gltf_accessor_f32 :: proc(
 
 @(private = "file")
 gltf_accessor_indices :: proc(doc: ^Gltf_Doc, index: int) -> (values: []u32, err: Asset_Error) {
-	info, info_err := gltf_accessor_info(doc, index)
-	if info_err != .None {
-		return nil, info_err
-	}
+	info := gltf_accessor_info(doc, index) or_return
 	if info.components != 1 {
 		return nil, .UnsupportedGltf
 	}
@@ -684,13 +658,13 @@ gltf_accessor_indices :: proc(doc: ^Gltf_Doc, index: int) -> (values: []u32, err
 	values = make([]u32, info.count, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if info.offset < 0 {
-			delete(values, doc.allocator)
-			return nil, .MalformedGltf
-		}
-
-		end := u64(info.offset) + u64(info.count - 1) * u64(info.stride) + u64(info.component_size)
-		if end > u64(len(buffer)) {
+		if !gltf_accessor_in_bounds(
+			buffer,
+			info.offset,
+			info.count,
+			info.stride,
+			info.component_size,
+		) {
 			delete(values, doc.allocator)
 			return nil, .MalformedGltf
 		}
@@ -717,7 +691,7 @@ gltf_accessor_indices :: proc(doc: ^Gltf_Doc, index: int) -> (values: []u32, err
 		return nil, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, doc.allocator)
+		defer delete(sidx, gltf_doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -748,10 +722,7 @@ gltf_accessor_joints :: proc(
 	count: int,
 	err: Asset_Error,
 ) {
-	info, info_err := gltf_accessor_info(doc, index)
-	if info_err != .None {
-		return nil, 0, info_err
-	}
+	info := gltf_accessor_info(doc, index) or_return
 	if info.components != 4 {
 		return nil, 0, .MalformedGltf
 	}
@@ -768,13 +739,7 @@ gltf_accessor_joints :: proc(
 	values = make([]u32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if info.offset < 0 {
-			delete(values, doc.allocator)
-			return nil, 0, .MalformedGltf
-		}
-
-		end := u64(info.offset) + u64(info.count - 1) * u64(info.stride) + u64(packed)
-		if end > u64(len(buffer)) {
+		if !gltf_accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
 			delete(values, doc.allocator)
 			return nil, 0, .MalformedGltf
 		}
@@ -801,7 +766,7 @@ gltf_accessor_joints :: proc(
 		return nil, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, doc.allocator)
+		defer delete(sidx, gltf_doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
@@ -826,50 +791,33 @@ gltf_accessor_mat4s :: proc(
 	doc: ^Gltf_Doc,
 	index: int,
 ) -> (
-	values: []vmath.Mat4f,
+	values: []vmath.Mat4,
 	count: int,
 	err: Asset_Error,
 ) {
-	accessors, acc_err := gltf_array_field(doc.root, "accessors")
-	if acc_err != .None {
-		return nil, 0, acc_err
-	}
-
-	accessor, obj_err := gltf_object_at(accessors, index)
-	if obj_err != .None {
-		return nil, 0, obj_err
-	}
-
-	component_type, ct_err := gltf_int_field(accessor, "componentType", -1)
-	if ct_err != .None {
-		return nil, 0, ct_err
-	}
-
+	accessors := gltf_array_field(doc.root, "accessors") or_return
+	accessor := gltf_object_at(accessors, index) or_return
+	component_type := gltf_int_field(accessor, "componentType", -1) or_return
 	type_value, has_type := gltf_field(accessor, "type")
 	type_name, type_ok := type_value.(json.String)
 	if component_type != 5126 || !has_type || !type_ok || type_name != "MAT4" {
 		return nil, 0, .MalformedGltf
 	}
 
-	count_value, count_err := gltf_int_field(accessor, "count", -1)
-	if count_err != .None {
-		return nil, 0, count_err
-	}
+	count_value := gltf_int_field(accessor, "count", -1) or_return
 	if count_value < 1 {
 		return nil, 0, .MalformedGltf
 	}
 
-	view_index, view_err := gltf_int_field(accessor, "bufferView", -1)
-	if view_err != .None {
-		return nil, 0, view_err
-	}
+	view_index := gltf_int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
 		if _, has_sparse := gltf_field(accessor, "sparse"); !has_sparse {
 			return nil, 0, .MalformedGltf
 		}
-		values = make([]vmath.Mat4f, count_value, doc.allocator)
+
+		values = make([]vmath.Mat4, count_value, doc.allocator)
 		for i in 0 ..< count_value {
-			values[i] = vmath.identity4f()
+			values[i] = vmath.identity()
 		}
 
 		sidx, svals, serr := gltf_sparse_override_data(doc, index, 64)
@@ -878,7 +826,7 @@ gltf_accessor_mat4s :: proc(
 			return nil, 0, serr
 		}
 		if sidx != nil {
-			defer delete(sidx, doc.allocator)
+			defer delete(sidx, gltf_doc_scratch_allocator(doc))
 			for i in 0 ..< len(sidx) {
 				if int(sidx[i]) >= count_value {
 					delete(values, doc.allocator)
@@ -890,20 +838,9 @@ gltf_accessor_mat4s :: proc(
 		return values, count_value, .None
 	}
 
-	views, views_err := gltf_array_field(doc.root, "bufferViews")
-	if views_err != .None {
-		return nil, 0, views_err
-	}
-
-	view, view_obj_err := gltf_object_at(views, view_index)
-	if view_obj_err != .None {
-		return nil, 0, view_obj_err
-	}
-
-	buffer_index, buffer_err := gltf_int_field(view, "buffer", -1)
-	if buffer_err != .None {
-		return nil, 0, buffer_err
-	}
+	views := gltf_array_field(doc.root, "bufferViews") or_return
+	view := gltf_object_at(views, view_index) or_return
+	buffer_index := gltf_int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
 		return nil, 0, .MalformedGltf
 	}
@@ -930,7 +867,7 @@ gltf_accessor_mat4s :: proc(
 		return nil, 0, .MalformedGltf
 	}
 
-	values = make([]vmath.Mat4f, count_value, doc.allocator)
+	values = make([]vmath.Mat4, count_value, doc.allocator)
 	for element in 0 ..< count_value {
 		base := offset + element * stride
 		if base < 0 || base + 64 > len(buffer) {
@@ -953,7 +890,7 @@ gltf_accessor_mat4s :: proc(
 		return nil, 0, serr
 	}
 	if sidx != nil {
-		defer delete(sidx, doc.allocator)
+		defer delete(sidx, gltf_doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= count_value {
 				delete(values, doc.allocator)
@@ -969,10 +906,10 @@ gltf_accessor_mat4s :: proc(
 gltf_rigs_cleanup :: proc(
 	state: ^Gltf_Build_State,
 	parents: []int,
-	rest_t: []vmath.Vec3f,
-	rest_r: []vmath.Vec4f,
-	rest_s: []vmath.Vec3f,
-	rest_local: []vmath.Mat4f,
+	rest_t: []vmath.Vec3,
+	rest_r: []vmath.Vec4,
+	rest_s: []vmath.Vec3,
+	rest_local: []vmath.Mat4,
 	anims: []Gltf_Animation,
 ) {
 	delete(parents)
@@ -1011,10 +948,10 @@ gltf_build_rigs :: proc(
 	doc := state.doc
 	node_count := len(nodes)
 	parents := make([]int, node_count, allocator)
-	rest_t := make([]vmath.Vec3f, node_count, allocator)
-	rest_r := make([]vmath.Vec4f, node_count, allocator)
-	rest_s := make([]vmath.Vec3f, node_count, allocator)
-	rest_local := make([]vmath.Mat4f, node_count, allocator)
+	rest_t := make([]vmath.Vec3, node_count, allocator)
+	rest_r := make([]vmath.Vec4, node_count, allocator)
+	rest_s := make([]vmath.Vec3, node_count, allocator)
+	rest_local := make([]vmath.Mat4, node_count, allocator)
 
 	anims: []Gltf_Animation
 	for i in 0 ..< node_count {
@@ -1360,9 +1297,9 @@ gltf_build_rigs :: proc(
 			joint_nodes[j] = jn
 		}
 
-		ibms := make([]vmath.Mat4f, len(joint_nodes), allocator)
+		ibms := make([]vmath.Mat4, len(joint_nodes), allocator)
 		for j in 0 ..< len(ibms) {
-			ibms[j] = vmath.identity4f()
+			ibms[j] = vmath.identity()
 		}
 
 		ibm_index, ibm_err := gltf_int_field(skin, "inverseBindMatrices", -1)
@@ -1395,11 +1332,11 @@ gltf_build_rigs :: proc(
 		rig := new(Skin_Rig, allocator)
 		rig.joint_nodes = joint_nodes
 		rig.ibms = ibms
-		rig.scratch_t = make([]vmath.Vec3f, node_count, allocator)
-		rig.scratch_r = make([]vmath.Vec4f, node_count, allocator)
-		rig.scratch_s = make([]vmath.Vec3f, node_count, allocator)
-		rig.scratch_locals = make([]vmath.Mat4f, node_count, allocator)
-		rig.scratch_mats = make([]vmath.Mat4f, len(joint_nodes), allocator)
+		rig.scratch_t = make([]vmath.Vec3, node_count, allocator)
+		rig.scratch_r = make([]vmath.Vec4, node_count, allocator)
+		rig.scratch_s = make([]vmath.Vec3, node_count, allocator)
+		rig.scratch_locals = make([]vmath.Mat4, node_count, allocator)
+		rig.scratch_mats = make([]vmath.Mat4, len(joint_nodes), allocator)
 		rig.scratch_path = make([]int, node_count, allocator)
 		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
 		state.rigs[skin_index] = rig
@@ -1407,12 +1344,12 @@ gltf_build_rigs :: proc(
 	if len(state.rigs) == 0 {
 		rig := new(Skin_Rig, allocator)
 		rig.joint_nodes = make([]int, 0, allocator)
-		rig.ibms = make([]vmath.Mat4f, 0, allocator)
-		rig.scratch_t = make([]vmath.Vec3f, node_count, allocator)
-		rig.scratch_r = make([]vmath.Vec4f, node_count, allocator)
-		rig.scratch_s = make([]vmath.Vec3f, node_count, allocator)
-		rig.scratch_locals = make([]vmath.Mat4f, node_count, allocator)
-		rig.scratch_mats = make([]vmath.Mat4f, 0, allocator)
+		rig.ibms = make([]vmath.Mat4, 0, allocator)
+		rig.scratch_t = make([]vmath.Vec3, node_count, allocator)
+		rig.scratch_r = make([]vmath.Vec4, node_count, allocator)
+		rig.scratch_s = make([]vmath.Vec3, node_count, allocator)
+		rig.scratch_locals = make([]vmath.Mat4, node_count, allocator)
+		rig.scratch_mats = make([]vmath.Mat4, 0, allocator)
 		rig.scratch_path = make([]int, node_count, allocator)
 		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
 		state.rigs = make([]^Skin_Rig, 1, allocator)
@@ -1498,10 +1435,10 @@ gltf_number_array :: proc(
 }
 
 @(private = "file")
-gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4f {
+gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 	length_squared := x * x + y * y + z * z + w * w
 	if length_squared == 0 {
-		return vmath.identity4f()
+		return vmath.identity()
 	}
 
 	inv := 1 / cm.sqrt(length_squared)
@@ -1510,7 +1447,7 @@ gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4f {
 	xy, xz, yz := nx * ny, nx * nz, ny * nz
 	xw, yw, zw := nx * nw, ny * nw, nz * nw
 	// Column-major: m[col] holds the image of basis vector col.
-	return vmath.Mat4f {
+	return vmath.Mat4 {
 		{1 - 2 * (yy + zz), 2 * (xy + zw), 2 * (xz - yw), 0},
 		{2 * (xy - zw), 1 - 2 * (xx + zz), 2 * (yz + xw), 0},
 		{2 * (xz + yw), 2 * (yz - xw), 1 - 2 * (xx + yy), 0},
@@ -1519,14 +1456,14 @@ gltf_quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4f {
 }
 
 @(private = "file")
-gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4f, Asset_Error) {
+gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4, Asset_Error) {
 	if matrix_value, present := gltf_field(node, "matrix"); present {
 		arr, ok := gltf_as_array(matrix_value)
 		if !ok || len(arr) != 16 {
 			return {}, .MalformedGltf
 		}
 
-		result: vmath.Mat4f
+		result: vmath.Mat4
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
 				number, num_ok := gltf_float(arr[column * 4 + row])
@@ -1561,8 +1498,8 @@ gltf_node_matrix :: proc(node: json.Object) -> (vmath.Mat4f, Asset_Error) {
 		.None
 }
 
-gltf_trs_matrix :: proc(t: vmath.Vec3f, q: vmath.Vec4f, s: vmath.Vec3f) -> vmath.Mat4f {
-	scale_mat := vmath.Mat4f{{s.x, 0, 0, 0}, {0, s.y, 0, 0}, {0, 0, s.z, 0}, {0, 0, 0, 1}}
+gltf_trs_matrix :: proc(t: vmath.Vec3, q: vmath.Vec4, s: vmath.Vec3) -> vmath.Mat4 {
+	scale_mat := vmath.Mat4{{s.x, 0, 0, 0}, {0, s.y, 0, 0}, {0, 0, s.z, 0}, {0, 0, 0, 1}}
 	return vmath.mul_mat_mat(
 		vmath.translation4f(t),
 		vmath.mul_mat_mat(gltf_quat_matrix(q.x, q.y, q.z, q.w), scale_mat),
@@ -1571,7 +1508,7 @@ gltf_trs_matrix :: proc(t: vmath.Vec3f, q: vmath.Vec4f, s: vmath.Vec3f) -> vmath
 
 // Inverse-transpose of the upper 3x3, returned as rows, plus determinant.
 @(private = "file")
-gltf_normal_matrix :: proc(world: vmath.Mat4f) -> (rows: [3]vmath.Vec3f, determinant: f32) {
+gltf_normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f32) {
 	a00 := vmath.at(world, 0, 0)
 	a01 := vmath.at(world, 0, 1)
 	a02 := vmath.at(world, 0, 2)
@@ -1608,24 +1545,24 @@ Gltf_Submesh :: struct {
 	material:             Loaded_Pbr_Material,
 	variant_materials:    [dynamic]Loaded_Pbr_Material,
 	variant_present:      []bool,
-	bind_positions:       [dynamic]vmath.Vec3f,
-	bind_normals:         [dynamic]vmath.Vec3f,
-	bind_tangents:        [dynamic]vmath.Vec4f,
+	bind_positions:       [dynamic]vmath.Vec3,
+	bind_normals:         [dynamic]vmath.Vec3,
+	bind_tangents:        [dynamic]vmath.Vec4,
 	bind_joints:          [dynamic]u32,
 	bind_weights:         [dynamic]f32,
 	skin_rig:             ^Skin_Rig,
 	rig_owned:            bool,
 	bind_normals_valid:   bool,
 	bind_tangents_valid:  bool,
-	morph_positions:      [dynamic]vmath.Vec3f,
-	morph_normals:        [dynamic]vmath.Vec3f,
-	morph_tangents:       [dynamic]vmath.Vec3f,
-	bind_uvs:             [dynamic]vmath.Vec2f,
-	bind_uv1s:            [dynamic]vmath.Vec2f,
-	bind_colors:          [dynamic]vmath.Vec4f,
-	morph_uvs:            [dynamic]vmath.Vec2f,
-	morph_uv1s:           [dynamic]vmath.Vec2f,
-	morph_colors:         [dynamic]vmath.Vec4f,
+	morph_positions:      [dynamic]vmath.Vec3,
+	morph_normals:        [dynamic]vmath.Vec3,
+	morph_tangents:       [dynamic]vmath.Vec3,
+	bind_uvs:             [dynamic]vmath.Vec2,
+	bind_uv1s:            [dynamic]vmath.Vec2,
+	bind_colors:          [dynamic]vmath.Vec4,
+	morph_uvs:            [dynamic]vmath.Vec2,
+	morph_uv1s:           [dynamic]vmath.Vec2,
+	morph_colors:         [dynamic]vmath.Vec4,
 	morph_count:          int,
 	morph_node:           int,
 	morph_weights_static: []f32,
@@ -1637,8 +1574,8 @@ Gltf_Submesh :: struct {
 }
 
 Gltf_Authored_Camera :: struct {
-	position: vmath.Vec3f,
-	forward:  vmath.Vec3f,
+	position: vmath.Vec3,
+	forward:  vmath.Vec3,
 	fov_y:    f32,
 	near:     f32,
 	far:      f32,
@@ -1652,11 +1589,11 @@ Gltf_Light_Kind :: enum u8 {
 
 Gltf_Light :: struct {
 	kind:       Gltf_Light_Kind,
-	color:      vmath.Vec3f,
+	color:      vmath.Vec3,
 	intensity:  f32,
 	range:      f32,
-	position:   vmath.Vec3f,
-	direction:  vmath.Vec3f,
+	position:   vmath.Vec3,
+	direction:  vmath.Vec3,
 	inner_cone: f32,
 	outer_cone: f32,
 }
@@ -1688,22 +1625,22 @@ Gltf_Build_State :: struct {
 	records:             [dynamic]Gltf_Prim_Record,
 	needs_normals:       [dynamic][2]int,
 	path:                [dynamic]int,
-	node_worlds:         [dynamic]vmath.Mat4f,
+	node_worlds:         [dynamic]vmath.Mat4,
 	skip_meshes:         bool,
-	bind_positions:      [dynamic]vmath.Vec3f,
-	bind_normals:        [dynamic]vmath.Vec3f,
-	bind_tangents:       [dynamic]vmath.Vec4f,
+	bind_positions:      [dynamic]vmath.Vec3,
+	bind_normals:        [dynamic]vmath.Vec3,
+	bind_tangents:       [dynamic]vmath.Vec4,
 	bind_joints:         [dynamic]u32,
 	bind_weights:        [dynamic]f32,
-	morph_pos_deltas:    [dynamic]vmath.Vec3f,
-	morph_norm_deltas:   [dynamic]vmath.Vec3f,
-	morph_tan_deltas:    [dynamic]vmath.Vec3f,
-	bind_uvs:            [dynamic]vmath.Vec2f,
-	bind_uv1s:           [dynamic]vmath.Vec2f,
-	bind_colors:         [dynamic]vmath.Vec4f,
-	morph_uv_deltas:     [dynamic]vmath.Vec2f,
-	morph_uv1_deltas:    [dynamic]vmath.Vec2f,
-	morph_color_deltas:  [dynamic]vmath.Vec4f,
+	morph_pos_deltas:    [dynamic]vmath.Vec3,
+	morph_norm_deltas:   [dynamic]vmath.Vec3,
+	morph_tan_deltas:    [dynamic]vmath.Vec3,
+	bind_uvs:            [dynamic]vmath.Vec2,
+	bind_uv1s:           [dynamic]vmath.Vec2,
+	bind_colors:         [dynamic]vmath.Vec4,
+	morph_uv_deltas:     [dynamic]vmath.Vec2,
+	morph_uv1_deltas:    [dynamic]vmath.Vec2,
+	morph_color_deltas:  [dynamic]vmath.Vec4,
 	rigs:                []^Skin_Rig,
 	any_tangent_missing: bool,
 }
@@ -1770,7 +1707,7 @@ gltf_read_morph_delta_vals :: proc(
 gltf_append_primitive :: proc(
 	state: ^Gltf_Build_State,
 	primitive: json.Object,
-	world: vmath.Mat4f,
+	world: vmath.Mat4,
 	skin_index: int,
 	node_index: int,
 	morph_weights: []f32,
@@ -1892,8 +1829,8 @@ gltf_append_primitive :: proc(
 
 	// Static skinning: per-joint skin matrices (joint world x IBM), blended
 	// per vertex below. The mesh-node world transform does not apply.
-	skin_mats: []vmath.Mat4f
-	ibms: []vmath.Mat4f
+	skin_mats: []vmath.Mat4
+	ibms: []vmath.Mat4
 	joint_values: []u32
 	weight_values: []f32
 	{
@@ -1959,9 +1896,9 @@ gltf_append_primitive :: proc(
 				ibms = ibm_values
 			}
 
-			skin_mats = make([]vmath.Mat4f, len(joint_node_indices), doc.allocator)
+			skin_mats = make([]vmath.Mat4, len(joint_node_indices), doc.allocator)
 			for j in 0 ..< len(joint_node_indices) {
-				ibm := ibms[j] if ibms != nil else vmath.identity4f()
+				ibm := ibms[j] if ibms != nil else vmath.identity()
 				skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
 			}
 
@@ -2085,12 +2022,12 @@ gltf_append_primitive :: proc(
 					for v in 0 ..< vertex_count {
 						append(
 							&state.morph_pos_deltas,
-							vmath.Vec3f{pvals[v * 3], pvals[v * 3 + 1], pvals[v * 3 + 2]},
+							vmath.Vec3{pvals[v * 3], pvals[v * 3 + 1], pvals[v * 3 + 2]},
 						)
 					}
 				} else {
 					for _ in 0 ..< vertex_count {
-						append(&state.morph_pos_deltas, vmath.Vec3f{})
+						append(&state.morph_pos_deltas, vmath.Vec3{})
 					}
 				}
 				if p_present {
@@ -2119,12 +2056,12 @@ gltf_append_primitive :: proc(
 					for v in 0 ..< vertex_count {
 						append(
 							&state.morph_norm_deltas,
-							vmath.Vec3f{nvals[v * 3], nvals[v * 3 + 1], nvals[v * 3 + 2]},
+							vmath.Vec3{nvals[v * 3], nvals[v * 3 + 1], nvals[v * 3 + 2]},
 						)
 					}
 				} else {
 					for _ in 0 ..< vertex_count {
-						append(&state.morph_norm_deltas, vmath.Vec3f{})
+						append(&state.morph_norm_deltas, vmath.Vec3{})
 					}
 				}
 				if n_present {
@@ -2155,12 +2092,12 @@ gltf_append_primitive :: proc(
 					for v in 0 ..< vertex_count {
 						append(
 							&state.morph_tan_deltas,
-							vmath.Vec3f{tvals[v * 3], tvals[v * 3 + 1], tvals[v * 3 + 2]},
+							vmath.Vec3{tvals[v * 3], tvals[v * 3 + 1], tvals[v * 3 + 2]},
 						)
 					}
 				} else {
 					for _ in 0 ..< vertex_count {
-						append(&state.morph_tan_deltas, vmath.Vec3f{})
+						append(&state.morph_tan_deltas, vmath.Vec3{})
 					}
 				}
 				if t_present {
@@ -2187,11 +2124,11 @@ gltf_append_primitive :: proc(
 				}
 				if u_present {
 					for v in 0 ..< vertex_count {
-						append(&state.morph_uv_deltas, vmath.Vec2f{uvals[v * 2], uvals[v * 2 + 1]})
+						append(&state.morph_uv_deltas, vmath.Vec2{uvals[v * 2], uvals[v * 2 + 1]})
 					}
 				} else {
 					for _ in 0 ..< vertex_count {
-						append(&state.morph_uv_deltas, vmath.Vec2f{})
+						append(&state.morph_uv_deltas, vmath.Vec2{})
 					}
 				}
 				if u_present {
@@ -2220,12 +2157,12 @@ gltf_append_primitive :: proc(
 					for v in 0 ..< vertex_count {
 						append(
 							&state.morph_uv1_deltas,
-							vmath.Vec2f{u1vals[v * 2], u1vals[v * 2 + 1]},
+							vmath.Vec2{u1vals[v * 2], u1vals[v * 2 + 1]},
 						)
 					}
 				} else {
 					for _ in 0 ..< vertex_count {
-						append(&state.morph_uv1_deltas, vmath.Vec2f{})
+						append(&state.morph_uv1_deltas, vmath.Vec2{})
 					}
 				}
 				if u1_present {
@@ -2263,7 +2200,7 @@ gltf_append_primitive :: proc(
 					}
 				}
 				for v in 0 ..< vertex_count {
-					dc := vmath.Vec4f{}
+					dc := vmath.Vec4{}
 					if c_present {
 						for c in 0 ..< color_components {
 							dc[c] = cvals[v * color_components + c]
@@ -2297,7 +2234,7 @@ gltf_append_primitive :: proc(
 				return .MalformedGltf
 			}
 
-			blended: vmath.Mat4f
+			blended: vmath.Mat4
 			for c in 0 ..< 4 {
 				joint := joint_values[vertex * 4 + c]
 				if int(joint) >= len(skin_mats) {
@@ -2324,35 +2261,35 @@ gltf_append_primitive :: proc(
 			transform,
 			{positions[src], positions[src + 1], positions[src + 2], 1},
 		)
-		append(&state.mesh.positions, vmath.Vec3f{p.x, p.y, p.z})
+		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
 		if has_uvs {
-			append(&state.mesh.uvs, vmath.Vec2f{uvs[vertex * 2], uvs[vertex * 2 + 1]})
+			append(&state.mesh.uvs, vmath.Vec2{uvs[vertex * 2], uvs[vertex * 2 + 1]})
 			append(
 				&state.bind_uvs,
-				vmath.Vec2f{bind_uv_src[vertex * 2], bind_uv_src[vertex * 2 + 1]},
+				vmath.Vec2{bind_uv_src[vertex * 2], bind_uv_src[vertex * 2 + 1]},
 			)
 		} else {
-			append(&state.mesh.uvs, vmath.Vec2f{0, 0})
-			append(&state.bind_uvs, vmath.Vec2f{0, 0})
+			append(&state.mesh.uvs, vmath.Vec2{0, 0})
+			append(&state.bind_uvs, vmath.Vec2{0, 0})
 		}
 		if has_uv1s {
-			append(&state.mesh.uv1s, vmath.Vec2f{uv1s[vertex * 2], uv1s[vertex * 2 + 1]})
+			append(&state.mesh.uv1s, vmath.Vec2{uv1s[vertex * 2], uv1s[vertex * 2 + 1]})
 			append(
 				&state.bind_uv1s,
-				vmath.Vec2f{bind_uv1_src[vertex * 2], bind_uv1_src[vertex * 2 + 1]},
+				vmath.Vec2{bind_uv1_src[vertex * 2], bind_uv1_src[vertex * 2 + 1]},
 			)
 		} else {
-			append(&state.mesh.uv1s, vmath.Vec2f{0, 0})
-			append(&state.bind_uv1s, vmath.Vec2f{0, 0})
+			append(&state.mesh.uv1s, vmath.Vec2{0, 0})
+			append(&state.bind_uv1s, vmath.Vec2{0, 0})
 		}
 		if has_normals {
-			n := vmath.Vec3f{normals[src], normals[src + 1], normals[src + 2]}
-			transformed: vmath.Vec3f
+			n := vmath.Vec3{normals[src], normals[src + 1], normals[src + 2]}
+			transformed: vmath.Vec3
 			if skin_mats != nil {
 				t := vmath.mul_mat_vec(transform, {n.x, n.y, n.z, 0})
 				transformed = {t.x, t.y, t.z}
 			} else {
-				transformed = vmath.Vec3f {
+				transformed = vmath.Vec3 {
 					vmath.dot(normal_rows[0], n),
 					vmath.dot(normal_rows[1], n),
 					vmath.dot(normal_rows[2], n),
@@ -2360,19 +2297,19 @@ gltf_append_primitive :: proc(
 			}
 			append(&state.mesh.normals, vmath.normalize(transformed))
 		} else {
-			append(&state.mesh.normals, vmath.Vec3f{0, 0, 1})
+			append(&state.mesh.normals, vmath.Vec3{0, 0, 1})
 		}
 		if has_tangents {
 			t_src := vertex * 4
-			tangent := vmath.Vec3f{tangents[t_src], tangents[t_src + 1], tangents[t_src + 2]}
+			tangent := vmath.Vec3{tangents[t_src], tangents[t_src + 1], tangents[t_src + 2]}
 			transformed := vmath.mul_mat_vec(transform, {tangent.x, tangent.y, tangent.z, 0})
 			handedness := tangents[t_src + 3]
 			if skin_mats == nil && determinant < 0 {
 				handedness = -handedness
 			}
 
-			nt := vmath.normalize(vmath.Vec3f{transformed.x, transformed.y, transformed.z})
-			append(&state.mesh.tangents, vmath.Vec4f{nt.x, nt.y, nt.z, handedness})
+			nt := vmath.normalize(vmath.Vec3{transformed.x, transformed.y, transformed.z})
+			append(&state.mesh.tangents, vmath.Vec4{nt.x, nt.y, nt.z, handedness})
 		}
 		if colors != nil {
 			c_src := vertex * color_components
@@ -2380,11 +2317,11 @@ gltf_append_primitive :: proc(
 			base_alpha := bind_color_src[c_src + 3] if color_components == 4 else f32(1)
 			append(
 				&state.mesh.colors,
-				vmath.Vec4f{colors[c_src], colors[c_src + 1], colors[c_src + 2], alpha},
+				vmath.Vec4{colors[c_src], colors[c_src + 1], colors[c_src + 2], alpha},
 			)
 			append(
 				&state.bind_colors,
-				vmath.Vec4f {
+				vmath.Vec4 {
 					bind_color_src[c_src],
 					bind_color_src[c_src + 1],
 					bind_color_src[c_src + 2],
@@ -2392,28 +2329,28 @@ gltf_append_primitive :: proc(
 				},
 			)
 		} else {
-			append(&state.mesh.colors, vmath.Vec4f{1, 1, 1, 1})
-			append(&state.bind_colors, vmath.Vec4f{1, 1, 1, 1})
+			append(&state.mesh.colors, vmath.Vec4{1, 1, 1, 1})
+			append(&state.bind_colors, vmath.Vec4{1, 1, 1, 1})
 		}
 
 		// Bind-pose mirrors (raw local space) for animation re-skinning.
 		append(
 			&state.bind_positions,
-			vmath.Vec3f{bind_pos_src[src], bind_pos_src[src + 1], bind_pos_src[src + 2]},
+			vmath.Vec3{bind_pos_src[src], bind_pos_src[src + 1], bind_pos_src[src + 2]},
 		)
 		if has_normals {
 			append(
 				&state.bind_normals,
-				vmath.Vec3f{bind_norm_src[src], bind_norm_src[src + 1], bind_norm_src[src + 2]},
+				vmath.Vec3{bind_norm_src[src], bind_norm_src[src + 1], bind_norm_src[src + 2]},
 			)
 		} else {
-			append(&state.bind_normals, vmath.Vec3f{0, 0, 1})
+			append(&state.bind_normals, vmath.Vec3{0, 0, 1})
 		}
 		if has_tangents {
 			bt_src := vertex * 4
 			append(
 				&state.bind_tangents,
-				vmath.Vec4f {
+				vmath.Vec4 {
 					bind_tan_src[bt_src],
 					bind_tan_src[bt_src + 1],
 					bind_tan_src[bt_src + 2],
@@ -2421,7 +2358,7 @@ gltf_append_primitive :: proc(
 				},
 			)
 		} else {
-			append(&state.bind_tangents, vmath.Vec4f{1, 0, 0, 1})
+			append(&state.bind_tangents, vmath.Vec4{1, 0, 0, 1})
 		}
 		if skin_mats != nil {
 			for c in 0 ..< 4 {
@@ -2624,7 +2561,7 @@ gltf_append_primitive :: proc(
 gltf_visit_node :: proc(
 	state: ^Gltf_Build_State,
 	node_index: int,
-	parent_world: vmath.Mat4f,
+	parent_world: vmath.Mat4,
 	depth: int,
 ) -> Asset_Error {
 	if depth > 128 {
@@ -2645,7 +2582,7 @@ gltf_visit_node :: proc(
 gltf_visit_node_inner :: proc(
 	state: ^Gltf_Build_State,
 	node_index: int,
-	parent_world: vmath.Mat4f,
+	parent_world: vmath.Mat4,
 	depth: int,
 ) -> Asset_Error {
 	if depth > 128 {
@@ -2754,7 +2691,7 @@ gltf_visit_node_inner :: proc(
 @(private = "file")
 gltf_fill_missing_normals :: proc(state: ^Gltf_Build_State) {
 	mesh := &state.mesh
-	accumulated := make([]vmath.Vec3f, len(mesh.positions), context.temp_allocator)
+	accumulated := make([]vmath.Vec3, len(mesh.positions), context.temp_allocator)
 	for base := 0; base + 3 <= len(mesh.indices); base += 3 {
 		i0 := int(mesh.indices[base])
 		i1 := int(mesh.indices[base + 1])
@@ -3117,8 +3054,8 @@ gltf_load_texture :: proc(
 		}
 	}
 
-	decode_storage := make([]byte, len(data) + 8192, doc.allocator)
-	defer delete(decode_storage, doc.allocator)
+	decode_storage := make([]byte, len(data) + 8192, gltf_doc_scratch_allocator(doc))
+	defer delete(decode_storage, gltf_doc_scratch_allocator(doc))
 	decode_data := decode_storage[:len(data)]
 	copy(decode_data, data)
 
@@ -4357,9 +4294,9 @@ gltf_light_node_search :: proc(
 				world := state.node_worlds[node_index]
 				light.position = {world[3][0], world[3][1], world[3][2]}
 				fwd := vmath.mul_mat_vec(world, {0, 0, -1, 0})
-				fwd_vec := vmath.Vec3f{fwd.x, fwd.y, fwd.z}
+				fwd_vec := vmath.Vec3{fwd.x, fwd.y, fwd.z}
 				light.direction =
-					vmath.length_squared(fwd_vec) > 0 ? vmath.normalize(fwd_vec) : vmath.Vec3f{0, 0, -1}
+					vmath.length_squared(fwd_vec) > 0 ? vmath.normalize(fwd_vec) : vmath.Vec3{0, 0, -1}
 				append(out, light)
 			}
 		}
@@ -4505,14 +4442,17 @@ parse_gltf_bytes :: proc(
 		return {}, .MalformedGltf
 	}
 
-	doc := Gltf_Doc {
-		root           = root,
-		base_directory = base_directory,
-		allocator      = allocator,
-		is_glb         = is_glb,
+	doc := new(Gltf_Doc, allocator)
+	doc.root = root
+	doc.base_directory = base_directory
+	doc.allocator = allocator
+	doc.is_glb = is_glb
+	if arena_err := vmem.arena_init_growing(&doc.arena); arena_err != nil {
+		free(doc, allocator)
+		return {}, .AllocationFailed
 	}
 
-	defer gltf_doc_destroy(&doc)
+	defer gltf_doc_destroy(doc)
 	if required_value, present := gltf_field(root, "extensionsRequired"); present {
 		required, required_ok := gltf_as_array(required_value)
 		if !required_ok {
@@ -4542,13 +4482,13 @@ parse_gltf_bytes :: proc(
 		}
 	}
 
-	buffers_err := gltf_resolve_buffers(&doc, bin_data)
+	buffers_err := gltf_resolve_buffers(doc, bin_data)
 	if buffers_err != .None {
 		return {}, buffers_err
 	}
 
 	state := Gltf_Build_State {
-		doc = &doc,
+		doc = doc,
 	}
 
 	nodes_array, nodes_err := gltf_array_field(doc.root, "nodes")
@@ -4556,9 +4496,9 @@ parse_gltf_bytes :: proc(
 		return {}, nodes_err
 	}
 
-	state.node_worlds = make([dynamic]vmath.Mat4f, len(nodes_array), allocator)
+	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
 	for &node_world in state.node_worlds {
-		node_world = vmath.identity4f()
+		node_world = vmath.identity()
 	}
 
 	skins_array, skins_err := gltf_array_field(doc.root, "skins")
@@ -4575,26 +4515,26 @@ parse_gltf_bytes :: proc(
 		}
 	}
 
-	state.bind_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.bind_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+	state.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
 	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
 	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
-	state.morph_pos_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.morph_norm_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.morph_tan_deltas = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.bind_uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-	state.bind_uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-	state.bind_colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
-	state.morph_uv_deltas = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-	state.morph_uv1_deltas = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-	state.morph_color_deltas = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+	state.morph_pos_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.morph_norm_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.morph_tan_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.morph_uv_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.morph_uv1_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.morph_color_deltas = make([dynamic]vmath.Vec4, 0, 64, allocator)
 
-	state.mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
-	state.mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-	state.mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-	state.mesh.uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
+	state.mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
 	state.path = make([dynamic]int, 0, 16, allocator)
 	state.records = make([dynamic]Gltf_Prim_Record, 0, 16, allocator)
@@ -4637,7 +4577,7 @@ parse_gltf_bytes :: proc(
 				return {}, .MalformedGltf
 			}
 
-			visit_err := gltf_visit_node(&state, root_index, vmath.identity4f(), 0)
+			visit_err := gltf_visit_node(&state, root_index, vmath.identity(), 0)
 			if visit_err != .None {
 				gltf_build_destroy(&state)
 				return {}, visit_err
@@ -4738,27 +4678,27 @@ parse_gltf_bytes :: proc(
 			append(&sub_list, Gltf_Submesh{})
 
 			new_mesh := &sub_list[bucket].mesh
-			new_mesh.positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			new_mesh.normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			new_mesh.uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			new_mesh.uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			new_mesh.tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
-			new_mesh.colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+			new_mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			new_mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			new_mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			new_mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			new_mesh.tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
+			new_mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
 			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
-			sub_list[bucket].bind_uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			sub_list[bucket].bind_uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			sub_list[bucket].bind_colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
-			sub_list[bucket].morph_uvs = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			sub_list[bucket].morph_uv1s = make([dynamic]vmath.Vec2f, 0, 64, allocator)
-			sub_list[bucket].morph_colors = make([dynamic]vmath.Vec4f, 0, 64, allocator)
-			sub_list[bucket].bind_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			sub_list[bucket].bind_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			sub_list[bucket].bind_tangents = make([dynamic]vmath.Vec4f, 0, 64, allocator)
+			sub_list[bucket].bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			sub_list[bucket].bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			sub_list[bucket].bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+			sub_list[bucket].morph_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			sub_list[bucket].morph_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+			sub_list[bucket].morph_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+			sub_list[bucket].bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			sub_list[bucket].bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			sub_list[bucket].bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
 			sub_list[bucket].bind_joints = make([dynamic]u32, 0, 64, allocator)
 			sub_list[bucket].bind_weights = make([dynamic]f32, 0, 64, allocator)
-			sub_list[bucket].morph_positions = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			sub_list[bucket].morph_normals = make([dynamic]vmath.Vec3f, 0, 64, allocator)
-			sub_list[bucket].morph_tangents = make([dynamic]vmath.Vec3f, 0, 64, allocator)
+			sub_list[bucket].morph_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			sub_list[bucket].morph_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+			sub_list[bucket].morph_tangents = make([dynamic]vmath.Vec3, 0, 64, allocator)
 			sub_list[bucket].morph_node = -1
 			if variant_count > 0 {
 				sub_list[bucket].variant_materials = make(
@@ -4865,7 +4805,7 @@ parse_gltf_bytes :: proc(
 		}
 	}
 	for bi in 0 ..< len(sub_list) {
-		decoded, material_err := gltf_decode_material(&doc, bucket_materials[bi])
+		decoded, material_err := gltf_decode_material(doc, bucket_materials[bi])
 		if material_err != .None {
 			gltf_submeshes_destroy(&sub_list)
 			for ri in 0 ..< len(state.rigs) {
@@ -4904,7 +4844,7 @@ parse_gltf_bytes :: proc(
 					continue
 				}
 
-				decoded_v, v_err := gltf_decode_material(&doc, sig[v])
+				decoded_v, v_err := gltf_decode_material(doc, sig[v])
 				if v_err != .None {
 					variant_err = v_err
 					break

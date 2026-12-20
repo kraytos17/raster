@@ -6,16 +6,16 @@ import "src:vmath"
 
 @(test)
 test_octahedral_encode_axes_and_center :: proc(t: ^testing.T) {
-	at :: proc(x, y, z: f32) -> vmath.Vec2f {
+	at :: proc(x, y, z: f32) -> vmath.Vec2 {
 		return octahedral_encode({x, y, z})
 	}
-	testing.expect_value(t, at(0, 0, 1), vmath.Vec2f{0.5, 0.5})
-	testing.expect_value(t, at(1, 0, 0), vmath.Vec2f{1, 0.5})
-	testing.expect_value(t, at(-1, 0, 0), vmath.Vec2f{0, 0.5})
-	testing.expect_value(t, at(0, 1, 0), vmath.Vec2f{0.5, 1})
-	testing.expect_value(t, at(0, -1, 0), vmath.Vec2f{0.5, 0})
-	testing.expect_value(t, at(0, 0, -1), vmath.Vec2f{1, 1})
-	testing.expect_value(t, at(0, 0, 0), vmath.Vec2f{0.5, 0.5})
+	testing.expect_value(t, at(0, 0, 1), vmath.Vec2{0.5, 0.5})
+	testing.expect_value(t, at(1, 0, 0), vmath.Vec2{1, 0.5})
+	testing.expect_value(t, at(-1, 0, 0), vmath.Vec2{0, 0.5})
+	testing.expect_value(t, at(0, 1, 0), vmath.Vec2{0.5, 1})
+	testing.expect_value(t, at(0, -1, 0), vmath.Vec2{0.5, 0})
+	testing.expect_value(t, at(0, 0, -1), vmath.Vec2{1, 1})
+	testing.expect_value(t, at(0, 0, 0), vmath.Vec2{0.5, 0.5})
 
 	folded := at(0, -0.70710678, -0.70710678)
 	testing.expect(t, folded.x >= 0 && folded.x <= 1, "folded x in unit square")
@@ -64,7 +64,7 @@ test_split_sum_dfg_reference_points :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		apply_split_sum_specular({1, 1, 1}, {0.04, 0.04, 0.04}, smooth_normal, 0),
-		vmath.Vec3f{},
+		vmath.Vec3{},
 	)
 
 	smooth_specular := apply_split_sum_specular({1, 1, 1}, {0.04, 0.04, 0.04}, smooth_normal)
@@ -86,7 +86,7 @@ test_clearcoat_split_sum_hand_case :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		apply_coat_specular_irradiance({1, 1, 1}, {0.5, 0.25}, 0),
-		vmath.Vec3f{},
+		vmath.Vec3{},
 	)
 }
 
@@ -95,7 +95,7 @@ test_ggx_ndf_finite_positive_peak_at_normal :: proc(t: ^testing.T) {
 	alpha: f32 = 0.5
 	at_normal := ggx_distribution(1, alpha)
 	testing.expect(t, !math.is_nan(at_normal) && !math.is_inf(at_normal), "finite")
-	testing.expect_value(t, at_normal, 1 / (PI * alpha * alpha))
+	testing.expect_value(t, at_normal, 1 / (f32(math.PI) * alpha * alpha))
 	testing.expect(t, ggx_distribution(0.5, alpha) < at_normal, "falls off away from normal")
 	testing.expect(t, ggx_distribution(0, alpha) > 0, "positive at grazing")
 
@@ -128,21 +128,21 @@ test_schlick_fresnel_limits :: proc(t: ^testing.T) {
 
 @(test)
 test_metallic_workflow_partitions_energy :: proc(t: ^testing.T) {
-	base := vmath.Vec3f{0.8, 0.4, 0.2}
+	base := vmath.Vec3{0.8, 0.4, 0.2}
 	dielectric := make_metallic_roughness(base, 0, 0.5)
-	testing.expect_value(t, dielectric.f0, vmath.Vec3f{0.04, 0.04, 0.04})
+	testing.expect_value(t, dielectric.f0, vmath.Vec3{0.04, 0.04, 0.04})
 	testing.expect_value(t, dielectric.diffuse_color, base)
 	testing.expect_value(t, dielectric.alpha, f32(0.25))
 
 	metal := make_metallic_roughness(base, 1, 0.5)
 	testing.expect_value(t, metal.f0, base)
-	testing.expect_value(t, metal.diffuse_color, vmath.Vec3f{})
+	testing.expect_value(t, metal.diffuse_color, vmath.Vec3{})
 
 	half := make_metallic_roughness(base, 0.5, 0.5)
 	testing.expect_value(
 		t,
 		half.f0,
-		vmath.Vec3f {
+		vmath.Vec3 {
 			f32(0.04) * f32(0.5) + base.x * f32(0.5),
 			f32(0.04) * f32(0.5) + base.y * f32(0.5),
 			f32(0.04) * f32(0.5) + base.z * f32(0.5),
@@ -151,7 +151,7 @@ test_metallic_workflow_partitions_energy :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		half.diffuse_color,
-		vmath.Vec3f{base.x * f32(0.5), base.y * f32(0.5), base.z * f32(0.5)},
+		vmath.Vec3{base.x * f32(0.5), base.y * f32(0.5), base.z * f32(0.5)},
 	)
 }
 
@@ -162,9 +162,9 @@ test_ggx_direct_brdf_finite_and_reciprocal :: proc(t: ^testing.T) {
 		metallic             = 0.35,
 		perceptual_roughness = 0.42,
 	}
-	normal := vmath.Vec3f{0, 0, 1}
-	view := vmath.normalize(vmath.Vec3f{0.2, 0.1, 1})
-	light := vmath.normalize(vmath.Vec3f{-0.3, 0.4, 1})
+	normal := vmath.Vec3{0, 0, 1}
+	view := vmath.normalize(vmath.Vec3{0.2, 0.1, 1})
+	light := vmath.normalize(vmath.Vec3{-0.3, 0.4, 1})
 
 	forward := evaluate_brdf(material, normal, view, light)
 	reversed := evaluate_brdf(material, normal, light, view)
@@ -172,7 +172,7 @@ test_ggx_direct_brdf_finite_and_reciprocal :: proc(t: ^testing.T) {
 	testing.expect_value(t, forward, reversed)
 
 	backface := evaluate_direct(material, normal, view, {0, 0, -1})
-	testing.expect_value(t, backface, vmath.Vec3f{})
+	testing.expect_value(t, backface, vmath.Vec3{})
 }
 
 @(test)
@@ -182,9 +182,9 @@ test_white_dielectric_normal_incidence_hand_case :: proc(t: ^testing.T) {
 		metallic             = 0,
 		perceptual_roughness = 1,
 	}
-	normal := vmath.Vec3f{0, 0, 1}
+	normal := vmath.Vec3{0, 0, 1}
 	brdf := evaluate_brdf(material, normal, normal, normal)
-	expected := f32(0.97) / PI
+	expected := f32(0.97) / f32(math.PI)
 	testing.expect(t, math.abs(brdf.x - expected) < 1.0e-7, "x")
 	testing.expect(t, math.abs(brdf.y - expected) < 1.0e-7, "y")
 	testing.expect(t, math.abs(brdf.z - expected) < 1.0e-7, "z")
@@ -199,9 +199,9 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 		clearcoat            = 1,
 		clearcoat_roughness  = 1,
 	}
-	normal := vmath.Vec3f{0, 0, 1}
+	normal := vmath.Vec3{0, 0, 1}
 	brdf := evaluate_brdf(coated, normal, normal, normal)
-	expected := f32(0.9412) / PI
+	expected := f32(0.9412) / f32(math.PI)
 	testing.expect(t, math.abs(brdf.x - expected) < 1.0e-7, "x")
 	testing.expect(t, math.abs(brdf.y - expected) < 1.0e-7, "y")
 	testing.expect(t, math.abs(brdf.z - expected) < 1.0e-7, "z")
@@ -215,8 +215,8 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 	uncoated := legacy
 	uncoated.clearcoat = 0
 	uncoated.clearcoat_roughness = 0
-	view := vmath.normalize(vmath.Vec3f{0.2, 0.1, 1})
-	light := vmath.normalize(vmath.Vec3f{-0.3, 0.4, 1})
+	view := vmath.normalize(vmath.Vec3{0.2, 0.1, 1})
+	light := vmath.normalize(vmath.Vec3{-0.3, 0.4, 1})
 	testing.expect_value(
 		t,
 		evaluate_brdf(uncoated, normal, view, light),
@@ -231,11 +231,11 @@ test_textured_factors_combine_with_data_channels :: proc(t: ^testing.T) {
 		metallic             = 0.5,
 		perceptual_roughness = 0.8,
 	}
-	base_linear := vmath.Vec3f{0.5, 0.25, 1}
-	mr_linear := vmath.Vec3f{0, 0.5, 1} // R ignored, G roughness, B metallic
+	base_linear := vmath.Vec3{0.5, 0.25, 1}
+	mr_linear := vmath.Vec3{0, 0.5, 1} // R ignored, G roughness, B metallic
 
 	resolved := resolve_textured_material(factors, base_linear, mr_linear, true)
-	testing.expect_value(t, resolved.base_color, vmath.Vec3f{0.5, 0.125, 0.25})
+	testing.expect_value(t, resolved.base_color, vmath.Vec3{0.5, 0.125, 0.25})
 	testing.expect_value(t, resolved.metallic, f32(0.5))
 	testing.expect_value(t, resolved.perceptual_roughness, f32(0.4))
 
@@ -273,7 +273,7 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 	good := "# dielectric\nbase_color 1.0 0.5 0.25\nmetallic 0.2\nroughness 0.6\nclearcoat 0.8\nclearcoat_roughness 0.3\n"
 	material, err := parse_material_buffer(good)
 	testing.expect_value(t, err, Material_Parse_Error.None)
-	testing.expect_value(t, material.base_color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, material.base_color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, material.metallic, f32(0.2))
 	testing.expect_value(t, material.perceptual_roughness, f32(0.6))
 	testing.expect_value(t, material.clearcoat, f32(0.8))
@@ -327,12 +327,12 @@ test_dielectric_f0_from_ior :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		make_metallic_roughness({1, 1, 1}, 0, 0.5, 0, {1, 1, 1}, 0.25).f0,
-		vmath.Vec3f{0.25, 0.25, 0.25},
+		vmath.Vec3{0.25, 0.25, 0.25},
 	)
 	testing.expect_value(
 		t,
 		make_metallic_roughness({1, 1, 1}, 1, 0.5, 0, {1, 1, 1}, 0.25).f0,
-		vmath.Vec3f{1, 1, 1},
+		vmath.Vec3{1, 1, 1},
 	)
 }
 
@@ -346,12 +346,12 @@ test_sheen_layer :: proc(t: ^testing.T) {
 	testing.expect_value(t, charlie_distribution(1, 0.5), f32(0))
 	testing.expect_value(t, sheen_visibility(0.3, 0.8, 0.5), sheen_visibility(0.8, 0.3, 0.5))
 
-	base := vmath.Vec3f{0.1, 0.2, 0.3}
+	base := vmath.Vec3{0.1, 0.2, 0.3}
 	testing.expect_value(t, apply_sheen_layer(base, {0, 0, 0}, 0.5, 0.3, 0.4, 0.6), base)
 
-	n := vmath.Vec3f{0, 0, 1}
-	view := vmath.normalize(vmath.Vec3f{0.5, 0, 1})
-	light := vmath.normalize(vmath.Vec3f{-0.5, 0, 1})
+	n := vmath.Vec3{0, 0, 1}
+	view := vmath.normalize(vmath.Vec3{0.5, 0, 1})
+	light := vmath.normalize(vmath.Vec3{-0.5, 0, 1})
 	plain := Material {
 		base_color           = {0.8, 0.8, 0.8},
 		perceptual_roughness = 0.5,
@@ -376,7 +376,7 @@ test_transmission_resolve :: proc(t: ^testing.T) {
 	factors.attenuation_distance = 0.25
 	resolved := resolve_textured_material(factors, {1, 1, 1}, {}, false)
 	testing.expect_value(t, resolved.transmission, f32(0.5))
-	testing.expect_value(t, resolved.attenuation_color, vmath.Vec3f{0.5, 0.25, 1})
+	testing.expect_value(t, resolved.attenuation_color, vmath.Vec3{0.5, 0.25, 1})
 	testing.expect_value(t, resolved.attenuation_distance, f32(0.25))
 }
 
@@ -405,7 +405,7 @@ test_iridescence_layer :: proc(t: ^testing.T) {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
 	}
-	n := vmath.Vec3f{0, 0, 1}
+	n := vmath.Vec3{0, 0, 1}
 	guarded := plain
 	guarded.iridescence = 1
 	guarded_brdf := evaluate_brdf(guarded, n, n, n)
@@ -437,7 +437,7 @@ test_anisotropy_layer :: proc(t: ^testing.T) {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
 	}
-	n := vmath.Vec3f{0, 0, 1}
+	n := vmath.Vec3{0, 0, 1}
 	testing.expect_value(
 		t,
 		evaluate_brdf(plain, n, n, n, {1, 0, 0, 1}),
@@ -454,20 +454,20 @@ test_anisotropy_layer :: proc(t: ^testing.T) {
 
 @(test)
 test_specular_tint_guard_and_f0 :: proc(t: ^testing.T) {
-	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3f{1, 1, 1})
+	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3{1, 1, 1})
 	testing.expect_value(
 		t,
 		specular_tint(Material{specular_factor = 0.5, specular_color_factor = {0.5, 0, 2}}),
-		vmath.Vec3f{0.25, 0.5, 1.0},
+		vmath.Vec3{0.25, 0.5, 1.0},
 	)
 	testing.expect_value(
 		t,
 		make_metallic_roughness({1, 1, 1}, 0, 0.5, 0, {0.5, 0.5, 0.5}).f0,
-		vmath.Vec3f{0.02, 0.02, 0.02},
+		vmath.Vec3{0.02, 0.02, 0.02},
 	)
 	testing.expect_value(
 		t,
 		make_metallic_roughness({1, 1, 1}, 1, 0.5, 0, {0.5, 0.5, 0.5}).f0,
-		vmath.Vec3f{1, 1, 1},
+		vmath.Vec3{1, 1, 1},
 	)
 }
