@@ -40,6 +40,8 @@ Floor_Shader :: struct {
 	anisotropy_texture:            ^memory.Texture2D, // nil = factor only (RG direction, B strength)
 	iridescence_texture:           ^memory.Texture2D, // nil = factor only (R strength)
 	iridescence_thickness_texture: ^memory.Texture2D, // nil = thickness maximum (G)
+	transmission_texture:          ^memory.Texture2D, // nil = opaque transmission
+	transmission_factor_texture:   ^memory.Texture2D, // nil = factor only (R channel)
 	environment:                   ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:                  vmath.Vec3f,
 }
@@ -1030,10 +1032,76 @@ shade_pbr :: proc(
 	specular.x *= ambient_occlusion
 	specular.y *= ambient_occlusion
 	specular.z *= ambient_occlusion
+	transmission_amount := vmath.saturate(resolved.transmission)
+	transmitted_contrib: vmath.Vec3f = {}
+	if transmission_amount > 0 && shader.transmission_texture != nil {
+		ior := resolved.ior
+		if ior < 1 {
+			ior = 1.5
+		}
+
+		eta := 1 / ior
+		cos_theta := vmath.saturate(vmath.dot(n, view))
+		k := 1 - eta * eta * (1 - cos_theta * cos_theta)
+		incident := -view
+		refr := incident - n * (2 * vmath.dot(n, incident))
+		if k >= 0 {
+			refr = eta * incident + n * (eta * cos_theta - math.sqrt(k))
+		}
+
+		view_dist := vmath.length(shader.eye_position - position)
+		probe_dist := view_dist * 0.02
+		if probe_dist > 0 {
+			probe := position + refr * probe_dist
+			clip := vmath.mul_mat_vec(shader.model_view_projection, {probe.x, probe.y, probe.z, 1})
+			if clip.w > 0 {
+				suv := vmath.Vec2f{clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5}
+				tt := shader.transmission_texture
+				rough := vmath.saturate(resolved.perceptual_roughness)
+				lod_t := rough * rough * f32(len(tt.levels) - 1)
+				sampled := memory.texture_sample_trilinear_linear(tt, suv.x, suv.y, lod_t)
+				att := vmath.Vec3f{1, 1, 1}
+				if resolved.attenuation_distance > 0 {
+					att_c := resolved.attenuation_color
+					if att_c.x == 0 && att_c.y == 0 && att_c.z == 0 {
+						att_c = {1, 1, 1}
+					}
+
+					ratio := probe_dist / resolved.attenuation_distance
+					att = {
+						math.pow(clamp(att_c.x, 0, 1), ratio),
+						math.pow(clamp(att_c.y, 0, 1), ratio),
+						math.pow(clamp(att_c.z, 0, 1), ratio),
+					}
+				}
+				transmitted_contrib = {
+					sampled.x * att.x * resolved.base_color.x * transmission_amount,
+					sampled.y * att.y * resolved.base_color.y * transmission_amount,
+					sampled.z * att.z * resolved.base_color.z * transmission_amount,
+				}
+				diffuse *= (1 - transmission_amount)
+			}
+		}
+	}
 	return vmath.Vec3f {
-		direct.x + diffuse.x + specular.x + coat_light.x + resolved.emissive.x,
-		direct.y + diffuse.y + specular.y + coat_light.y + resolved.emissive.y,
-		direct.z + diffuse.z + specular.z + coat_light.z + resolved.emissive.z,
+		direct.x +
+		diffuse.x +
+		specular.x +
+		coat_light.x +
+		resolved.emissive.x +
+		transmitted_contrib.x,
+		direct.y +
+		diffuse.y +
+		specular.y +
+		coat_light.y +
+		resolved.emissive.y +
+		transmitted_contrib.y,
+		direct.z +
+		diffuse.z +
+		specular.z +
+		coat_light.z +
+		resolved.emissive.z +
+		transmitted_contrib.z,
 	}
 }
 
@@ -1128,6 +1196,11 @@ store_pbr_quad :: proc(
 		irid_thick_u, irid_thick_v = u1, v1
 	}
 
+	trans_u, trans_v := u, v
+	if shader.material.transmission_texcoord == 1 {
+		trans_u, trans_v = u1, v1
+	}
+
 	sheen_rough_u, sheen_rough_v := u, v
 	if shader.material.sheen_roughness_texcoord == 1 {
 		sheen_rough_u, sheen_rough_v = u1, v1
@@ -1151,6 +1224,7 @@ store_pbr_quad :: proc(
 		&irid_thick_v,
 		shader.material.iridescence_thickness_transform,
 	)
+	apply_uv_transform(&trans_u, &trans_v, shader.material.transmission_transform)
 
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
@@ -1258,6 +1332,16 @@ store_pbr_quad :: proc(
 			shader.iridescence_texture,
 			irid_u,
 			irid_v,
+			lod,
+		)
+	}
+
+	sampled_transmission: [4]vmath.Vec3f = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
+	if shader.transmission_factor_texture != nil {
+		sampled_transmission = memory.texture_sample_trilinear_rgb_quad4(
+			shader.transmission_factor_texture,
+			trans_u,
+			trans_v,
 			lod,
 		)
 	}
@@ -1393,6 +1477,11 @@ store_pbr_quad :: proc(
 		if shader.iridescence_texture != nil {
 			resolved_quads[lane].iridescence = vmath.saturate(
 				resolved_quads[lane].iridescence * sampled_irid[lane].x,
+			)
+		}
+		if shader.transmission_factor_texture != nil {
+			resolved_quads[lane].transmission = vmath.saturate(
+				resolved_quads[lane].transmission * sampled_transmission[lane].x,
 			)
 		}
 		if shader.iridescence_thickness_texture != nil {

@@ -30,6 +30,63 @@ App_Scene :: struct {
 	anim_count:    int,
 }
 
+bind_gltf_submesh_textures :: proc(
+	sub: ^assets.Gltf_Submesh,
+	textures: ^render.Pbr_Scene_Textures,
+	white: ^memory.Texture2D,
+) {
+	if sub.material.has_base_color_texture {
+		textures.base = &sub.material.base_color_texture
+	} else {
+		textures.base = white
+	}
+	if sub.material.has_metallic_roughness_texture {
+		textures.metallic_roughness = &sub.material.metallic_roughness_texture
+	}
+	if sub.material.has_normal_map_texture {
+		textures.normal_map = &sub.material.normal_map_texture
+	}
+	if sub.material.has_emissive_texture {
+		textures.emissive = &sub.material.emissive_texture
+	}
+	if sub.material.has_occlusion_texture {
+		textures.occlusion = &sub.material.occlusion_texture
+	}
+	if sub.material.has_clearcoat_texture {
+		textures.clearcoat = &sub.material.clearcoat_texture
+	}
+	if sub.material.has_clearcoat_roughness_texture {
+		textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
+	}
+	if sub.material.has_specular_texture {
+		textures.specular = &sub.material.specular_texture
+	}
+	if sub.material.has_specular_color_texture {
+		textures.specular_color = &sub.material.specular_color_texture
+	}
+	if sub.material.has_sheen_color_texture {
+		textures.sheen_color = &sub.material.sheen_color_texture
+	}
+	if sub.material.has_sheen_roughness_texture {
+		textures.sheen_roughness = &sub.material.sheen_roughness_texture
+	}
+	if sub.material.has_anisotropy_texture {
+		textures.anisotropy = &sub.material.anisotropy_texture
+	}
+	if sub.material.has_iridescence_texture {
+		textures.iridescence = &sub.material.iridescence_texture
+	}
+	if sub.material.has_iridescence_thickness_texture {
+		textures.iridescence_thickness = &sub.material.iridescence_thickness_texture
+	}
+	if sub.material.has_transmission_texture {
+		textures.transmission_factor = &sub.material.transmission_texture
+	}
+	if sub.material.has_environment {
+		textures.environment = &sub.material.environment
+	}
+}
+
 render_app_scene :: proc(
 	scene: ^App_Scene,
 	fb: ^memory.Framebuffer,
@@ -58,62 +115,27 @@ render_app_scene :: proc(
 		}
 
 		cleared := false
+		has_transmissive := false
+		for i in 0 ..< len(scene.submeshes^) {
+			if scene.submeshes^[i].material.factors.transmission > 0 {
+				has_transmissive = true
+				break
+			}
+		}
 		for pass in 0 ..< 2 {
 			for i in 0 ..< len(scene.submeshes^) {
 				sub := &scene.submeshes^[i]
+				if has_transmissive && sub.material.factors.transmission > 0 {
+					continue
+				}
+
 				is_blend := sub.material.factors.alpha_mode == .Blend
 				if (pass == 1) != is_blend {
 					continue
 				}
 
 				textures := render.Pbr_Scene_Textures{}
-				if sub.material.has_base_color_texture {
-					textures.base = &sub.material.base_color_texture
-				} else {
-					textures.base = scene.white
-				}
-				if sub.material.has_metallic_roughness_texture {
-					textures.metallic_roughness = &sub.material.metallic_roughness_texture
-				}
-				if sub.material.has_normal_map_texture {
-					textures.normal_map = &sub.material.normal_map_texture
-				}
-				if sub.material.has_emissive_texture {
-					textures.emissive = &sub.material.emissive_texture
-				}
-				if sub.material.has_occlusion_texture {
-					textures.occlusion = &sub.material.occlusion_texture
-				}
-				if sub.material.has_clearcoat_texture {
-					textures.clearcoat = &sub.material.clearcoat_texture
-				}
-				if sub.material.has_clearcoat_roughness_texture {
-					textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
-				}
-				if sub.material.has_specular_texture {
-					textures.specular = &sub.material.specular_texture
-				}
-				if sub.material.has_specular_color_texture {
-					textures.specular_color = &sub.material.specular_color_texture
-				}
-				if sub.material.has_sheen_color_texture {
-					textures.sheen_color = &sub.material.sheen_color_texture
-				}
-				if sub.material.has_sheen_roughness_texture {
-					textures.sheen_roughness = &sub.material.sheen_roughness_texture
-				}
-				if sub.material.has_anisotropy_texture {
-					textures.anisotropy = &sub.material.anisotropy_texture
-				}
-				if sub.material.has_iridescence_texture {
-					textures.iridescence = &sub.material.iridescence_texture
-				}
-				if sub.material.has_iridescence_thickness_texture {
-					textures.iridescence_thickness = &sub.material.iridescence_thickness_texture
-				}
-				if sub.material.has_environment {
-					textures.environment = &sub.material.environment
-				}
+				bind_gltf_submesh_textures(sub, &textures, scene.white)
 				if !render.render_scene_tiled(
 					fb,
 					&sub.mesh,
@@ -132,6 +154,44 @@ render_app_scene :: proc(
 					return false
 				}
 				cleared = true
+			}
+		}
+		if has_transmissive {
+			trans_tex, trans_ok := render.make_transmission_texture(fb)
+			if trans_ok {
+				defer memory.texture_destroy(&trans_tex)
+			}
+
+			prepared_scratch: [dynamic]render.Prepared_Triangle
+			defer delete(prepared_scratch)
+			for i in 0 ..< len(scene.submeshes^) {
+				sub := &scene.submeshes^[i]
+				if sub.material.factors.transmission <= 0 {
+					continue
+				}
+
+				textures := render.Pbr_Scene_Textures{}
+				bind_gltf_submesh_textures(sub, &textures, scene.white)
+				if trans_ok {
+					textures.transmission = &trans_tex
+				}
+				if !render.render_scene_pbr(
+					fb,
+					&sub.mesh,
+					&textures,
+					sub.material.factors,
+					camera,
+					nil,
+					&prepared_scratch,
+					false,
+					.Pbr,
+					nil,
+					nil,
+					{},
+					false,
+				) {
+					return false
+				}
 			}
 		}
 		return true

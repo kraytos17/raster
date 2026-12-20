@@ -1820,6 +1820,87 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	plain_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	plain_textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	plain := render_pbr_anchor(
+		t,
+		&mesh,
+		&plain_textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain)
+
+	trans_tex, tex_ok := make_transmission_texture(&plain)
+	testing.expect(t, tex_ok, "transmission texture built")
+	defer memory.texture_destroy(&trans_tex)
+
+	trans_mat := plain_mat
+	trans_mat.transmission = 1
+	trans_textures := Pbr_Scene_Textures {
+		base         = &base,
+		transmission = &trans_tex,
+	}
+	trans := render_pbr_anchor(
+		t,
+		&mesh,
+		&trans_textures,
+		trans_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&trans)
+
+	nil_textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	guarded := render_pbr_anchor(
+		t,
+		&mesh,
+		&nil_textures,
+		trans_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&guarded)
+
+	differs := false
+	same_as_plain := true
+	for i in 0 ..< len(plain.color) {
+		if plain.color[i] != trans.color[i] {
+			differs = true
+		}
+		if plain.color[i] != guarded.color[i] {
+			same_as_plain = false
+		}
+	}
+	testing.expect(t, differs, "transmission samples the opaque pass")
+	testing.expect(t, same_as_plain, "nil transmission texture renders opaque")
+}
+
+@(test)
 test_iridescence_changes_highlight :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)

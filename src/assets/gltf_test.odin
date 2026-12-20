@@ -2556,6 +2556,47 @@ test_gltf_unlit_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_transmission_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_transmission":{"transmissionFactor":0.8,"transmissionTexture":{"index":0}},"KHR_materials_volume":{"attenuationColor":[0.5,0.25,0.125],"attenuationDistance":0.5}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_transmission","KHR_materials_volume"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.transmission, f32(0.8))
+	testing.expect(t, material.has_transmission_texture, "transmission texture loaded")
+	testing.expect_value(
+		t,
+		material.factors.attenuation_color,
+		vmath.Vec3f{0.5, 0.25, 0.125},
+	)
+	testing.expect_value(t, material.factors.attenuation_distance, f32(0.5))
+
+	bad_dist := strings_replace(json_text, `"attenuationDistance":0.5`, `"attenuationDistance":0`)
+	bad_glb := build_glb(bad_dist, bin)
+	defer delete(bad_glb)
+	_, bad_err := parse_gltf_bytes(bad_glb, ".")
+	testing.expect_value(t, bad_err, Asset_Error.MalformedGltf)
+}
+
+@(test)
 test_gltf_iridescence_extension :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)

@@ -369,6 +369,18 @@ test_sheen_layer :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_transmission_resolve :: proc(t: ^testing.T) {
+	factors := material_default()
+	factors.transmission = 0.5
+	factors.attenuation_color = {0.5, 0.25, 2}
+	factors.attenuation_distance = 0.25
+	resolved := resolve_textured_material(factors, {1, 1, 1}, {}, false)
+	testing.expect_value(t, resolved.transmission, f32(0.5))
+	testing.expect_value(t, resolved.attenuation_color, vmath.Vec3f{0.5, 0.25, 1})
+	testing.expect_value(t, resolved.attenuation_distance, f32(0.25))
+}
+
+@(test)
 test_iridescence_layer :: proc(t: ^testing.T) {
 	f := iridescent_fresnel(1, 1.3, {0.04, 0.04, 0.04}, 400, 1)
 	testing.expect(t, f.x == f.x && f.y == f.y && f.z == f.z, "iridescent fresnel finite")

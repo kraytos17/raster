@@ -25,6 +25,8 @@ Pbr_Scene_Textures :: struct {
 	anisotropy:            ^memory.Texture2D,
 	iridescence:           ^memory.Texture2D,
 	iridescence_thickness: ^memory.Texture2D,
+	transmission:          ^memory.Texture2D,
+	transmission_factor:   ^memory.Texture2D,
 	environment:           ^assets.Ibl_Environment,
 }
 
@@ -56,6 +58,36 @@ scene_light_view_projection :: proc() -> vmath.Mat4f {
 		SHADOW_FAR,
 	)
 	return vmath.mul(light_projection, light_view)
+}
+
+// Builds a mipmapped texture from the framebuffer's current contents for
+// screen-space transmission sampling. HDR values are clamped to [0, 1].
+// The caller owns the result and must texture_destroy it.
+make_transmission_texture :: proc(
+	fb: ^memory.Framebuffer,
+	allocator := context.allocator,
+) -> (
+	memory.Texture2D,
+	bool,
+) {
+	pixels := make([]u32, fb.width * fb.height, allocator)
+	if fb.hdr != nil {
+		for i in 0 ..< fb.width * fb.height {
+			r := u32(clamp(fb.hdr[i * 3], 0, 1) * 255 + 0.5)
+			g := u32(clamp(fb.hdr[i * 3 + 1], 0, 1) * 255 + 0.5)
+			b := u32(clamp(fb.hdr[i * 3 + 2], 0, 1) * 255 + 0.5)
+			pixels[i] = 0xFF000000 | r << 16 | g << 8 | b
+		}
+	} else {
+		copy(pixels, fb.color)
+	}
+
+	tex, tex_err := memory.texture_init(fb.width, fb.height, pixels, allocator = allocator)
+	delete(pixels, allocator)
+	if tex_err != .None {
+		return {}, false
+	}
+	return tex, true
 }
 
 pbr_draw_state :: proc(
@@ -137,6 +169,16 @@ pbr_draw_state :: proc(
 				   textures.iridescence_thickness.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.transmission != nil &&
+		   (len(textures.transmission.levels) == 0 ||
+				   textures.transmission.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
+		if textures.transmission_factor != nil &&
+		   (len(textures.transmission_factor.levels) == 0 ||
+				   textures.transmission_factor.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -192,6 +234,8 @@ pbr_draw_state :: proc(
 		anisotropy_texture            = textures.anisotropy,
 		iridescence_texture           = textures.iridescence,
 		iridescence_thickness_texture = textures.iridescence_thickness,
+		transmission_texture          = textures.transmission,
+		transmission_factor_texture   = textures.transmission_factor,
 		environment                   = textures.environment,
 		eye_position                  = camera.position,
 	}
@@ -216,6 +260,7 @@ render_scene_pbr :: proc(
 	diagnostics: ^SceneRenderDiagnostics = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
+	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
 		diagnostics_reset(diagnostics)
@@ -229,7 +274,7 @@ render_scene_pbr :: proc(
 		lod_point = camera.position
 	}
 
-	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading)
+	draw_state, ok := pbr_draw_state(fb, textures, material, camera, shading, clear_framebuffer)
 	if !ok {
 		return false
 	}

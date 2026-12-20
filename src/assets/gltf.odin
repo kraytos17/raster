@@ -3714,6 +3714,91 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
+		if trans_value, has_trans := gltf_field(extensions, "KHR_materials_transmission"); has_trans {
+			trans, trans_ok := gltf_as_object(trans_value)
+			if !trans_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			trans_factor, trans_factor_err := gltf_factor_number(trans, "transmissionFactor", 0)
+			if trans_factor_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, trans_factor_err
+			}
+			
+			material.factors.transmission = vmath.saturate(f32(trans_factor))
+			if info_value, has_info := gltf_field(trans, "transmissionTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.transmission_texture = tex
+				material.has_transmission_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.transmission_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.transmission_transform = tf
+				}
+			}
+		}
+		if vol_value, has_vol := gltf_field(extensions, "KHR_materials_volume"); has_vol {
+			vol, vol_ok := gltf_as_object(vol_value)
+			if !vol_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			material.factors.attenuation_color = {1, 1, 1}
+			if color_value, has_color := gltf_field(vol, "attenuationColor"); has_color {
+				color_factor, color_ok := gltf_as_array(color_value)
+				if !color_ok || len(color_factor) != 3 {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+				
+				channels: [3]f64
+				for index in 0 ..< 3 {
+					number, num_ok := gltf_float(color_factor[index])
+					if !num_ok {
+						loaded_pbr_material_destroy(&material)
+						return {}, .MalformedGltf
+					}
+					channels[index] = number
+				}
+				material.factors.attenuation_color = {
+					vmath.saturate(f32(channels[0])),
+					vmath.saturate(f32(channels[1])),
+					vmath.saturate(f32(channels[2])),
+				}
+			}
+			if dist_value, has_dist := gltf_field(vol, "attenuationDistance"); has_dist {
+				dist_number, dist_ok := gltf_float(dist_value)
+				if !dist_ok || dist_number <= 0 {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+				material.factors.attenuation_distance = f32(dist_number)
+			}
+		}
 		if ior_value, has_ior := gltf_field(extensions, "KHR_materials_ior"); has_ior {
 			ior_obj, ior_ok := gltf_as_object(ior_value)
 			if !ior_ok {
@@ -4123,6 +4208,8 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_sheen" &&
 			   name != "KHR_materials_anisotropy" &&
 			   name != "KHR_materials_iridescence" &&
+			   name != "KHR_materials_transmission" &&
+			   name != "KHR_materials_volume" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" {

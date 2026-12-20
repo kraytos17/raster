@@ -62,6 +62,11 @@ Material :: struct {
 	iridescence_transform:           Uv_Transform,
 	iridescence_thickness_texcoord:  int,
 	iridescence_thickness_transform: Uv_Transform,
+	transmission:                    f32,
+	attenuation_color:               vmath.Vec3f,
+	attenuation_distance:            f32,
+	transmission_texcoord:           int,
+	transmission_transform:          Uv_Transform,
 	emissive:                        vmath.Vec3f,
 	occlusion_strength:              f32,
 	double_sided:                    bool,
@@ -735,5 +740,14 @@ resolve_textured_material :: proc(
 		iridescence_thickness_transform = resolve_uv_transform(
 			factors.iridescence_thickness_transform,
 		),
+		transmission = vmath.saturate(factors.transmission),
+		attenuation_color = {
+			vmath.saturate(factors.attenuation_color.x),
+			vmath.saturate(factors.attenuation_color.y),
+			vmath.saturate(factors.attenuation_color.z),
+		},
+		attenuation_distance = factors.attenuation_distance,
+		transmission_texcoord = factors.transmission_texcoord,
+		transmission_transform = resolve_uv_transform(factors.transmission_transform),
 	}
 }

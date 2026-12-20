@@ -26,6 +26,7 @@ Loaded_Pbr_Material :: struct {
 	sheen_color_texture:               memory.Texture2D,
 	sheen_roughness_texture:           memory.Texture2D,
 	anisotropy_texture:                memory.Texture2D,
+	transmission_texture:              memory.Texture2D,
 	iridescence_texture:               memory.Texture2D,
 	iridescence_thickness_texture:     memory.Texture2D,
 	environment:                       Ibl_Environment,
@@ -41,6 +42,7 @@ Loaded_Pbr_Material :: struct {
 	has_sheen_color_texture:           bool,
 	has_sheen_roughness_texture:       bool,
 	has_anisotropy_texture:            bool,
+	has_transmission_texture:          bool,
 	has_iridescence_texture:           bool,
 	has_iridescence_thickness_texture: bool,
 	has_environment:                   bool,
@@ -84,6 +86,9 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 	}
 	if material.has_iridescence_thickness_texture {
 		memory.texture_destroy(&material.iridescence_thickness_texture)
+	}
+	if material.has_transmission_texture {
+		memory.texture_destroy(&material.transmission_texture)
 	}
 	if material.has_anisotropy_texture {
 		memory.texture_destroy(&material.anisotropy_texture)
