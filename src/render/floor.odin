@@ -33,6 +33,8 @@ Floor_Shader :: struct {
 	occlusion_texture:           ^memory.Texture2D, // nil = no occlusion
 	clearcoat_texture:           ^memory.Texture2D, // nil = factor only (B channel)
 	clearcoat_roughness_texture: ^memory.Texture2D, // nil = factor only (G channel)
+	specular_texture:            ^memory.Texture2D, // nil = factor only (B channel)
+	specular_color_texture:      ^memory.Texture2D, // nil = factor only (RGB)
 	environment:                 ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:                vmath.Vec3f,
 }
@@ -980,6 +982,8 @@ shade_pbr :: proc(
 		resolved.base_color,
 		resolved.metallic,
 		resolved.perceptual_roughness,
+		0,
+		pbr.specular_tint(resolved),
 	)
 	specular := pbr.apply_split_sum_specular(
 		env_specular,
@@ -1059,6 +1063,16 @@ store_pbr_quad :: proc(
 		coat_rough_u, coat_rough_v = u1, v1
 	}
 
+	spec_u, spec_v := u, v
+	if shader.material.specular_texcoord == 1 {
+		spec_u, spec_v = u1, v1
+	}
+
+	spec_color_u, spec_color_v := u, v
+	if shader.material.specular_color_texcoord == 1 {
+		spec_color_u, spec_color_v = u1, v1
+	}
+
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	apply_uv_transform(&mr_u, &mr_v, shader.material.mr_transform)
 	apply_uv_transform(&normal_u, &normal_v, shader.material.normal_transform)
@@ -1066,6 +1080,8 @@ store_pbr_quad :: proc(
 	apply_uv_transform(&occlusion_u, &occlusion_v, shader.material.occlusion_transform)
 	apply_uv_transform(&coat_u, &coat_v, shader.material.clearcoat_transform)
 	apply_uv_transform(&coat_rough_u, &coat_rough_v, shader.material.coat_rough_transform)
+	apply_uv_transform(&spec_u, &spec_v, shader.material.specular_transform)
+	apply_uv_transform(&spec_color_u, &spec_color_v, shader.material.specular_color_transform)
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
@@ -1132,6 +1148,26 @@ store_pbr_quad :: proc(
 			shader.clearcoat_roughness_texture,
 			coat_rough_u,
 			coat_rough_v,
+			lod,
+		)
+	}
+
+	sampled_specular: [4]vmath.Vec3f = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	if shader.specular_texture != nil {
+		sampled_specular = memory.texture_sample_trilinear_rgb_quad4(
+			shader.specular_texture,
+			spec_u,
+			spec_v,
+			lod,
+		)
+	}
+
+	sampled_spec_color: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	if shader.specular_color_texture != nil {
+		sampled_spec_color = memory.texture_sample_trilinear_rgb_quad4(
+			shader.specular_color_texture,
+			spec_color_u,
+			spec_color_v,
 			lod,
 		)
 	}
@@ -1208,6 +1244,16 @@ store_pbr_quad :: proc(
 		resolved_quads[lane].clearcoat_roughness = vmath.saturate(
 			resolved_quads[lane].clearcoat_roughness * sampled_coat_rough[lane].y,
 		)
+		resolved_quads[lane].specular_factor = vmath.saturate(
+			resolved_quads[lane].specular_factor * sampled_specular[lane].z,
+		)
+
+		spec_cf := resolved_quads[lane].specular_color_factor
+		resolved_quads[lane].specular_color_factor = {
+			spec_cf.x * sampled_spec_color[lane].x,
+			spec_cf.y * sampled_spec_color[lane].y,
+			spec_cf.z * sampled_spec_color[lane].z,
+		}
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
@@ -1266,13 +1312,13 @@ store_pbr_quad :: proc(
 		su_arr := transmute([4]f32)su
 		sv_arr := transmute([4]f32)sv
 		env_u, env_v: [4]f32
-		spec_u, spec_v: [4]f32
+		spec_u1, spec_v1: [4]f32
 		for lane in 0 ..< 4 {
 			dfg[lane] = {ax[lane], ay[lane]}
 			env_u[lane] = eu_arr[lane]
 			env_v[lane] = ev_arr[lane]
-			spec_u[lane] = su_arr[lane]
-			spec_v[lane] = sv_arr[lane]
+			spec_u1[lane] = su_arr[lane]
+			spec_v1[lane] = sv_arr[lane]
 		}
 
 		sampled_irradiance := memory.texture_sample_trilinear_rgb_quad4(

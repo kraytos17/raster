@@ -317,3 +317,23 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 	_, empty_err := parse_material_buffer("")
 	testing.expect_value(t, empty_err, Material_Parse_Error.Empty)
 }
+
+@(test)
+test_specular_tint_guard_and_f0 :: proc(t: ^testing.T) {
+	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3f{1, 1, 1})
+	testing.expect_value(
+		t,
+		specular_tint(Material{specular_factor = 0.5, specular_color_factor = {0.5, 0, 2}}),
+		vmath.Vec3f{0.25, 0.5, 1.0},
+	)
+	testing.expect_value(
+		t,
+		make_metallic_roughness({1, 1, 1}, 0, 0.5, 0, {0.5, 0.5, 0.5}).f0,
+		vmath.Vec3f{0.02, 0.02, 0.02},
+	)
+	testing.expect_value(
+		t,
+		make_metallic_roughness({1, 1, 1}, 1, 0.5, 0, {0.5, 0.5, 0.5}).f0,
+		vmath.Vec3f{1, 1, 1},
+	)
+}

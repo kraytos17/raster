@@ -2197,6 +2197,39 @@ test_gltf_clearcoat_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_specular_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_specular":{"specularFactor":0.5,"specularColorFactor":[0.25,0.5,0.75],"specularTexture":{"index":0},"specularColorTexture":{"index":0}}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_specular"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.specular_factor, f32(0.5))
+	testing.expect_value(t, material.factors.specular_color_factor, vmath.Vec3f{0.25, 0.5, 0.75})
+	testing.expect(t, material.has_specular_texture, "specular texture loaded")
+	testing.expect(t, material.has_specular_color_texture, "specular color texture loaded")
+	testing.expect_value(t, material.specular_texture.levels[0].width, 1)
+	testing.expect_value(t, material.specular_color_texture.levels[0].height, 1)
+}
+
+@(test)
 test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)

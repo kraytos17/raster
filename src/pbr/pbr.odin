@@ -27,33 +27,39 @@ Uv_Transform :: struct {
 }
 
 Material :: struct {
-	base_color:           vmath.Vec3f, // linear-light RGB
-	metallic:             f32,
-	perceptual_roughness: f32,
+	base_color:               vmath.Vec3f, // linear-light RGB
+	metallic:                 f32,
+	perceptual_roughness:     f32,
 	// Image-based specular weight; 0 keeps sun-only highlights.
-	env_specular_scale:   f32,
-	clearcoat:            f32,
-	clearcoat_roughness:  f32,
-	emissive:             vmath.Vec3f,
-	occlusion_strength:   f32,
-	double_sided:         bool,
-	alpha:                f32,
-	alpha_cutoff:         f32,
-	alpha_mode:           Alpha_Mode,
-	base_texcoord:        int,
-	mr_texcoord:          int,
-	normal_texcoord:      int,
-	occlusion_texcoord:   int,
-	emissive_texcoord:    int,
-	clearcoat_texcoord:   int,
-	coat_rough_texcoord:  int,
-	base_transform:       Uv_Transform,
-	mr_transform:         Uv_Transform,
-	normal_transform:     Uv_Transform,
-	occlusion_transform:  Uv_Transform,
-	emissive_transform:   Uv_Transform,
-	clearcoat_transform:  Uv_Transform,
-	coat_rough_transform: Uv_Transform,
+	env_specular_scale:       f32,
+	clearcoat:                f32,
+	clearcoat_roughness:      f32,
+	specular_factor:          f32,
+	specular_texcoord:        int,
+	specular_color_factor:    vmath.Vec3f,
+	specular_color_texcoord:  int,
+	specular_transform:       Uv_Transform,
+	specular_color_transform: Uv_Transform,
+	emissive:                 vmath.Vec3f,
+	occlusion_strength:       f32,
+	double_sided:             bool,
+	alpha:                    f32,
+	alpha_cutoff:             f32,
+	alpha_mode:               Alpha_Mode,
+	base_texcoord:            int,
+	mr_texcoord:              int,
+	normal_texcoord:          int,
+	occlusion_texcoord:       int,
+	emissive_texcoord:        int,
+	clearcoat_texcoord:       int,
+	coat_rough_texcoord:      int,
+	base_transform:           Uv_Transform,
+	mr_transform:             Uv_Transform,
+	normal_transform:         Uv_Transform,
+	occlusion_transform:      Uv_Transform,
+	emissive_transform:       Uv_Transform,
+	clearcoat_transform:      Uv_Transform,
+	coat_rough_transform:     Uv_Transform,
 }
 
 @(private = "file")
@@ -70,6 +76,8 @@ material_default :: proc() -> Material {
 	return Material {
 		base_color = {1, 1, 1},
 		perceptual_roughness = 1,
+		specular_factor = 1,
+		specular_color_factor = {1, 1, 1},
 		alpha = 1,
 		alpha_cutoff = 0.5,
 	}
@@ -87,11 +95,22 @@ perceptual_roughness_to_alpha :: proc(perceptual_roughness: f32) -> f32 {
 	return max(roughness * roughness, MINIMUM_ALPHA)
 }
 
+specular_tint :: proc(material: Material) -> vmath.Vec3f {
+	factor := material.specular_factor if material.specular_factor != 0 else f32(1)
+	cf := material.specular_color_factor
+	return {
+		factor * (cf.x if cf.x != 0 else f32(1)),
+		factor * (cf.y if cf.y != 0 else f32(1)),
+		factor * (cf.z if cf.z != 0 else f32(1)),
+	}
+}
+
 make_metallic_roughness :: proc(
 	base_color: vmath.Vec3f,
 	metallic: f32,
 	perceptual_roughness: f32,
 	clearcoat_roughness: f32 = 0,
+	specular_tint: vmath.Vec3f = {1, 1, 1},
 ) -> Parameters {
 	metal := vmath.saturate(metallic)
 	dielectric_weight := 1 - metal
@@ -102,9 +121,9 @@ make_metallic_roughness :: proc(
 			base_color.z * dielectric_weight,
 		},
 		f0 = {
-			0.04 * dielectric_weight + base_color.x * metal,
-			0.04 * dielectric_weight + base_color.y * metal,
-			0.04 * dielectric_weight + base_color.z * metal,
+			0.04 * dielectric_weight * specular_tint.x + base_color.x * metal,
+			0.04 * dielectric_weight * specular_tint.y + base_color.y * metal,
+			0.04 * dielectric_weight * specular_tint.z + base_color.z * metal,
 		},
 		alpha = perceptual_roughness_to_alpha(perceptual_roughness),
 		clearcoat_alpha = perceptual_roughness_to_alpha(clearcoat_roughness),
@@ -239,6 +258,7 @@ evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> v
 		material.metallic,
 		material.perceptual_roughness,
 		material.clearcoat_roughness,
+		specular_tint(material),
 	)
 
 	distribution := ggx_distribution(no_h, parameters.alpha)
@@ -337,6 +357,14 @@ resolve_textured_material :: proc(
 		env_specular_scale = factors.env_specular_scale,
 		clearcoat = vmath.saturate(factors.clearcoat),
 		clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness),
+		specular_factor = vmath.saturate(factors.specular_factor),
+		specular_texcoord = factors.specular_texcoord,
+		specular_color_factor = {
+			vmath.saturate(factors.specular_color_factor.x),
+			vmath.saturate(factors.specular_color_factor.y),
+			vmath.saturate(factors.specular_color_factor.z),
+		},
+		specular_color_texcoord = factors.specular_color_texcoord,
 		emissive = factors.emissive,
 		occlusion_strength = vmath.saturate(factors.occlusion_strength),
 		double_sided = factors.double_sided,
@@ -357,5 +385,7 @@ resolve_textured_material :: proc(
 		emissive_transform = resolve_uv_transform(factors.emissive_transform),
 		clearcoat_transform = resolve_uv_transform(factors.clearcoat_transform),
 		coat_rough_transform = resolve_uv_transform(factors.coat_rough_transform),
+		specular_transform = resolve_uv_transform(factors.specular_transform),
+		specular_color_transform = resolve_uv_transform(factors.specular_color_transform),
 	}
 }

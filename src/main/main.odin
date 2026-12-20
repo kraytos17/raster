@@ -90,6 +90,12 @@ render_app_scene :: proc(
 				if sub.material.has_clearcoat_roughness_texture {
 					textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
 				}
+				if sub.material.has_specular_texture {
+					textures.specular = &sub.material.specular_texture
+				}
+				if sub.material.has_specular_color_texture {
+					textures.specular_color = &sub.material.specular_color_texture
+				}
 				if sub.material.has_environment {
 					textures.environment = &sub.material.environment
 				}
