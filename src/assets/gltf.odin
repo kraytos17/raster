@@ -2219,6 +2219,30 @@ gltf_image_bytes :: proc(
 
 @(private = "file")
 gltf_texture_info_coord :: proc(info: json.Object) -> (int, Asset_Error) {
+	// Extension texCoord overrides the texture-info texCoord (spec).
+	if ext_value, has_ext := gltf_field(info, "extensions"); has_ext {
+		extensions, ext_ok := gltf_as_object(ext_value)
+		if !ext_ok {
+			return 0, .MalformedGltf
+		}
+		if tf_value, has_tf := gltf_field(extensions, "KHR_texture_transform"); has_tf {
+			tf, tf_ok := gltf_as_object(tf_value)
+			if !tf_ok {
+				return 0, .MalformedGltf
+			}
+			if coord_value, present := gltf_field(tf, "texCoord"); present {
+				coord, coord_ok := gltf_int(coord_value)
+				if !coord_ok {
+					return 0, .MalformedGltf
+				}
+				if coord < 0 {
+					return 0, .MalformedGltf
+				}
+				return coord, .None
+			}
+		}
+	}
+
 	coord, err := gltf_int_field(info, "texCoord", 0)
 	if err != .None {
 		return 0, err
@@ -2227,6 +2251,57 @@ gltf_texture_info_coord :: proc(info: json.Object) -> (int, Asset_Error) {
 		return 0, .MalformedGltf
 	}
 	return coord, .None
+}
+
+@(private = "file")
+gltf_texture_info_transform :: proc(
+	info: json.Object,
+) -> (
+	transform: pbr.Uv_Transform,
+	present: bool,
+	err: Asset_Error,
+) {
+	extensions_value, has_ext := gltf_field(info, "extensions")
+	if !has_ext {
+		return {}, false, .None
+	}
+
+	extensions, ext_ok := gltf_as_object(extensions_value)
+	if !ext_ok {
+		return {}, false, .MalformedGltf
+	}
+
+	tf_value, has_tf := gltf_field(extensions, "KHR_texture_transform")
+	if !has_tf {
+		return {}, false, .None
+	}
+
+	tf, tf_ok := gltf_as_object(tf_value)
+	if !tf_ok {
+		return {}, false, .MalformedGltf
+	}
+
+	offset, off_err := gltf_number_array(tf, "offset", 2, {0, 0})
+	if off_err != .None {
+		return {}, false, off_err
+	}
+
+	scale, scale_err := gltf_number_array(tf, "scale", 2, {1, 1})
+	if scale_err != .None {
+		return {}, false, scale_err
+	}
+
+	rotation, rot_err := gltf_factor_number(tf, "rotation", 0)
+	if rot_err != .None {
+		return {}, false, rot_err
+	}
+	return {
+			offset = {f32(offset[0]), f32(offset[1])},
+			rotation = f32(rotation),
+			scale = {f32(scale[0]), f32(scale[1])},
+		},
+		true,
+		.None
 }
 
 @(private = "file")
@@ -2283,12 +2358,12 @@ gltf_load_texture :: proc(
 			return {}, .UnsupportedGltf
 		}
 	}
-	// The slice-stream decoders treat their input as a mutable window;
-	// decode from a copy so owned/source bytes stay intact.
+
 	decode_storage := make([]byte, len(data) + 8192, doc.allocator)
 	defer delete(decode_storage, doc.allocator)
 	decode_data := decode_storage[:len(data)]
 	copy(decode_data, data)
+
 	img: ^image.Image
 	img_err: image.Error
 	if is_png {
@@ -2429,7 +2504,16 @@ gltf_decode_material :: proc(
 			loaded_pbr_material_destroy(&material)
 			return {}, coord_err
 		}
+
 		material.factors.emissive_texcoord = coord
+		tf, tf_present, tf_err := gltf_texture_info_transform(info)
+		if tf_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tf_err
+		}
+		if tf_present {
+			material.factors.emissive_transform = tf
+		}
 	}
 	if info_value, present := gltf_field(mat_obj, "occlusionTexture"); present {
 		info, info_ok := gltf_as_object(info_value)
@@ -2458,7 +2542,16 @@ gltf_decode_material :: proc(
 			loaded_pbr_material_destroy(&material)
 			return {}, coord_err
 		}
+
 		material.factors.occlusion_texcoord = coord
+		tf, tf_present, tf_err := gltf_texture_info_transform(info)
+		if tf_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tf_err
+		}
+		if tf_present {
+			material.factors.occlusion_transform = tf
+		}
 	}
 	if ds_value, present := gltf_field(mat_obj, "doubleSided"); present {
 		ds, ds_ok := ds_value.(json.Boolean)
@@ -2540,7 +2633,16 @@ gltf_decode_material :: proc(
 					loaded_pbr_material_destroy(&material)
 					return {}, coord_err
 				}
+
 				material.factors.clearcoat_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.clearcoat_transform = tf
+				}
 			}
 			if info_value, has_info := gltf_field(coat, "clearcoatRoughnessTexture"); has_info {
 				info, info_ok := gltf_as_object(info_value)
@@ -2562,7 +2664,16 @@ gltf_decode_material :: proc(
 					loaded_pbr_material_destroy(&material)
 					return {}, coord_err
 				}
+
 				material.factors.coat_rough_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.coat_rough_transform = tf
+				}
 			}
 		}
 	}
@@ -2656,19 +2767,34 @@ gltf_decode_material :: proc(
 			loaded_pbr_material_destroy(&material)
 			return {}, coord_err
 		}
+
+		tf, tf_present, tf_err := gltf_texture_info_transform(info)
+		if tf_err != .None {
+			loaded_pbr_material_destroy(&material)
+			return {}, tf_err
+		}
 		switch slot_index {
 		case 0:
 			material.base_color_texture = tex
 			material.has_base_color_texture = true
 			material.factors.base_texcoord = coord
+			if tf_present {
+				material.factors.base_transform = tf
+			}
 		case 1:
 			material.metallic_roughness_texture = tex
 			material.has_metallic_roughness_texture = true
 			material.factors.mr_texcoord = coord
+			if tf_present {
+				material.factors.mr_transform = tf
+			}
 		case 2:
 			material.normal_map_texture = tex
 			material.has_normal_map_texture = true
 			material.factors.normal_texcoord = coord
+			if tf_present {
+				material.factors.normal_transform = tf
+			}
 		}
 	}
 	return material, .None
@@ -2758,7 +2884,7 @@ parse_gltf_bytes :: proc(
 			if !name_ok {
 				return {}, .MalformedGltf
 			}
-			if name != "KHR_materials_clearcoat" {
+			if name != "KHR_materials_clearcoat" && name != "KHR_texture_transform" {
 				return {}, .UnsupportedGltf
 			}
 		}

@@ -1370,8 +1370,8 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 	for &uv in mesh.uvs {
 		uv = {0.25, 0}
 	}
-	mesh.uv1s = {{0.75, 0}, {0.75, 0}, {0.75, 0}}
 
+	mesh.uv1s = {{0.75, 0}, {0.75, 0}, {0.75, 0}}
 	texture, texture_err := memory.texture_init(
 		2,
 		1,
@@ -1420,6 +1420,68 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 	uv0_red := int((uv0_frame.color[32 * 64 + 32] >> 16) & 0xFF)
 	uv1_red := int((uv1_frame.color[32 * 64 + 32] >> 16) & 0xFF)
 	testing.expect(t, uv1_red < uv0_red, "texcoord 1 samples the black texel")
+}
+
+@(test)
+test_uv_transform_offsets_base_sampling :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+	for &uv in mesh.uvs {
+		uv = {0.25, 0}
+	}
+
+	texture, texture_err := memory.texture_init(
+		2,
+		1,
+		[]u32{0xFFFFFFFF, 0xFF000000},
+		.Row_Major,
+		.Srgb,
+	)
+	testing.expect_value(t, texture_err, memory.Texture_Error.None)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+	}
+	transformed := plain
+	transformed.base_transform = {
+		offset   = {0.5, 0},
+		rotation = 0,
+		scale    = {1, 1},
+	}
+
+	identity_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&identity_frame)
+	offset_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		transformed,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&offset_frame)
+
+	identity_red := int((identity_frame.color[32 * 64 + 32] >> 16) & 0xFF)
+	offset_red := int((offset_frame.color[32 * 64 + 32] >> 16) & 0xFF)
+	testing.expect(t, offset_red < identity_red, "uv offset moves sampling to the black texel")
 }
 
 @(test)

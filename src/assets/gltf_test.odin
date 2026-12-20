@@ -1347,6 +1347,38 @@ test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_uv_transform_parse_and_precedence :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}`,
+		`"baseColorTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5],"rotation":0.5,"scale":[2,3],"texCoord":1}}}`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	factors := &submeshes[0].material.factors
+	testing.expect_value(t, factors.base_texcoord, 1)
+	testing.expect_value(
+		t,
+		factors.base_transform,
+		pbr.Uv_Transform{offset = {0.25, 0.5}, rotation = 0.5, scale = {2, 3}},
+	)
+}
+
+@(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()
 	defer delete(bin)
@@ -1526,7 +1558,7 @@ test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
 	json_text := strings_replace(
 		triangle_json(len(bin), len(png), "", ""),
 		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform"]`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`,
 	)
 	glb := build_glb(json_text, bin)
 	defer delete(glb)

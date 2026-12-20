@@ -20,6 +20,12 @@ Alpha_Mode :: enum {
 	Blend,
 }
 
+Uv_Transform :: struct {
+	offset:   vmath.Vec2f,
+	rotation: f32,
+	scale:    vmath.Vec2f,
+}
+
 Material :: struct {
 	base_color:           vmath.Vec3f, // linear-light RGB
 	metallic:             f32,
@@ -34,13 +40,29 @@ Material :: struct {
 	alpha:                f32,
 	alpha_cutoff:         f32,
 	alpha_mode:           Alpha_Mode,
-	base_texcoord:         int,
-	mr_texcoord:           int,
-	normal_texcoord:       int,
-	occlusion_texcoord:    int,
-	emissive_texcoord:     int,
-	clearcoat_texcoord:    int,
-	coat_rough_texcoord:   int,
+	base_texcoord:        int,
+	mr_texcoord:          int,
+	normal_texcoord:      int,
+	occlusion_texcoord:   int,
+	emissive_texcoord:    int,
+	clearcoat_texcoord:   int,
+	coat_rough_texcoord:  int,
+	base_transform:       Uv_Transform,
+	mr_transform:         Uv_Transform,
+	normal_transform:     Uv_Transform,
+	occlusion_transform:  Uv_Transform,
+	emissive_transform:   Uv_Transform,
+	clearcoat_transform:  Uv_Transform,
+	coat_rough_transform: Uv_Transform,
+}
+
+@(private = "file")
+resolve_uv_transform :: proc(t: Uv_Transform) -> Uv_Transform {
+	result := t
+	if result.scale.x == 0 && result.scale.y == 0 {
+		result.scale = {1, 1}
+	}
+	return result
 }
 
 // Default material: white base, metallic 0, roughness 1 (C++ defaults).
@@ -328,5 +350,12 @@ resolve_textured_material :: proc(
 		emissive_texcoord = factors.emissive_texcoord,
 		clearcoat_texcoord = factors.clearcoat_texcoord,
 		coat_rough_texcoord = factors.coat_rough_texcoord,
+		base_transform = resolve_uv_transform(factors.base_transform),
+		mr_transform = resolve_uv_transform(factors.mr_transform),
+		normal_transform = resolve_uv_transform(factors.normal_transform),
+		occlusion_transform = resolve_uv_transform(factors.occlusion_transform),
+		emissive_transform = resolve_uv_transform(factors.emissive_transform),
+		clearcoat_transform = resolve_uv_transform(factors.clearcoat_transform),
+		coat_rough_transform = resolve_uv_transform(factors.coat_rough_transform),
 	}
 }

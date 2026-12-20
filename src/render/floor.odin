@@ -1,5 +1,6 @@
 package render
 
+import "core:math"
 import simd "core:simd"
 import "src:assets"
 import "src:memory"
@@ -337,6 +338,28 @@ is_inf_f32 :: proc(value: f32) -> bool {
 // lane, light with the lane's dot product and shadow visibility, then
 // quantize and write visible lanes. Mirrors the textured diffuse branch of
 // detail::store_shaded_quad.
+@(private = "file")
+apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
+	// Zero scale means unset (raw zero-value materials); resolved
+	// materials already normalized it, this covers raw shader.material.
+	scale := t.scale
+	if scale.x == 0 && scale.y == 0 {
+		scale = {1, 1}
+	}
+	if t.rotation == 0 && t.offset.x == 0 && t.offset.y == 0 && scale.x == 1 && scale.y == 1 {
+		return
+	}
+
+	c := math.cos(t.rotation)
+	s := math.sin(t.rotation)
+	for lane in 0 ..< 4 {
+		x := u[lane] * scale.x
+		y := v[lane] * scale.y
+		u[lane] = t.offset.x + x * c - y * s
+		v[lane] = t.offset.y + x * s + y * c
+	}
+}
+
 store_diffuse_quad :: proc(
 	color: []u32,
 	hdr: []f32,
@@ -362,6 +385,7 @@ store_diffuse_quad :: proc(
 	if shader.material.base_texcoord == 1 {
 		base_u, base_v = u1, v1
 	}
+	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 
 	packed := memory.texture_sample_trilinear_quad4(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
@@ -1035,6 +1059,13 @@ store_pbr_quad :: proc(
 		coat_rough_u, coat_rough_v = u1, v1
 	}
 
+	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
+	apply_uv_transform(&mr_u, &mr_v, shader.material.mr_transform)
+	apply_uv_transform(&normal_u, &normal_v, shader.material.normal_transform)
+	apply_uv_transform(&emissive_u, &emissive_v, shader.material.emissive_transform)
+	apply_uv_transform(&occlusion_u, &occlusion_v, shader.material.occlusion_transform)
+	apply_uv_transform(&coat_u, &coat_v, shader.material.clearcoat_transform)
+	apply_uv_transform(&coat_rough_u, &coat_rough_v, shader.material.coat_rough_transform)
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
