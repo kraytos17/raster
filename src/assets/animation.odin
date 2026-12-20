@@ -467,6 +467,53 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 			nt := vmath.normalize(vmath.Vec3f{tv.x, tv.y, tv.z})
 			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, bt.w}
 		}
+		if sub.morph_count > 0 &&
+		   sub.morph_uvs_valid &&
+		   vertex < len(sub.mesh.uvs) &&
+		   vertex < len(sub.bind_uvs) {
+			uv := sub.bind_uvs[vertex]
+			for ti in 0 ..< sub.morph_count {
+				w := weights[ti]
+				if w == 0 {
+					continue
+				}
+				d := sub.morph_uvs[ti * vertex_count + vertex]
+				uv = {uv.x + w * d.x, uv.y + w * d.y}
+			}
+			sub.mesh.uvs[vertex] = uv
+		}
+		if sub.morph_count > 0 &&
+		   sub.morph_uv1s_valid &&
+		   vertex < len(sub.mesh.uv1s) &&
+		   vertex < len(sub.bind_uv1s) {
+			uv := sub.bind_uv1s[vertex]
+			for ti in 0 ..< sub.morph_count {
+				w := weights[ti]
+				if w == 0 {
+					continue
+				}
+
+				d := sub.morph_uv1s[ti * vertex_count + vertex]
+				uv = {uv.x + w * d.x, uv.y + w * d.y}
+			}
+			sub.mesh.uv1s[vertex] = uv
+		}
+		if sub.morph_count > 0 &&
+		   sub.morph_colors_valid &&
+		   vertex < len(sub.mesh.colors) &&
+		   vertex < len(sub.bind_colors) {
+			col := sub.bind_colors[vertex]
+			for ti in 0 ..< sub.morph_count {
+				w := weights[ti]
+				if w == 0 {
+					continue
+				}
+
+				d := sub.morph_colors[ti * vertex_count + vertex]
+				col = {col.x + w * d.x, col.y + w * d.y, col.z + w * d.z, col.w + w * d.w}
+			}
+			sub.mesh.colors[vertex] = col
+		}
 	}
 	if !sub.bind_tangents_valid &&
 	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
