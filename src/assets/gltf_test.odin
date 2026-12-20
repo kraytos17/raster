@@ -1762,8 +1762,7 @@ int32_triangle_json :: proc(normalized: bool) -> string {
 			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
 			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
 			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5124,"count":3,"type":"VEC3"`,
+			`"accessors":[` + `{"bufferView":0,"componentType":5124,"count":3,"type":"VEC3"`,
 			normalized_part,
 			`},` +
 			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
@@ -1800,6 +1799,44 @@ test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
 
 	_, err := parse_gltf_bytes(glb, ".")
 	testing.expect_value(t, err, Asset_Error.UnsupportedGltf)
+}
+
+@(test)
+test_gltf_image_pixels_rgba16 :: proc(t: ^testing.T) {
+	// u16 LE samples: R=0xFF00 G=0x8000 B=0x1234 A=0xFFFF -> hi bytes FF 80 12 FF.
+	pixels := []byte{0x00, 0xFF, 0x00, 0x80, 0x34, 0x12, 0xFF, 0xFF}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 4, 16)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0xFFFF8012))
+}
+
+@(test)
+test_gltf_image_pixels_rgb8 :: proc(t: ^testing.T) {
+	pixels := []byte{255, 128, 0}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 3, 8)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0xFFFF8000))
+}
+
+@(test)
+test_gltf_image_pixels_rgb16 :: proc(t: ^testing.T) {
+	// u16 LE samples: R=0xFFFF G=0x0000 B=0x8000 -> FF 00 80, alpha inserted.
+	pixels := []byte{0xFF, 0xFF, 0x00, 0x00, 0x00, 0x80}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 3, 16)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.None)
+	testing.expect_value(t, result[0], u32(0xFFFF0080))
+}
+
+@(test)
+test_gltf_image_pixels_gray_rejected :: proc(t: ^testing.T) {
+	pixels := []byte{128, 255}
+	result, err := gltf_image_pixels_to_u32(pixels, 1, 1, 2, 8)
+	defer delete(result)
+	testing.expect_value(t, err, Asset_Error.UnsupportedGltf)
+	testing.expect(t, result == nil, "gray rejected with nil result")
 }
 
 @(test)

@@ -568,7 +568,7 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_I
 		value := i16(gltf_read_u16(data, offset))
 		return max(f32(value) / 32767, -1)
 	case 5124:
-		value := transmute(i32)gltf_read_u32(data, offset)
+		value := cast(i32)gltf_read_u32(data, offset)
 		return max(f32(value) / 2147483647, -1)
 	}
 	return 0
@@ -2649,6 +2649,43 @@ gltf_texture_info_transform :: proc(
 		.None
 }
 
+@(private)
+gltf_image_pixels_to_u32 :: proc(
+	pixels: []byte,
+	width, height, channels, depth: int,
+	allocator := context.allocator,
+) -> (
+	result: []u32,
+	err: Asset_Error,
+) {
+	if width <= 0 || height <= 0 {
+		return nil, .UnsupportedGltf
+	}
+	if (channels != 3 && channels != 4) || (depth != 8 && depth != 16) {
+		return nil, .UnsupportedGltf
+	}
+
+	bytes_per_channel := depth / 8
+	if len(pixels) != width * height * channels * bytes_per_channel {
+		return nil, .UnsupportedGltf
+	}
+
+	result = make([]u32, width * height, allocator)
+	for index in 0 ..< width * height {
+		src := index * channels * bytes_per_channel
+		hi := bytes_per_channel - 1
+		r := pixels[src + hi]
+		g := pixels[src + bytes_per_channel + hi]
+		b := pixels[src + 2 * bytes_per_channel + hi]
+		a: byte = 255
+		if channels == 4 {
+			a = pixels[src + 3 * bytes_per_channel + hi]
+		}
+		result[index] = u32(a) << 24 | u32(r) << 16 | u32(g) << 8 | u32(b)
+	}
+	return result, .None
+}
+
 @(private = "file")
 gltf_load_texture :: proc(
 	doc: ^Gltf_Doc,
@@ -2729,9 +2766,6 @@ gltf_load_texture :: proc(
 		return {}, .MalformedImage
 	}
 	defer if is_png { png.destroy(img) } else { jpeg.destroy(img) }
-	if img.channels != 4 || img.depth != 8 {
-		return {}, .UnsupportedGltf
-	}
 
 	// load_from_bytes can leave img.width unset; the PNG header in the
 	// metadata always carries the coded dimensions.
@@ -2747,21 +2781,20 @@ gltf_load_texture :: proc(
 			}
 		}
 	}
-	if width <= 0 || height <= 0 || len(img.pixels) != width * height * 4 {
-		return {}, .UnsupportedGltf
+
+	pixels, pixels_err := gltf_image_pixels_to_u32(
+		img.pixels[:],
+		width,
+		height,
+		img.channels,
+		img.depth,
+		doc.allocator,
+	)
+	if pixels_err != .None {
+		return {}, pixels_err
 	}
 
-	pixels := make([]u32, width * height, doc.allocator)
 	defer delete(pixels, doc.allocator)
-	for index in 0 ..< width * height {
-		src := index * 4
-		pixels[index] =
-			u32(img.pixels[src + 3]) << 24 |
-			u32(img.pixels[src]) << 16 |
-			u32(img.pixels[src + 1]) << 8 |
-			u32(img.pixels[src + 2])
-	}
-
 	tex, tex_err := memory.texture_init(
 		width,
 		height,
