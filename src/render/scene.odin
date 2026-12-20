@@ -4,6 +4,7 @@ import "core:math"
 import "core:slice"
 import "src:assets"
 import "src:memory"
+import "src:render/floor"
 import "src:vmath"
 
 FREE_LOOK_CAMERA :: struct {

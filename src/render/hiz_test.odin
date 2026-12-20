@@ -4,6 +4,7 @@ import "core:slice"
 import "core:testing"
 import "src:assets"
 import "src:memory"
+import "src:render/floor"
 import "src:vmath"
 
 HIZ_TEST_LAYERS :: [4]f32{0, -0.5, -1, -1.5}

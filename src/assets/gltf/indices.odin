@@ -1,6 +1,7 @@
 package gltf
 
 import json "core:encoding/json"
+import "src:assets"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 // existing Mesh + Loaded_Pbr_Material types. Anything outside the subset is

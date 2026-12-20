@@ -1,6 +1,7 @@
 package gltf
 
 import json "core:encoding/json"
+import "src:assets"
 import "src:vmath"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the

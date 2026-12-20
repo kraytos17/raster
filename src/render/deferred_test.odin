@@ -6,6 +6,7 @@ import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
+import "src:render/floor"
 import "src:vmath"
 
 @(private = "file")

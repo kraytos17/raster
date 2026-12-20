@@ -7,6 +7,7 @@ import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:raster"
+import "src:render/floor"
 import "src:vmath"
 
 // Persistent per-worker scratch plus the executor and bins, retained across

@@ -6,6 +6,7 @@ import "core:testing"
 import "src:assets"
 import "src:memory"
 import "src:pbr"
+import "src:render/floor"
 import "src:vmath"
 
 // Serial halves of the PBR scene tests in tests/test_scene.cpp. Tiled
@@ -1201,14 +1202,15 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 		alpha_cutoff         = 0.5,
 		alpha_mode           = .Blend,
 	}
+
 	blend_zero := blend_half
 	blend_zero.alpha = 0
 
 	center_red :: proc(fb: ^memory.Framebuffer) -> int {
 		return int((fb.color[32 * 64 + 32] >> 16) & 0xFF)
 	}
-	clear_red := int((SCENE_CLEAR_COLOR >> 16) & 0xFF)
 
+	clear_red := int((SCENE_CLEAR_COLOR >> 16) & 0xFF)
 	shadings := [2]floor.Shading{floor.Shading.Pbr, floor.Shading.Diffuse}
 	for shading in shadings {
 		single_frame := render_pbr_anchor(

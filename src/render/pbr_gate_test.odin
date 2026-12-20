@@ -4,6 +4,7 @@ import "core:testing"
 import "src:assets"
 import "src:memory"
 import "src:pbr"
+import "src:render/floor"
 
 // M5 gate: the 8 `pbr-profile` framebuffer checksums from docs/perf-history.md
 // (legacy-impl), reproduced through the serial Odin PBR path at 640x480.

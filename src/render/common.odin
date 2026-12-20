@@ -1,6 +1,5 @@
 package render
 
-import "core:slice"
 import "src:memory"
 
 Rgb :: struct {
@@ -14,4 +13,3 @@ to_argb :: proc(rgb: Rgb) -> u32 {
 	blue := memory.quantize_channel(clamp(rgb.b, 0, 1) * 255)
 	return 0xFF000000 | (red << 16) | (green << 8) | blue
 }
-

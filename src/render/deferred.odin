@@ -3,6 +3,7 @@ package render
 import "core:slice"
 import "src:memory"
 import "src:raster"
+import "src:render/floor"
 import "src:vmath"
 
 // Tile-local G-buffers for deferred shading. Geometry pass fills covered

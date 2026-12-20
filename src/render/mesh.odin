@@ -2,6 +2,7 @@ package render
 
 import "src:assets"
 import "src:raster"
+import "src:render/floor"
 import "src:vmath"
 
 // A shader's vertex stage: maps one mesh vertex to clip space plus its

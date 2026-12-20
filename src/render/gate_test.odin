@@ -3,6 +3,7 @@ package render
 import "core:testing"
 import "src:assets"
 import "src:memory"
+import "src:render/floor"
 
 gate_checksum :: proc(pixels: []u32) -> u64 {
 	hash: u64

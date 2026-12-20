@@ -7,6 +7,7 @@ import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
+import "src:render/floor"
 import "src:vmath"
 @(test)
 test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
@@ -345,6 +346,11 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	testing.expect_value(t, floor.punctual_attenuation(7, 7), f32(0))
 	testing.expect_value(
 		t,
+		floor.spot_cone_falloff(1, f32(math.cos(0.25)), f32(math.cos(1.0))),
+		f32(1),
+	)
+	testing.expect_value(
+		t,
 		floor.spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
 		f32(0),
 	)
@@ -612,4 +618,3 @@ test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, differs, "anisotropy changes the highlight")
 }
-

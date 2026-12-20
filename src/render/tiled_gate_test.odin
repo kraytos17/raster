@@ -6,6 +6,7 @@ import "core:testing"
 import "src:assets"
 import "src:memory"
 import "src:pbr"
+import "src:render/floor"
 
 render_tiled_gate_variant :: proc(
 	t: ^testing.T,
