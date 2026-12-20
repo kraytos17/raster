@@ -20,6 +20,8 @@ Pbr_Scene_Textures :: struct {
 	clearcoat_roughness: ^memory.Texture2D,
 	specular:            ^memory.Texture2D,
 	specular_color:      ^memory.Texture2D,
+	sheen_color:         ^memory.Texture2D,
+	sheen_roughness:     ^memory.Texture2D,
 	environment:         ^assets.Ibl_Environment,
 }
 
@@ -107,6 +109,16 @@ pbr_draw_state :: proc(
 				   textures.specular_color.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.sheen_color != nil &&
+		   (len(textures.sheen_color.levels) == 0 ||
+				   textures.sheen_color.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
+		if textures.sheen_roughness != nil &&
+		   (len(textures.sheen_roughness.levels) == 0 ||
+				   textures.sheen_roughness.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -157,6 +169,8 @@ pbr_draw_state :: proc(
 		clearcoat_roughness_texture = textures.clearcoat_roughness,
 		specular_texture            = textures.specular,
 		specular_color_texture      = textures.specular_color,
+		sheen_color_texture         = textures.sheen_color,
+		sheen_roughness_texture     = textures.sheen_roughness,
 		environment                 = textures.environment,
 		eye_position                = camera.position,
 	}

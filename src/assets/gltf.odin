@@ -1685,6 +1685,12 @@ gltf_build_destroy :: proc(state: ^Gltf_Build_State) {
 	delete(state.morph_pos_deltas)
 	delete(state.morph_norm_deltas)
 	delete(state.morph_tan_deltas)
+	delete(state.bind_uvs)
+	delete(state.bind_uv1s)
+	delete(state.bind_colors)
+	delete(state.morph_uv_deltas)
+	delete(state.morph_uv1_deltas)
+	delete(state.morph_color_deltas)
 	for rig in state.rigs {
 		gltf_skin_rig_destroy(rig)
 	}
@@ -3335,6 +3341,105 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
+		if sheen_value, has_sheen := gltf_field(extensions, "KHR_materials_sheen"); has_sheen {
+			sheen, sheen_ok := gltf_as_object(sheen_value)
+			if !sheen_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+			if color_value, has_color := gltf_field(sheen, "sheenColorFactor"); has_color {
+				color_factor, color_ok := gltf_as_array(color_value)
+				if !color_ok || len(color_factor) != 3 {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				channels: [3]f64
+				for index in 0 ..< 3 {
+					number, num_ok := gltf_float(color_factor[index])
+					if !num_ok {
+						loaded_pbr_material_destroy(&material)
+						return {}, .MalformedGltf
+					}
+					channels[index] = number
+				}
+				material.factors.sheen_color_factor = {
+					vmath.saturate(f32(channels[0])),
+					vmath.saturate(f32(channels[1])),
+					vmath.saturate(f32(channels[2])),
+				}
+			}
+
+			sheen_rough, sheen_rough_err := gltf_factor_number(sheen, "sheenRoughnessFactor", 0)
+			if sheen_rough_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, sheen_rough_err
+			}
+
+			material.factors.sheen_roughness_factor = vmath.saturate(f32(sheen_rough))
+			if info_value, has_info := gltf_field(sheen, "sheenColorTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.sheen_color_texture = tex
+				material.has_sheen_color_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.sheen_color_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.sheen_color_transform = tf
+				}
+			}
+			if info_value, has_info := gltf_field(sheen, "sheenRoughnessTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.sheen_roughness_texture = tex
+				material.has_sheen_roughness_texture = true
+				coord, coord_err := gltf_texture_info_coord(info)
+				if coord_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, coord_err
+				}
+
+				material.factors.sheen_roughness_texcoord = coord
+				tf, tf_present, tf_err := gltf_texture_info_transform(info)
+				if tf_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tf_err
+				}
+				if tf_present {
+					material.factors.sheen_roughness_transform = tf
+				}
+			}
+		}
 		if unlit_value, has_unlit := gltf_field(extensions, "KHR_materials_unlit"); has_unlit {
 			if _, unlit_ok := gltf_as_object(unlit_value); !unlit_ok {
 				loaded_pbr_material_destroy(&material)
@@ -3701,7 +3806,8 @@ parse_gltf_bytes :: proc(
 			if name != "KHR_materials_clearcoat" &&
 			   name != "KHR_texture_transform" &&
 			   name != "KHR_materials_specular" &&
-			   name != "KHR_materials_unlit" {
+			   name != "KHR_materials_unlit" &&
+			   name != "KHR_materials_sheen" {
 				return {}, .UnsupportedGltf
 			}
 		}
@@ -4019,6 +4125,12 @@ parse_gltf_bytes :: proc(
 	delete(state.morph_pos_deltas)
 	delete(state.morph_norm_deltas)
 	delete(state.morph_tan_deltas)
+	delete(state.bind_uvs)
+	delete(state.bind_uv1s)
+	delete(state.bind_colors)
+	delete(state.morph_uv_deltas)
+	delete(state.morph_uv1_deltas)
+	delete(state.morph_color_deltas)
 	delete(state.records)
 	delete(bucket_materials)
 	mesh_destroy(&state.mesh)

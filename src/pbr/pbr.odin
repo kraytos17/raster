@@ -27,40 +27,46 @@ Uv_Transform :: struct {
 }
 
 Material :: struct {
-	base_color:               vmath.Vec3f, // linear-light RGB
-	metallic:                 f32,
-	perceptual_roughness:     f32,
+	base_color:                vmath.Vec3f, // linear-light RGB
+	metallic:                  f32,
+	perceptual_roughness:      f32,
 	// Image-based specular weight; 0 keeps sun-only highlights.
-	env_specular_scale:       f32,
-	clearcoat:                f32,
-	clearcoat_roughness:      f32,
-	specular_factor:          f32,
-	specular_texcoord:        int,
-	specular_color_factor:    vmath.Vec3f,
-	specular_color_texcoord:  int,
-	specular_transform:       Uv_Transform,
-	specular_color_transform: Uv_Transform,
-	unlit:                    bool,
-	emissive:                 vmath.Vec3f,
-	occlusion_strength:       f32,
-	double_sided:             bool,
-	alpha:                    f32,
-	alpha_cutoff:             f32,
-	alpha_mode:               Alpha_Mode,
-	base_texcoord:            int,
-	mr_texcoord:              int,
-	normal_texcoord:          int,
-	occlusion_texcoord:       int,
-	emissive_texcoord:        int,
-	clearcoat_texcoord:       int,
-	coat_rough_texcoord:      int,
-	base_transform:           Uv_Transform,
-	mr_transform:             Uv_Transform,
-	normal_transform:         Uv_Transform,
-	occlusion_transform:      Uv_Transform,
-	emissive_transform:       Uv_Transform,
-	clearcoat_transform:      Uv_Transform,
-	coat_rough_transform:     Uv_Transform,
+	env_specular_scale:        f32,
+	clearcoat:                 f32,
+	clearcoat_roughness:       f32,
+	specular_factor:           f32,
+	specular_texcoord:         int,
+	specular_color_factor:     vmath.Vec3f,
+	specular_color_texcoord:   int,
+	specular_transform:        Uv_Transform,
+	specular_color_transform:  Uv_Transform,
+	unlit:                     bool,
+	sheen_color_factor:        vmath.Vec3f,
+	sheen_color_texcoord:      int,
+	sheen_roughness_factor:    f32,
+	sheen_roughness_texcoord:  int,
+	sheen_color_transform:     Uv_Transform,
+	sheen_roughness_transform: Uv_Transform,
+	emissive:                  vmath.Vec3f,
+	occlusion_strength:        f32,
+	double_sided:              bool,
+	alpha:                     f32,
+	alpha_cutoff:              f32,
+	alpha_mode:                Alpha_Mode,
+	base_texcoord:             int,
+	mr_texcoord:               int,
+	normal_texcoord:           int,
+	occlusion_texcoord:        int,
+	emissive_texcoord:         int,
+	clearcoat_texcoord:        int,
+	coat_rough_texcoord:       int,
+	base_transform:            Uv_Transform,
+	mr_transform:              Uv_Transform,
+	normal_transform:          Uv_Transform,
+	occlusion_transform:       Uv_Transform,
+	emissive_transform:        Uv_Transform,
+	clearcoat_transform:       Uv_Transform,
+	coat_rough_transform:      Uv_Transform,
 }
 
 @(private = "file")
@@ -79,6 +85,7 @@ material_default :: proc() -> Material {
 		perceptual_roughness = 1,
 		specular_factor = 1,
 		specular_color_factor = {1, 1, 1},
+		sheen_roughness_factor = 1,
 		alpha = 1,
 		alpha_cutoff = 0.5,
 	}
@@ -234,6 +241,76 @@ apply_clearcoat_layer :: proc(
 	}
 }
 
+charlie_distribution :: proc(no_h, sheen_roughness: f32) -> f32 {
+	r := vmath.saturate(sheen_roughness)
+	alpha_g := max(r * r, 0.0001)
+	inv_r := 1 / alpha_g
+	nh := vmath.saturate(no_h)
+	sin2h := 1 - nh * nh
+	return (2 + inv_r) * math.pow(sin2h, inv_r * 0.5) / (2 * PI)
+}
+
+sheen_lambda_l :: proc(x, alpha_g: f32) -> f32 {
+	one_minus_alpha_sq := (1 - alpha_g) * (1 - alpha_g)
+	t := one_minus_alpha_sq
+	a := f32(21.5473) + (f32(25.3245) - f32(21.5473)) * t
+	b := f32(3.82987) + (f32(3.32435) - f32(3.82987)) * t
+	c := f32(0.19823) + (f32(0.16801) - f32(0.19823)) * t
+	d := f32(-1.97760) + (f32(-1.27393) - f32(-1.97760)) * t
+	e := f32(-4.32054) + (f32(-4.85967) - f32(-4.32054)) * t
+	return a / (1 + b * math.pow(x, c)) + d * x + e
+}
+
+sheen_lambda :: proc(cos_theta, alpha_g: f32) -> f32 {
+	return(
+		abs(cos_theta) < 0.5 ? math.exp(sheen_lambda_l(cos_theta, alpha_g)) : math.exp(2 * sheen_lambda_l(0.5, alpha_g) - sheen_lambda_l(1 - cos_theta, alpha_g)) \
+	)
+}
+
+sheen_visibility :: proc(no_v, no_l, sheen_roughness: f32) -> f32 {
+	r := vmath.saturate(sheen_roughness)
+	alpha_g := max(r * r, 0.0001)
+	nv := vmath.saturate(no_v)
+	nl := vmath.saturate(no_l)
+	denominator := (1 + sheen_lambda(nv, alpha_g) + sheen_lambda(nl, alpha_g)) * 4 * nv * nl
+	return denominator > 0 ? 1 / denominator : 0
+}
+
+// Cloth E(cos) approximation: existing analytic split-sum DFG at unit F0.
+sheen_energy :: proc(cos_theta, sheen_roughness: f32) -> f32 {
+	dfg := integrate_brdf_approx(cos_theta, sheen_roughness)
+	return clamp(dfg.x + dfg.y, 0, 1)
+}
+
+apply_sheen_layer :: proc(
+	base_brdf, sheen_color: vmath.Vec3f,
+	sheen_roughness, no_h, no_v, no_l: f32,
+) -> vmath.Vec3f {
+	color := vmath.Vec3f {
+		vmath.saturate(sheen_color.x),
+		vmath.saturate(sheen_color.y),
+		vmath.saturate(sheen_color.z),
+	}
+
+	max_sheen := max(color.x, max(color.y, color.z))
+	scaling := clamp(
+		min(
+			1 - max_sheen * sheen_energy(no_v, sheen_roughness),
+			1 - max_sheen * sheen_energy(no_l, sheen_roughness),
+		),
+		0,
+		1,
+	)
+
+	lobe :=
+		charlie_distribution(no_h, sheen_roughness) * sheen_visibility(no_v, no_l, sheen_roughness)
+	return {
+		base_brdf.x * scaling + color.x * lobe,
+		base_brdf.y * scaling + color.y * lobe,
+		base_brdf.z * scaling + color.z * lobe,
+	}
+}
+
 // Direct Cook-Torrance BRDF. `light` points from the surface toward the
 // source. Not multiplied by radiance or NoL; evaluate_direct does that.
 evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> vmath.Vec3f {
@@ -273,19 +350,26 @@ evaluate_brdf :: proc(material: Material, normal, view, light: vmath.Vec3f) -> v
 		parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale + fresnel.y * specular_scale,
 		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale + fresnel.z * specular_scale,
 	}
-	// Uncoated fast path: exact legacy expression.
-	if coat == 0 {
-		return base_brdf
+
+	result := base_brdf
+	if max(
+		   material.sheen_color_factor.x,
+		   max(material.sheen_color_factor.y, material.sheen_color_factor.z),
+	   ) >
+	   0 {
+		result = apply_sheen_layer(
+			result,
+			material.sheen_color_factor,
+			material.sheen_roughness_factor,
+			no_h,
+			no_v,
+			no_l,
+		)
 	}
-	return apply_clearcoat_layer(
-		base_brdf,
-		no_h,
-		no_v,
-		no_l,
-		vo_h,
-		parameters.clearcoat_alpha,
-		coat,
-	)
+	if coat == 0 {
+		return result
+	}
+	return apply_clearcoat_layer(result, no_h, no_v, no_l, vo_h, parameters.clearcoat_alpha, coat)
 }
 
 // One directional-light contribution. Shadow visibility scales incident
@@ -389,5 +473,15 @@ resolve_textured_material :: proc(
 		coat_rough_transform = resolve_uv_transform(factors.coat_rough_transform),
 		specular_transform = resolve_uv_transform(factors.specular_transform),
 		specular_color_transform = resolve_uv_transform(factors.specular_color_transform),
+		sheen_color_factor = {
+			vmath.saturate(factors.sheen_color_factor.x),
+			vmath.saturate(factors.sheen_color_factor.y),
+			vmath.saturate(factors.sheen_color_factor.z),
+		},
+		sheen_color_texcoord = factors.sheen_color_texcoord,
+		sheen_roughness_factor = vmath.saturate(factors.sheen_roughness_factor),
+		sheen_roughness_texcoord = factors.sheen_roughness_texcoord,
+		sheen_color_transform = resolve_uv_transform(factors.sheen_color_transform),
+		sheen_roughness_transform = resolve_uv_transform(factors.sheen_roughness_transform),
 	}
 }

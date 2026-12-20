@@ -2230,6 +2230,39 @@ test_gltf_specular_extension :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_sheen_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_sheen":{"sheenColorFactor":[0.75,0.5,0.25],"sheenRoughnessFactor":0.5,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_sheen"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.sheen_color_factor, vmath.Vec3f{0.75, 0.5, 0.25})
+	testing.expect_value(t, material.factors.sheen_roughness_factor, f32(0.5))
+	testing.expect(t, material.has_sheen_color_texture, "sheen color texture loaded")
+	testing.expect(t, material.has_sheen_roughness_texture, "sheen roughness texture loaded")
+	testing.expect_value(t, material.sheen_color_texture.levels[0].width, 1)
+	testing.expect_value(t, material.sheen_roughness_texture.levels[0].height, 1)
+}
+
+@(test)
 test_gltf_unlit_extension :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)

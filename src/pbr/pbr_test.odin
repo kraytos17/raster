@@ -319,6 +319,38 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_sheen_layer :: proc(t: ^testing.T) {
+	testing.expect(
+		t,
+		abs(charlie_distribution(0, 1) - 0.47746483) < 1e-6,
+		"charlie D at no_h=0, r=1",
+	)
+	testing.expect_value(t, charlie_distribution(1, 0.5), f32(0))
+	testing.expect_value(t, sheen_visibility(0.3, 0.8, 0.5), sheen_visibility(0.8, 0.3, 0.5))
+
+	base := vmath.Vec3f{0.1, 0.2, 0.3}
+	testing.expect_value(t, apply_sheen_layer(base, {0, 0, 0}, 0.5, 0.3, 0.4, 0.6), base)
+
+	n := vmath.Vec3f{0, 0, 1}
+	view := vmath.normalize(vmath.Vec3f{0.5, 0, 1})
+	light := vmath.normalize(vmath.Vec3f{-0.5, 0, 1})
+	plain := Material {
+		base_color           = {0.8, 0.8, 0.8},
+		perceptual_roughness = 0.5,
+	}
+	rough_variant := plain
+	rough_variant.sheen_roughness_factor = 0.9
+	sheened := plain
+	sheened.sheen_color_factor = {1, 1, 1}
+	sheened.sheen_roughness_factor = 0.5
+
+	plain_brdf := evaluate_brdf(plain, n, view, light)
+	testing.expect_value(t, evaluate_brdf(rough_variant, n, view, light), plain_brdf)
+	sheen_brdf := evaluate_brdf(sheened, n, view, light)
+	testing.expect(t, sheen_brdf != plain_brdf, "white sheen changes the BRDF")
+}
+
+@(test)
 test_specular_tint_guard_and_f0 :: proc(t: ^testing.T) {
 	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3f{1, 1, 1})
 	testing.expect_value(

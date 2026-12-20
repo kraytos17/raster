@@ -1623,6 +1623,60 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_sheen_adds_lobe :: proc(t: ^testing.T) {
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	plain_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.5,
+	}
+	sheen_mat := plain_mat
+	sheen_mat.sheen_color_factor = {1, 1, 1}
+	sheen_mat.sheen_roughness_factor = 0.5
+
+	plain := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain)
+	sheen := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		sheen_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&sheen)
+
+	differs := false
+	for i in 0 ..< len(plain.color) {
+		if plain.color[i] != sheen.color[i] {
+			differs = true
+			break
+		}
+	}
+	testing.expect(t, differs, "sheen lobe changes shading")
+}
+
+@(test)
 test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)

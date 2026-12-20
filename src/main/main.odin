@@ -96,6 +96,12 @@ render_app_scene :: proc(
 				if sub.material.has_specular_color_texture {
 					textures.specular_color = &sub.material.specular_color_texture
 				}
+				if sub.material.has_sheen_color_texture {
+					textures.sheen_color = &sub.material.sheen_color_texture
+				}
+				if sub.material.has_sheen_roughness_texture {
+					textures.sheen_roughness = &sub.material.sheen_roughness_texture
+				}
 				if sub.material.has_environment {
 					textures.environment = &sub.material.environment
 				}

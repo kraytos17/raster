@@ -23,6 +23,8 @@ Loaded_Pbr_Material :: struct {
 	clearcoat_roughness_texture:     memory.Texture2D,
 	specular_texture:                memory.Texture2D,
 	specular_color_texture:          memory.Texture2D,
+	sheen_color_texture:             memory.Texture2D,
+	sheen_roughness_texture:         memory.Texture2D,
 	environment:                     Ibl_Environment,
 	has_base_color_texture:          bool,
 	has_metallic_roughness_texture:  bool,
@@ -33,6 +35,8 @@ Loaded_Pbr_Material :: struct {
 	has_clearcoat_roughness_texture: bool,
 	has_specular_texture:            bool,
 	has_specular_color_texture:      bool,
+	has_sheen_color_texture:         bool,
+	has_sheen_roughness_texture:     bool,
 	has_environment:                 bool,
 }
 
@@ -65,6 +69,12 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 	}
 	if material.has_specular_color_texture {
 		memory.texture_destroy(&material.specular_color_texture)
+	}
+	if material.has_sheen_color_texture {
+		memory.texture_destroy(&material.sheen_color_texture)
+	}
+	if material.has_sheen_roughness_texture {
+		memory.texture_destroy(&material.sheen_roughness_texture)
 	}
 	if material.has_clearcoat_roughness_texture {
 		memory.texture_destroy(&material.clearcoat_roughness_texture)

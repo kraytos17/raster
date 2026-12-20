@@ -35,6 +35,8 @@ Floor_Shader :: struct {
 	clearcoat_roughness_texture: ^memory.Texture2D, // nil = factor only (G channel)
 	specular_texture:            ^memory.Texture2D, // nil = factor only (B channel)
 	specular_color_texture:      ^memory.Texture2D, // nil = factor only (RGB)
+	sheen_color_texture:         ^memory.Texture2D, // nil = factor only (RGB)
+	sheen_roughness_texture:     ^memory.Texture2D, // nil = factor only (A channel)
 	environment:                 ^assets.Ibl_Environment, // nil disables IBL
 	eye_position:                vmath.Vec3f,
 }
@@ -982,6 +984,29 @@ shade_pbr :: proc(
 		resolved.base_color.z * (irradiance.z * dielectric) * ambient_occlusion,
 	}
 
+	sheen_scaling := f32(1)
+	sheen_color := resolved.sheen_color_factor
+	sheen_max := max(sheen_color.x, max(sheen_color.y, sheen_color.z))
+	if sheen_max > 0 {
+		sheen_e := pbr.sheen_energy(
+			vmath.saturate(vmath.dot(n, view)),
+			resolved.sheen_roughness_factor,
+		)
+
+		sheen_scaling = clamp(1 - sheen_max * sheen_e, 0, 1)
+		diffuse = {
+			(resolved.base_color.x * dielectric * sheen_scaling + sheen_color.x * sheen_e) *
+			irradiance.x *
+			ambient_occlusion,
+			(resolved.base_color.y * dielectric * sheen_scaling + sheen_color.y * sheen_e) *
+			irradiance.y *
+			ambient_occlusion,
+			(resolved.base_color.z * dielectric * sheen_scaling + sheen_color.z * sheen_e) *
+			irradiance.z *
+			ambient_occlusion,
+		}
+	}
+
 	parameters := pbr.make_metallic_roughness(
 		resolved.base_color,
 		resolved.metallic,
@@ -993,7 +1018,7 @@ shade_pbr :: proc(
 		env_specular,
 		parameters.f0,
 		dfg,
-		resolved.env_specular_scale,
+		resolved.env_specular_scale * sheen_scaling,
 	)
 
 	specular.x *= ambient_occlusion
@@ -1077,6 +1102,16 @@ store_pbr_quad :: proc(
 		spec_color_u, spec_color_v = u1, v1
 	}
 
+	sheen_color_u, sheen_color_v := u, v
+	if shader.material.sheen_color_texcoord == 1 {
+		sheen_color_u, sheen_color_v = u1, v1
+	}
+
+	sheen_rough_u, sheen_rough_v := u, v
+	if shader.material.sheen_roughness_texcoord == 1 {
+		sheen_rough_u, sheen_rough_v = u1, v1
+	}
+
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	apply_uv_transform(&mr_u, &mr_v, shader.material.mr_transform)
 	apply_uv_transform(&normal_u, &normal_v, shader.material.normal_transform)
@@ -1086,6 +1121,8 @@ store_pbr_quad :: proc(
 	apply_uv_transform(&coat_rough_u, &coat_rough_v, shader.material.coat_rough_transform)
 	apply_uv_transform(&spec_u, &spec_v, shader.material.specular_transform)
 	apply_uv_transform(&spec_color_u, &spec_color_v, shader.material.specular_color_transform)
+	apply_uv_transform(&sheen_color_u, &sheen_color_v, shader.material.sheen_color_transform)
+	apply_uv_transform(&sheen_rough_u, &sheen_rough_v, shader.material.sheen_roughness_transform)
 	sampled_base := memory.texture_sample_trilinear_rgb_quad4(shader.texture, base_u, base_v, lod)
 	sampled_mr: [4]vmath.Vec3f
 	if shader.metallic_roughness_texture != nil {
@@ -1176,6 +1213,30 @@ store_pbr_quad :: proc(
 		)
 	}
 
+	sampled_sheen_color: [4]vmath.Vec3f = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	if shader.sheen_color_texture != nil {
+		sampled_sheen_color = memory.texture_sample_trilinear_rgb_quad4(
+			shader.sheen_color_texture,
+			sheen_color_u,
+			sheen_color_v,
+			lod,
+		)
+	}
+
+	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
+	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
+	if shader.sheen_roughness_texture != nil {
+		packed := memory.texture_sample_trilinear_quad4(
+			shader.sheen_roughness_texture,
+			sheen_rough_u,
+			sheen_rough_v,
+			lod,
+		)
+		for lane in 0 ..< 4 {
+			sampled_sheen_rough_a[lane] = f32(packed[lane] >> 24) / 255
+		}
+	}
+
 	surf_normals: [4]vmath.Vec3f
 	if use_normal_map {
 		// Transpose to SoA, perturb all four lanes identically, transpose
@@ -1258,6 +1319,16 @@ store_pbr_quad :: proc(
 			spec_cf.y * sampled_spec_color[lane].y,
 			spec_cf.z * sampled_spec_color[lane].z,
 		}
+
+		sheen_cf := resolved_quads[lane].sheen_color_factor
+		resolved_quads[lane].sheen_color_factor = {
+			sheen_cf.x * sampled_sheen_color[lane].x,
+			sheen_cf.y * sampled_sheen_color[lane].y,
+			sheen_cf.z * sampled_sheen_color[lane].z,
+		}
+		resolved_quads[lane].sheen_roughness_factor = vmath.saturate(
+			resolved_quads[lane].sheen_roughness_factor * sampled_sheen_rough_a[lane],
+		)
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
