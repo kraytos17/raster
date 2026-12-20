@@ -344,6 +344,7 @@ render_shadow_map_tiled :: proc(
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
 	clear_map := true,
+	double_sided: bool = false,
 ) -> bool {
 	worker_count := executor_concurrency(&state.executor)
 	if len(state.thread_shadow_prepared) != worker_count {
@@ -375,6 +376,7 @@ render_shadow_map_tiled :: proc(
 		chunks       = chunks,
 		mvp          = light_view_projection,
 		lod          = lod,
+		double_sided = double_sided,
 	}
 
 	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)
@@ -423,6 +425,7 @@ render_shadow_map_tiled_multi :: proc(
 			nil,
 			{},
 			i == 0,
+			submeshes^[i].material.factors.double_sided,
 		) {
 			return false
 		}
@@ -493,6 +496,8 @@ render_scene_tiled :: proc(
 				state,
 				chunks,
 				lod,
+				true,
+				material.double_sided,
 			) {
 				return false
 			}

@@ -533,6 +533,109 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_double_sided_shadow_serial :: proc(t: ^testing.T) {
+	mesh := make_test_shadow_scene()
+	defer assets.mesh_destroy(&mesh)
+	// Occluder becomes back-facing only (reversed winding pair).
+	resize(&mesh.indices, 12)
+	mesh.indices[6] = 3
+	mesh.indices[7] = 5
+	mesh.indices[8] = 4
+	mesh.indices[9] = 3
+	mesh.indices[10] = 6
+	mesh.indices[11] = 5
+
+	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&texture)
+	textures := Pbr_Scene_Textures {
+		base = &texture,
+	}
+	plain := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 1,
+	}
+	double_sided := plain
+	double_sided.double_sided = true
+
+	face_camera := FREE_LOOK_CAMERA {
+		position = {0, 3, 4},
+	}
+	face_camera.pitch = -math.atan2(f32(3), f32(4))
+
+	count_darkened :: proc(with_s, without_s: ^memory.Framebuffer) -> (int, bool) {
+		changed := 0
+		all_darker := true
+		for y in 0 ..< 64 {
+			for x in 0 ..< 64 {
+				if with_s.depth[y * 64 + x] > 0 &&
+				   with_s.color[y * 64 + x] != without_s.color[y * 64 + x] {
+					changed += 1
+					if with_s.color[y * 64 + x] >= without_s.color[y * 64 + x] {
+						all_darker = false
+					}
+				}
+			}
+		}
+		return changed, all_darker
+	}
+
+	plain_shadow := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		face_camera,
+		true,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain_shadow)
+	plain_lit := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		plain,
+		64,
+		64,
+		face_camera,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain_lit)
+	ds_shadow := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		double_sided,
+		64,
+		64,
+		face_camera,
+		true,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&ds_shadow)
+	ds_lit := render_pbr_anchor(
+		t,
+		&mesh,
+		&textures,
+		double_sided,
+		64,
+		64,
+		face_camera,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&ds_lit)
+
+	plain_changed, _ := count_darkened(&plain_shadow, &plain_lit)
+	testing.expect_value(t, plain_changed, 0)
+	ds_changed, ds_all_darker := count_darkened(&ds_shadow, &ds_lit)
+	testing.expect(t, ds_changed > 20, "double-sided backface occluder casts shadow")
+	testing.expect(t, ds_all_darker, "double-sided shadow darkens")
+}
+
+@(test)
 test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 	base := make_pbr_test_texture(t, 0xFF336699, .Srgb)
 	defer memory.texture_destroy(&base)

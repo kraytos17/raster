@@ -45,6 +45,7 @@ render_shadow_map :: proc(
 	prepared: ^[dynamic]Prepared_Triangle,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3f = {},
+	double_sided: bool = false,
 ) -> bool {
 	shader := Depth_Shader {
 		model_view_projection = light_view_projection,
@@ -60,6 +61,8 @@ render_shadow_map :: proc(
 			SHADOW_MAP_SIZE,
 			1,
 			prepared,
+			nil,
+			double_sided,
 		)
 	} else {
 		ok = prepare_mesh_chunked(
@@ -73,6 +76,8 @@ render_shadow_map :: proc(
 			chunks,
 			lod,
 			prepared,
+			nil,
+			double_sided,
 		)
 	}
 	if !ok {

@@ -91,7 +91,15 @@ render_scene_diffuse :: proc(
 		shadow_slope          = SHADOW_SLOPE,
 	}
 	if shadows_enabled {
-		if !render_shadow_map(shadow, light_view_projection, mesh, prepared, chunks, lod_point) {
+		if !render_shadow_map(
+			shadow,
+			light_view_projection,
+			mesh,
+			prepared,
+			chunks,
+			lod_point,
+			shader.material.double_sided,
+		) {
 			return false
 		}
 		shader.shadow_map = shadow

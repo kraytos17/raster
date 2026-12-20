@@ -11,14 +11,14 @@ import "src:vmath"
 // no MR map uses factors directly, no normal map skips perturbation, no
 // environment keeps the legacy ambient fill.
 Pbr_Scene_Textures :: struct {
-	base:               ^memory.Texture2D,
-	metallic_roughness: ^memory.Texture2D,
-	normal_map:         ^memory.Texture2D,
-	emissive:           ^memory.Texture2D,
-	occlusion:          ^memory.Texture2D,
-	clearcoat:          ^memory.Texture2D,
+	base:                ^memory.Texture2D,
+	metallic_roughness:  ^memory.Texture2D,
+	normal_map:          ^memory.Texture2D,
+	emissive:            ^memory.Texture2D,
+	occlusion:           ^memory.Texture2D,
+	clearcoat:           ^memory.Texture2D,
 	clearcoat_roughness: ^memory.Texture2D,
-	environment:        ^assets.Ibl_Environment,
+	environment:         ^assets.Ibl_Environment,
 }
 
 // Validated draw state shared by the serial and tiled scene entries:
@@ -124,24 +124,24 @@ pbr_draw_state :: proc(
 	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
 	state.light_view_projection = scene_light_view_projection()
 	state.shader = Floor_Shader {
-		model_view_projection      = vmath.mul(projection, view),
-		light_view_projection      = state.light_view_projection,
-		texture                    = textures.base,
-		sun_direction              = sun,
-		ambient                    = SCENE_AMBIENT,
-		sun_scale                  = SCENE_SUN_SCALE,
-		shadow_bias                = SHADOW_BIAS,
-		shadow_slope               = SHADOW_SLOPE,
-		shading                    = shading,
-		material                   = material,
-		metallic_roughness_texture = textures.metallic_roughness,
-		normal_map                 = textures.normal_map,
-		emissive_texture           = textures.emissive,
-		occlusion_texture          = textures.occlusion,
-		clearcoat_texture          = textures.clearcoat,
+		model_view_projection       = vmath.mul(projection, view),
+		light_view_projection       = state.light_view_projection,
+		texture                     = textures.base,
+		sun_direction               = sun,
+		ambient                     = SCENE_AMBIENT,
+		sun_scale                   = SCENE_SUN_SCALE,
+		shadow_bias                 = SHADOW_BIAS,
+		shadow_slope                = SHADOW_SLOPE,
+		shading                     = shading,
+		material                    = material,
+		metallic_roughness_texture  = textures.metallic_roughness,
+		normal_map                  = textures.normal_map,
+		emissive_texture            = textures.emissive,
+		occlusion_texture           = textures.occlusion,
+		clearcoat_texture           = textures.clearcoat,
 		clearcoat_roughness_texture = textures.clearcoat_roughness,
-		environment                = textures.environment,
-		eye_position               = camera.position,
+		environment                 = textures.environment,
+		eye_position                = camera.position,
 	}
 	return state, true
 }
@@ -189,6 +189,7 @@ render_scene_pbr :: proc(
 			prepared,
 			chunks,
 			lod_point,
+			draw_state.shader.material.double_sided,
 		) {
 			return false
 		}
