@@ -44,11 +44,27 @@ Texture_Wrap :: enum u8 {
 	Mirrored_Repeat,
 }
 
+Texture_Filter :: enum u8 {
+	Linear, // zero value: magFilter 9729
+	Nearest, // magFilter 9728
+}
+
+Texture_Min_Filter :: enum u8 {
+	Linear_Mipmap_Linear, // zero value: minFilter 9987
+	Nearest, // 9728
+	Linear, // 9729
+	Nearest_Mipmap_Nearest, // 9984
+	Nearest_Mipmap_Linear, // 9985
+	Linear_Mipmap_Nearest, // 9986
+}
+
 Texture2D :: struct {
 	levels:      [dynamic]Texture_Level,
 	color_space: Texture_Color_Space,
 	wrap_s:      Texture_Wrap,
 	wrap_t:      Texture_Wrap,
+	mag_filter:  Texture_Filter,
+	min_filter:  Texture_Min_Filter,
 	allocator:   mem.Allocator,
 }
 
@@ -435,17 +451,112 @@ sample_bilinear_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4
 	return result
 }
 
+// Nearest in byte units, one texel per the wrap_unit selection.
+@(private)
+sample_nearest_channels :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
+	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
+	texel := mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+	result: [4]f32
+	for channel in 0 ..< 4 {
+		shift := u32(channel * 8)
+		result[channel] = f32((texel >> shift) & 0xFF)
+	}
+	return result
+}
+
+// Nearest in linear units for sRGB textures (RGB decoded, alpha /255).
+@(private)
+sample_nearest_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
+	mip := tex.levels[clamp_level(tex, mip_level)]
+	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
+	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
+	texel := mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+	srgb := tex.color_space == .Srgb
+	result: [4]f32
+	for channel in 0 ..< 4 {
+		shift := u32(channel * 8)
+		if srgb && channel < 3 {
+			result[channel] = srgb_byte_to_linear((texel >> shift) & 0xFF)
+		} else {
+			result[channel] = f32((texel >> shift) & 0xFF) / 255
+		}
+	}
+	return result
+}
+
+// Nearest RGB for one lane, linear light, BGR order like sample_bilinear_rgb.
+@(private)
+sample_nearest_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f32 {
+	mip := tex.levels[mip_index]
+	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
+	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
+	texel := mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+	srgb := tex.color_space == .Srgb
+	result: [3]f32
+	for channel in 0 ..< 3 {
+		shift := u32(channel * 8)
+		if srgb {
+			result[channel] = srgb_byte_to_linear((texel >> shift) & 0xFF)
+		} else {
+			result[channel] = f32((texel >> shift) & 0xFF) / 255
+		}
+	}
+	return result
+}
+
+// Filter dispatch plan for one LOD: nearest vs bilinear sampling, the level
+// pair to blend, and the blend fraction. Default filters reproduce the
+// legacy trilinear computation exactly.
+@(private)
+filter_plan :: proc(
+	tex: ^Texture2D,
+	lod: f32,
+) -> (
+	use_nearest: bool,
+	low_level, high_level: int,
+	fraction: f32,
+) {
+	top_i := len(tex.levels) - 1
+	clamped := clamp(lod, 0, f32(top_i))
+	if clamped <= 0 && tex.mag_filter == .Nearest {
+		return true, 0, 0, 0
+	}
+	switch tex.min_filter {
+	case .Nearest:
+		return true, 0, 0, 0
+	case .Linear:
+		return false, 0, 0, 0
+	case .Nearest_Mipmap_Nearest:
+		r := clamp(int(cm.floor(clamped + 0.5)), 0, top_i)
+		return true, r, r, 0
+	case .Linear_Mipmap_Nearest:
+		r := clamp(int(cm.floor(clamped + 0.5)), 0, top_i)
+		return false, r, r, 0
+	case .Nearest_Mipmap_Linear:
+		low := int(cm.floor(clamped))
+		return true, low, min(low + 1, top_i), clamped - f32(low)
+	case .Linear_Mipmap_Linear:
+		low := int(cm.floor(clamped))
+		return false, low, min(low + 1, top_i), clamped - f32(low)
+	}
+	return false, 0, 0, 0
+}
+
 // Trilinear, packed output. sRGB textures mix in linear light and re-encode.
 texture_sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
-	top := f32(len(tex.levels) - 1)
-	clamped_lod := clamp(lod, 0, top)
-	low_level := int(cm.floor(clamped_lod))
-	high_level := min(low_level + 1, len(tex.levels) - 1)
-	fraction := clamped_lod - f32(low_level)
+	use_nearest, low_level, high_level, fraction := filter_plan(tex, lod)
 	srgb := tex.color_space == .Srgb
+	sample_linear := sample_bilinear_linear
+	sample_channels := sample_bilinear_channels
+	if use_nearest {
+		sample_linear = sample_nearest_linear
+		sample_channels = sample_nearest_channels
+	}
 	if low_level == high_level {
 		if srgb {
-			low := sample_bilinear_linear(tex, u, v, low_level)
+			low := sample_linear(tex, u, v, low_level)
 			encoded := [4]f32 {
 				linear_to_srgb(low[0]) * 255,
 				linear_to_srgb(low[1]) * 255,
@@ -454,11 +565,11 @@ texture_sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
 			}
 			return pack_channels(encoded)
 		}
-		return pack_channels(sample_bilinear_channels(tex, u, v, low_level))
+		return pack_channels(sample_channels(tex, u, v, low_level))
 	}
 	if srgb {
-		low := sample_bilinear_linear(tex, u, v, low_level)
-		high := sample_bilinear_linear(tex, u, v, high_level)
+		low := sample_linear(tex, u, v, low_level)
+		high := sample_linear(tex, u, v, high_level)
 		mix :: proc(a, b: f32, t: f32) -> f32 {
 			return a + (b - a) * t
 		}
@@ -472,8 +583,8 @@ texture_sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
 		return pack_channels(encoded)
 	}
 
-	low := sample_bilinear_channels(tex, u, v, low_level)
-	high := sample_bilinear_channels(tex, u, v, high_level)
+	low := sample_channels(tex, u, v, low_level)
+	high := sample_channels(tex, u, v, high_level)
 	mixed: [4]f32
 	for channel in 0 ..< 4 {
 		mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
@@ -484,23 +595,46 @@ texture_sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
 // Linear-light RGBA. Packed channels are B,G,R,A, so the public R,G,B,A
 // order reads indices 2,1,0,3.
 texture_sample_trilinear_linear :: proc(tex: ^Texture2D, u, v, lod: f32) -> vmath.Vec4f {
-	top := f32(len(tex.levels) - 1)
-	clamped_lod := clamp(lod, 0, top)
-	low_level := int(cm.floor(clamped_lod))
-	high_level := min(low_level + 1, len(tex.levels) - 1)
-	fraction := clamped_lod - f32(low_level)
-	low := sample_bilinear_linear(tex, u, v, low_level)
+	use_nearest, low_level, high_level, fraction := filter_plan(tex, lod)
+	sample_linear := sample_bilinear_linear
+	if use_nearest {
+		sample_linear = sample_nearest_linear
+	}
+
+	low := sample_linear(tex, u, v, low_level)
 	if low_level == high_level {
 		return {low[2], low[1], low[0], low[3]}
 	}
 
-	high := sample_bilinear_linear(tex, u, v, high_level)
+	high := sample_linear(tex, u, v, high_level)
 	return {
 		low[2] + (high[2] - low[2]) * fraction,
 		low[1] + (high[1] - low[1]) * fraction,
 		low[0] + (high[0] - low[0]) * fraction,
 		low[3] + (high[3] - low[3]) * fraction,
 	}
+}
+
+// Scalar RGB trilinear in linear light, R,G,B output. Dispatches on the
+// texture's filter fields like the packed/linear entries.
+texture_sample_trilinear_rgb :: proc(tex: ^Texture2D, u, v, lod: f32) -> vmath.Vec3f {
+	use_nearest, low_level, high_level, fraction := filter_plan(tex, lod)
+	sample_rgb := sample_bilinear_rgb
+	if use_nearest {
+		sample_rgb = sample_nearest_rgb
+	}
+
+	low := sample_rgb(tex, low_level, u, v)
+	if low_level == high_level {
+		return {low[2], low[1], low[0]}
+	}
+
+	high := sample_rgb(tex, high_level, u, v)
+	mixed: [3]f32
+	for channel in 0 ..< 3 {
+		mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
+	}
+	return {mixed[2], mixed[1], mixed[0]}
 }
 
 // Per-quad UV derivatives from a 2x2 lane arrangement (0,1 top; 2,3 bottom).
@@ -543,6 +677,14 @@ mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: in
 // (bytes for EncodedBytes, linear light for sRGB); sRGB levels are encoded
 // per lane, matching the scalar path exactly.
 texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [4]u32 {
+	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
+		out: [4]u32
+		for lane in 0 ..< 4 {
+			out[lane] = texture_sample_trilinear(tex, u[lane], v[lane], lod)
+		}
+		return out
+	}
+
 	top := f32(len(tex.levels) - 1)
 	clamped_lod := clamp(lod, 0, top)
 	low_level := int(cm.floor(clamped_lod))
@@ -882,6 +1024,14 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 	u, v: [4]f32,
 	lod: f32,
 ) -> [4]vmath.Vec3f {
+	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
+		out: [4]vmath.Vec3f
+		for lane in 0 ..< 4 {
+			out[lane] = texture_sample_trilinear_rgb(tex, u[lane], v[lane], lod)
+		}
+		return out
+	}
+
 	top := f32(len(tex.levels) - 1)
 	clamped_lod := clamp(lod, 0, top)
 	low_level := int(cm.floor(clamped_lod))
@@ -922,6 +1072,13 @@ texture_sample_trilinear_rgb_quad4_per_lane_lod :: proc(
 ) -> [4]vmath.Vec3f {
 	if lods[0] == lods[1] && lods[0] == lods[2] && lods[0] == lods[3] {
 		return texture_sample_trilinear_rgb_quad4(tex, u, v, lods[0])
+	}
+	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
+		out: [4]vmath.Vec3f
+		for lane in 0 ..< 4 {
+			out[lane] = texture_sample_trilinear_rgb(tex, u[lane], v[lane], lods[lane])
+		}
+		return out
 	}
 
 	out: [4]vmath.Vec3f

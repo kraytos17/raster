@@ -148,6 +148,91 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_mag_nearest_overrides_bilinear :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := texture_init(2, 2, pixels)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	tex.mag_filter = .Nearest
+	testing.expect_value(
+		t,
+		texture_sample_trilinear(&tex, 0.5, 0.5, 0),
+		texture_sample_nearest(&tex, 0.5, 0.5, 0),
+	)
+
+	tex.mag_filter = .Linear
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.5, 0.5, 0), u32(0xFF808080))
+}
+
+@(test)
+test_min_linear_ignores_mips :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := texture_init(2, 2, pixels)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	tex.min_filter = .Linear
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.375, 0.5, 3), u32(0xFF404040))
+	testing.expect_value(
+		t,
+		texture_sample_trilinear(&tex, 0.375, 0.5, 3),
+		texture_sample_trilinear(&tex, 0.375, 0.5, 0),
+	)
+}
+
+@(test)
+test_min_nearest_mipmap_nearest_rounds :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := texture_init(2, 2, pixels)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	tex.min_filter = .Nearest_Mipmap_Nearest
+	testing.expect_value(
+		t,
+		texture_sample_trilinear(&tex, 0.375, 0.5, 0.6),
+		texture_sample_nearest(&tex, 0.375, 0.5, 1),
+	)
+	testing.expect_value(
+		t,
+		texture_sample_trilinear(&tex, 0.375, 0.5, 0.4),
+		texture_sample_nearest(&tex, 0.375, 0.5, 0),
+	)
+}
+
+@(test)
+test_filter_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
+	pixels: [16]u32
+	for i in 0 ..< 16 {
+		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
+	}
+	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
+	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
+	for space in ([2]Texture_Color_Space{.Encoded_Bytes, .Srgb}) {
+		tex, err := texture_init(4, 4, pixels[:], .Tiled_4x4, space)
+		testing.expect_value(t, err, Texture_Error.None)
+		defer texture_destroy(&tex)
+
+		tex.mag_filter = .Nearest
+		quad := texture_sample_trilinear_quad4(&tex, u, v, 0)
+		rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, 0)
+		for lane in 0 ..< 4 {
+			testing.expect_value(
+				t,
+				quad[lane],
+				texture_sample_trilinear(&tex, u[lane], v[lane], 0),
+			)
+			testing.expect_value(
+				t,
+				rgb[lane],
+				texture_sample_trilinear_rgb(&tex, u[lane], v[lane], 0),
+			)
+		}
+	}
+}
+
+@(test)
 test_srgb_transfer_functions_pin_reference_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, srgb_to_linear(0), f32(0))
 	testing.expect(

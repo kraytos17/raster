@@ -2923,6 +2923,8 @@ gltf_load_texture :: proc(
 	}
 
 	wrap_s, wrap_t := memory.Texture_Wrap.Repeat, memory.Texture_Wrap.Repeat
+	mag_filter := memory.Texture_Filter.Linear
+	min_filter := memory.Texture_Min_Filter.Linear_Mipmap_Linear
 	sampler_index, sampler_err := gltf_int_field(texture_obj, "sampler", -1)
 	if sampler_err != .None {
 		return {}, sampler_err
@@ -2947,6 +2949,40 @@ gltf_load_texture :: proc(
 		wrap_t, t_err = gltf_sampler_wrap(sampler_obj, "wrapT")
 		if t_err != .None {
 			return {}, t_err
+		}
+
+		mag_value, mag_err := gltf_int_field(sampler_obj, "magFilter", 9729)
+		if mag_err != .None {
+			return {}, mag_err
+		}
+		switch mag_value {
+		case 9728:
+			mag_filter = .Nearest
+		case 9729:
+			mag_filter = .Linear
+		case:
+			return {}, .MalformedGltf
+		}
+
+		min_value, min_err := gltf_int_field(sampler_obj, "minFilter", 9987)
+		if min_err != .None {
+			return {}, min_err
+		}
+		switch min_value {
+		case 9728:
+			min_filter = .Nearest
+		case 9729:
+			min_filter = .Linear
+		case 9984:
+			min_filter = .Nearest_Mipmap_Nearest
+		case 9985:
+			min_filter = .Nearest_Mipmap_Linear
+		case 9986:
+			min_filter = .Linear_Mipmap_Nearest
+		case 9987:
+			min_filter = .Linear_Mipmap_Linear
+		case:
+			return {}, .MalformedGltf
 		}
 	}
 
@@ -3044,6 +3080,8 @@ gltf_load_texture :: proc(
 
 	tex.wrap_s = wrap_s
 	tex.wrap_t = wrap_t
+	tex.mag_filter = mag_filter
+	tex.min_filter = min_filter
 	return tex, .None
 }
 

@@ -2476,6 +2476,59 @@ test_gltf_sampler_wrap_modes :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_sampler_filter_modes :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	base_json := triangle_json(len(bin), len(png), "", "")
+	plain := strings_replace(
+		base_json,
+		`"textures":[{"source":0}],`,
+		`"textures":[{"source":0,"sampler":0}],"samplers":[{"magFilter":9728,"minFilter":9984}],`,
+	)
+	glb := build_glb(plain, bin)
+	defer delete(glb)
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	testing.expect_value(
+		t,
+		submeshes[0].material.base_color_texture.mag_filter,
+		memory.Texture_Filter.Nearest,
+	)
+	testing.expect_value(
+		t,
+		submeshes[0].material.base_color_texture.min_filter,
+		memory.Texture_Min_Filter.Nearest_Mipmap_Nearest,
+	)
+
+	bad_mag := strings_replace(plain, `"magFilter":9728`, `"magFilter":9999`)
+	bad_glb := build_glb(bad_mag, bin)
+	defer delete(bad_glb)
+	_, bad_err := parse_gltf_bytes(bad_glb, ".")
+	testing.expect_value(t, bad_err, Asset_Error.MalformedGltf)
+
+	default_glb := build_glb(base_json, bin)
+	defer delete(default_glb)
+	default_subs, default_err := parse_gltf_bytes(default_glb, ".")
+	testing.expect_value(t, default_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&default_subs)
+	testing.expect_value(
+		t,
+		default_subs[0].material.base_color_texture.mag_filter,
+		memory.Texture_Filter.Linear,
+	)
+	testing.expect_value(
+		t,
+		default_subs[0].material.base_color_texture.min_filter,
+		memory.Texture_Min_Filter.Linear_Mipmap_Linear,
+	)
+}
+
+@(test)
 test_gltf_unlit_extension :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)
