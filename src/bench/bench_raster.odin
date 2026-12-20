@@ -7,6 +7,7 @@ import "src:assets"
 import "src:memory"
 import "src:raster"
 import "src:render"
+import "src:render/floor"
 
 run_shade_only :: proc(args: []string) {
 	columns := parse_extent(args, 2, 224)
@@ -34,9 +35,9 @@ run_shade_only :: proc(args: []string) {
 	}
 
 	defer memory.framebuffer_destroy(&fb)
-	shadow := render.shadow_map_init()
-	defer render.shadow_map_destroy(&shadow)
-	prepared: [dynamic]render.Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	render_once :: proc(
@@ -44,8 +45,8 @@ run_shade_only :: proc(args: []string) {
 		mesh: ^assets.Mesh,
 		texture: ^memory.Texture2D,
 		camera: render.FREE_LOOK_CAMERA,
-		shadow: ^render.Shadow_Map,
-		prepared: ^[dynamic]render.Prepared_Triangle,
+		shadow: ^floor.Shadow_Map,
+		prepared: ^[dynamic]floor.Prepared_Triangle,
 	) -> bool {
 		return render.render_scene_diffuse(fb, mesh, texture, camera, shadow, prepared, true)
 	}

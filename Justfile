@@ -28,9 +28,11 @@ check:
 test:
 	{{ odin }} test src/vmath {{ collection }}
 	{{ odin }} test src/assets {{ collection }}
+	{{ odin }} test src/assets/gltf {{ collection }}
 	{{ odin }} test src/memory {{ collection }}
 	{{ odin }} test src/raster {{ collection }}
 	{{ odin }} test src/render {{ collection }}
+	{{ odin }} test src/render/floor {{ collection }}
 	{{ odin }} test src/pbr {{ collection }}
 	{{ odin }} test src/wide {{ collection }}
 	{{ odin }} test src/terminal {{ collection }}

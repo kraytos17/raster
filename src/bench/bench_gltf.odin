@@ -7,9 +7,11 @@ import "core:path/filepath"
 import "core:slice"
 import "core:time"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:render"
+import "src:render/floor"
 
 matches_variant :: proc(key: string, variant: Variant) -> bool {
 	switch key {
@@ -74,12 +76,12 @@ run_gltf :: proc(args: []string) {
 	}
 
 	path := args[2]
-	submeshes, load_err := assets.load_gltf(path)
+	submeshes, load_err := gltf.Load(path)
 	if load_err != .None {
 		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
 	}
 
-	defer assets.gltf_submeshes_destroy(&submeshes)
+	defer gltf.destroy_submeshes(&submeshes)
 	total_vertices := 0
 	total_triangles := 0
 	for i in 0 ..< len(submeshes) {
@@ -169,7 +171,7 @@ run_gltf :: proc(args: []string) {
 
 	render_all := proc(
 		fb: ^memory.Framebuffer,
-		submeshes: ^[dynamic]assets.Gltf_Submesh,
+		submeshes: ^[dynamic]gltf.Submesh,
 		white: ^memory.Texture2D,
 		camera: render.FREE_LOOK_CAMERA,
 		renderer: ^render.Tile_Renderer,
@@ -361,9 +363,9 @@ run_pbr_profile :: proc(args: []string) {
 		}
 	}
 
-	shadow := render.shadow_map_init()
-	defer render.shadow_map_destroy(&shadow)
-	prepared: [dynamic]render.Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	for variant in VARIANTS {
 		if !matches_variant(key, variant) {

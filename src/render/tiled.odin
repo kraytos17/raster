@@ -3,6 +3,7 @@ package render
 import "base:runtime"
 import "core:sync"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:raster"
@@ -13,10 +14,10 @@ import "src:vmath"
 Tile_Render_State :: struct {
 	executor:               Tile_Executor,
 	bins:                   Tile_Bins,
-	thread_prepared:        [dynamic][dynamic]Prepared_Triangle,
-	thread_shadow_prepared: [dynamic][dynamic]Prepared_Triangle,
-	thread_diagnostics:     [dynamic]SceneRenderDiagnostics_Local,
-	shadow_map:             Shadow_Map,
+	thread_prepared:        [dynamic][dynamic]floor.Prepared_Triangle,
+	thread_shadow_prepared: [dynamic][dynamic]floor.Prepared_Triangle,
+	thread_diagnostics:     [dynamic]floor.Stats_Local,
+	shadow_map:             floor.Shadow_Map,
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
 	allocator:              runtime.Allocator,
@@ -36,10 +37,10 @@ tile_render_state_init :: proc(
 		return false
 	}
 
-	state.shadow_map = shadow_map_init(allocator)
-	state.thread_prepared = make([dynamic][dynamic]Prepared_Triangle, allocator)
-	state.thread_shadow_prepared = make([dynamic][dynamic]Prepared_Triangle, allocator)
-	state.thread_diagnostics = make([dynamic]SceneRenderDiagnostics_Local, allocator)
+	state.shadow_map = floor.shadow_map_init(allocator)
+	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
+	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
+	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
 	return true
 }
 
@@ -58,7 +59,7 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 
 	delete(state.thread_shadow_prepared)
 	delete(state.thread_diagnostics)
-	shadow_map_destroy(&state.shadow_map, allocator)
+	floor.shadow_map_destroy(&state.shadow_map, allocator)
 	state^ = Tile_Render_State {
 		allocator = allocator,
 	}
@@ -92,9 +93,9 @@ Tiled_Prepare_Ctx :: struct {
 	guard_band:   f32,
 	work_count:   int,
 	worker_count: int,
-	out:          ^[dynamic][dynamic]Prepared_Triangle,
+	out:          ^[dynamic][dynamic]floor.Prepared_Triangle,
 	failed:       ^int, // atomic flag
-	diagnostics:  ^[dynamic]SceneRenderDiagnostics_Local,
+	diagnostics:  ^[dynamic]floor.Stats_Local,
 	chunks:       []assets.SceneChunk,
 	mvp:          vmath.Mat4,
 	lod:          vmath.Vec3,
@@ -117,13 +118,13 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 		tiled_prepare_worker_impl(Depth_Shader, depth_fn, (^Depth_Shader)(ctx.user), ctx, worker)
 	} else {
 		floor_fn := cast(proc(
-			user: ^Floor_Shader,
+			user: ^floor.Shader,
 			position: vmath.Vec3,
 			uv: vmath.Vec2,
 			normal: vmath.Vec3,
 			tangent: vmath.Vec4,
 		) -> raster.Clip_Vertex)ctx.vertex_fn
-		tiled_prepare_worker_impl(Floor_Shader, floor_fn, (^Floor_Shader)(ctx.user), ctx, worker)
+		tiled_prepare_worker_impl(floor.Shader, floor_fn, (^floor.Shader)(ctx.user), ctx, worker)
 	}
 }
 
@@ -145,7 +146,7 @@ tiled_prepare_worker_impl :: proc(
 	prepared := &c.out[worker]
 	clear(prepared)
 
-	scratch: SceneRenderDiagnostics_Local
+	scratch: floor.Stats_Local
 	local := &scratch
 	if c.diagnostics != nil {
 		local = &c.diagnostics[worker]
@@ -211,12 +212,12 @@ tiled_prepare_worker_impl :: proc(
 // cull each chunk, and append surviving triangle ranges in global order.
 draw_tiled_mesh :: proc(
 	fb: ^memory.Framebuffer,
-	shader: ^Floor_Shader,
+	shader: ^floor.Shader,
 	mesh: ^assets.Mesh,
 	guard_band: f32,
 	state: ^Tile_Render_State,
 	allow_allocation: bool,
-	diagnostics: ^SceneRenderDiagnostics = nil,
+	diagnostics: ^floor.Stats = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3 = {},
 ) -> bool {
@@ -235,12 +236,12 @@ draw_tiled_mesh :: proc(
 	}
 
 	failed := 0
-	thread_diagnostics: ^[dynamic]SceneRenderDiagnostics_Local
+	thread_diagnostics: ^[dynamic]floor.Stats_Local
 	if have_diagnostics {
 		thread_diagnostics = &state.thread_diagnostics
 	}
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(Vertex_Fn)floor_vertex,
+		vertex_fn    = cast(Vertex_Fn)floor.floor_vertex,
 		user         = shader,
 		mesh         = mesh,
 		width        = width,
@@ -269,7 +270,7 @@ draw_tiled_mesh :: proc(
 	}
 	if have_diagnostics {
 		for &slot in state.thread_diagnostics {
-			diagnostics_merge(&slot, diagnostics)
+			floor.diagnostics_merge(&slot, diagnostics)
 		}
 	}
 
@@ -302,7 +303,7 @@ draw_tiled_mesh :: proc(
 
 Tiled_Raster_Ctx :: struct {
 	fb:         ^memory.Framebuffer,
-	shader:     ^Floor_Shader,
+	shader:     ^floor.Shader,
 	state:      ^Tile_Render_State,
 	pbr:        bool,
 	hiz_culled: ^int,
@@ -371,9 +372,9 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 				continue
 			}
 			if c.pbr {
-				rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
+				floor.rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
 			} else {
-				rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
+				floor.rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
 			}
 		}
 	}
@@ -383,7 +384,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 // scratch, CSR binning, then one worker per shadow-map tile rasterizing
 // depth with a no-op fragment.
 render_shadow_map_tiled :: proc(
-	shadow: ^Shadow_Map,
+	shadow: ^floor.Shadow_Map,
 	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
 	state: ^Tile_Render_State,
@@ -413,8 +414,8 @@ render_shadow_map_tiled :: proc(
 		is_depth     = true,
 		user         = &depth_shader,
 		mesh         = mesh,
-		width        = SHADOW_MAP_SIZE,
-		height       = SHADOW_MAP_SIZE,
+		width        = floor.SHADOW_MAP_SIZE,
+		height       = floor.SHADOW_MAP_SIZE,
 		guard_band   = 1,
 		work_count   = triangle_count if len(chunks) == 0 else len(chunks),
 		worker_count = worker_count,
@@ -440,16 +441,16 @@ render_shadow_map_tiled :: proc(
 	bin_triangles(
 		&state.bins,
 		&state.thread_shadow_prepared,
-		SHADOW_MAP_SIZE,
-		SHADOW_MAP_SIZE,
+		floor.SHADOW_MAP_SIZE,
+		floor.SHADOW_MAP_SIZE,
 		&state.executor,
 	)
 	if clear_map {
-		shadow_map_clear(shadow)
+		floor.shadow_map_clear(shadow)
 	}
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = shadow.depth,
-		size  = SHADOW_MAP_SIZE,
+		size  = floor.SHADOW_MAP_SIZE,
 		state = state,
 	}
 
@@ -468,7 +469,7 @@ render_shadow_map_tiled :: proc(
 render_shadow_map_tiled_multi :: proc(
 	state: ^Tile_Render_State,
 	light_view_projection: vmath.Mat4,
-	submeshes: ^[dynamic]assets.Gltf_Submesh,
+	submeshes: ^[dynamic]gltf.Submesh,
 ) -> bool {
 	for i in 0 ..< len(submeshes^) {
 		if !render_shadow_map_tiled(
@@ -523,15 +524,15 @@ render_scene_tiled :: proc(
 	camera: FREE_LOOK_CAMERA,
 	state: ^Tile_Render_State,
 	shadows_enabled: bool,
-	shading: Floor_Shading,
-	diagnostics: ^SceneRenderDiagnostics = nil,
+	shading: floor.Shading,
+	diagnostics: ^floor.Stats = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 	shadows_pre_rendered := false,
 ) -> bool {
 	if diagnostics != nil {
-		diagnostics_reset(diagnostics)
+		floor.diagnostics_reset(diagnostics)
 	}
 	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
 		return false

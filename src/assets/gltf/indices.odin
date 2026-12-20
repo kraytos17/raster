@@ -1,4 +1,4 @@
-package assets
+package gltf
 
 import json "core:encoding/json"
 
@@ -7,15 +7,15 @@ import json "core:encoding/json"
 
 @(private)
 gltf_emit_primitive_indices :: proc(
-	state: ^Gltf_Build_State,
-	doc: ^Gltf_Doc,
+	state: ^Build_State,
+	doc: ^Doc,
 	primitive: json.Object,
 	prim_mode: int,
 	vertex_count: int,
 	base: int,
 ) -> (
 	index_start: int,
-	err: Asset_Error,
+	err: assets.Asset_Error,
 ) {
 	index_start = len(state.mesh.indices)
 	seq: []u32

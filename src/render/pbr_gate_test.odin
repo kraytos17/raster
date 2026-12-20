@@ -21,7 +21,7 @@ Pbr_Gate_Variant :: struct {
 	use_normal:         bool,
 	use_env:            bool,
 	env_specular_scale: f32,
-	shading:            Floor_Shading,
+	shading:            floor.Shading,
 	checksum:           u64,
 }
 
@@ -138,9 +138,9 @@ render_pbr_gate_variant :: proc(
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	ok := render_scene_pbr(

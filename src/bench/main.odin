@@ -6,6 +6,7 @@ import "src:assets"
 import "src:memory"
 import "src:pbr"
 import "src:render"
+import "src:render/floor"
 
 @(private)
 bench_hierarchical_z_enabled :: proc() -> bool {
@@ -34,7 +35,7 @@ Variant :: struct {
 	use_normal:         bool,
 	use_env:            bool,
 	env_specular_scale: f32,
-	shading:            render.Floor_Shading,
+	shading:            floor.Shading,
 }
 
 VARIANTS := [8]Variant {
@@ -115,12 +116,12 @@ Render_Task :: struct {
 	textures:        ^render.Pbr_Scene_Textures,
 	material:        pbr.Material,
 	camera:          render.FREE_LOOK_CAMERA,
-	shadow:          ^render.Shadow_Map,
-	prepared:        ^[dynamic]render.Prepared_Triangle,
+	shadow:          ^floor.Shadow_Map,
+	prepared:        ^[dynamic]floor.Prepared_Triangle,
 	renderer:        ^render.Tile_Renderer,
 	shadows_enabled: bool,
 	workers:         int,
-	shading:         render.Floor_Shading,
+	shading:         floor.Shading,
 }
 
 render_task_once :: proc(task: ^Render_Task) -> bool {

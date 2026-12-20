@@ -2,6 +2,7 @@ package render
 
 import "core:testing"
 import "src:assets"
+import "src:render/floor"
 import "src:vmath"
 
 @(private = "file")
@@ -26,9 +27,9 @@ test_shadow_pass_writes_reverse_z_depth_inside_triangle :: proc(t: ^testing.T) {
 	mesh := make_triangle_mesh(-2)
 	defer assets.mesh_destroy(&mesh)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	testing.expect(t, render_shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")
@@ -52,9 +53,9 @@ test_shadow_pass_far_triangle_writes_nothing :: proc(t: ^testing.T) {
 	mesh := make_triangle_mesh(-4)
 	defer assets.mesh_destroy(&mesh)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	testing.expect(t, render_shadow_map(&shadow, light, &mesh, &prepared), "shadow pass ok")

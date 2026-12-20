@@ -176,7 +176,6 @@ fallback_tangent :: proc(normal: vmath.Vec3) -> vmath.Vec3 {
 	return vmath.normalize(vmath.cross(helper, normal))
 }
 
-@(private)
 for_each_triangle :: proc(
 	$Accum: typeid,
 	indices: []u32,

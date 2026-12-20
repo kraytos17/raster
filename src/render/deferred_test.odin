@@ -3,6 +3,7 @@ package render
 import "core:slice"
 import "core:testing"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:vmath"
@@ -52,7 +53,7 @@ render_deferred_case :: proc(
 	width, height: int,
 	mesh: ^assets.Mesh,
 	textures: ^Pbr_Scene_Textures,
-	shading: Floor_Shading,
+	shading: floor.Shading,
 	deferred, hiz, hdr: bool,
 ) -> memory.Framebuffer {
 	fb, fb_err := memory.framebuffer_init_ex(width, height, hdr)
@@ -375,10 +376,10 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 
 	// Occluder pre-rendered into the shared map, then receiver shaded
 	// against it: the sample neighborhood must go darker (shadowed).
-	subs := make([dynamic]assets.Gltf_Submesh, 0, context.allocator)
+	subs := make([dynamic]gltf.Submesh, 0, context.allocator)
 	defer delete(subs)
-	append(&subs, assets.Gltf_Submesh{mesh = occluder})
-	append(&subs, assets.Gltf_Submesh{mesh = receiver})
+	append(&subs, gltf.Submesh{mesh = occluder})
+	append(&subs, gltf.Submesh{mesh = receiver})
 	testing.expect(
 		t,
 		render_shadow_map_tiled_multi(&renderer.state, scene_light_view_projection(), &subs),
@@ -446,10 +447,10 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 		return darkest
 	}
 
-	subs := make([dynamic]assets.Gltf_Submesh, 0, context.allocator)
+	subs := make([dynamic]gltf.Submesh, 0, context.allocator)
 	defer delete(subs)
-	append(&subs, assets.Gltf_Submesh{mesh = occluder})
-	append(&subs, assets.Gltf_Submesh{mesh = receiver})
+	append(&subs, gltf.Submesh{mesh = occluder})
+	append(&subs, gltf.Submesh{mesh = receiver})
 
 	render_receiver :: proc(
 		t: ^testing.T,
@@ -557,18 +558,18 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 		renderer: ^Tile_Renderer,
 		double_sided: bool,
 	) -> int {
-		subs := make([dynamic]assets.Gltf_Submesh, 0, context.allocator)
+		subs := make([dynamic]gltf.Submesh, 0, context.allocator)
 		defer delete(subs)
 		append(
 			&subs,
-			assets.Gltf_Submesh {
+			gltf.Submesh {
 				mesh = occluder^,
 				material = assets.Loaded_Pbr_Material {
 					factors = pbr.Material{double_sided = double_sided},
 				},
 			},
 		)
-		append(&subs, assets.Gltf_Submesh{mesh = receiver^})
+		append(&subs, gltf.Submesh{mesh = receiver^})
 		testing.expect(
 			t,
 			render_shadow_map_tiled_multi(&renderer.state, scene_light_view_projection(), &subs),

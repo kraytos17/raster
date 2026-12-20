@@ -36,8 +36,6 @@ SCENE_CLEAR_COLOR :: 0xFF101018
 SCENE_FOV_Y :: 1.2566371
 SCENE_NEAR :: 0.005
 SCENE_FAR :: 100
-SCENE_AMBIENT :: 0.4
-SCENE_SUN_SCALE :: 0.6
 
 // Renders `mesh` textured with `texture` from `camera` into `fb`. `shadow`
 // and `prepared` are caller-owned scratch (allocated once). Returns false on
@@ -47,15 +45,15 @@ render_scene_diffuse :: proc(
 	mesh: ^assets.Mesh,
 	texture: ^memory.Texture2D,
 	camera: FREE_LOOK_CAMERA,
-	shadow: ^Shadow_Map,
-	prepared: ^[dynamic]Prepared_Triangle,
+	shadow: ^floor.Shadow_Map,
+	prepared: ^[dynamic]floor.Prepared_Triangle,
 	shadows_enabled: bool,
-	diagnostics: ^SceneRenderDiagnostics = nil,
+	diagnostics: ^floor.Stats = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3 = {},
 ) -> bool {
 	if diagnostics != nil {
-		diagnostics_reset(diagnostics)
+		floor.diagnostics_reset(diagnostics)
 	}
 	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
 		return false
@@ -86,31 +84,31 @@ render_scene_diffuse :: proc(
 	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
 	sun := vmath.normalize(vmath.Vec3{0, 3, 4})
 	light_eye := vmath.Vec3 {
-		sun.x * SHADOW_EYE_DISTANCE,
-		sun.y * SHADOW_EYE_DISTANCE,
-		sun.z * SHADOW_EYE_DISTANCE,
+		sun.x * floor.SHADOW_EYE_DISTANCE,
+		sun.y * floor.SHADOW_EYE_DISTANCE,
+		sun.z * floor.SHADOW_EYE_DISTANCE,
 	}
 
 	light_view := vmath.look_at(light_eye, {0, 0, 0}, {0, 1, 0})
 	light_projection := vmath.ortho_reverse_z(
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		SHADOW_NEAR,
-		SHADOW_FAR,
+		-floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_HALF_EXTENT,
+		-floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_NEAR,
+		floor.SHADOW_FAR,
 	)
 
 	light_view_projection := vmath.mul(light_projection, light_view)
-	shader := Floor_Shader {
+	shader := floor.Shader {
 		model_view_projection = vmath.mul(projection, view),
 		light_view_projection = light_view_projection,
 		texture               = texture,
 		sun_direction         = sun,
-		ambient               = SCENE_AMBIENT,
-		sun_scale             = SCENE_SUN_SCALE,
-		shadow_bias           = SHADOW_BIAS,
-		shadow_slope          = SHADOW_SLOPE,
+		ambient               = floor.SCENE_AMBIENT,
+		sun_scale             = floor.SCENE_SUN_SCALE,
+		shadow_bias           = floor.SHADOW_BIAS,
+		shadow_slope          = floor.SHADOW_SLOPE,
 	}
 	if shadows_enabled {
 		if !render_shadow_map(
@@ -126,7 +124,7 @@ render_scene_diffuse :: proc(
 		}
 		shader.shadow_map = shadow
 	}
-	return draw_floor_mesh(fb, &shader, mesh, diagnostics, chunks, lod_point)
+	return floor.draw_floor_mesh(fb, &shader, mesh, diagnostics, chunks, lod_point)
 }
 
 // Movement speed. With a focus point (framed cameras), speed is proportional

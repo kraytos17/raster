@@ -177,7 +177,6 @@ map_pbr_parse_error :: proc(err: pbr.Material_Parse_Error) -> Asset_Error {
 	return err == .None ? .None : .MalformedMaterial
 }
 
-@(private)
 map_authored_error :: proc(err: memory.Texture_Error) -> Asset_Error {
 	switch err {
 	case .None:

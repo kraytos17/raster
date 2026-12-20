@@ -109,13 +109,13 @@ render_pbr_anchor :: proc(
 	width, height: int,
 	camera: FREE_LOOK_CAMERA,
 	shadows_enabled: bool,
-	shading: Floor_Shading,
+	shading: floor.Shading,
 ) -> memory.Framebuffer {
 	fb, fb_err := memory.framebuffer_init(width, height)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	ok := render_scene_pbr(
 		&fb,
@@ -143,7 +143,7 @@ expect_tiled_matches_serial :: proc(
 	width, height: int,
 	camera: FREE_LOOK_CAMERA,
 	shadows_enabled: bool,
-	shading: Floor_Shading,
+	shading: floor.Shading,
 	serial: ^memory.Framebuffer,
 ) {
 	renderer: Tile_Renderer
@@ -348,9 +348,9 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 	fb, fb_err := memory.framebuffer_init(96, 80)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,
@@ -610,9 +610,9 @@ test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 	fb, fb_err := memory.framebuffer_init(64, 64)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,
@@ -1209,7 +1209,7 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 	}
 	clear_red := int((SCENE_CLEAR_COLOR >> 16) & 0xFF)
 
-	shadings := [2]Floor_Shading{Floor_Shading.Pbr, Floor_Shading.Diffuse}
+	shadings := [2]floor.Shading{floor.Shading.Pbr, floor.Shading.Diffuse}
 	for shading in shadings {
 		single_frame := render_pbr_anchor(
 			t,

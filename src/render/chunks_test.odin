@@ -4,6 +4,7 @@ import cm "core:math"
 import "core:slice"
 import "core:testing"
 import "src:assets"
+import "src:render/floor"
 import "src:memory"
 import "src:vmath"
 
@@ -62,12 +63,12 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
-	diagnostics: SceneRenderDiagnostics
+	diagnostics: floor.Stats
 	testing.expect(
 		t,
 		render_scene_diffuse(
@@ -98,7 +99,7 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 	renderer: Tile_Renderer
 	testing.expect(t, tile_renderer_init(&renderer, 2))
 	defer tile_renderer_destroy(&renderer)
-	tiled_diagnostics: SceneRenderDiagnostics
+	tiled_diagnostics: floor.Stats
 	textures := Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -139,12 +140,12 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
-	diagnostics: SceneRenderDiagnostics
+	diagnostics: floor.Stats
 	testing.expect(
 		t,
 		render_scene_diffuse(
@@ -215,13 +216,13 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		chunks: []assets.SceneChunk,
 	) -> (
 		frame: memory.Framebuffer,
-		diagnostics: SceneRenderDiagnostics,
+		diagnostics: floor.Stats,
 	) {
 		fb, fb_err := memory.framebuffer_init(80, 64)
 		testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-		shadow := shadow_map_init()
-		defer shadow_map_destroy(&shadow)
-		prepared: [dynamic]Prepared_Triangle
+		shadow := floor.shadow_map_init()
+		defer floor.shadow_map_destroy(&shadow)
+		prepared: [dynamic]floor.Prepared_Triangle
 		defer delete(prepared)
 		testing.expect(
 			t,
@@ -267,7 +268,7 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 	tiled_frame, tiled_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&tiled_frame)
-	tiled_diagnostics: SceneRenderDiagnostics
+	tiled_diagnostics: floor.Stats
 	textures := Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -315,11 +316,11 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	fb, fb_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
-	diagnostics: SceneRenderDiagnostics
+	diagnostics: floor.Stats
 	testing.expect(
 		t,
 		render_scene_diffuse(
@@ -355,7 +356,7 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 	textures := Pbr_Scene_Textures {
 		base = &texture,
 	}
-	tiled_stats: SceneRenderDiagnostics
+	tiled_stats: floor.Stats
 	testing.expect(
 		t,
 		render_scene_tiled(

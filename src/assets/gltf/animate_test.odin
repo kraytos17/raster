@@ -1,4 +1,4 @@
-package assets
+package gltf
 
 import "core:math"
 import "core:testing"
@@ -6,7 +6,7 @@ import "src:vmath"
 
 @(test)
 test_sampler_segment_edges :: proc(t: ^testing.T) {
-	empty := Gltf_Sampler {
+	empty := Sampler {
 		components    = 3,
 		interpolation = .Linear,
 	}
@@ -14,7 +14,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, index, 0)
 	testing.expect_value(t, alpha, f32(0))
 
-	single := Gltf_Sampler {
+	single := Sampler {
 		times         = []f32{2},
 		output        = []f32{1, 2, 3},
 		components    = 3,
@@ -24,7 +24,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, index, 0)
 	testing.expect_value(t, alpha, f32(0))
 
-	sampler := Gltf_Sampler {
+	sampler := Sampler {
 		times         = []f32{0, 1, 2, 4},
 		output        = []f32{0, 0, 0, 1, 1, 1, 2, 2, 2, 4, 4, 4},
 		components    = 3,
@@ -46,7 +46,7 @@ test_sampler_segment_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, index, 3)
 	testing.expect_value(t, alpha, f32(0))
 
-	dup := Gltf_Sampler {
+	dup := Sampler {
 		times         = []f32{0, 1, 1, 2},
 		output        = []f32{0, 1, 2, 3},
 		components    = 1,
@@ -71,7 +71,7 @@ test_slerp_midpoint_and_sign_flip :: proc(t: ^testing.T) {
 
 @(test)
 test_sample_all_linear_and_step :: proc(t: ^testing.T) {
-	sampler := Gltf_Sampler {
+	sampler := Sampler {
 		times         = []f32{0, 2},
 		output        = []f32{0, 0, 0, 2, 4, 6},
 		components    = 3,
@@ -91,7 +91,7 @@ test_sample_all_linear_and_step :: proc(t: ^testing.T) {
 
 @(test)
 test_sample_cubic_smoothstep_midpoint :: proc(t: ^testing.T) {
-	sampler := Gltf_Sampler {
+	sampler := Sampler {
 		times         = []f32{0, 1},
 		// Per key: [inTangent, value, outTangent] with comps=1.
 		output        = []f32{0, 0, 0, 0, 1, 0},

@@ -5,8 +5,10 @@ import "core:math"
 import "core:os"
 import "core:strconv"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:render"
+import "src:render/floor"
 import "src:terminal"
 import "src:vmath"
 import "vendor:sdl3"
@@ -19,16 +21,16 @@ MAX_FRAME_DT :: 0.25
 App_Scene :: struct {
 	mesh:          ^assets.Mesh,
 	tex:           ^memory.Texture2D,
-	submeshes:     ^[dynamic]assets.Gltf_Submesh,
+	submeshes:     ^[dynamic]gltf.Submesh,
 	white:         ^memory.Texture2D,
 	tile_renderer: ^render.Tile_Renderer,
-	shadow:        ^render.Shadow_Map,
-	prepared:      ^[dynamic]render.Prepared_Triangle,
+	shadow:        ^floor.Shadow_Map,
+	prepared:      ^[dynamic]floor.Prepared_Triangle,
 	use_gltf:      bool,
 	anim_time:     f32,
 	anim_index:    int,
 	anim_count:    int,
-	lights:        [dynamic]assets.Gltf_Light,
+	lights:        [dynamic]gltf.Light,
 	variant_index: int,
 }
 
@@ -67,7 +69,7 @@ bind_gltf_submesh_textures :: proc(
 	material: ^assets.Loaded_Pbr_Material,
 	textures: ^render.Pbr_Scene_Textures,
 	white: ^memory.Texture2D,
-	lights: []assets.Gltf_Light,
+	lights: []gltf.Light,
 ) {
 	textures.lights = lights
 	if material.has_base_color_texture {
@@ -132,7 +134,7 @@ render_app_scene :: proc(
 		scene.anim_count = 0
 		for i in 0 ..< len(scene.submeshes^) {
 			sub := &scene.submeshes^[i]
-			assets.gltf_apply_animation(sub, scene.anim_time, scene.anim_index)
+			gltf.gltf_apply_animation(sub, scene.anim_time, scene.anim_index)
 			if sub.skin_rig != nil {
 				scene.anim_count = max(scene.anim_count, len(sub.skin_rig.anims))
 				if sub.skin_rig.has_anim {
@@ -154,7 +156,7 @@ render_app_scene :: proc(
 		cleared := false
 		has_transmissive := false
 		for i in 0 ..< len(scene.submeshes^) {
-			active, active_ok := assets.gltf_submesh_variant_material(
+			active, active_ok := gltf.submesh_variant_material(
 				&scene.submeshes^[i],
 				scene.variant_index,
 			)
@@ -166,7 +168,7 @@ render_app_scene :: proc(
 		for pass in 0 ..< 2 {
 			for i in 0 ..< len(scene.submeshes^) {
 				sub := &scene.submeshes^[i]
-				active_material, active_ok := assets.gltf_submesh_variant_material(
+				active_material, active_ok := gltf.submesh_variant_material(
 					sub,
 					scene.variant_index,
 				)
@@ -215,11 +217,11 @@ render_app_scene :: proc(
 				defer memory.texture_destroy(&trans_tex)
 			}
 
-			prepared_scratch: [dynamic]render.Prepared_Triangle
+			prepared_scratch: [dynamic]floor.Prepared_Triangle
 			defer delete(prepared_scratch)
 			for i in 0 ..< len(scene.submeshes^) {
 				sub := &scene.submeshes^[i]
-				active_material, active_ok := assets.gltf_submesh_variant_material(
+				active_material, active_ok := gltf.submesh_variant_material(
 					sub,
 					scene.variant_index,
 				)
@@ -306,7 +308,7 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> render.FREE_LOOK_
 }
 
 gltf_scene_framed_camera :: proc(
-	submeshes: ^[dynamic]assets.Gltf_Submesh,
+	submeshes: ^[dynamic]gltf.Submesh,
 	aspect: f32,
 ) -> render.FREE_LOOK_CAMERA {
 	mins := submeshes[0].mesh.positions[0]
@@ -403,9 +405,9 @@ main :: proc() {
 	}
 
 	mesh: assets.Mesh
-	submeshes: [dynamic]assets.Gltf_Submesh
-	authored_cam: assets.Gltf_Authored_Camera
-	lights: [dynamic]assets.Gltf_Light
+	submeshes: [dynamic]gltf.Submesh
+	authored_cam: gltf.Authored_Camera
+	lights: [dynamic]gltf.Light
 	defer delete(lights)
 
 	variant_names: [dynamic]string
@@ -427,7 +429,7 @@ main :: proc() {
 		pitch    = 0.03,
 	}
 	if gltf_path != "" {
-		loaded_subs, load_err := assets.load_gltf(
+		loaded_subs, load_err := gltf.Load(
 			gltf_path,
 			authored_camera = &authored_cam,
 			lights = &lights,
@@ -518,7 +520,7 @@ main :: proc() {
 		tex = loaded_tex
 	}
 	defer if gltf_path != "" {
-		assets.gltf_submeshes_destroy(&submeshes)
+		gltf.destroy_submeshes(&submeshes)
 		render.tile_renderer_destroy(&tile_renderer)
 	}
 	defer if gltf_path == "" {
@@ -537,10 +539,10 @@ main :: proc() {
 	}
 
 	defer memory.framebuffer_destroy(&fb)
-	shadow := render.shadow_map_init()
-	defer render.shadow_map_destroy(&shadow)
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
 
-	prepared: [dynamic]render.Prepared_Triangle
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	scene := App_Scene {
 		mesh          = &mesh,

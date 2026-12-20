@@ -1,42 +1,43 @@
-package assets
+package gltf
 
 import "core:math"
+import "src:assets"
 import "src:vmath"
 
 // Animation playback over the static skinning bake: bind-pose arrays and
-// skin indices/weights live on each Gltf_Submesh; the shared Skin_Rig holds
+// skin indices/weights live on each Submesh; the shared Skin_Rig holds
 // the node hierarchy, rest TRS, inverse bind matrices, and the first
 // animation. gltf_apply_animation re-skins bind -> mesh in place per frame.
 
-Gltf_Anim_Path :: enum {
+Anim_Path :: enum {
 	Translation,
 	Rotation,
 	Scale,
 	Weights,
 }
 
-Gltf_Anim_Interpolation :: enum {
+Anim_Interpolation :: enum {
 	Linear,
 	Step,
 	CubicSpline,
 }
 
-Gltf_Sampler :: struct {
+Sampler :: struct {
 	times:         []f32,
 	output:        []f32,
 	components:    int,
-	interpolation: Gltf_Anim_Interpolation,
+	interpolation: Anim_Interpolation,
 }
 
-Gltf_Channel :: struct {
+Channel :: struct {
 	sampler: int,
 	node:    int,
-	path:    Gltf_Anim_Path,
+	path:    Anim_Path,
 }
 
-Gltf_Animation :: struct {
-	samplers: []Gltf_Sampler,
-	channels: []Gltf_Channel,
+Animation :: struct {
+	samplers: []Sampler,
+	channels: []Channel,
 	duration: f32,
 }
 
@@ -48,7 +49,7 @@ Skin_Rig :: struct {
 	rest_local:      []vmath.Mat4,
 	joint_nodes:     []int,
 	ibms:            []vmath.Mat4,
-	anims:           []Gltf_Animation,
+	anims:           []Animation,
 	has_anim:        bool,
 	owns_shared:     bool, // parents/rest/anim shared with other rigs; only rig 0 owns
 	scratch_t:       []vmath.Vec3,
@@ -140,7 +141,7 @@ gltf_slerp :: proc(a, b: vmath.Vec4, t: f32) -> vmath.Vec4 {
 // sample taken between keys index and index+1 (alpha 0 at/before the first
 // key, 1 past the last).
 @(private)
-gltf_sampler_segment :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> (int, f32) {
+gltf_sampler_segment :: proc(sampler: ^Sampler, time_s: f32) -> (int, f32) {
 	if len(sampler.times) <= 1 || time_s <= sampler.times[0] {
 		return 0, 0
 	}
@@ -162,7 +163,7 @@ gltf_sampler_segment :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> (int, f32) 
 // Cubic Hermite over [inTangent, value, outTangent] triplets per key.
 // Returns components in x..w by index; untouched components are 1.
 @(private)
-gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
+gltf_sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	comps := sampler.components
 	stride := comps * 3
 	values := [4]f32{1, 1, 1, 1}
@@ -202,7 +203,7 @@ gltf_sample_cubic :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
 // Generic per-component sampling into out (morph weights: arbitrary
 // component counts). Linear/Step/CUBICSPLINE per component.
 @(private)
-gltf_sample_all :: proc(sampler: ^Gltf_Sampler, time_s: f32, out: []f32) {
+gltf_sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 	comps := min(len(out), sampler.components)
 	if sampler.interpolation == .CubicSpline {
 		stride := sampler.components * 3
@@ -252,7 +253,7 @@ gltf_sample_all :: proc(sampler: ^Gltf_Sampler, time_s: f32, out: []f32) {
 }
 
 @(private = "file")
-gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
+gltf_sample_vec :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
 		return gltf_sample_cubic(sampler, time_s)
 	}
@@ -277,7 +278,7 @@ gltf_sample_vec :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
 }
 
 @(private = "file")
-gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 {
+gltf_sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
 		raw := gltf_sample_cubic(sampler, time_s)
 		len_sq := raw.x * raw.x + raw.y * raw.y + raw.z * raw.z + raw.w * raw.w
@@ -315,7 +316,7 @@ gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4 
 // No-op for submeshes without a rig/animation. Weights were normalized at
 // load; out-of-range joint indices (impossible after load validation)
 // contribute weight 0.
-gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 0) {
+gltf_apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 	rig := sub.skin_rig
 	if rig == nil ||
 	   !rig.has_anim ||
@@ -518,6 +519,6 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 
 	if !sub.bind_tangents_valid &&
 	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
 	   len(sub.mesh.positions) > 0 {
-		compute_tangent_frames(&sub.mesh)
+		assets.compute_tangent_frames(&sub.mesh)
 	}
 }

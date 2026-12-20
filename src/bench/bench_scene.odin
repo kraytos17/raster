@@ -7,6 +7,7 @@ import "core:time"
 import "src:assets"
 import "src:memory"
 import "src:render"
+import "src:render/floor"
 
 make_quad_order :: proc(randomized: bool, allocator := context.allocator) -> [dynamic]Quad_Origin {
 	order := make([dynamic]Quad_Origin, 0, FETCH_QUADS, allocator)
@@ -57,9 +58,9 @@ run_scene_layout :: proc(
 		bench_fail("scene framebuffer build failed")
 	}
 	defer memory.framebuffer_destroy(&fb)
-	shadow := render.shadow_map_init()
-	defer render.shadow_map_destroy(&shadow)
-	prepared: [dynamic]render.Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	render_once :: proc(
@@ -67,8 +68,8 @@ run_scene_layout :: proc(
 		mesh: ^assets.Mesh,
 		texture: ^memory.Texture2D,
 		camera: render.FREE_LOOK_CAMERA,
-		shadow: ^render.Shadow_Map,
-		prepared: ^[dynamic]render.Prepared_Triangle,
+		shadow: ^floor.Shadow_Map,
+		prepared: ^[dynamic]floor.Prepared_Triangle,
 	) -> bool {
 		return render.render_scene_diffuse(fb, mesh, texture, camera, shadow, prepared, true)
 	}
@@ -141,9 +142,9 @@ run_thread_scaling :: proc(
 		texture: ^memory.Texture2D,
 		camera: render.FREE_LOOK_CAMERA,
 	) -> bool {
-		shadow := render.shadow_map_init()
-		defer render.shadow_map_destroy(&shadow)
-		prepared: [dynamic]render.Prepared_Triangle
+		shadow := floor.shadow_map_init()
+		defer floor.shadow_map_destroy(&shadow)
+		prepared: [dynamic]floor.Prepared_Triangle
 		defer delete(prepared)
 		return render.render_scene_diffuse(fb, mesh, texture, camera, &shadow, &prepared, true)
 	}
@@ -274,7 +275,7 @@ run_scene_cull_config :: proc(
 	chunks: []assets.SceneChunk,
 	threads: int,
 	width, height, warmups: int,
-	diagnostics: ^render.SceneRenderDiagnostics,
+	diagnostics: ^floor.Stats,
 ) -> f64 {
 	fb, fb_err := memory.framebuffer_init(width, height)
 	if fb_err != .None {
@@ -283,18 +284,18 @@ run_scene_cull_config :: proc(
 
 	defer memory.framebuffer_destroy(&fb)
 	if threads == 0 {
-		shadow := render.shadow_map_init()
-		defer render.shadow_map_destroy(&shadow)
-		prepared: [dynamic]render.Prepared_Triangle
+		shadow := floor.shadow_map_init()
+		defer floor.shadow_map_destroy(&shadow)
+		prepared: [dynamic]floor.Prepared_Triangle
 		defer delete(prepared)
 		run_once :: proc(
 			fb: ^memory.Framebuffer,
 			mesh: ^assets.Mesh,
 			texture: ^memory.Texture2D,
 			camera: render.FREE_LOOK_CAMERA,
-			shadow: ^render.Shadow_Map,
-			prepared: ^[dynamic]render.Prepared_Triangle,
-			diagnostics: ^render.SceneRenderDiagnostics,
+			shadow: ^floor.Shadow_Map,
+			prepared: ^[dynamic]floor.Prepared_Triangle,
+			diagnostics: ^floor.Stats,
 			chunks: []assets.SceneChunk,
 		) -> bool {
 			return render.render_scene_diffuse(
@@ -362,7 +363,7 @@ run_scene_cull_config :: proc(
 		textures: ^render.Pbr_Scene_Textures,
 		camera: render.FREE_LOOK_CAMERA,
 		renderer: ^render.Tile_Renderer,
-		diagnostics: ^render.SceneRenderDiagnostics,
+		diagnostics: ^floor.Stats,
 		chunks: []assets.SceneChunk,
 	) -> bool {
 		return render.render_scene_tiled(
@@ -464,7 +465,7 @@ run_scene_cull :: proc(args: []string) {
 		threads, width, height, warmups: int,
 		texture: ^memory.Texture2D,
 	) -> f64 {
-		diagnostics: render.SceneRenderDiagnostics
+		diagnostics: floor.Stats
 		return run_scene_cull_config(
 			label,
 			mesh,

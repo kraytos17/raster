@@ -3,6 +3,7 @@ package render
 import "core:math"
 import "core:slice"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:vmath"
@@ -10,26 +11,8 @@ import "src:vmath"
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
 // environment keeps the legacy ambient fill.
-Punctual_Kind :: enum u8 {
-	Directional,
-	Point,
-	Spot,
-}
-
-Punctual_Light :: struct {
-	radiance:     vmath.Vec3,
-	position:     vmath.Vec3,
-	direction:    vmath.Vec3,
-	range:        f32,
-	inner_cosine: f32,
-	outer_cosine: f32,
-	kind:         Punctual_Kind,
-}
-
-MAX_PUNCTUAL_LIGHTS :: 8
-
 authored_sun :: proc(
-	lights: []assets.Gltf_Light,
+	lights: []gltf.Light,
 ) -> (
 	toward: vmath.Vec3,
 	radiance: vmath.Vec3,
@@ -60,7 +43,7 @@ Pbr_Scene_Textures :: struct {
 	iridescence_thickness: ^memory.Texture2D,
 	transmission:          ^memory.Texture2D,
 	transmission_factor:   ^memory.Texture2D,
-	lights:                []assets.Gltf_Light,
+	lights:                []gltf.Light,
 	environment:           ^assets.Ibl_Environment,
 }
 
@@ -68,7 +51,7 @@ Pbr_Scene_Textures :: struct {
 // framebuffer cleared, camera and light rig built, shader uniforms filled
 // (no shadow map bound yet).
 Pbr_Draw_State :: struct {
-	shader:                Floor_Shader,
+	shader:                floor.Shader,
 	light_view_projection: vmath.Mat4,
 }
 
@@ -78,19 +61,19 @@ scene_light_view_projection :: proc(sun_toward: vmath.Vec3 = {}) -> vmath.Mat4 {
 	sun :=
 		vmath.length_squared(sun_toward) > 0 ? vmath.normalize(sun_toward) : vmath.normalize(vmath.Vec3{0, 3, 4})
 	light_eye := vmath.Vec3 {
-		sun.x * SHADOW_EYE_DISTANCE,
-		sun.y * SHADOW_EYE_DISTANCE,
-		sun.z * SHADOW_EYE_DISTANCE,
+		sun.x * floor.SHADOW_EYE_DISTANCE,
+		sun.y * floor.SHADOW_EYE_DISTANCE,
+		sun.z * floor.SHADOW_EYE_DISTANCE,
 	}
 
 	light_view := vmath.look_at(light_eye, {0, 0, 0}, {0, 1, 0})
 	light_projection := vmath.ortho_reverse_z(
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		-SHADOW_HALF_EXTENT,
-		SHADOW_HALF_EXTENT,
-		SHADOW_NEAR,
-		SHADOW_FAR,
+		-floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_HALF_EXTENT,
+		-floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_HALF_EXTENT,
+		floor.SHADOW_NEAR,
+		floor.SHADOW_FAR,
 	)
 	return vmath.mul(light_projection, light_view)
 }
@@ -130,7 +113,7 @@ pbr_draw_state :: proc(
 	textures: ^Pbr_Scene_Textures,
 	material: pbr.Material,
 	camera: FREE_LOOK_CAMERA,
-	shading: Floor_Shading,
+	shading: floor.Shading,
 	clear_framebuffer := true,
 ) -> (
 	state: Pbr_Draw_State,
@@ -244,9 +227,9 @@ pbr_draw_state :: proc(
 	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
 	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
 	sun_toward := vmath.normalize(vmath.Vec3{0, 3, 4})
-	sun_radiance := vmath.Vec3{SCENE_SUN_SCALE, SCENE_SUN_SCALE, SCENE_SUN_SCALE}
-	sun_scale: f32 = SCENE_SUN_SCALE
-	punctual: [MAX_PUNCTUAL_LIGHTS]Punctual_Light
+	sun_radiance := vmath.Vec3{floor.SCENE_SUN_SCALE, floor.SCENE_SUN_SCALE, floor.SCENE_SUN_SCALE}
+	sun_scale: f32 = floor.SCENE_SUN_SCALE
+	punctual: [floor.MAX_PUNCTUAL_LIGHTS]floor.Punctual_Light
 	punctual_count := 0
 	if len(textures.lights) > 0 {
 		if toward, radiance, found := authored_sun(textures.lights); found {
@@ -261,7 +244,7 @@ pbr_draw_state :: proc(
 
 		sun_taken := false
 		for light in textures.lights {
-			if punctual_count >= MAX_PUNCTUAL_LIGHTS {
+			if punctual_count >= floor.MAX_PUNCTUAL_LIGHTS {
 				break
 			}
 			if light.kind == .Directional {
@@ -277,7 +260,7 @@ pbr_draw_state :: proc(
 				range        = light.range,
 				inner_cosine = light.kind == .Spot ? math.cos(light.inner_cone) : 0,
 				outer_cosine = light.kind == .Spot ? math.cos(light.outer_cone) : 0,
-				kind         = Punctual_Kind(light.kind),
+				kind         = floor.Punctual_Kind(light.kind),
 			}
 			punctual_count += 1
 		}
@@ -285,18 +268,18 @@ pbr_draw_state :: proc(
 
 	sun := sun_toward
 	state.light_view_projection = scene_light_view_projection(sun_toward)
-	state.shader = Floor_Shader {
+	state.shader = floor.Shader {
 		model_view_projection         = vmath.mul(projection, view),
 		light_view_projection         = state.light_view_projection,
 		texture                       = textures.base,
 		sun_direction                 = sun,
-		ambient                       = SCENE_AMBIENT,
+		ambient                       = floor.SCENE_AMBIENT,
 		sun_scale                     = sun_scale,
 		sun_radiance                  = sun_radiance,
 		punctual                      = punctual,
 		punctual_count                = punctual_count,
-		shadow_bias                   = SHADOW_BIAS,
-		shadow_slope                  = SHADOW_SLOPE,
+		shadow_bias                   = floor.SHADOW_BIAS,
+		shadow_slope                  = floor.SHADOW_SLOPE,
 		shading                       = shading,
 		material                      = material,
 		metallic_roughness_texture    = textures.metallic_roughness,
@@ -331,17 +314,17 @@ render_scene_pbr :: proc(
 	textures: ^Pbr_Scene_Textures,
 	material: pbr.Material,
 	camera: FREE_LOOK_CAMERA,
-	shadow: ^Shadow_Map,
-	prepared: ^[dynamic]Prepared_Triangle,
+	shadow: ^floor.Shadow_Map,
+	prepared: ^[dynamic]floor.Prepared_Triangle,
 	shadows_enabled: bool,
-	shading: Floor_Shading,
-	diagnostics: ^SceneRenderDiagnostics = nil,
+	shading: floor.Shading,
+	diagnostics: ^floor.Stats = nil,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
-		diagnostics_reset(diagnostics)
+		floor.diagnostics_reset(diagnostics)
 	}
 	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
 		return false
@@ -371,7 +354,7 @@ render_scene_pbr :: proc(
 		draw_state.shader.shadow_map = shadow
 	}
 	if shading == .Pbr {
-		return draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+		return floor.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 	}
-	return draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+	return floor.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 }

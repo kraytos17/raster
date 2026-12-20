@@ -1,6 +1,7 @@
 package render
 
 import "core:slice"
+import "src:render/floor"
 
 RASTER_TILE_SIZE :: 16
 
@@ -75,7 +76,7 @@ tile_bins_reserve :: proc(bins: ^Tile_Bins, width, height: int, triangle_referen
 
 Bin_Work_Ctx :: struct {
 	bins:             ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]Prepared_Triangle,
+	worker_triangles: ^[dynamic][dynamic]floor.Prepared_Triangle,
 	width, height:    int,
 }
 
@@ -85,7 +86,7 @@ Bin_Work_Ctx :: struct {
 // vectors directly, avoiding a merged copy.
 bin_triangles :: proc(
 	bins: ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]Prepared_Triangle,
+	worker_triangles: ^[dynamic][dynamic]floor.Prepared_Triangle,
 	width, height: int,
 	executor: ^Tile_Executor,
 ) {

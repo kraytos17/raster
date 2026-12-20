@@ -40,9 +40,9 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&fb)
 
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 
 	camera := FREE_LOOK_CAMERA {

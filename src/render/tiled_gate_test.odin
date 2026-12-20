@@ -80,9 +80,9 @@ test_tiled_loaded_material_matches_serial :: proc(t: ^testing.T) {
 	serial_frame, serial_err := memory.framebuffer_init(80, 64)
 	testing.expect_value(t, serial_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&serial_frame)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,
@@ -162,9 +162,9 @@ test_tiled_diffuse_matches_serial :: proc(t: ^testing.T) {
 	serial_frame, serial_err := memory.framebuffer_init(96, 80)
 	testing.expect_value(t, serial_err, memory.Framebuffer_Error.None)
 	defer memory.framebuffer_destroy(&serial_frame)
-	shadow := shadow_map_init()
-	defer shadow_map_destroy(&shadow)
-	prepared: [dynamic]Prepared_Triangle
+	shadow := floor.shadow_map_init()
+	defer floor.shadow_map_destroy(&shadow)
+	prepared: [dynamic]floor.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,

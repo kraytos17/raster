@@ -1,4 +1,4 @@
-package render
+package floor
 
 import "core:testing"
 import "src:memory"
@@ -14,7 +14,7 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 	testing.expect_value(t, tex_err, memory.Texture_Error.None)
 	defer memory.texture_destroy(&tex)
 
-	shader := Floor_Shader {
+	shader := Shader {
 		texture       = &tex,
 		sun_direction = vmath.normalize(vmath.Vec3{0, 3, 4}),
 		ambient       = SCENE_AMBIENT,
@@ -46,7 +46,7 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 	shadow := shadow_map_init()
 	defer shadow_map_destroy(&shadow)
 
-	shader := Floor_Shader {
+	shader := Shader {
 		shadow_map  = &shadow,
 		shadow_bias = SHADOW_BIAS,
 	}

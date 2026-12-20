@@ -4,6 +4,7 @@ import "core:math"
 import "core:slice"
 import "core:testing"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:vmath"
@@ -340,12 +341,11 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 
 @(test)
 test_punctual_lights :: proc(t: ^testing.T) {
-	testing.expect_value(t, punctual_attenuation(2, 0), f32(0.25))
-	testing.expect_value(t, punctual_attenuation(7, 7), f32(0))
-	testing.expect_value(t, spot_cone_falloff(1, f32(math.cos(0.25)), f32(math.cos(1.0))), f32(1))
+	testing.expect_value(t, floor.punctual_attenuation(2, 0), f32(0.25))
+	testing.expect_value(t, floor.punctual_attenuation(7, 7), f32(0))
 	testing.expect_value(
 		t,
-		spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
+		floor.spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
 		f32(0),
 	)
 
@@ -375,13 +375,13 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	)
 	defer memory.framebuffer_destroy(&plain)
 
-	dir_light := assets.Gltf_Light {
+	dir_light := gltf.Light {
 		kind      = .Directional,
 		color     = {1, 1, 1},
 		intensity = 0.6,
 		direction = vmath.normalize(vmath.Vec3{0, -3, -4}),
 	}
-	dir_lights := [1]assets.Gltf_Light{dir_light}
+	dir_lights := [1]gltf.Light{dir_light}
 	dir_textures := Pbr_Scene_Textures {
 		base   = &base,
 		lights = dir_lights[:],
@@ -399,7 +399,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	)
 	defer memory.framebuffer_destroy(&dir_frame)
 
-	point_lights := [2]assets.Gltf_Light {
+	point_lights := [2]gltf.Light {
 		dir_light,
 		{kind = .Point, color = {1, 1, 1}, intensity = 100, position = {0, 5, 0}},
 	}

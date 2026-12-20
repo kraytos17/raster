@@ -63,7 +63,7 @@ test_tiled_hiz_matches_reference :: proc(t: ^testing.T) {
 	renderer: Tile_Renderer
 	testing.expect(t, tile_renderer_init(&renderer, 2))
 	defer tile_renderer_destroy(&renderer)
-	enabled_diagnostics: SceneRenderDiagnostics
+	enabled_diagnostics: floor.Stats
 	testing.expect(
 		t,
 		render_scene_tiled(
@@ -86,7 +86,7 @@ test_tiled_hiz_matches_reference :: proc(t: ^testing.T) {
 	)
 
 	renderer.state.use_hierarchical_z = false
-	reference_diagnostics: SceneRenderDiagnostics
+	reference_diagnostics: floor.Stats
 	testing.expect(
 		t,
 		render_scene_tiled(

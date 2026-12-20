@@ -1,13 +1,13 @@
-package assets
+package gltf
 
 import json "core:encoding/json"
 import "src:vmath"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing Mesh + Loaded_Pbr_Material types. Anything outside the subset is
+// existing Mesh + assets.Loaded_Pbr_Material types. Anything outside the subset is
 
 @(private)
-Gltf_Morph_Result :: struct {
+Morph_Result :: struct {
 	count:                                                                             int,
 	start:                                                                             int,
 	normals_complete, tangents_complete, uvs_complete, uv1s_complete, colors_complete: bool,
@@ -18,7 +18,7 @@ Gltf_Morph_Result :: struct {
 // caller) and returns the bind-pose sources plus completeness flags.
 @(private)
 gltf_apply_morph_targets :: proc(
-	state: ^Gltf_Build_State,
+	state: ^Build_State,
 	primitive: json.Object,
 	morph_weights: []f32,
 	vertex_count: int,
@@ -26,8 +26,8 @@ gltf_apply_morph_targets :: proc(
 	has_uvs, has_uv1s, has_normals, has_tangents: bool,
 	color_components: int,
 ) -> (
-	result: Gltf_Morph_Result,
-	err: Asset_Error,
+	result: Morph_Result,
+	err: assets.Asset_Error,
 ) {
 	doc := state.doc
 	result.normals_complete = true

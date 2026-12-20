@@ -1,4 +1,4 @@
-package render
+package floor
 
 import "core:math"
 import simd "core:simd"
@@ -8,12 +8,12 @@ import "src:pbr"
 import "src:raster"
 import "src:vmath"
 
-Floor_Shading :: enum {
+Shading :: enum {
 	Diffuse,
 	Pbr,
 }
 
-Floor_Shader :: struct {
+Shader :: struct {
 	model_view_projection:         vmath.Mat4,
 	light_view_projection:         vmath.Mat4,
 	texture:                       ^memory.Texture2D,
@@ -27,7 +27,7 @@ Floor_Shader :: struct {
 	shadow_bias:                   f32,
 	shadow_slope:                  f32,
 	// PBR uniforms below; ignored on the diffuse path.
-	shading:                       Floor_Shading,
+	shading:                       Shading,
 	material:                      pbr.Material,
 	metallic_roughness_texture:    ^memory.Texture2D, // nil disables the MR map
 	normal_map:                    ^memory.Texture2D, // nil disables normal mapping
@@ -50,25 +50,18 @@ Floor_Shader :: struct {
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
 // (uv, normal, position, light_clip, tangent).
-@(private)
 ATTR_UV :: 0
 
-@(private)
 ATTR_NORMAL :: 2
 
-@(private)
 ATTR_POSITION :: 5
 
-@(private)
 ATTR_LIGHT :: 8
 
-@(private)
 ATTR_TANGENT :: 12
 
-@(private)
 ATTR_COLOR :: 16
 
-@(private)
 ATTR_UV1 :: 20
 
 @(private)
@@ -108,7 +101,7 @@ put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vma
 }
 
 floor_vertex :: proc(
-	shader: ^Floor_Shader,
+	shader: ^Shader,
 	position: vmath.Vec3,
 	uv: vmath.Vec2,
 	normal: vmath.Vec3,
@@ -128,7 +121,7 @@ floor_vertex :: proc(
 
 // Diffuse interpolation: uv, normal, light clip, and tangent at perspective
 // weights a0..a2.
-Floor_Quad_Sample :: struct {
+Quad_Sample :: struct {
 	uv:       vmath.Vec2,
 	normal:   vmath.Vec3,
 	position: vmath.Vec3,
@@ -206,7 +199,7 @@ floor_interpolate_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 	include_tangent := true,
-) -> [4]Floor_Quad_Sample {
+) -> [4]Quad_Sample {
 	w0, w1, w2 := floor_quad_weights(lanes)
 	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := floor_quad_lerp4(
@@ -380,7 +373,7 @@ floor_interpolate_quad :: proc(
 	)
 
 	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
-	out: [4]Floor_Quad_Sample
+	out: [4]Quad_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
 			{uvx[lane], uvy[lane]},
@@ -397,7 +390,7 @@ floor_interpolate_quad :: proc(
 
 // Single-sample shadow test given dot(normalize(normal), sun). Outside the
 // shadow frustum, or with no shadow map, the point counts as lit.
-shadow_lit_dot :: proc(shader: ^Floor_Shader, light_clip: vmath.Vec4, dot: f32) -> bool {
+shadow_lit_dot :: proc(shader: ^Shader, light_clip: vmath.Vec4, dot: f32) -> bool {
 	if shader.shadow_map == nil || light_clip.w <= 0 {
 		return true
 	}

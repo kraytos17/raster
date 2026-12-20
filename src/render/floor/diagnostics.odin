@@ -1,10 +1,10 @@
-package render
+package floor
 
-// Per-render counters mirroring C++ SceneRenderDiagnostics (plain u64:
+// Per-render counters mirroring C++ Stats (plain u64:
 // the serial path is single-threaded and tiled merges happen at the
 // worker-completion barrier, never concurrently). Field order matches the
 // bench print order.
-SceneRenderDiagnostics :: struct {
+Stats :: struct {
 	source_triangles:                u64,
 	frustum_rejected_triangles:      u64,
 	clipped_triangles:               u64,
@@ -15,11 +15,11 @@ SceneRenderDiagnostics :: struct {
 	hiz_culled_camera_submissions:   u64,
 }
 
-diagnostics_reset :: proc(diagnostics: ^SceneRenderDiagnostics) {
+diagnostics_reset :: proc(diagnostics: ^Stats) {
 	diagnostics^ = {}
 }
 
-SceneRenderDiagnostics_Local :: struct {
+Stats_Local :: struct {
 	source_triangles:                u64,
 	frustum_rejected_triangles:      u64,
 	clipped_triangles:               u64,
@@ -29,7 +29,7 @@ SceneRenderDiagnostics_Local :: struct {
 	frustum_rejected_chunks:         u64,
 }
 
-diagnostics_merge :: proc(local: ^SceneRenderDiagnostics_Local, target: ^SceneRenderDiagnostics) {
+diagnostics_merge :: proc(local: ^Stats_Local, target: ^Stats) {
 	if target == nil {
 		return
 	}

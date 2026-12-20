@@ -27,7 +27,7 @@ record_nothing :: proc(user: ^int, quad_x, quad_y: int, quad: ^raster.Quad_Baryc
 rasterize_shadow_setup :: proc(
 	depth: []f32,
 	size: int,
-	tri: ^Prepared_Triangle,
+	tri: ^floor.Prepared_Triangle,
 	region: raster.Raster_Region = raster.FULL_REGION,
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
@@ -48,10 +48,10 @@ rasterize_shadow_setup :: proc(
 // Chunked prepare culls whole chunks in light space; diagnostics stay nil
 // here (scoped to the visible camera pass). Returns false on a clip error.
 render_shadow_map :: proc(
-	shadow: ^Shadow_Map,
+	shadow: ^floor.Shadow_Map,
 	light_view_projection: vmath.Mat4,
 	mesh: ^assets.Mesh,
-	prepared: ^[dynamic]Prepared_Triangle,
+	prepared: ^[dynamic]floor.Prepared_Triangle,
 	chunks: []assets.SceneChunk = nil,
 	lod: vmath.Vec3 = {},
 	double_sided: bool = false,
@@ -67,8 +67,8 @@ render_shadow_map :: proc(
 			depth_vertex,
 			&shader,
 			mesh,
-			SHADOW_MAP_SIZE,
-			SHADOW_MAP_SIZE,
+			floor.SHADOW_MAP_SIZE,
+			floor.SHADOW_MAP_SIZE,
 			1,
 			prepared,
 			nil,
@@ -80,8 +80,8 @@ render_shadow_map :: proc(
 			depth_vertex,
 			&shader,
 			mesh,
-			SHADOW_MAP_SIZE,
-			SHADOW_MAP_SIZE,
+			floor.SHADOW_MAP_SIZE,
+			floor.SHADOW_MAP_SIZE,
 			1,
 			light_view_projection,
 			chunks,
@@ -95,9 +95,9 @@ render_shadow_map :: proc(
 		return false
 	}
 
-	shadow_map_clear(shadow)
+	floor.shadow_map_clear(shadow)
 	for &triangle in prepared {
-		rasterize_shadow_setup(shadow.depth, SHADOW_MAP_SIZE, &triangle)
+		rasterize_shadow_setup(shadow.depth, floor.SHADOW_MAP_SIZE, &triangle)
 	}
 	return true
 }

@@ -26,7 +26,7 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Deferred_Diffuse_Sample {
-	common := floor_interpolate_quad(a, b, c, lanes, false)
+	common := floor.floor_interpolate_quad(a, b, c, lanes, false)
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -47,7 +47,7 @@ Deferred_Diffuse_Buffer :: struct {
 }
 
 Deferred_Pbr_Buffer :: struct {
-	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]Pbr_Sample,
+	samples:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]floor.Pbr_Sample,
 	quad_uvs: [RASTER_TILE_SIZE * RASTER_TILE_SIZE][4]vmath.Vec2,
 	covered:  [RASTER_TILE_SIZE * RASTER_TILE_SIZE]bool,
 }
@@ -119,7 +119,7 @@ gbuffer_pbr_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := floor.floor_interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
 	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -148,7 +148,7 @@ gbuffer_pbr_emit :: proc(
 // shading immediately.
 rasterize_prepared_deferred_diffuse :: proc(
 	fb: ^memory.Framebuffer,
-	tri: ^Prepared_Triangle,
+	tri: ^floor.Prepared_Triangle,
 	region: raster.Raster_Region,
 	hiz: ^raster.HiZ_Pyramid,
 	buffer: ^Deferred_Diffuse_Buffer,
@@ -176,7 +176,7 @@ rasterize_prepared_deferred_diffuse :: proc(
 
 rasterize_prepared_deferred_pbr :: proc(
 	fb: ^memory.Framebuffer,
-	tri: ^Prepared_Triangle,
+	tri: ^floor.Prepared_Triangle,
 	region: raster.Raster_Region,
 	hiz: ^raster.HiZ_Pyramid,
 	buffer: ^Deferred_Pbr_Buffer,
@@ -212,14 +212,14 @@ rasterize_prepared_deferred_pbr :: proc(
 // discarded after shading, as in forward fallback lanes).
 shade_deferred_diffuse_tile :: proc(
 	fb: ^memory.Framebuffer,
-	shader: ^Floor_Shader,
+	shader: ^floor.Shader,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Diffuse_Buffer,
 ) {
 	for gy in 0 ..< RASTER_TILE_SIZE / 2 {
 		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
 			mask: u32
-			samples: [4]Diffuse_Sample
+			samples: [4]floor.Diffuse_Sample
 			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
@@ -228,7 +228,7 @@ shade_deferred_diffuse_tile :: proc(
 				if buffer.covered[index] {
 					mask |= 1 << uint(lane)
 					slim := buffer.samples[index]
-					samples[lane] = Diffuse_Sample {
+					samples[lane] = floor.Diffuse_Sample {
 						uv      = slim.uv,
 						normal  = slim.normal,
 						light   = slim.light,
@@ -271,7 +271,7 @@ shade_deferred_diffuse_tile :: proc(
 				group_mask[group] |= 1 << uint(lane)
 			}
 			for g in 0 ..< group_count {
-				grouped: [4]Diffuse_Sample
+				grouped: [4]floor.Diffuse_Sample
 				for lane in 0 ..< 4 {
 					if group_mask[g] & (1 << uint(lane)) != 0 {
 						grouped[lane] = samples[lane]
@@ -283,7 +283,7 @@ shade_deferred_diffuse_tile :: proc(
 					coverage_mask = group_mask[g],
 					visible_mask  = group_mask[g],
 				}
-				store_diffuse_quad(
+				floor.store_diffuse_quad(
 					fb.color,
 					fb.hdr,
 					fb.width,
@@ -292,7 +292,7 @@ shade_deferred_diffuse_tile :: proc(
 					quad_x,
 					quad_y,
 					&grouped,
-					diffuse_quad_lod(shader, group_uvs[g]),
+					floor.diffuse_quad_lod(shader, group_uvs[g]),
 				)
 			}
 		}
@@ -301,14 +301,14 @@ shade_deferred_diffuse_tile :: proc(
 
 shade_deferred_pbr_tile :: proc(
 	fb: ^memory.Framebuffer,
-	shader: ^Floor_Shader,
+	shader: ^floor.Shader,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Pbr_Buffer,
 ) {
 	for gy in 0 ..< RASTER_TILE_SIZE / 2 {
 		for gx in 0 ..< RASTER_TILE_SIZE / 2 {
 			mask: u32
-			samples: [4]Pbr_Sample
+			samples: [4]floor.Pbr_Sample
 			lane_uvs: [4][4]vmath.Vec2
 			for lane in 0 ..< 4 {
 				lx := gx * 2 + (lane & 1)
@@ -352,7 +352,7 @@ shade_deferred_pbr_tile :: proc(
 				group_mask[group] |= 1 << uint(lane)
 			}
 			for g in 0 ..< group_count {
-				grouped: [4]Pbr_Sample
+				grouped: [4]floor.Pbr_Sample
 				for lane in 0 ..< 4 {
 					if group_mask[g] & (1 << uint(lane)) != 0 {
 						grouped[lane] = samples[lane]
@@ -366,7 +366,7 @@ shade_deferred_pbr_tile :: proc(
 				}
 
 				derivatives := memory.quad_derivatives(group_uvs[g])
-				store_pbr_quad(
+				floor.store_pbr_quad(
 					fb.color,
 					fb.hdr,
 					fb.width,
