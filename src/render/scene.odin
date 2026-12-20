@@ -11,6 +11,25 @@ FREE_LOOK_CAMERA :: struct {
 	yaw, pitch: f32,
 	focus:      vmath.Vec3f,
 	has_focus:  bool,
+	fov_y:      f32,
+	near_plane: f32,
+	far_plane:  f32,
+}
+
+free_look_camera_from_forward :: proc(
+	position, forward: vmath.Vec3f,
+	fov_y, near_plane, far_plane: f32,
+) -> FREE_LOOK_CAMERA {
+	return {
+		position = position,
+		yaw = math.atan2(forward.x, -forward.z),
+		pitch = math.asin(clamp(forward.y, -1, 1)),
+		focus = position + forward,
+		has_focus = true,
+		fov_y = fov_y,
+		near_plane = near_plane,
+		far_plane = far_plane,
+	}
 }
 
 SCENE_CLEAR_COLOR :: 0xFF101018
@@ -61,7 +80,10 @@ render_scene_diffuse :: proc(
 	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
 	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
-	projection := vmath.perspective_reverse_z4f(SCENE_FOV_Y, aspect, SCENE_NEAR, SCENE_FAR)
+	fov_y := camera.fov_y if camera.fov_y > 0 else SCENE_FOV_Y
+	near_plane := camera.near_plane if camera.near_plane > 0 else SCENE_NEAR
+	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
+	projection := vmath.perspective_reverse_z4f(fov_y, aspect, near_plane, far_plane)
 	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
 	light_eye := vmath.Vec3f {
 		sun.x * SHADOW_EYE_DISTANCE,

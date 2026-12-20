@@ -1552,3 +1552,21 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, differs, "clearcoat texture B=255 adds coat specular")
 }
+
+@(test)
+test_free_look_camera_from_forward :: proc(t: ^testing.T) {
+	cam := free_look_camera_from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
+	testing.expect_value(t, cam.yaw, f32(0))
+	testing.expect_value(t, cam.pitch, f32(0))
+	testing.expect_value(t, cam.focus, vmath.Vec3f{0, 0, 4})
+	testing.expect(t, cam.has_focus, "authored camera has focus")
+	testing.expect_value(t, cam.fov_y, f32(0.5))
+	testing.expect_value(t, cam.near_plane, f32(0.1))
+	testing.expect_value(t, cam.far_plane, f32(50))
+
+	left := free_look_camera_from_forward({0, 0, 0}, {-1, 0, 0}, 0, 0, 0)
+	testing.expect(t, abs(left.yaw - (-1.5707964)) < 1e-6, "forward -X yaw")
+
+	up := free_look_camera_from_forward({0, 0, 0}, {0, 1, 0}, 0, 0, 0)
+	testing.expect(t, abs(up.pitch - 1.5707964) < 1e-6, "forward +Y pitch")
+}

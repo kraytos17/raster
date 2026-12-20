@@ -1617,6 +1617,14 @@ Gltf_Submesh :: struct {
 	morph_colors_valid:   bool,
 }
 
+Gltf_Authored_Camera :: struct {
+	position: vmath.Vec3f,
+	forward:  vmath.Vec3f,
+	fov_y:    f32,
+	near:     f32,
+	far:      f32,
+}
+
 @(private = "file")
 Gltf_Prim_Record :: struct {
 	vert_start, vert_count:   int,
@@ -3353,10 +3361,158 @@ gltf_decode_material :: proc(
 	return material, .None
 }
 
+@(private = "file")
+gltf_camera_node_search :: proc(
+	state: ^Gltf_Build_State,
+	nodes: json.Array,
+	node_index: int,
+	depth: int,
+	out: ^Gltf_Authored_Camera,
+) -> (
+	found: bool,
+	err: Asset_Error,
+) {
+	if depth > 128 {
+		return false, .None
+	}
+
+	node, node_err := gltf_object_at(nodes, node_index)
+	if node_err != .None {
+		return false, node_err
+	}
+
+	camera_index, cam_err := gltf_int_field(node, "camera", -1)
+	if cam_err != .None {
+		return false, cam_err
+	}
+	if camera_index >= 0 {
+		doc := state.doc
+		cameras, cameras_err := gltf_array_field(doc.root, "cameras")
+		if cameras_err != .None {
+			return false, cameras_err
+		}
+
+		cam_obj, cam_obj_err := gltf_object_at(cameras, camera_index)
+		if cam_obj_err != .None {
+			return false, cam_obj_err
+		}
+
+		type_value, has_type := gltf_field(cam_obj, "type")
+		type_name, type_ok := type_value.(json.String)
+		if !has_type || !type_ok {
+			return false, .MalformedGltf
+		}
+		if type_name == "orthographic" {
+			return true, .None
+		}
+		if type_name != "perspective" {
+			return false, .MalformedGltf
+		}
+
+		persp_value, has_persp := gltf_field(cam_obj, "perspective")
+		persp_obj, persp_ok := gltf_as_object(persp_value)
+		if !has_persp || !persp_ok {
+			return false, .MalformedGltf
+		}
+
+		yfov, yfov_err := gltf_factor_number(persp_obj, "yfov", 0)
+		if yfov_err != .None {
+			return false, yfov_err
+		}
+		if yfov <= 0 {
+			return false, .MalformedGltf
+		}
+
+		znear, znear_err := gltf_factor_number(persp_obj, "znear", 0)
+		if znear_err != .None {
+			return false, znear_err
+		}
+		if znear < 0 {
+			return false, .MalformedGltf
+		}
+
+		zfar, zfar_err := gltf_factor_number(persp_obj, "zfar", 0)
+		if zfar_err != .None {
+			return false, zfar_err
+		}
+		if zfar < 0 {
+			return false, .MalformedGltf
+		}
+
+		world := state.node_worlds[node_index]
+		fwd := vmath.mul_mat_vec(world, {0, 0, -1, 0})
+		if fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z == 0 {
+			return true, .None
+		}
+
+		out.position = {world[3][0], world[3][1], world[3][2]}
+		out.forward = vmath.normalize({fwd.x, fwd.y, fwd.z})
+		out.fov_y = f32(yfov)
+		out.near = f32(znear)
+		out.far = f32(zfar)
+		return true, .None
+	}
+	if children_value, present := gltf_field(node, "children"); present {
+		children, children_ok := gltf_as_array(children_value)
+		if !children_ok {
+			return false, .MalformedGltf
+		}
+		for child_value in children {
+			child_index, child_ok := gltf_int(child_value)
+			if !child_ok {
+				return false, .MalformedGltf
+			}
+
+			child_found, child_err := gltf_camera_node_search(
+				state,
+				nodes,
+				child_index,
+				depth + 1,
+				out,
+			)
+			if child_err != .None {
+				return false, child_err
+			}
+			if child_found {
+				return true, .None
+			}
+		}
+	}
+	return false, .None
+}
+
+@(private = "file")
+gltf_extract_authored_camera :: proc(
+	state: ^Gltf_Build_State,
+	roots: json.Array,
+	out: ^Gltf_Authored_Camera,
+) -> Asset_Error {
+	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	if nodes_err != .None {
+		return nodes_err
+	}
+	for root_value in roots {
+		root_index, root_ok := gltf_int(root_value)
+		if !root_ok {
+			return .MalformedGltf
+		}
+
+		found, search_err := gltf_camera_node_search(state, nodes, root_index, 0, out)
+		if search_err != .None {
+			return search_err
+		}
+		if found {
+			return .None
+		}
+	}
+	return .None
+}
+
 parse_gltf_bytes :: proc(
 	data: []byte,
 	base_directory: string,
 	allocator := context.allocator,
+	authored_camera: ^Gltf_Authored_Camera = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -3547,6 +3703,13 @@ parse_gltf_bytes :: proc(
 	}
 
 	state.skip_meshes = false
+	if authored_camera != nil {
+		cam_err := gltf_extract_authored_camera(&state, roots, authored_camera)
+		if cam_err != .None {
+			gltf_build_destroy(&state)
+			return {}, cam_err
+		}
+	}
 	if len(state.mesh.indices) == 0 {
 		gltf_build_destroy(&state)
 		return {}, .EmptyMesh
@@ -3757,6 +3920,7 @@ parse_gltf_bytes :: proc(
 load_gltf :: proc(
 	path: string,
 	allocator := context.allocator,
+	authored_camera: ^Gltf_Authored_Camera = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -3771,7 +3935,7 @@ load_gltf :: proc(
 	if len(directory) == 0 {
 		directory = "."
 	}
-	return parse_gltf_bytes(data, directory, allocator)
+	return parse_gltf_bytes(data, directory, allocator, authored_camera)
 }
 
 gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {

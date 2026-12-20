@@ -250,6 +250,7 @@ main :: proc() {
 
 	mesh: assets.Mesh
 	submeshes: [dynamic]assets.Gltf_Submesh
+	authored_cam: assets.Gltf_Authored_Camera
 	tex: memory.Texture2D
 	white: memory.Texture2D
 	image_pixels: []u32
@@ -260,7 +261,7 @@ main :: proc() {
 		pitch    = 0.03,
 	}
 	if gltf_path != "" {
-		loaded_subs, load_err := assets.load_gltf(gltf_path)
+		loaded_subs, load_err := assets.load_gltf(gltf_path, authored_camera = &authored_cam)
 		if load_err != .None {
 			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
 			return
@@ -286,7 +287,17 @@ main :: proc() {
 			fmt.eprintln("raster-odin: shadow map setup failed")
 			return
 		}
-		camera = gltf_scene_framed_camera(&submeshes, f32(WIDTH) / f32(HEIGHT))
+		if authored_cam.fov_y > 0 {
+			camera = render.free_look_camera_from_forward(
+				authored_cam.position,
+				authored_cam.forward,
+				authored_cam.fov_y,
+				authored_cam.near,
+				authored_cam.far,
+			)
+		} else {
+			camera = gltf_scene_framed_camera(&submeshes, f32(WIDTH) / f32(HEIGHT))
+		}
 	} else {
 		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		if mesh_err != .None {

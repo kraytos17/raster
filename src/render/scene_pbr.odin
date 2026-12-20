@@ -120,7 +120,10 @@ pbr_draw_state :: proc(
 	camera_up: vmath.Vec3f = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
 	view := vmath.look_at4f(camera.position, camera.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
-	projection := vmath.perspective_reverse_z4f(SCENE_FOV_Y, aspect, SCENE_NEAR, SCENE_FAR)
+	fov_y := camera.fov_y if camera.fov_y > 0 else SCENE_FOV_Y
+	near_plane := camera.near_plane if camera.near_plane > 0 else SCENE_NEAR
+	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
+	projection := vmath.perspective_reverse_z4f(fov_y, aspect, near_plane, far_plane)
 	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
 	state.light_view_projection = scene_light_view_projection()
 	state.shader = Floor_Shader {

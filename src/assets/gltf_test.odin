@@ -1952,6 +1952,79 @@ test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4f{0.5, 0.5, 0.5, 1})
 }
 
+@(private = "file")
+authored_camera_bin :: proc() -> []byte {
+	bin := make([]byte, 102)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+authored_camera_json :: proc(orthographic: bool) -> string {
+	cam := `{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0.1,"zfar":50}}`
+	if !orthographic {
+		cam = `{"type":"perspective","perspective":{"yfov":0.5,"znear":0.1,"zfar":50}}`
+	}
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],`,
+			`"nodes":[{"mesh":0},{"camera":0,"translation":[0,0,5]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"cameras":[`,
+			cam,
+			`],`,
+			`"buffers":[{"byteLength":102}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
+	bin := authored_camera_bin()
+	defer delete(bin)
+	glb := build_glb(authored_camera_json(false), bin)
+	defer delete(glb)
+
+	cam: Gltf_Authored_Camera
+	submeshes, err := parse_gltf_bytes(glb, ".", authored_camera = &cam)
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, cam.position, vmath.Vec3f{0, 0, 5})
+	testing.expect_value(t, cam.forward, vmath.Vec3f{0, 0, -1})
+	testing.expect_value(t, cam.fov_y, f32(0.5))
+	testing.expect_value(t, cam.near, f32(0.1))
+	testing.expect_value(t, cam.far, f32(50))
+}
+
+@(test)
+test_gltf_authored_camera_orthographic_skipped :: proc(t: ^testing.T) {
+	bin := authored_camera_bin()
+	defer delete(bin)
+	glb := build_glb(authored_camera_json(true), bin)
+	defer delete(glb)
+
+	cam: Gltf_Authored_Camera
+	submeshes, err := parse_gltf_bytes(glb, ".", authored_camera = &cam)
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, cam.fov_y, f32(0))
+	testing.expect_value(t, cam.position, vmath.Vec3f{0, 0, 0})
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()
