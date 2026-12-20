@@ -109,13 +109,12 @@ put_vec4 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vma
 }
 
 floor_vertex :: proc(
-	user: rawptr,
+	shader: ^Floor_Shader,
 	position: vmath.Vec3,
 	uv: vmath.Vec2,
 	normal: vmath.Vec3,
 	tangent: vmath.Vec4,
 ) -> raster.Clip_Vertex {
-	shader := (^Floor_Shader)(user)
 	world := vmath.Vec4{position.x, position.y, position.z, 1}
 	out: raster.Clip_Vertex
 	out.pos = vmath.mul(shader.model_view_projection, world)
@@ -817,7 +816,16 @@ draw_floor_triangle_indexed :: proc(
 	stats: ^SceneRenderDiagnostics_Local,
 ) -> bool {
 	fan: raster.Clip_Fan
-	ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
+	ok := clip_source_triangle(
+		Floor_Shader,
+		floor_vertex,
+		shader,
+		mesh,
+		triangle_index,
+		1,
+		&fan,
+		stats,
+	)
 	if !ok {
 		return false
 	}
@@ -1957,7 +1965,16 @@ draw_pbr_triangle_indexed :: proc(
 	stats: ^SceneRenderDiagnostics_Local,
 ) -> bool {
 	fan: raster.Clip_Fan
-	ok := clip_source_triangle(floor_vertex, shader, mesh, triangle_index, 1, &fan, stats)
+	ok := clip_source_triangle(
+		Floor_Shader,
+		floor_vertex,
+		shader,
+		mesh,
+		triangle_index,
+		1,
+		&fan,
+		stats,
+	)
 	if !ok {
 		return false
 	}

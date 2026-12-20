@@ -5,7 +5,9 @@ import "src:raster"
 import "src:vmath"
 
 // A shader's vertex stage: maps one mesh vertex to clip space plus its
-// interpolated attributes. `user` carries the shader's uniforms.
+// interpolated attributes. `user` carries the shader's uniforms. This
+// erased form remains ONLY as storage inside Tiled_Prepare_Ctx; the
+// prepare chain below is generic over the concrete shader type.
 Vertex_Fn :: proc(
 	user: rawptr,
 	position: vmath.Vec3,
@@ -44,8 +46,15 @@ color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4 {
 
 // Vertex fetch, finite check, and clip for one source triangle.
 clip_source_triangle :: proc(
-	vertex_fn: Vertex_Fn,
-	user: rawptr,
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
 	mesh: ^assets.Mesh,
 	triangle_index: int,
 	guard_band: f32,
@@ -160,8 +169,15 @@ fixup_backfacing :: proc(
 // Core prepare with an explicit counter record: no merge happens here.
 // Callers merge `local` into their diagnostics exactly once.
 prepare_mesh_range_tracked :: proc(
-	vertex_fn: Vertex_Fn,
-	user: rawptr,
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
@@ -176,7 +192,16 @@ prepare_mesh_range_tracked :: proc(
 	}
 	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
 		fan: raster.Clip_Fan
-		ok := clip_source_triangle(vertex_fn, user, mesh, triangle_index, guard_band, &fan, local)
+		ok := clip_source_triangle(
+			Ctx,
+			vertex_fn,
+			user,
+			mesh,
+			triangle_index,
+			guard_band,
+			&fan,
+			local,
+		)
 		if !ok {
 			return false
 		}
@@ -212,8 +237,15 @@ prepare_mesh_range_tracked :: proc(
 // Clips and sets up source triangles in [begin, end), merging per-triangle
 // counters into `diagnostics`. Returns false on a clip error.
 prepare_mesh_range :: proc(
-	vertex_fn: Vertex_Fn,
-	user: rawptr,
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
@@ -224,6 +256,7 @@ prepare_mesh_range :: proc(
 ) -> bool {
 	local: SceneRenderDiagnostics_Local
 	ok := prepare_mesh_range_tracked(
+		Ctx,
 		vertex_fn,
 		user,
 		mesh,
@@ -245,8 +278,15 @@ prepare_mesh_range :: proc(
 // Chunked prepare: per-chunk frustum test in the given MVP, then the
 // surviving triangles in ascending global order. Appends into `prepared`.
 prepare_mesh_chunked :: proc(
-	vertex_fn: Vertex_Fn,
-	user: rawptr,
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
@@ -270,6 +310,7 @@ prepare_mesh_chunked :: proc(
 		_ = assets.chunk_distance_to(chunk, lod)
 		end := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
 		if !prepare_mesh_range_tracked(
+			Ctx,
 			vertex_fn,
 			user,
 			mesh,
@@ -294,8 +335,15 @@ prepare_mesh_chunked :: proc(
 
 // Clips and sets up every source triangle. Returns false on a clip error.
 prepare_mesh :: proc(
-	vertex_fn: Vertex_Fn,
-	user: rawptr,
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
 	mesh: ^assets.Mesh,
 	width, height: int,
 	guard_band: f32,
@@ -304,6 +352,7 @@ prepare_mesh :: proc(
 	double_sided: bool = false,
 ) -> bool {
 	return prepare_mesh_range(
+		Ctx,
 		vertex_fn,
 		user,
 		mesh,

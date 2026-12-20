@@ -99,11 +99,48 @@ Tiled_Prepare_Ctx :: struct {
 	mvp:          vmath.Mat4,
 	lod:          vmath.Vec3,
 	double_sided: bool,
+	is_depth:     bool,
+}
+
+// Erased-storage boundary (like Tile_Fn): ctx storage is rebuilt per
+// render call, so the cast pair below is the only type erasure left on
+// this path.
+tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
+	if ctx.is_depth {
+		depth_fn := cast(proc(
+			user: ^Depth_Shader,
+			position: vmath.Vec3,
+			uv: vmath.Vec2,
+			normal: vmath.Vec3,
+			tangent: vmath.Vec4,
+		) -> raster.Clip_Vertex)ctx.vertex_fn
+		tiled_prepare_worker_impl(Depth_Shader, depth_fn, (^Depth_Shader)(ctx.user), ctx, worker)
+	} else {
+		floor_fn := cast(proc(
+			user: ^Floor_Shader,
+			position: vmath.Vec3,
+			uv: vmath.Vec2,
+			normal: vmath.Vec3,
+			tangent: vmath.Vec4,
+		) -> raster.Clip_Vertex)ctx.vertex_fn
+		tiled_prepare_worker_impl(Floor_Shader, floor_fn, (^Floor_Shader)(ctx.user), ctx, worker)
+	}
 }
 
 @(private = "file")
-tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
-	c := ctx
+tiled_prepare_worker_impl :: proc(
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
+	c: ^Tiled_Prepare_Ctx,
+	worker: int,
+) {
 	begin, end := partition_range(c.work_count, c.worker_count, worker)
 	prepared := &c.out[worker]
 	clear(prepared)
@@ -115,8 +152,9 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 	}
 	if len(c.chunks) == 0 {
 		if !prepare_mesh_range_tracked(
-			c.vertex_fn,
-			c.user,
+			Ctx,
+			vertex_fn,
+			user,
 			c.mesh,
 			c.width,
 			c.height,
@@ -145,8 +183,9 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 		_ = assets.chunk_distance_to(chunk, c.lod)
 		last := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
 		if !prepare_mesh_range_tracked(
-			c.vertex_fn,
-			c.user,
+			Ctx,
+			vertex_fn,
+			user,
 			c.mesh,
 			c.width,
 			c.height,
@@ -201,7 +240,7 @@ draw_tiled_mesh :: proc(
 		thread_diagnostics = &state.thread_diagnostics
 	}
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = floor_vertex,
+		vertex_fn    = cast(Vertex_Fn)floor_vertex,
 		user         = shader,
 		mesh         = mesh,
 		width        = width,
@@ -370,7 +409,8 @@ render_shadow_map_tiled :: proc(
 
 	failed := 0
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = depth_vertex,
+		vertex_fn    = cast(Vertex_Fn)depth_vertex,
+		is_depth     = true,
 		user         = &depth_shader,
 		mesh         = mesh,
 		width        = SHADOW_MAP_SIZE,

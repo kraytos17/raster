@@ -9,13 +9,12 @@ Depth_Shader :: struct {
 }
 
 depth_vertex :: proc(
-	user: rawptr,
+	shader: ^Depth_Shader,
 	position: vmath.Vec3,
 	uv: vmath.Vec2,
 	normal: vmath.Vec3,
 	tangent: vmath.Vec4,
 ) -> raster.Clip_Vertex {
-	shader := (^Depth_Shader)(user)
 	world := vmath.Vec4{position.x, position.y, position.z, 1}
 	return raster.Clip_Vertex{pos = vmath.mul(shader.model_view_projection, world)}
 }
@@ -64,6 +63,7 @@ render_shadow_map :: proc(
 	ok := false
 	if len(chunks) == 0 {
 		ok = prepare_mesh(
+			Depth_Shader,
 			depth_vertex,
 			&shader,
 			mesh,
@@ -76,6 +76,7 @@ render_shadow_map :: proc(
 		)
 	} else {
 		ok = prepare_mesh_chunked(
+			Depth_Shader,
 			depth_vertex,
 			&shader,
 			mesh,
