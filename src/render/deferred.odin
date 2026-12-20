@@ -107,14 +107,32 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
 		cr = {a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR], a.attrs[ATTR_COLOR]}
 	}
-	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] && b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
-		cg = {a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1], a.attrs[ATTR_COLOR + 1]}
+	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
+	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
+		cg = {
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+			a.attrs[ATTR_COLOR + 1],
+		}
 	}
-	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] && b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
-		cb = {a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2], a.attrs[ATTR_COLOR + 2]}
+	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
+	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
+		cb = {
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+			a.attrs[ATTR_COLOR + 2],
+		}
 	}
-	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] && b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
-		ca = {a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3], a.attrs[ATTR_COLOR + 3]}
+	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
+	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
+		ca = {
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+			a.attrs[ATTR_COLOR + 3],
+		}
 	}
 
 	out: [4]Deferred_Diffuse_Sample

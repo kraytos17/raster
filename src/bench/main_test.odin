@@ -37,9 +37,5 @@ test_scan_compact_chain_recurrence :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, scan_heap_chain_compact(nodes, 2), expected)
 	testing.expect_value(t, scan_heap_chain_compact(nodes[:0], 2), u64(0))
-	testing.expect_value(
-		t,
-		scan_heap_chain_scattered(make([dynamic]^Heap_Node, 0), 2),
-		u64(0),
-	)
+	testing.expect_value(t, scan_heap_chain_scattered(make([dynamic]^Heap_Node, 0), 2), u64(0))
 }

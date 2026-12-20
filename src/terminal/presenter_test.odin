@@ -32,9 +32,15 @@ test_encode_frame_exact_halfblock_output :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&fb)
 	copy(
 		fb.color,
-		[]u32{
-			0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF,
-			0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF,
+		[]u32 {
+			0xFFFF0000,
+			0xFF00FF00,
+			0xFF0000FF,
+			0xFFFFFFFF,
+			0xFF000000,
+			0xFFFFFFFF,
+			0xFF000000,
+			0xFFFFFFFF,
 		},
 	)
 
@@ -104,11 +110,7 @@ test_encode_frame_averages_in_linear_light :: proc(t: ^testing.T) {
 	defer delete(encoded)
 
 	mixed := memory.quantize_channel(memory.linear_to_srgb(0.5) * 255)
-	expected := fmt.tprintf(
-		"\x1b[1;1H\x1b[38;2;%d;0;%dm\x1b[48;2;0;0;0m▘",
-		mixed,
-		mixed,
-	)
+	expected := fmt.tprintf("\x1b[1;1H\x1b[38;2;%d;0;%dm\x1b[48;2;0;0;0m▘", mixed, mixed)
 	testing.expect_value(t, encoded, expected)
 	// Gamma-correct mixing is brighter than the naive sRGB average (127).
 	testing.expect(t, mixed > 127, "linear-light mix exceeds naive average")
@@ -140,9 +142,15 @@ test_encode_frame_diff_and_resize :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&fb)
 	copy(
 		fb.color,
-		[]u32{
-			0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF,
-			0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF,
+		[]u32 {
+			0xFFFF0000,
+			0xFF00FF00,
+			0xFF0000FF,
+			0xFFFFFFFF,
+			0xFF000000,
+			0xFFFFFFFF,
+			0xFF000000,
+			0xFFFFFFFF,
 		},
 	)
 
@@ -184,7 +192,11 @@ test_encode_frame_reserves_bottom_row :: proc(t: ^testing.T) {
 	defer delete(encoded)
 	testing.expect(t, strings.contains(encoded, "\x1b[1;1H"), "row 1 written")
 	testing.expect(t, strings.contains(encoded, "\x1b[2;1H"), "row 2 written")
-	testing.expect(t, !strings.contains(encoded, "\x1b[3;"), "no cell written to reserved bottom row")
+	testing.expect(
+		t,
+		!strings.contains(encoded, "\x1b[3;"),
+		"no cell written to reserved bottom row",
+	)
 }
 
 @(test)
@@ -194,7 +206,11 @@ test_presenter_render_size_fills_grid_and_caps_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, height, 320)
 
 	big_w, big_h := presenter_render_size(400, 101, 2)
-	testing.expect(t, big_w * big_h <= MAX_RENDER_PIXELS + MAX_RENDER_PIXELS / 20, "pixel cap respected")
+	testing.expect(
+		t,
+		big_w * big_h <= MAX_RENDER_PIXELS + MAX_RENDER_PIXELS / 20,
+		"pixel cap respected",
+	)
 	ratio := f32(big_w) / f32(big_h)
 	testing.expect(t, ratio > 1.97 && ratio < 2.03, "aspect preserved under cap")
 

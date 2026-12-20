@@ -120,14 +120,14 @@ fixup_backfacing :: proc(
 	if !double_sided {
 		return
 	}
-	
+
 	area :=
 		(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
 		(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
 	if area <= 0 {
 		return
 	}
-	
+
 	vertices[1], vertices[2] = vertices[2], vertices[1]
 	screen[1], screen[2] = screen[2], screen[1]
 	inverse_w[1], inverse_w[2] = inverse_w[2], inverse_w[1]
