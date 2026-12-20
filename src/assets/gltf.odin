@@ -1642,6 +1642,23 @@ Gltf_Authored_Camera :: struct {
 	far:      f32,
 }
 
+Gltf_Light_Kind :: enum u8 {
+	Directional,
+	Point,
+	Spot,
+}
+
+Gltf_Light :: struct {
+	kind:       Gltf_Light_Kind,
+	color:      vmath.Vec3f,
+	intensity:  f32,
+	range:      f32,
+	position:   vmath.Vec3f,
+	direction:  vmath.Vec3f,
+	inner_cone: f32,
+	outer_cone: f32,
+}
+
 @(private = "file")
 Gltf_Prim_Record :: struct {
 	vert_start, vert_count:   int,
@@ -3714,7 +3731,8 @@ gltf_decode_material :: proc(
 				}
 			}
 		}
-		if trans_value, has_trans := gltf_field(extensions, "KHR_materials_transmission"); has_trans {
+		if trans_value, has_trans := gltf_field(extensions, "KHR_materials_transmission");
+		   has_trans {
 			trans, trans_ok := gltf_as_object(trans_value)
 			if !trans_ok {
 				loaded_pbr_material_destroy(&material)
@@ -3726,7 +3744,7 @@ gltf_decode_material :: proc(
 				loaded_pbr_material_destroy(&material)
 				return {}, trans_factor_err
 			}
-			
+
 			material.factors.transmission = vmath.saturate(f32(trans_factor))
 			if info_value, has_info := gltf_field(trans, "transmissionTexture"); has_info {
 				info, info_ok := gltf_as_object(info_value)
@@ -3774,7 +3792,7 @@ gltf_decode_material :: proc(
 					loaded_pbr_material_destroy(&material)
 					return {}, .MalformedGltf
 				}
-				
+
 				channels: [3]f64
 				for index in 0 ..< 3 {
 					number, num_ok := gltf_float(color_factor[index])
@@ -4116,11 +4134,225 @@ gltf_extract_authored_camera :: proc(
 	return .None
 }
 
+@(private = "file")
+gltf_light_node_search :: proc(
+	state: ^Gltf_Build_State,
+	nodes: json.Array,
+	lights_array: json.Array,
+	node_index: int,
+	depth: int,
+	out: ^[dynamic]Gltf_Light,
+) -> Asset_Error {
+	if depth > 128 {
+		return .None
+	}
+
+	node, node_err := gltf_object_at(nodes, node_index)
+	if node_err != .None {
+		return node_err
+	}
+	if ext_value, has_ext := gltf_field(node, "extensions"); has_ext {
+		ext_obj, ext_ok := gltf_as_object(ext_value)
+		if !ext_ok {
+			return .MalformedGltf
+		}
+		if pl_value, has_pl := gltf_field(ext_obj, "KHR_lights_punctual"); has_pl {
+			pl_obj, pl_ok := gltf_as_object(pl_value)
+			if !pl_ok {
+				return .MalformedGltf
+			}
+
+			light_index, light_err := gltf_int_field(pl_obj, "light", -1)
+			if light_err != .None {
+				return light_err
+			}
+			if light_index >= 0 {
+				light_obj, light_obj_err := gltf_object_at(lights_array, light_index)
+				if light_obj_err != .None {
+					return light_obj_err
+				}
+
+				type_value, has_type := gltf_field(light_obj, "type")
+				type_name, type_ok := type_value.(json.String)
+				if !has_type || !type_ok {
+					return .MalformedGltf
+				}
+
+				light: Gltf_Light
+				switch type_name {
+				case "directional":
+					light.kind = .Directional
+				case "point":
+					light.kind = .Point
+				case "spot":
+					light.kind = .Spot
+				case:
+					return .MalformedGltf
+				}
+
+				light.color = {1, 1, 1}
+				if color_value, has_color := gltf_field(light_obj, "color"); has_color {
+					color_factor, color_ok := gltf_as_array(color_value)
+					if !color_ok || len(color_factor) != 3 {
+						return .MalformedGltf
+					}
+					channels: [3]f64
+					for index in 0 ..< 3 {
+						number, num_ok := gltf_float(color_factor[index])
+						if !num_ok {
+							return .MalformedGltf
+						}
+						channels[index] = number
+					}
+					light.color = {
+						vmath.saturate(f32(channels[0])),
+						vmath.saturate(f32(channels[1])),
+						vmath.saturate(f32(channels[2])),
+					}
+				}
+
+				intensity, intensity_err := gltf_factor_number(light_obj, "intensity", 1)
+				if intensity_err != .None {
+					return intensity_err
+				}
+				if intensity < 0 {
+					return .MalformedGltf
+				}
+
+				light.intensity = f32(intensity)
+				range_value, range_err := gltf_factor_number(light_obj, "range", 0)
+				if range_err != .None {
+					return range_err
+				}
+				if range_value < 0 {
+					return .MalformedGltf
+				}
+				if light.kind != .Directional {
+					light.range = f32(range_value)
+				}
+				if light.kind == .Spot {
+					light.inner_cone = 0.7853982
+					light.outer_cone = 1.5707963
+					if spot_value, has_spot := gltf_field(light_obj, "spot"); has_spot {
+						spot_obj, spot_ok := gltf_as_object(spot_value)
+						if !spot_ok {
+							return .MalformedGltf
+						}
+
+						inner, inner_err := gltf_factor_number(
+							spot_obj,
+							"innerConeAngle",
+							0.7853982,
+						)
+						if inner_err != .None {
+							return inner_err
+						}
+
+						outer, outer_err := gltf_factor_number(
+							spot_obj,
+							"outerConeAngle",
+							1.5707963,
+						)
+						if outer_err != .None {
+							return outer_err
+						}
+						if inner < 0 || outer < inner || outer > 1.5707963 {
+							return .MalformedGltf
+						}
+
+						light.inner_cone = f32(inner)
+						light.outer_cone = f32(outer)
+					}
+				}
+
+				world := state.node_worlds[node_index]
+				light.position = {world[3][0], world[3][1], world[3][2]}
+				fwd := vmath.mul_mat_vec(world, {0, 0, -1, 0})
+				fwd_vec := vmath.Vec3f{fwd.x, fwd.y, fwd.z}
+				light.direction =
+					vmath.length_squared(fwd_vec) > 0 ? vmath.normalize(fwd_vec) : vmath.Vec3f{0, 0, -1}
+				append(out, light)
+			}
+		}
+	}
+	if children_value, present := gltf_field(node, "children"); present {
+		children, children_ok := gltf_as_array(children_value)
+		if !children_ok {
+			return .MalformedGltf
+		}
+		for child_value in children {
+			child_index, child_ok := gltf_int(child_value)
+			if !child_ok {
+				return .MalformedGltf
+			}
+
+			child_err := gltf_light_node_search(
+				state,
+				nodes,
+				lights_array,
+				child_index,
+				depth + 1,
+				out,
+			)
+			if child_err != .None {
+				return child_err
+			}
+		}
+	}
+	return .None
+}
+
+@(private = "file")
+gltf_collect_lights :: proc(
+	state: ^Gltf_Build_State,
+	roots: json.Array,
+	out: ^[dynamic]Gltf_Light,
+) -> Asset_Error {
+	nodes, nodes_err := gltf_array_field(state.doc.root, "nodes")
+	if nodes_err != .None {
+		return nodes_err
+	}
+
+	lights_array: json.Array
+	if ext_value, has_ext := gltf_field(state.doc.root, "extensions"); has_ext {
+		ext_obj, ext_ok := gltf_as_object(ext_value)
+		if !ext_ok {
+			return .MalformedGltf
+		}
+		if pl_value, has_pl := gltf_field(ext_obj, "KHR_lights_punctual"); has_pl {
+			pl_obj, pl_ok := gltf_as_object(pl_value)
+			if !pl_ok {
+				return .MalformedGltf
+			}
+			if lights_value, has_lights := gltf_field(pl_obj, "lights"); has_lights {
+				arr, arr_ok := gltf_as_array(lights_value)
+				if !arr_ok {
+					return .MalformedGltf
+				}
+				lights_array = arr
+			}
+		}
+	}
+	for root_value in roots {
+		root_index, root_ok := gltf_int(root_value)
+		if !root_ok {
+			return .MalformedGltf
+		}
+
+		search_err := gltf_light_node_search(state, nodes, lights_array, root_index, 0, out)
+		if search_err != .None {
+			return search_err
+		}
+	}
+	return .None
+}
+
 parse_gltf_bytes :: proc(
 	data: []byte,
 	base_directory: string,
 	allocator := context.allocator,
 	authored_camera: ^Gltf_Authored_Camera = nil,
+	lights: ^[dynamic]Gltf_Light = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -4210,6 +4442,7 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_iridescence" &&
 			   name != "KHR_materials_transmission" &&
 			   name != "KHR_materials_volume" &&
+			   name != "KHR_lights_punctual" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" {
@@ -4327,6 +4560,13 @@ parse_gltf_bytes :: proc(
 		if cam_err != .None {
 			gltf_build_destroy(&state)
 			return {}, cam_err
+		}
+	}
+	if lights != nil {
+		lights_err := gltf_collect_lights(&state, roots, lights)
+		if lights_err != .None {
+			gltf_build_destroy(&state)
+			return {}, lights_err
 		}
 	}
 	if len(state.mesh.indices) == 0 {
@@ -4546,6 +4786,7 @@ load_gltf :: proc(
 	path: string,
 	allocator := context.allocator,
 	authored_camera: ^Gltf_Authored_Camera = nil,
+	lights: ^[dynamic]Gltf_Light = nil,
 ) -> (
 	submeshes: [dynamic]Gltf_Submesh,
 	err: Asset_Error,
@@ -4560,7 +4801,7 @@ load_gltf :: proc(
 	if len(directory) == 0 {
 		directory = "."
 	}
-	return parse_gltf_bytes(data, directory, allocator, authored_camera)
+	return parse_gltf_bytes(data, directory, allocator, authored_camera, lights)
 }
 
 gltf_submeshes_destroy :: proc(submeshes: ^[dynamic]Gltf_Submesh) {

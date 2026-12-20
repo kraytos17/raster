@@ -2111,6 +2111,75 @@ authored_camera_json :: proc(orthographic: bool) -> string {
 	)
 }
 
+@(private = "file")
+punctual_lights_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2,3]}],`,
+			`"nodes":[{"mesh":0},{"extensions":{"KHR_lights_punctual":{"light":0}},"translation":[1,2,3]},{"extensions":{"KHR_lights_punctual":{"light":1}},"translation":[0,5,0]},{"extensions":{"KHR_lights_punctual":{"light":2}}}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","color":[1,0.5,0.25],"intensity":2},{"type":"point","color":[0,1,0],"intensity":3,"range":7},{"type":"spot","intensity":4,"spot":{"innerConeAngle":0.25,"outerConeAngle":1.0}}]}},`,
+			`"extensionsRequired":["KHR_lights_punctual"],`,
+			`"buffers":[{"byteLength":102}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_punctual_lights :: proc(t: ^testing.T) {
+	bin := authored_camera_bin()
+	defer delete(bin)
+	glb := build_glb(punctual_lights_json(), bin)
+	defer delete(glb)
+
+	lights: [dynamic]Gltf_Light
+	defer delete(lights)
+	submeshes, err := parse_gltf_bytes(glb, ".", lights = &lights)
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(lights), 3)
+	testing.expect_value(t, lights[0].kind, Gltf_Light_Kind.Directional)
+	testing.expect_value(t, lights[0].color, vmath.Vec3f{1, 0.5, 0.25})
+	testing.expect_value(t, lights[0].intensity, f32(2))
+	testing.expect_value(t, lights[0].direction, vmath.Vec3f{0, 0, -1})
+	testing.expect_value(t, lights[0].position, vmath.Vec3f{1, 2, 3})
+	testing.expect_value(t, lights[1].kind, Gltf_Light_Kind.Point)
+	testing.expect_value(t, lights[1].position, vmath.Vec3f{0, 5, 0})
+	testing.expect_value(t, lights[1].range, f32(7))
+	testing.expect_value(t, lights[2].kind, Gltf_Light_Kind.Spot)
+	testing.expect_value(t, lights[2].inner_cone, f32(0.25))
+	testing.expect_value(t, lights[2].outer_cone, f32(1.0))
+
+	bad_type := strings_replace(punctual_lights_json(), `"type":"directional"`, `"type":"laser"`)
+	bad_type_glb := build_glb(bad_type, bin)
+	defer delete(bad_type_glb)
+	_, type_err := parse_gltf_bytes(bad_type_glb, ".", lights = &lights)
+	testing.expect_value(t, type_err, Asset_Error.MalformedGltf)
+
+	bad_index := strings_replace(punctual_lights_json(), `"light":0`, `"light":9`)
+	bad_index_glb := build_glb(bad_index, bin)
+	defer delete(bad_index_glb)
+	_, index_err := parse_gltf_bytes(bad_index_glb, ".", lights = &lights)
+	testing.expect_value(t, index_err, Asset_Error.MalformedGltf)
+
+	bad_intensity := strings_replace(punctual_lights_json(), `"intensity":2`, `"intensity":-1`)
+	bad_intensity_glb := build_glb(bad_intensity, bin)
+	defer delete(bad_intensity_glb)
+	_, intensity_err := parse_gltf_bytes(bad_intensity_glb, ".", lights = &lights)
+	testing.expect_value(t, intensity_err, Asset_Error.MalformedGltf)
+}
+
 @(test)
 test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
 	bin := authored_camera_bin()
@@ -2582,11 +2651,7 @@ test_gltf_transmission_extension :: proc(t: ^testing.T) {
 	material := &submeshes[0].material
 	testing.expect_value(t, material.factors.transmission, f32(0.8))
 	testing.expect(t, material.has_transmission_texture, "transmission texture loaded")
-	testing.expect_value(
-		t,
-		material.factors.attenuation_color,
-		vmath.Vec3f{0.5, 0.25, 0.125},
-	)
+	testing.expect_value(t, material.factors.attenuation_color, vmath.Vec3f{0.5, 0.25, 0.125})
 	testing.expect_value(t, material.factors.attenuation_distance, f32(0.5))
 
 	bad_dist := strings_replace(json_text, `"attenuationDistance":0.5`, `"attenuationDistance":0`)

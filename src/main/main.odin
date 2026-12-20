@@ -28,13 +28,16 @@ App_Scene :: struct {
 	anim_time:     f32,
 	anim_index:    int,
 	anim_count:    int,
+	lights:        [dynamic]assets.Gltf_Light,
 }
 
 bind_gltf_submesh_textures :: proc(
 	sub: ^assets.Gltf_Submesh,
 	textures: ^render.Pbr_Scene_Textures,
 	white: ^memory.Texture2D,
+	lights: []assets.Gltf_Light,
 ) {
+	textures.lights = lights
 	if sub.material.has_base_color_texture {
 		textures.base = &sub.material.base_color_texture
 	} else {
@@ -105,10 +108,12 @@ render_app_scene :: proc(
 				}
 			}
 		}
+
+		sun_toward, _, _ := render.authored_sun(scene.lights[:])
 		if animated &&
 		   !render.render_shadow_map_tiled_multi(
 				   &scene.tile_renderer.state,
-				   render.scene_light_view_projection(),
+				   render.scene_light_view_projection(sun_toward),
 				   scene.submeshes,
 			   ) {
 			return false
@@ -135,7 +140,7 @@ render_app_scene :: proc(
 				}
 
 				textures := render.Pbr_Scene_Textures{}
-				bind_gltf_submesh_textures(sub, &textures, scene.white)
+				bind_gltf_submesh_textures(sub, &textures, scene.white, scene.lights[:])
 				if !render.render_scene_tiled(
 					fb,
 					&sub.mesh,
@@ -171,7 +176,7 @@ render_app_scene :: proc(
 				}
 
 				textures := render.Pbr_Scene_Textures{}
-				bind_gltf_submesh_textures(sub, &textures, scene.white)
+				bind_gltf_submesh_textures(sub, &textures, scene.white, scene.lights[:])
 				if trans_ok {
 					textures.transmission = &trans_tex
 				}
@@ -332,6 +337,9 @@ main :: proc() {
 	mesh: assets.Mesh
 	submeshes: [dynamic]assets.Gltf_Submesh
 	authored_cam: assets.Gltf_Authored_Camera
+	lights: [dynamic]assets.Gltf_Light
+	defer delete(lights)
+
 	tex: memory.Texture2D
 	white: memory.Texture2D
 	image_pixels: []u32
@@ -342,7 +350,11 @@ main :: proc() {
 		pitch    = 0.03,
 	}
 	if gltf_path != "" {
-		loaded_subs, load_err := assets.load_gltf(gltf_path, authored_camera = &authored_cam)
+		loaded_subs, load_err := assets.load_gltf(
+			gltf_path,
+			authored_camera = &authored_cam,
+			lights = &lights,
+		)
 		if load_err != .None {
 			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
 			return
@@ -360,9 +372,11 @@ main :: proc() {
 			fmt.eprintln("raster-odin: tile renderer setup failed")
 			return
 		}
+
+		initial_sun_toward, _, _ := render.authored_sun(lights[:])
 		if !render.render_shadow_map_tiled_multi(
 			&tile_renderer.state,
-			render.scene_light_view_projection(),
+			render.scene_light_view_projection(initial_sun_toward),
 			&submeshes,
 		) {
 			fmt.eprintln("raster-odin: shadow map setup failed")
@@ -444,6 +458,7 @@ main :: proc() {
 		shadow        = &shadow,
 		prepared      = &prepared,
 		use_gltf      = gltf_path != "",
+		lights        = lights,
 	}
 	if term_mode {
 		run_terminal(&fb, &scene, camera, frame_limit, glyphs, term_protocol)

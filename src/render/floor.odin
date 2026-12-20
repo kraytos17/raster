@@ -22,6 +22,9 @@ Floor_Shader :: struct {
 	sun_direction:                 vmath.Vec3f, // unit, from surface toward the sun
 	ambient:                       f32,
 	sun_scale:                     f32,
+	sun_radiance:                  vmath.Vec3f,
+	punctual:                      [MAX_PUNCTUAL_LIGHTS]Punctual_Light,
+	punctual_count:                int,
 	shadow_bias:                   f32,
 	shadow_slope:                  f32,
 	// PBR uniforms below; ignored on the diffuse path.
@@ -955,6 +958,30 @@ decode_normal_sample :: proc(texel: u32) -> vmath.Vec3f {
 // irradiance fill replaces the flat ambient when an environment is bound;
 // with none bound the caller passes a uniform-ambient irradiance and zero
 // specular/coat, which keeps the legacy computation bit-identical.
+punctual_attenuation :: proc(distance, range: f32) -> f32 {
+	if distance <= 0 {
+		return 0
+	}
+
+	inv_d2 := 1 / (distance * distance)
+	if range <= 0 {
+		return inv_d2
+	}
+
+	x := distance / range
+	cutoff := clamp(1 - x * x * x * x, 0, 1)
+	return cutoff * cutoff * inv_d2
+}
+
+spot_cone_falloff :: proc(cos_view, inner_cosine, outer_cosine: f32) -> f32 {
+	if inner_cosine == outer_cosine {
+		return cos_view >= inner_cosine ? 1 : 0
+	}
+
+	t := clamp((cos_view - outer_cosine) / (inner_cosine - outer_cosine), 0, 1)
+	return t * t * (3 - 2 * t)
+}
+
 shade_pbr :: proc(
 	shader: ^Floor_Shader,
 	resolved: pbr.Material,
@@ -972,7 +999,7 @@ shade_pbr :: proc(
 
 	n := vmath.normalize(normal)
 	view := vmath.normalize(shader.eye_position - position)
-	sun_radiance := vmath.Vec3f{shader.sun_scale, shader.sun_scale, shader.sun_scale}
+	sun_radiance := shader.sun_radiance
 	visibility := f32(1) if lit else f32(0)
 	direct := pbr.evaluate_direct(
 		resolved,
@@ -983,6 +1010,59 @@ shade_pbr :: proc(
 		visibility,
 		tangent,
 	)
+	for li in 0 ..< shader.punctual_count {
+		pl := shader.punctual[li]
+		switch pl.kind {
+		case .Directional:
+			direct += pbr.evaluate_direct(
+				resolved,
+				n,
+				view,
+				-pl.direction,
+				pl.radiance,
+				1,
+				tangent,
+			)
+		case .Point:
+			to_light := pl.position - position
+			dist := vmath.length(to_light)
+			if dist > 0 {
+				att := punctual_attenuation(dist, pl.range)
+				direct += pbr.evaluate_direct(
+					resolved,
+					n,
+					view,
+					to_light / dist,
+					pl.radiance * att,
+					1,
+					tangent,
+				)
+			}
+		case .Spot:
+			to_light := pl.position - position
+			dist := vmath.length(to_light)
+			if dist > 0 {
+				l_dir := to_light / dist
+				cone := spot_cone_falloff(
+					vmath.dot(-l_dir, pl.direction),
+					pl.inner_cosine,
+					pl.outer_cosine,
+				)
+				if cone > 0 {
+					att := punctual_attenuation(dist, pl.range) * cone
+					direct += pbr.evaluate_direct(
+						resolved,
+						n,
+						view,
+						l_dir,
+						pl.radiance * att,
+						1,
+						tangent,
+					)
+				}
+			}
+		}
+	}
 
 	dielectric := 1 - vmath.saturate(resolved.metallic)
 	diffuse := vmath.Vec3f {

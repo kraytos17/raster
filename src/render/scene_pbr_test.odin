@@ -1820,6 +1820,102 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_punctual_lights :: proc(t: ^testing.T) {
+	testing.expect_value(t, punctual_attenuation(2, 0), f32(0.25))
+	testing.expect_value(t, punctual_attenuation(7, 7), f32(0))
+	testing.expect_value(t, spot_cone_falloff(1, f32(math.cos(0.25)), f32(math.cos(1.0))), f32(1))
+	testing.expect_value(
+		t,
+		spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
+		f32(0),
+	)
+
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	plain_mat := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.25,
+	}
+	plain_textures := Pbr_Scene_Textures {
+		base = &base,
+	}
+	plain := render_pbr_anchor(
+		t,
+		&mesh,
+		&plain_textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&plain)
+
+	dir_light := assets.Gltf_Light {
+		kind      = .Directional,
+		color     = {1, 1, 1},
+		intensity = 0.6,
+		direction = vmath.normalize(vmath.Vec3f{0, -3, -4}),
+	}
+	dir_lights := []assets.Gltf_Light{dir_light}
+	dir_textures := Pbr_Scene_Textures {
+		base   = &base,
+		lights = dir_lights,
+	}
+	dir_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&dir_textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&dir_frame)
+
+	point_lights := []assets.Gltf_Light {
+		dir_light,
+		{kind = .Point, color = {1, 1, 1}, intensity = 100, position = {0, 5, 0}},
+	}
+	point_textures := Pbr_Scene_Textures {
+		base   = &base,
+		lights = point_lights,
+	}
+	point_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&point_textures,
+		plain_mat,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&point_frame)
+
+	same_as_plain := true
+	differs_point := false
+	for i in 0 ..< len(plain.color) {
+		if plain.color[i] != dir_frame.color[i] {
+			same_as_plain = false
+		}
+		if plain.color[i] != point_frame.color[i] {
+			differs_point = true
+		}
+	}
+	testing.expect(t, same_as_plain, "matching directional reproduces the default sun")
+	testing.expect(t, differs_point, "point light changes the frame")
+}
+
+@(test)
 test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, assets.Asset_Error.None)

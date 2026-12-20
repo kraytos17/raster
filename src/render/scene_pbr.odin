@@ -10,6 +10,39 @@ import "src:vmath"
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
 // environment keeps the legacy ambient fill.
+Punctual_Kind :: enum u8 {
+	Directional,
+	Point,
+	Spot,
+}
+
+Punctual_Light :: struct {
+	radiance:     vmath.Vec3f,
+	position:     vmath.Vec3f,
+	direction:    vmath.Vec3f,
+	range:        f32,
+	inner_cosine: f32,
+	outer_cosine: f32,
+	kind:         Punctual_Kind,
+}
+
+MAX_PUNCTUAL_LIGHTS :: 8
+
+authored_sun :: proc(
+	lights: []assets.Gltf_Light,
+) -> (
+	toward: vmath.Vec3f,
+	radiance: vmath.Vec3f,
+	found: bool,
+) {
+	for light in lights {
+		if light.kind == .Directional {
+			return -light.direction, light.color * light.intensity, true
+		}
+	}
+	return {}, {}, false
+}
+
 Pbr_Scene_Textures :: struct {
 	base:                  ^memory.Texture2D,
 	metallic_roughness:    ^memory.Texture2D,
@@ -27,6 +60,7 @@ Pbr_Scene_Textures :: struct {
 	iridescence_thickness: ^memory.Texture2D,
 	transmission:          ^memory.Texture2D,
 	transmission_factor:   ^memory.Texture2D,
+	lights:                []assets.Gltf_Light,
 	environment:           ^assets.Ibl_Environment,
 }
 
@@ -40,8 +74,9 @@ Pbr_Draw_State :: struct {
 
 // Fixed sun light rig (camera-independent): light view-projection matrix
 // shared by serial and tiled shadow rendering.
-scene_light_view_projection :: proc() -> vmath.Mat4f {
-	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
+scene_light_view_projection :: proc(sun_toward: vmath.Vec3f = {}) -> vmath.Mat4f {
+	sun :=
+		vmath.length_squared(sun_toward) > 0 ? vmath.normalize(sun_toward) : vmath.normalize(vmath.Vec3f{0, 3, 4})
 	light_eye := vmath.Vec3f {
 		sun.x * SHADOW_EYE_DISTANCE,
 		sun.y * SHADOW_EYE_DISTANCE,
@@ -208,15 +243,58 @@ pbr_draw_state :: proc(
 	near_plane := camera.near_plane if camera.near_plane > 0 else SCENE_NEAR
 	far_plane := camera.far_plane if camera.far_plane > 0 else SCENE_FAR
 	projection := vmath.perspective_reverse_z4f(fov_y, aspect, near_plane, far_plane)
-	sun := vmath.normalize(vmath.Vec3f{0, 3, 4})
-	state.light_view_projection = scene_light_view_projection()
+	sun_toward := vmath.normalize(vmath.Vec3f{0, 3, 4})
+	sun_radiance := vmath.Vec3f{SCENE_SUN_SCALE, SCENE_SUN_SCALE, SCENE_SUN_SCALE}
+	sun_scale: f32 = SCENE_SUN_SCALE
+	punctual: [MAX_PUNCTUAL_LIGHTS]Punctual_Light
+	punctual_count := 0
+	if len(textures.lights) > 0 {
+		if toward, radiance, found := authored_sun(textures.lights); found {
+			sun_toward = toward
+			sun_radiance = radiance
+			sun_scale =
+				radiance.x + radiance.y + radiance.z > 0 ? (radiance.x + radiance.y + radiance.z) / 3 : 0
+		} else {
+			sun_radiance = {}
+			sun_scale = 0
+		}
+
+		sun_taken := false
+		for light in textures.lights {
+			if punctual_count >= MAX_PUNCTUAL_LIGHTS {
+				break
+			}
+			if light.kind == .Directional {
+				if !sun_taken {
+					sun_taken = true
+					continue
+				}
+			}
+			punctual[punctual_count] = {
+				radiance     = light.color * light.intensity,
+				position     = light.position,
+				direction    = light.direction,
+				range        = light.range,
+				inner_cosine = light.kind == .Spot ? math.cos(light.inner_cone) : 0,
+				outer_cosine = light.kind == .Spot ? math.cos(light.outer_cone) : 0,
+				kind         = Punctual_Kind(light.kind),
+			}
+			punctual_count += 1
+		}
+	}
+
+	sun := sun_toward
+	state.light_view_projection = scene_light_view_projection(sun_toward)
 	state.shader = Floor_Shader {
 		model_view_projection         = vmath.mul(projection, view),
 		light_view_projection         = state.light_view_projection,
 		texture                       = textures.base,
 		sun_direction                 = sun,
 		ambient                       = SCENE_AMBIENT,
-		sun_scale                     = SCENE_SUN_SCALE,
+		sun_scale                     = sun_scale,
+		sun_radiance                  = sun_radiance,
+		punctual                      = punctual,
+		punctual_count                = punctual_count,
 		shadow_bias                   = SHADOW_BIAS,
 		shadow_slope                  = SHADOW_SLOPE,
 		shading                       = shading,
