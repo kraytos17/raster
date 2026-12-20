@@ -556,16 +556,28 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_I
 	case 5126:
 		return gltf_read_f32(data, offset)
 	case 5121:
+		if !info.normalized {
+			return f32(data[offset])
+		}
 		return f32(data[offset]) / 255
 	case 5123:
+		if !info.normalized {
+			return f32(gltf_read_u16(data, offset))
+		}
 		return f32(gltf_read_u16(data, offset)) / 65535
 	case 5125:
 		return f32(gltf_read_u32(data, offset)) / 4294967295
 	case 5120:
 		value := i8(data[offset])
+		if !info.normalized {
+			return f32(value)
+		}
 		return max(f32(value) / 127, -1)
 	case 5122:
 		value := i16(gltf_read_u16(data, offset))
+		if !info.normalized {
+			return f32(value)
+		}
 		return max(f32(value) / 32767, -1)
 	case 5124:
 		value := cast(i32)gltf_read_u32(data, offset)
@@ -578,6 +590,7 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_I
 gltf_accessor_f32 :: proc(
 	doc: ^Gltf_Doc,
 	index: int,
+	raw_integers := false,
 ) -> (
 	values: []f32,
 	count: int,
@@ -588,7 +601,9 @@ gltf_accessor_f32 :: proc(
 	if info_err != .None {
 		return nil, 0, 0, info_err
 	}
-	if info.component_type != 5126 && !info.normalized {
+
+	raw_ok := raw_integers && info.component_type >= 5120 && info.component_type <= 5123
+	if info.component_type != 5126 && !info.normalized && !raw_ok {
 		return nil, 0, 0, .UnsupportedGltf
 	}
 
@@ -636,11 +651,13 @@ gltf_accessor_f32 :: proc(
 			}
 
 			dst := int(sidx[i]) * info.components
-			mem.copy(
-				raw_data(values[dst:][:info.components]),
-				raw_data(svals[i * packed:][:packed]),
-				packed,
-			)
+			for component in 0 ..< info.components {
+				values[dst + component] = gltf_read_component_f32(
+					svals[i * packed:],
+					component * info.component_size,
+					info,
+				)
+			}
 		}
 	}
 	return values, info.count, info.components, .None
@@ -1719,7 +1736,7 @@ gltf_read_morph_delta_vals :: proc(
 		return nil, false, .None
 	}
 
-	v, count, comps, read_err := gltf_accessor_f32(state.doc, index)
+	v, count, comps, read_err := gltf_accessor_f32(state.doc, index, true)
 	if read_err != .None {
 		return nil, false, read_err
 	}
@@ -1766,7 +1783,7 @@ gltf_append_primitive :: proc(
 		return .MalformedGltf
 	}
 
-	positions, vertex_count, pos_components, pos_err := gltf_accessor_f32(doc, pos_index)
+	positions, vertex_count, pos_components, pos_err := gltf_accessor_f32(doc, pos_index, true)
 	if pos_err != .None {
 		return pos_err
 	}
@@ -1781,6 +1798,7 @@ gltf_append_primitive :: proc(
 		attributes: json.Object,
 		name: string,
 		components: int,
+		raw_integers := false,
 	) -> (
 		values: []f32,
 		present: bool,
@@ -1794,7 +1812,7 @@ gltf_append_primitive :: proc(
 			return nil, false, .None
 		}
 
-		vals, _, comps, acc_err := gltf_accessor_f32(state.doc, index)
+		vals, _, comps, acc_err := gltf_accessor_f32(state.doc, index, raw_integers)
 		if acc_err != .None {
 			return nil, false, acc_err
 		}
@@ -1811,13 +1829,13 @@ gltf_append_primitive :: proc(
 	}
 	defer if has_normals { delete(normals, doc.allocator) }
 
-	uvs, has_uvs, uvs_err := get_optional(state, attributes, "TEXCOORD_0", 2)
+	uvs, has_uvs, uvs_err := get_optional(state, attributes, "TEXCOORD_0", 2, true)
 	if uvs_err != .None {
 		return uvs_err
 	}
 	defer if has_uvs { delete(uvs, doc.allocator) }
 
-	uv1s, has_uv1s, uv1s_err := get_optional(state, attributes, "TEXCOORD_1", 2)
+	uv1s, has_uv1s, uv1s_err := get_optional(state, attributes, "TEXCOORD_1", 2, true)
 	if uv1s_err != .None {
 		return uv1s_err
 	}
@@ -3902,7 +3920,8 @@ parse_gltf_bytes :: proc(
 			   name != "KHR_materials_unlit" &&
 			   name != "KHR_materials_sheen" &&
 			   name != "KHR_materials_ior" &&
-			   name != "KHR_materials_emissive_strength" {
+			   name != "KHR_materials_emissive_strength" &&
+			   name != "KHR_mesh_quantization" {
 				return {}, .UnsupportedGltf
 			}
 		}

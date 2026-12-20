@@ -1792,6 +1792,124 @@ test_gltf_int32_normalized_positions :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 1, 0})
 }
 
+@(private = "file")
+quantized_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 70)
+	put_u16s(bin, 0, []u16{transmute(u16)i16(-100), 0, 0, 100, 0, 0, 0, 100, 0})
+	put_f32s(bin, 20, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	bin[56] = 0
+	bin[57] = 0
+	bin[58] = 255
+	bin[59] = 0
+	bin[60] = 0
+	bin[61] = 255
+	put_u16s(bin, 64, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+quantized_triangle_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"extensionsRequired":["KHR_mesh_quantization"],"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":70}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":18},` +
+			`{"buffer":0,"byteOffset":20,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":56,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":64,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5122,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_quantized_attributes_raw :: proc(t: ^testing.T) {
+	bin := quantized_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(quantized_triangle_json(), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{-100, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{100, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 100, 0})
+	testing.expect_value(t, mesh.uvs[1], vmath.Vec2f{255, 0})
+	testing.expect_value(t, mesh.uvs[2], vmath.Vec2f{0, 255})
+
+	int_normals := strings_replace(
+		quantized_triangle_json(),
+		`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}`,
+		`{"bufferView":1,"componentType":5120,"count":3,"type":"VEC3"}`,
+	)
+	int_normals = strings_replace(
+		int_normals,
+		`"byteLength":36},{"buffer":0,"byteOffset":56`,
+		`"byteLength":9},{"buffer":0,"byteOffset":56`,
+	)
+	bad_glb := build_glb(int_normals, bin)
+	defer delete(bad_glb)
+	_, bad_err := parse_gltf_bytes(bad_glb, ".")
+	testing.expect_value(t, bad_err, Asset_Error.UnsupportedGltf)
+}
+
+@(test)
+test_gltf_sparse_normalized_values :: proc(t: ^testing.T) {
+	bin := make([]byte, 98)
+	defer delete(bin)
+	put_u16s(bin, 0, []u16{0, 0, 0, 32767, 0, 0, 0, 32767, 0})
+	put_u16s(bin, 20, []u16{1})
+	neg := transmute(u16)i16(-32767)
+	put_u16s(bin, 24, []u16{neg, neg, neg})
+	put_f32s(bin, 32, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 68, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 92, []u16{0, 1, 2})
+
+	json_text := strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":98}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":18},` +
+			`{"buffer":0,"byteOffset":20,"byteLength":2},` +
+			`{"buffer":0,"byteOffset":24,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":32,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":68,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":92,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5122,"normalized":true,"count":3,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":1,"componentType":5123},"values":{"bufferView":2}}},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{0, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{-1, -1, -1})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 1, 0})
+}
+
 @(test)
 test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
 	bin := int32_triangle_bin()
