@@ -48,7 +48,7 @@ Skin_Rig :: struct {
 	rest_local:      []vmath.Mat4f,
 	joint_nodes:     []int,
 	ibms:            []vmath.Mat4f,
-	anim:            Gltf_Animation,
+	anims:           []Gltf_Animation,
 	has_anim:        bool,
 	owns_shared:     bool, // parents/rest/anim shared with other rigs; only rig 0 owns
 	scratch_t:       []vmath.Vec3f,
@@ -59,6 +59,7 @@ Skin_Rig :: struct {
 	scratch_path:    []int,
 	scratch_weights: []f32,
 	cached_time:     f32,
+	cached_anim:     int,
 	cache_valid:     bool,
 	eval_count:      int, // pose evaluations performed (diagnostics/tests)
 }
@@ -83,13 +84,16 @@ gltf_skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 		delete(rig.rest_r)
 		delete(rig.rest_s)
 		delete(rig.rest_local)
-		for sampler in rig.anim.samplers {
-			delete(sampler.times)
-			delete(sampler.output)
-		}
+		for anim in rig.anims {
+			for sampler in anim.samplers {
+				delete(sampler.times)
+				delete(sampler.output)
+			}
 
-		delete(rig.anim.samplers)
-		delete(rig.anim.channels)
+			delete(anim.samplers)
+			delete(anim.channels)
+		}
+		delete(rig.anims)
 	}
 	free(rig)
 }
@@ -311,7 +315,7 @@ gltf_sample_rotation :: proc(sampler: ^Gltf_Sampler, time_s: f32) -> vmath.Vec4f
 // No-op for submeshes without a rig/animation. Weights were normalized at
 // load; out-of-range joint indices (impossible after load validation)
 // contribute weight 0.
-gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
+gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32, anim_index: int = 0) {
 	rig := sub.skin_rig
 	if rig == nil ||
 	   !rig.has_anim ||
@@ -319,16 +323,25 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 	   len(sub.bind_positions) != len(sub.mesh.positions) {
 		return
 	}
+	if anim_index < 0 || anim_index >= len(rig.anims) {
+		return
+	}
+
+	anim := &rig.anims[anim_index]
+	if len(anim.channels) == 0 {
+		return
+	}
 
 	t := time_s
-	if rig.anim.duration > 0 {
-		t = time_s - math.floor(time_s / rig.anim.duration) * rig.anim.duration
+	if anim.duration > 0 {
+		t = time_s - math.floor(time_s / anim.duration) * anim.duration
 		if t < 0 {
-			t += rig.anim.duration
+			t += anim.duration
 		}
 	}
-	if !rig.cache_valid || rig.cached_time != t {
+	if !rig.cache_valid || rig.cached_time != t || rig.cached_anim != anim_index {
 		rig.cached_time = t
+		rig.cached_anim = anim_index
 		rig.cache_valid = true
 		rig.eval_count += 1
 		for i in 0 ..< len(rig.scratch_t) {
@@ -337,8 +350,8 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 			rig.scratch_s[i] = rig.rest_s[i]
 			rig.scratch_locals[i] = rig.rest_local[i]
 		}
-		for channel in rig.anim.channels {
-			sampler := &rig.anim.samplers[channel.sampler]
+		for channel in anim.channels {
+			sampler := &anim.samplers[channel.sampler]
 			switch channel.path {
 			case .Translation:
 				v := gltf_sample_vec(sampler, t)
@@ -384,9 +397,9 @@ gltf_apply_animation :: proc(sub: ^Gltf_Submesh, time_s: f32) {
 	weights := sub.morph_weights_static
 	if sub.morph_count > 0 && len(rig.scratch_weights) >= sub.morph_count {
 		copy(rig.scratch_weights[:sub.morph_count], sub.morph_weights_static)
-		for channel in rig.anim.channels {
+		for channel in anim.channels {
 			if channel.path == .Weights && channel.node == sub.morph_node {
-				sampler := &rig.anim.samplers[channel.sampler]
+				sampler := &anim.samplers[channel.sampler]
 				if sampler.components == sub.morph_count {
 					gltf_sample_all(sampler, t, rig.scratch_weights[:sub.morph_count])
 				}

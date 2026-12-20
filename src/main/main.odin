@@ -26,6 +26,8 @@ App_Scene :: struct {
 	prepared:      ^[dynamic]render.Prepared_Triangle,
 	use_gltf:      bool,
 	anim_time:     f32,
+	anim_index:    int,
+	anim_count:    int,
 }
 
 render_app_scene :: proc(
@@ -35,11 +37,15 @@ render_app_scene :: proc(
 ) -> bool {
 	if scene.use_gltf {
 		animated := false
+		scene.anim_count = 0
 		for i in 0 ..< len(scene.submeshes^) {
 			sub := &scene.submeshes^[i]
-			assets.gltf_apply_animation(sub, scene.anim_time)
-			if sub.skin_rig != nil && sub.skin_rig.has_anim {
-				animated = true
+			assets.gltf_apply_animation(sub, scene.anim_time, scene.anim_index)
+			if sub.skin_rig != nil {
+				scene.anim_count = max(scene.anim_count, len(sub.skin_rig.anims))
+				if sub.skin_rig.has_anim {
+					animated = true
+				}
 			}
 		}
 		if animated &&
@@ -378,6 +384,7 @@ main :: proc() {
 	}
 
 	previous_ns := sdl3.GetTicksNS()
+	prev_tab := false
 	presented := 0
 	running := true
 	for running {
@@ -430,6 +437,13 @@ main :: proc() {
 			camera.position.y -= speed
 		}
 
+		tab_now := keys[int(sdl3.Scancode.TAB)]
+		if tab_now && !prev_tab {
+			scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
+			scene.anim_time = 0
+		}
+
+		prev_tab = tab_now
 		scene.anim_time += frame_dt
 		if !render_app_scene(&scene, &fb, camera) {
 			fmt.eprintln("raster-odin: render failed")

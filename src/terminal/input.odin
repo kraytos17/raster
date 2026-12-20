@@ -13,6 +13,7 @@ Key :: enum {
 	Wheel_Forward,
 	Wheel_Back,
 	Toggle_Glyphs,
+	Next_Animation,
 	Quit,
 }
 
@@ -90,6 +91,8 @@ plain_key :: proc(b: u8) -> (Key, bool) {
 		return .Fall, true
 	case 'g', 'G':
 		return .Toggle_Glyphs, true
+	case '\t':
+		return .Next_Animation, true
 	}
 	return {}, false
 }

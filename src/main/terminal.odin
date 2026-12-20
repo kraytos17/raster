@@ -217,6 +217,9 @@ run_terminal :: proc(
 				camera.position += forward * step * 2
 			case .Wheel_Back:
 				camera.position -= forward * step * 2
+			case .Next_Animation:
+				scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
+				scene.anim_time = 0
 			case .Toggle_Glyphs:
 				switch glyphs {
 				case .Quadrant:
@@ -231,7 +234,7 @@ run_terminal :: proc(
 			if key != .Quit {
 				dirty = true
 			}
-			if key != .Quit && key != .Toggle_Glyphs {
+			if key != .Quit && key != .Toggle_Glyphs && key != .Next_Animation {
 				camera_touched = true
 			}
 		}

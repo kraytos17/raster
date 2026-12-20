@@ -956,20 +956,24 @@ gltf_rigs_cleanup :: proc(
 	rest_r: []vmath.Vec4f,
 	rest_s: []vmath.Vec3f,
 	rest_local: []vmath.Mat4f,
-	anim: ^Gltf_Animation,
+	anims: []Gltf_Animation,
 ) {
 	delete(parents)
 	delete(rest_t)
 	delete(rest_r)
 	delete(rest_s)
 	delete(rest_local)
-	for sampler in anim.samplers {
-		delete(sampler.times)
-		delete(sampler.output)
+	for anim in anims {
+		for sampler in anim.samplers {
+			delete(sampler.times)
+			delete(sampler.output)
+		}
+
+		delete(anim.samplers)
+		delete(anim.channels)
 	}
 
-	delete(anim.samplers)
-	delete(anim.channels)
+	delete(anims)
 	for rig in state.rigs {
 		gltf_skin_rig_destroy(rig)
 	}
@@ -994,33 +998,33 @@ gltf_build_rigs :: proc(
 	rest_r := make([]vmath.Vec4f, node_count, allocator)
 	rest_s := make([]vmath.Vec3f, node_count, allocator)
 	rest_local := make([]vmath.Mat4f, node_count, allocator)
-	anim: Gltf_Animation
 
+	anims: []Gltf_Animation
 	for i in 0 ..< node_count {
 		parents[i] = -1
 	}
 	for i in 0 ..< node_count {
 		node, node_err := gltf_object_at(nodes, i)
 		if node_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return node_err
 		}
 
 		translation, t_err := gltf_number_array(node, "translation", 3, {0, 0, 0})
 		if t_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return t_err
 		}
 
 		rotation, r_err := gltf_number_array(node, "rotation", 4, {0, 0, 0, 1})
 		if r_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return r_err
 		}
 
 		scale, s_err := gltf_number_array(node, "scale", 3, {1, 1, 1})
 		if s_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return s_err
 		}
 
@@ -1029,7 +1033,7 @@ gltf_build_rigs :: proc(
 		rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}
 		local_matrix, local_err := gltf_node_matrix(node)
 		if local_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return local_err
 		}
 
@@ -1037,13 +1041,13 @@ gltf_build_rigs :: proc(
 		if children_value, present := gltf_field(node, "children"); present {
 			children, children_ok := gltf_as_array(children_value)
 			if !children_ok {
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 			for child_value in children {
 				child, child_ok := gltf_int(child_value)
 				if !child_ok || child < 0 || child >= node_count {
-					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 					return .MalformedGltf
 				}
 				parents[child] = i
@@ -1053,32 +1057,27 @@ gltf_build_rigs :: proc(
 
 	has_anim := false
 	if anims_value, has_anims := gltf_field(doc.root, "animations"); has_anims {
-		anims, anims_ok := gltf_as_array(anims_value)
+		anim_values, anims_ok := gltf_as_array(anims_value)
 		if !anims_ok {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return .MalformedGltf
 		}
-		if len(anims) > 0 {
-			anim_obj, anim_obj_err := gltf_object_at(anims, 0)
-			if anim_obj_err != .None {
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
-				return anim_obj_err
-			}
-
-			samplers_value, has_samplers := gltf_field(anim_obj, "samplers")
-			channels_value, has_channels := gltf_field(anim_obj, "channels")
-			if has_samplers || has_channels {
-				sampler_values, samplers_ok := gltf_as_array(samplers_value)
-				channel_values, channels_ok := gltf_as_array(channels_value)
-				if !samplers_ok || !channels_ok {
-					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
-					return .MalformedGltf
+		if len(anim_values) > 0 {
+			anims = make([]Gltf_Animation, len(anim_values), allocator)
+			for ai in 0 ..< len(anim_values) {
+				anim := &anims[ai]
+				anim_obj, anim_obj_err := gltf_object_at(anim_values, ai)
+				if anim_obj_err != .None {
+					gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+					return anim_obj_err
 				}
 
-				anim.samplers = make([]Gltf_Sampler, len(sampler_values), allocator)
-				for si in 0 ..< len(sampler_values) {
-					sampler_obj, sampler_ok := gltf_as_object(sampler_values[si])
-					if !sampler_ok {
+				samplers_value, has_samplers := gltf_field(anim_obj, "samplers")
+				channels_value, has_channels := gltf_field(anim_obj, "channels")
+				if has_samplers || has_channels {
+					sampler_values, samplers_ok := gltf_as_array(samplers_value)
+					channel_values, channels_ok := gltf_as_array(channels_value)
+					if !samplers_ok || !channels_ok {
 						gltf_rigs_cleanup(
 							state,
 							parents,
@@ -1086,211 +1085,235 @@ gltf_build_rigs :: proc(
 							rest_r,
 							rest_s,
 							rest_local,
-							&anim,
+							anims,
 						)
 						return .MalformedGltf
 					}
 
-					input_index, input_err := gltf_int_field(sampler_obj, "input", -1)
-					output_index, output_err := gltf_int_field(sampler_obj, "output", -1)
-					if input_err != .None ||
-					   output_err != .None ||
-					   input_index < 0 ||
-					   output_index < 0 {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-
-					interp_value, has_interp := gltf_field(sampler_obj, "interpolation")
-					interp_name, interp_ok := interp_value.(json.String)
-					interpolation: Gltf_Anim_Interpolation
-					if !has_interp || (interp_ok && interp_name == "LINEAR") {
-						interpolation = .Linear
-					} else if interp_ok && interp_name == "STEP" {
-						interpolation = .Step
-					} else if interp_ok && interp_name == "CUBICSPLINE" {
-						interpolation = .CubicSpline
-					} else {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-
-					times, time_count, time_comps, times_err := gltf_accessor_f32(doc, input_index)
-					if times_err != .None || time_comps != 1 {
-						if times != nil {
-							delete(times, doc.allocator)
+					anim.samplers = make([]Gltf_Sampler, len(sampler_values), allocator)
+					for si in 0 ..< len(sampler_values) {
+						sampler_obj, sampler_ok := gltf_as_object(sampler_values[si])
+						if !sampler_ok {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
 						}
 
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
+						input_index, input_err := gltf_int_field(sampler_obj, "input", -1)
+						output_index, output_err := gltf_int_field(sampler_obj, "output", -1)
+						if input_err != .None ||
+						   output_err != .None ||
+						   input_index < 0 ||
+						   output_index < 0 {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+
+						interp_value, has_interp := gltf_field(sampler_obj, "interpolation")
+						interp_name, interp_ok := interp_value.(json.String)
+						interpolation: Gltf_Anim_Interpolation
+						if !has_interp || (interp_ok && interp_name == "LINEAR") {
+							interpolation = .Linear
+						} else if interp_ok && interp_name == "STEP" {
+							interpolation = .Step
+						} else if interp_ok && interp_name == "CUBICSPLINE" {
+							interpolation = .CubicSpline
+						} else {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+
+						times, time_count, time_comps, times_err := gltf_accessor_f32(
+							doc,
+							input_index,
 						)
-						return .MalformedGltf if times_err == .None else times_err
+						if times_err != .None || time_comps != 1 {
+							if times != nil {
+								delete(times, doc.allocator)
+							}
+
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf if times_err == .None else times_err
+						}
+
+						output, output_count, out_comps, out_read_err := gltf_accessor_f32(
+							doc,
+							output_index,
+						)
+						if out_read_err != .None {
+							delete(times, doc.allocator)
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return out_read_err
+						}
+						if interpolation == .CubicSpline && output_count != time_count * 3 {
+							delete(times, doc.allocator)
+							delete(output, doc.allocator)
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+						anim.samplers[si] = {
+							times         = times,
+							output        = output,
+							components    = out_comps,
+							interpolation = interpolation,
+						}
+						if len(times) > 0 {
+							anim.duration = max(anim.duration, times[len(times) - 1])
+						}
 					}
 
-					output, output_count, out_comps, out_read_err := gltf_accessor_f32(
-						doc,
-						output_index,
-					)
-					if out_read_err != .None {
-						delete(times, doc.allocator)
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return out_read_err
+					anim.channels = make([]Gltf_Channel, len(channel_values), allocator)
+					written_channels := 0
+					for ci in 0 ..< len(channel_values) {
+						channel_obj, channel_ok := gltf_as_object(channel_values[ci])
+						if !channel_ok {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+
+						target_value, has_target := gltf_field(channel_obj, "target")
+						target, target_ok := gltf_as_object(target_value)
+						sampler_index, sampler_err := gltf_int_field(channel_obj, "sampler", -1)
+						node_index, node_err := gltf_int_field(target, "node", -1)
+						path_value, has_path := gltf_field(target, "path")
+						path_name, path_ok := path_value.(json.String)
+						if !has_target ||
+						   !target_ok ||
+						   sampler_err != .None ||
+						   node_err != .None ||
+						   sampler_index < 0 ||
+						   sampler_index >= len(anim.samplers) ||
+						   node_index < 0 ||
+						   node_index >= node_count ||
+						   !has_path ||
+						   !path_ok {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+
+						path: Gltf_Anim_Path
+						expected_comps := 3
+						switch path_name {
+						case "translation":
+							path = .Translation
+						case "rotation":
+							path = .Rotation
+							expected_comps = 4
+						case "scale":
+							path = .Scale
+						case "weights":
+							path = .Weights
+						case:
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+						if path != .Weights &&
+						   anim.samplers[sampler_index].components != expected_comps {
+							gltf_rigs_cleanup(
+								state,
+								parents,
+								rest_t,
+								rest_r,
+								rest_s,
+								rest_local,
+								anims,
+							)
+							return .MalformedGltf
+						}
+						anim.channels[written_channels] = {
+							sampler = sampler_index,
+							node    = node_index,
+							path    = path,
+						}
+						written_channels += 1
 					}
-					if interpolation == .CubicSpline && output_count != time_count * 3 {
-						delete(times, doc.allocator)
-						delete(output, doc.allocator)
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-					anim.samplers[si] = {
-						times         = times,
-						output        = output,
-						components    = out_comps,
-						interpolation = interpolation,
-					}
-					if len(times) > 0 {
-						anim.duration = max(anim.duration, times[len(times) - 1])
+
+					anim.channels = anim.channels[:written_channels]
+					if len(anim.channels) > 0 {
+						has_anim = true
 					}
 				}
-
-				anim.channels = make([]Gltf_Channel, len(channel_values), allocator)
-				written_channels := 0
-				for ci in 0 ..< len(channel_values) {
-					channel_obj, channel_ok := gltf_as_object(channel_values[ci])
-					if !channel_ok {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-
-					target_value, has_target := gltf_field(channel_obj, "target")
-					target, target_ok := gltf_as_object(target_value)
-					sampler_index, sampler_err := gltf_int_field(channel_obj, "sampler", -1)
-					node_index, node_err := gltf_int_field(target, "node", -1)
-					path_value, has_path := gltf_field(target, "path")
-					path_name, path_ok := path_value.(json.String)
-					if !has_target ||
-					   !target_ok ||
-					   sampler_err != .None ||
-					   node_err != .None ||
-					   sampler_index < 0 ||
-					   sampler_index >= len(anim.samplers) ||
-					   node_index < 0 ||
-					   node_index >= node_count ||
-					   !has_path ||
-					   !path_ok {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-
-					path: Gltf_Anim_Path
-					expected_comps := 3
-					switch path_name {
-					case "translation":
-						path = .Translation
-					case "rotation":
-						path = .Rotation
-						expected_comps = 4
-					case "scale":
-						path = .Scale
-					case "weights":
-						path = .Weights
-					case:
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-					if path != .Weights &&
-					   anim.samplers[sampler_index].components != expected_comps {
-						gltf_rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							&anim,
-						)
-						return .MalformedGltf
-					}
-					anim.channels[written_channels] = {
-						sampler = sampler_index,
-						node    = node_index,
-						path    = path,
-					}
-					written_channels += 1
-				}
-
-				anim.channels = anim.channels[:written_channels]
-				has_anim = len(anim.channels) > 0
 			}
 		}
 	}
 
 	max_weight_comps := 1
-	for channel in anim.channels {
-		if channel.path == .Weights {
-			max_weight_comps = max(max_weight_comps, anim.samplers[channel.sampler].components)
+	for a in anims {
+		for channel in a.channels {
+			if channel.path == .Weights {
+				max_weight_comps = max(max_weight_comps, a.samplers[channel.sampler].components)
+			}
 		}
 	}
 
@@ -1298,14 +1321,14 @@ gltf_build_rigs :: proc(
 	for skin_index in 0 ..< len(skins) {
 		skin, skin_obj_err := gltf_object_at(skins, skin_index)
 		if skin_obj_err != .None {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return skin_obj_err
 		}
 
 		joints_field, has_joints_field := gltf_field(skin, "joints")
 		joint_values, joints_ok := gltf_as_array(joints_field)
 		if !has_joints_field || !joints_ok || len(joint_values) == 0 {
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return .MalformedGltf
 		}
 
@@ -1314,7 +1337,7 @@ gltf_build_rigs :: proc(
 			jn, jn_ok := gltf_int(joint_values[j])
 			if !jn_ok || jn < 0 || jn >= node_count {
 				delete(joint_nodes, allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 			joint_nodes[j] = jn
@@ -1329,7 +1352,7 @@ gltf_build_rigs :: proc(
 		if ibm_err != .None {
 			delete(joint_nodes, allocator)
 			delete(ibms, allocator)
-			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+			gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 			return ibm_err
 		}
 		if ibm_index >= 0 {
@@ -1337,14 +1360,14 @@ gltf_build_rigs :: proc(
 			if ibm_read_err != .None {
 				delete(joint_nodes, allocator)
 				delete(ibms, allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return ibm_read_err
 			}
 			if ibm_count != len(joint_nodes) {
 				delete(joint_nodes, allocator)
 				delete(ibms, allocator)
 				delete(ibm_values, doc.allocator)
-				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, &anim)
+				gltf_rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 				return .MalformedGltf
 			}
 
@@ -1371,7 +1394,7 @@ gltf_build_rigs :: proc(
 		owner.rest_r = rest_r
 		owner.rest_s = rest_s
 		owner.rest_local = rest_local
-		owner.anim = anim
+		owner.anims = anims
 		owner.has_anim = has_anim
 		owner.owns_shared = true
 		for rig in state.rigs[1:] {
@@ -1380,7 +1403,7 @@ gltf_build_rigs :: proc(
 			rig.rest_r = rest_r
 			rig.rest_s = rest_s
 			rig.rest_local = rest_local
-			rig.anim = anim
+			rig.anims = anims
 			rig.has_anim = has_anim
 		}
 	}
