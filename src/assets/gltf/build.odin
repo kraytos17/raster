@@ -138,15 +138,7 @@ build_rigs :: proc(
 					sampler_values, samplers_ok := as_array(samplers_value)
 					channel_values, channels_ok := as_array(channels_value)
 					if !samplers_ok || !channels_ok {
-						rigs_cleanup(
-							state,
-							parents,
-							rest_t,
-							rest_r,
-							rest_s,
-							rest_local,
-							anims,
-						)
+						rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 						return .MalformedGltf
 					}
 
@@ -154,15 +146,7 @@ build_rigs :: proc(
 					for si in 0 ..< len(sampler_values) {
 						sampler_obj, sampler_ok := as_object(sampler_values[si])
 						if !sampler_ok {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 
@@ -172,15 +156,7 @@ build_rigs :: proc(
 						   output_err != .None ||
 						   input_index < 0 ||
 						   output_index < 0 {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 
@@ -194,36 +170,17 @@ build_rigs :: proc(
 						} else if interp_ok && interp_name == "CUBICSPLINE" {
 							interpolation = .CubicSpline
 						} else {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 
-						times, time_count, time_comps, times_err := accessor_f32(
-							doc,
-							input_index,
-						)
+						times, time_count, time_comps, times_err := accessor_f32(doc, input_index)
 						if times_err != .None || time_comps != 1 {
 							if times != nil {
 								delete(times, doc.allocator)
 							}
 
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf if times_err == .None else times_err
 						}
 
@@ -233,29 +190,13 @@ build_rigs :: proc(
 						)
 						if out_read_err != .None {
 							delete(times, doc.allocator)
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return out_read_err
 						}
 						if interpolation == .CubicSpline && output_count != time_count * 3 {
 							delete(times, doc.allocator)
 							delete(output, doc.allocator)
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 						anim.samplers[si] = {
@@ -274,15 +215,7 @@ build_rigs :: proc(
 					for ci in 0 ..< len(channel_values) {
 						channel_obj, channel_ok := as_object(channel_values[ci])
 						if !channel_ok {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 
@@ -302,15 +235,7 @@ build_rigs :: proc(
 						   node_index >= node_count ||
 						   !has_path ||
 						   !path_ok {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 
@@ -327,28 +252,12 @@ build_rigs :: proc(
 						case "weights":
 							path = .Weights
 						case:
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 						if path != .Weights &&
 						   anim.samplers[sampler_index].components != expected_comps {
-							rigs_cleanup(
-								state,
-								parents,
-								rest_t,
-								rest_r,
-								rest_s,
-								rest_local,
-								anims,
-							)
+							rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
 							return .MalformedGltf
 						}
 						anim.channels[written_channels] = {
@@ -816,6 +725,409 @@ read_morph_delta_vals :: proc(
 	return v, true, .None
 }
 
+@(private)
+build_skin_data :: proc(
+	state: ^Build_State,
+	attributes: json.Object,
+	skin_index: int,
+	vertex_count: int,
+) -> (
+	skin_mats: []vmath.Mat4,
+	ibms: []vmath.Mat4,
+	joint_values: []u32,
+	weight_values: []f32,
+	err: assets.Asset_Error,
+) {
+	doc := state.doc
+	// Static skinning: per-joint skin matrices (joint world x IBM), blended
+	// per vertex below. The mesh-node world transform does not apply.
+	joints_index, joints_err := int_field(attributes, "JOINTS_0", -1)
+	if joints_err != .None {
+		return nil, nil, nil, nil, joints_err
+	}
+
+	weights_index, weights_err := int_field(attributes, "WEIGHTS_0", -1)
+	if weights_err != .None {
+		return nil, nil, nil, nil, weights_err
+	}
+	if (joints_index >= 0) != (weights_index >= 0) {
+		return nil, nil, nil, nil, .MalformedGltf
+	}
+	if joints_index >= 0 {
+		if skin_index < 0 {
+			return nil, nil, nil, nil, .MalformedGltf
+		}
+
+		skins, skins_err := array_field(doc.root, "skins")
+		if skins_err != .None {
+			return nil, nil, nil, nil, skins_err
+		}
+
+		skin, skin_obj_err := object_at(skins, skin_index)
+		if skin_obj_err != .None {
+			return nil, nil, nil, nil, skin_obj_err
+		}
+
+		joints_field, has_joints_field := field(skin, "joints")
+		if !has_joints_field {
+			return nil, nil, nil, nil, .MalformedGltf
+		}
+
+		joint_nodes, joints_ok := as_array(joints_field)
+		if !joints_ok || len(joint_nodes) == 0 {
+			return nil, nil, nil, nil, .MalformedGltf
+		}
+
+		joint_node_indices := make([dynamic]int, 0, len(joint_nodes), context.temp_allocator)
+		for entry in joint_nodes {
+			jn, jn_ok := gltf_int(entry)
+			if !jn_ok || jn < 0 || jn >= len(state.node_worlds) {
+				return nil, nil, nil, nil, .MalformedGltf
+			}
+			append(&joint_node_indices, jn)
+		}
+
+		ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)
+		if ibm_err != .None {
+			return nil, nil, nil, nil, ibm_err
+		}
+		if ibm_index >= 0 {
+			ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
+			if ibm_read_err != .None {
+				return nil, nil, nil, nil, ibm_read_err
+			}
+			if ibm_count != len(joint_node_indices) {
+				delete(ibm_values, doc.allocator)
+				return nil, nil, nil, nil, .MalformedGltf
+			}
+			ibms = ibm_values
+		}
+
+		skin_mats = make([]vmath.Mat4, len(joint_node_indices), doc.allocator)
+		for j in 0 ..< len(joint_node_indices) {
+			ibm := ibms[j] if ibms != nil else vmath.identity()
+			skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
+		}
+
+		jv, jc, j_read_err := accessor_joints(doc, joints_index)
+		if j_read_err != .None || jc != vertex_count {
+			delete(skin_mats, doc.allocator)
+			if ibms != nil {
+				delete(ibms, doc.allocator)
+			}
+			if jv != nil {
+				delete(jv, doc.allocator)
+			}
+			if j_read_err != .None {
+				return nil, nil, nil, nil, j_read_err
+			}
+			return nil, nil, nil, nil, .MalformedGltf
+		}
+
+		joint_values = jv
+		wv, wc, w_comps, w_read_err := accessor_f32(doc, weights_index)
+		if w_read_err != .None || w_comps != 4 || wc != vertex_count {
+			delete(skin_mats, doc.allocator)
+			if ibms != nil {
+				delete(ibms, doc.allocator)
+			}
+
+			delete(joint_values, doc.allocator)
+			if wv != nil {
+				delete(wv, doc.allocator)
+			}
+			if w_read_err != .None {
+				return nil, nil, nil, nil, w_read_err
+			}
+			return nil, nil, nil, nil, .MalformedGltf
+		}
+		weight_values = wv
+	}
+	return skin_mats, ibms, joint_values, weight_values, .None
+}
+
+@(private)
+Prim_Vertex_Ctx :: struct {
+	state:            ^Build_State,
+	vertex_count:     int,
+	world:            vmath.Mat4,
+	positions:        []f32,
+	normals:          []f32,
+	tangents:         []f32,
+	uvs:              []f32,
+	uv1s:             []f32,
+	colors:           []f32,
+	color_components: int,
+	has_normals:      bool,
+	has_uvs:          bool,
+	has_uv1s:         bool,
+	has_tangents:     bool,
+	skin_mats:        []vmath.Mat4,
+	joint_values:     []u32,
+	weight_values:    []f32,
+	normal_rows:      [3]vmath.Vec3,
+	determinant:      f32,
+	bind_pos_src:     []f32,
+	bind_norm_src:    []f32,
+	bind_tan_src:     []f32,
+	bind_uv_src:      []f32,
+	bind_uv1_src:     []f32,
+	bind_color_src:   []f32,
+}
+
+@(private)
+append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> assets.Asset_Error {
+	state := ctx.state
+	for vertex in 0 ..< ctx.vertex_count {
+		src := vertex * 3
+		transform := ctx.world
+		skin_weights: [4]f32
+		if ctx.skin_mats != nil {
+			sum: f32
+			for c in 0 ..< 4 {
+				sum += ctx.weight_values[vertex * 4 + c]
+			}
+			if !(sum > 0) || sum > 1e30 {
+				return .MalformedGltf
+			}
+
+			blended: vmath.Mat4
+			for c in 0 ..< 4 {
+				joint := ctx.joint_values[vertex * 4 + c]
+				if int(joint) >= len(ctx.skin_mats) {
+					return .MalformedGltf
+				}
+
+				w := ctx.weight_values[vertex * 4 + c] / sum
+				skin_weights[c] = w
+				if w == 0 {
+					continue
+				}
+
+				m := ctx.skin_mats[joint]
+				for col in 0 ..< 4 {
+					for row in 0 ..< 4 {
+						blended[col][row] += m[col][row] * w
+					}
+				}
+			}
+			transform = blended
+		}
+
+		p := vmath.mul_mat_vec(
+			transform,
+			{ctx.positions[src], ctx.positions[src + 1], ctx.positions[src + 2], 1},
+		)
+		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
+		if ctx.has_uvs {
+			append(&state.mesh.uvs, vmath.Vec2{ctx.uvs[vertex * 2], ctx.uvs[vertex * 2 + 1]})
+			append(
+				&state.bind_uvs,
+				vmath.Vec2{ctx.bind_uv_src[vertex * 2], ctx.bind_uv_src[vertex * 2 + 1]},
+			)
+		} else {
+			append(&state.mesh.uvs, vmath.Vec2{0, 0})
+			append(&state.bind_uvs, vmath.Vec2{0, 0})
+		}
+		if ctx.has_uv1s {
+			append(&state.mesh.uv1s, vmath.Vec2{ctx.uv1s[vertex * 2], ctx.uv1s[vertex * 2 + 1]})
+			append(
+				&state.bind_uv1s,
+				vmath.Vec2{ctx.bind_uv1_src[vertex * 2], ctx.bind_uv1_src[vertex * 2 + 1]},
+			)
+		} else {
+			append(&state.mesh.uv1s, vmath.Vec2{0, 0})
+			append(&state.bind_uv1s, vmath.Vec2{0, 0})
+		}
+		if ctx.has_normals {
+			n := vmath.Vec3{ctx.normals[src], ctx.normals[src + 1], ctx.normals[src + 2]}
+			transformed: vmath.Vec3
+			if ctx.skin_mats != nil {
+				t := vmath.mul_mat_vec(transform, {n.x, n.y, n.z, 0})
+				transformed = {t.x, t.y, t.z}
+			} else {
+				transformed = vmath.Vec3 {
+					vmath.dot(ctx.normal_rows[0], n),
+					vmath.dot(ctx.normal_rows[1], n),
+					vmath.dot(ctx.normal_rows[2], n),
+				}
+			}
+			append(&state.mesh.normals, vmath.normalize(transformed))
+		} else {
+			append(&state.mesh.normals, vmath.Vec3{0, 0, 1})
+		}
+		if ctx.has_tangents {
+			t_src := vertex * 4
+			tangent := vmath.Vec3 {
+				ctx.tangents[t_src],
+				ctx.tangents[t_src + 1],
+				ctx.tangents[t_src + 2],
+			}
+
+			transformed := vmath.mul_mat_vec(transform, {tangent.x, tangent.y, tangent.z, 0})
+			handedness := ctx.tangents[t_src + 3]
+			if ctx.skin_mats == nil && ctx.determinant < 0 {
+				handedness = -handedness
+			}
+
+			nt := vmath.normalize(vmath.Vec3{transformed.x, transformed.y, transformed.z})
+			append(&state.mesh.tangents, vmath.Vec4{nt.x, nt.y, nt.z, handedness})
+		}
+		if ctx.colors != nil {
+			c_src := vertex * ctx.color_components
+			alpha := ctx.colors[c_src + 3] if ctx.color_components == 4 else f32(1)
+			base_alpha := ctx.bind_color_src[c_src + 3] if ctx.color_components == 4 else f32(1)
+			append(
+				&state.mesh.colors,
+				vmath.Vec4{ctx.colors[c_src], ctx.colors[c_src + 1], ctx.colors[c_src + 2], alpha},
+			)
+			append(
+				&state.bind_colors,
+				vmath.Vec4 {
+					ctx.bind_color_src[c_src],
+					ctx.bind_color_src[c_src + 1],
+					ctx.bind_color_src[c_src + 2],
+					base_alpha,
+				},
+			)
+		} else {
+			append(&state.mesh.colors, vmath.Vec4{1, 1, 1, 1})
+			append(&state.bind_colors, vmath.Vec4{1, 1, 1, 1})
+		}
+
+		// Bind-pose mirrors (raw local space) for animation re-skinning.
+		append(
+			&state.bind_positions,
+			vmath.Vec3 {
+				ctx.bind_pos_src[src],
+				ctx.bind_pos_src[src + 1],
+				ctx.bind_pos_src[src + 2],
+			},
+		)
+		if ctx.has_normals {
+			append(
+				&state.bind_normals,
+				vmath.Vec3 {
+					ctx.bind_norm_src[src],
+					ctx.bind_norm_src[src + 1],
+					ctx.bind_norm_src[src + 2],
+				},
+			)
+		} else {
+			append(&state.bind_normals, vmath.Vec3{0, 0, 1})
+		}
+		if ctx.has_tangents {
+			bt_src := vertex * 4
+			append(
+				&state.bind_tangents,
+				vmath.Vec4 {
+					ctx.bind_tan_src[bt_src],
+					ctx.bind_tan_src[bt_src + 1],
+					ctx.bind_tan_src[bt_src + 2],
+					ctx.bind_tan_src[bt_src + 3],
+				},
+			)
+		} else {
+			append(&state.bind_tangents, vmath.Vec4{1, 0, 0, 1})
+		}
+		if ctx.skin_mats != nil {
+			for c in 0 ..< 4 {
+				append(&state.bind_joints, ctx.joint_values[vertex * 4 + c])
+				append(&state.bind_weights, skin_weights[c])
+			}
+		} else {
+			for c in 0 ..< 4 {
+				append(&state.bind_joints, 0)
+				append(&state.bind_weights, f32(1) if c == 0 else f32(0))
+			}
+		}
+	}
+	return .None
+}
+
+@(private)
+primitive_variant_materials :: proc(
+	state: ^Build_State,
+	primitive: json.Object,
+) -> (
+	variant_materials: []int,
+	err: assets.Asset_Error,
+) {
+	variant_count := 0
+	if root_ext_value, has_root_ext := field(state.doc.root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
+			   has_root_pl {
+				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := field(root_pl_obj, "variants");
+					   has_variants {
+						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
+							variant_count = len(variants_arr)
+						}
+					}
+				}
+			}
+		}
+	}
+	if variant_count > 0 {
+		variant_materials = make([]int, variant_count, context.temp_allocator)
+		for vi in 0 ..< variant_count {
+			variant_materials[vi] = -1
+		}
+
+		materials_count := 0
+		if mats, mats_err := array_field(state.doc.root, "materials"); mats_err == .None {
+			materials_count = len(mats)
+		}
+		if prim_ext_value, has_prim_ext := field(primitive, "extensions"); has_prim_ext {
+			prim_ext_obj, prim_ext_ok := as_object(prim_ext_value)
+			if !prim_ext_ok {
+				return nil, .MalformedGltf
+			}
+			if prim_pl_value, has_prim_pl := field(prim_ext_obj, "KHR_materials_variants");
+			   has_prim_pl {
+				prim_pl_obj, prim_pl_ok := as_object(prim_pl_value)
+				if !prim_pl_ok {
+					return nil, .MalformedGltf
+				}
+				if mappings_value, has_mappings := field(prim_pl_obj, "mappings"); has_mappings {
+					mappings, mappings_ok := as_array(mappings_value)
+					if !mappings_ok {
+						return nil, .MalformedGltf
+					}
+					for mapping_value in mappings {
+						mapping, mapping_ok := as_object(mapping_value)
+						if !mapping_ok {
+							return nil, .MalformedGltf
+						}
+
+						mat_idx, mat_idx_err := int_field(mapping, "material", -1)
+						if mat_idx_err != .None {
+							return nil, mat_idx_err
+						}
+
+						var_idx, var_idx_err := int_field(mapping, "variant", -1)
+						if var_idx_err != .None {
+							return nil, var_idx_err
+						}
+						if mat_idx < 0 ||
+						   mat_idx >= materials_count ||
+						   var_idx < 0 ||
+						   var_idx >= variant_count {
+							return nil, .MalformedGltf
+						}
+						if variant_materials[var_idx] >= 0 {
+							return nil, .MalformedGltf
+						}
+						variant_materials[var_idx] = mat_idx
+					}
+				}
+			}
+		}
+	}
+	return variant_materials, .None
+}
+
 append_primitive :: proc(
 	state: ^Build_State,
 	primitive: json.Object,
@@ -862,55 +1174,25 @@ append_primitive :: proc(
 		return .MalformedGltf
 	}
 
-	get_optional :: proc(
-		state: ^Build_State,
-		attributes: json.Object,
-		name: string,
-		components: int,
-		raw_integers := false,
-	) -> (
-		values: []f32,
-		present: bool,
-		err: assets.Asset_Error,
-	) {
-		index, index_err := int_field(attributes, name, -1)
-		if index_err != .None {
-			return nil, false, index_err
-		}
-		if index < 0 {
-			return nil, false, .None
-		}
-
-		vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers)
-		if acc_err != .None {
-			return nil, false, acc_err
-		}
-		if comps != components {
-			delete(vals, state.doc.allocator)
-			return nil, false, .MalformedGltf
-		}
-		return vals, true, .None
-	}
-
-	normals, has_normals, normals_err := get_optional(state, attributes, "NORMAL", 3)
+	normals, has_normals, normals_err := accessor_optional(state, attributes, "NORMAL", 3)
 	if normals_err != .None {
 		return normals_err
 	}
 	defer if has_normals { delete(normals, doc.allocator) }
 
-	uvs, has_uvs, uvs_err := get_optional(state, attributes, "TEXCOORD_0", 2, true)
+	uvs, has_uvs, uvs_err := accessor_optional(state, attributes, "TEXCOORD_0", 2, true)
 	if uvs_err != .None {
 		return uvs_err
 	}
 	defer if has_uvs { delete(uvs, doc.allocator) }
 
-	uv1s, has_uv1s, uv1s_err := get_optional(state, attributes, "TEXCOORD_1", 2, true)
+	uv1s, has_uv1s, uv1s_err := accessor_optional(state, attributes, "TEXCOORD_1", 2, true)
 	if uv1s_err != .None {
 		return uv1s_err
 	}
 	defer if has_uv1s { delete(uv1s, doc.allocator) }
 
-	tangents, has_tangents, tangents_err := get_optional(state, attributes, "TANGENT", 4)
+	tangents, has_tangents, tangents_err := accessor_optional(state, attributes, "TANGENT", 4)
 	if tangents_err != .None {
 		return tangents_err
 	}
@@ -939,115 +1221,14 @@ append_primitive :: proc(
 	}
 	defer if colors != nil { delete(colors, doc.allocator) }
 
-	// Static skinning: per-joint skin matrices (joint world x IBM), blended
-	// per vertex below. The mesh-node world transform does not apply.
-	skin_mats: []vmath.Mat4
-	ibms: []vmath.Mat4
-	joint_values: []u32
-	weight_values: []f32
-	{
-		joints_index, joints_err := int_field(attributes, "JOINTS_0", -1)
-		if joints_err != .None {
-			return joints_err
-		}
-
-		weights_index, weights_err := int_field(attributes, "WEIGHTS_0", -1)
-		if weights_err != .None {
-			return weights_err
-		}
-		if (joints_index >= 0) != (weights_index >= 0) {
-			return .MalformedGltf
-		}
-		if joints_index >= 0 {
-			if skin_index < 0 {
-				return .MalformedGltf
-			}
-
-			skins, skins_err := array_field(doc.root, "skins")
-			if skins_err != .None {
-				return skins_err
-			}
-
-			skin, skin_obj_err := object_at(skins, skin_index)
-			if skin_obj_err != .None {
-				return skin_obj_err
-			}
-
-			joints_field, has_joints_field := field(skin, "joints")
-			if !has_joints_field {
-				return .MalformedGltf
-			}
-
-			joint_nodes, joints_ok := as_array(joints_field)
-			if !joints_ok || len(joint_nodes) == 0 {
-				return .MalformedGltf
-			}
-
-			joint_node_indices := make([dynamic]int, 0, len(joint_nodes), context.temp_allocator)
-			for entry in joint_nodes {
-				jn, jn_ok := gltf_int(entry)
-				if !jn_ok || jn < 0 || jn >= len(state.node_worlds) {
-					return .MalformedGltf
-				}
-				append(&joint_node_indices, jn)
-			}
-
-			ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)
-			if ibm_err != .None {
-				return ibm_err
-			}
-			if ibm_index >= 0 {
-				ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
-				if ibm_read_err != .None {
-					return ibm_read_err
-				}
-				if ibm_count != len(joint_node_indices) {
-					delete(ibm_values, doc.allocator)
-					return .MalformedGltf
-				}
-				ibms = ibm_values
-			}
-
-			skin_mats = make([]vmath.Mat4, len(joint_node_indices), doc.allocator)
-			for j in 0 ..< len(joint_node_indices) {
-				ibm := ibms[j] if ibms != nil else vmath.identity()
-				skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
-			}
-
-			jv, jc, j_read_err := accessor_joints(doc, joints_index)
-			if j_read_err != .None || jc != vertex_count {
-				delete(skin_mats, doc.allocator)
-				if ibms != nil {
-					delete(ibms, doc.allocator)
-				}
-				if jv != nil {
-					delete(jv, doc.allocator)
-				}
-				if j_read_err != .None {
-					return j_read_err
-				}
-				return .MalformedGltf
-			}
-
-			joint_values = jv
-			wv, wc, w_comps, w_read_err := accessor_f32(doc, weights_index)
-			if w_read_err != .None || w_comps != 4 || wc != vertex_count {
-				delete(skin_mats, doc.allocator)
-				if ibms != nil {
-					delete(ibms, doc.allocator)
-				}
-
-				delete(joint_values, doc.allocator)
-				if wv != nil {
-					delete(wv, doc.allocator)
-				}
-				if w_read_err != .None {
-					return w_read_err
-				}
-				return .MalformedGltf
-			}
-			weight_values = wv
-		}
+	skin_mats, ibms, joint_values, weight_values, skin_err := build_skin_data(
+		state,
+		attributes,
+		skin_index,
+		vertex_count,
+	)
+	if skin_err != .None {
+		return skin_err
 	}
 	defer if skin_mats != nil { delete(skin_mats, doc.allocator) }
 	defer if ibms != nil { delete(ibms, doc.allocator) }
@@ -1087,6 +1268,7 @@ append_primitive :: proc(
 	if morph_err != .None {
 		return morph_err
 	}
+
 	prim_morph_count := morph_result.count
 	prim_morph_start := morph_result.start
 	prim_morph_normals_complete := morph_result.normals_complete
@@ -1100,163 +1282,41 @@ append_primitive :: proc(
 	bind_uv_src := morph_result.bind_uv
 	bind_uv1_src := morph_result.bind_uv1
 	bind_color_src := morph_result.bind_color
-
 	normal_rows, determinant := normal_matrix(world)
 	if skin_mats == nil && determinant == 0 {
 		return .UnsupportedGltf
 	}
 
 	base := len(state.mesh.positions)
-	for vertex in 0 ..< vertex_count {
-		src := vertex * 3
-		transform := world
-		skin_weights: [4]f32
-		if skin_mats != nil {
-			sum: f32
-			for c in 0 ..< 4 {
-				sum += weight_values[vertex * 4 + c]
-			}
-			if !(sum > 0) || sum > 1e30 {
-				return .MalformedGltf
-			}
-
-			blended: vmath.Mat4
-			for c in 0 ..< 4 {
-				joint := joint_values[vertex * 4 + c]
-				if int(joint) >= len(skin_mats) {
-					return .MalformedGltf
-				}
-
-				w := weight_values[vertex * 4 + c] / sum
-				skin_weights[c] = w
-				if w == 0 {
-					continue
-				}
-
-				m := skin_mats[joint]
-				for col in 0 ..< 4 {
-					for row in 0 ..< 4 {
-						blended[col][row] += m[col][row] * w
-					}
-				}
-			}
-			transform = blended
-		}
-
-		p := vmath.mul_mat_vec(
-			transform,
-			{positions[src], positions[src + 1], positions[src + 2], 1},
-		)
-		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
-		if has_uvs {
-			append(&state.mesh.uvs, vmath.Vec2{uvs[vertex * 2], uvs[vertex * 2 + 1]})
-			append(
-				&state.bind_uvs,
-				vmath.Vec2{bind_uv_src[vertex * 2], bind_uv_src[vertex * 2 + 1]},
-			)
-		} else {
-			append(&state.mesh.uvs, vmath.Vec2{0, 0})
-			append(&state.bind_uvs, vmath.Vec2{0, 0})
-		}
-		if has_uv1s {
-			append(&state.mesh.uv1s, vmath.Vec2{uv1s[vertex * 2], uv1s[vertex * 2 + 1]})
-			append(
-				&state.bind_uv1s,
-				vmath.Vec2{bind_uv1_src[vertex * 2], bind_uv1_src[vertex * 2 + 1]},
-			)
-		} else {
-			append(&state.mesh.uv1s, vmath.Vec2{0, 0})
-			append(&state.bind_uv1s, vmath.Vec2{0, 0})
-		}
-		if has_normals {
-			n := vmath.Vec3{normals[src], normals[src + 1], normals[src + 2]}
-			transformed: vmath.Vec3
-			if skin_mats != nil {
-				t := vmath.mul_mat_vec(transform, {n.x, n.y, n.z, 0})
-				transformed = {t.x, t.y, t.z}
-			} else {
-				transformed = vmath.Vec3 {
-					vmath.dot(normal_rows[0], n),
-					vmath.dot(normal_rows[1], n),
-					vmath.dot(normal_rows[2], n),
-				}
-			}
-			append(&state.mesh.normals, vmath.normalize(transformed))
-		} else {
-			append(&state.mesh.normals, vmath.Vec3{0, 0, 1})
-		}
-		if has_tangents {
-			t_src := vertex * 4
-			tangent := vmath.Vec3{tangents[t_src], tangents[t_src + 1], tangents[t_src + 2]}
-			transformed := vmath.mul_mat_vec(transform, {tangent.x, tangent.y, tangent.z, 0})
-			handedness := tangents[t_src + 3]
-			if skin_mats == nil && determinant < 0 {
-				handedness = -handedness
-			}
-
-			nt := vmath.normalize(vmath.Vec3{transformed.x, transformed.y, transformed.z})
-			append(&state.mesh.tangents, vmath.Vec4{nt.x, nt.y, nt.z, handedness})
-		}
-		if colors != nil {
-			c_src := vertex * color_components
-			alpha := colors[c_src + 3] if color_components == 4 else f32(1)
-			base_alpha := bind_color_src[c_src + 3] if color_components == 4 else f32(1)
-			append(
-				&state.mesh.colors,
-				vmath.Vec4{colors[c_src], colors[c_src + 1], colors[c_src + 2], alpha},
-			)
-			append(
-				&state.bind_colors,
-				vmath.Vec4 {
-					bind_color_src[c_src],
-					bind_color_src[c_src + 1],
-					bind_color_src[c_src + 2],
-					base_alpha,
-				},
-			)
-		} else {
-			append(&state.mesh.colors, vmath.Vec4{1, 1, 1, 1})
-			append(&state.bind_colors, vmath.Vec4{1, 1, 1, 1})
-		}
-
-		// Bind-pose mirrors (raw local space) for animation re-skinning.
-		append(
-			&state.bind_positions,
-			vmath.Vec3{bind_pos_src[src], bind_pos_src[src + 1], bind_pos_src[src + 2]},
-		)
-		if has_normals {
-			append(
-				&state.bind_normals,
-				vmath.Vec3{bind_norm_src[src], bind_norm_src[src + 1], bind_norm_src[src + 2]},
-			)
-		} else {
-			append(&state.bind_normals, vmath.Vec3{0, 0, 1})
-		}
-		if has_tangents {
-			bt_src := vertex * 4
-			append(
-				&state.bind_tangents,
-				vmath.Vec4 {
-					bind_tan_src[bt_src],
-					bind_tan_src[bt_src + 1],
-					bind_tan_src[bt_src + 2],
-					bind_tan_src[bt_src + 3],
-				},
-			)
-		} else {
-			append(&state.bind_tangents, vmath.Vec4{1, 0, 0, 1})
-		}
-		if skin_mats != nil {
-			for c in 0 ..< 4 {
-				append(&state.bind_joints, joint_values[vertex * 4 + c])
-				append(&state.bind_weights, skin_weights[c])
-			}
-		} else {
-			for c in 0 ..< 4 {
-				append(&state.bind_joints, 0)
-				append(&state.bind_weights, f32(1) if c == 0 else f32(0))
-			}
-		}
+	vert_ctx := Prim_Vertex_Ctx {
+		state            = state,
+		vertex_count     = vertex_count,
+		world            = world,
+		positions        = positions,
+		normals          = normals,
+		tangents         = tangents,
+		uvs              = uvs,
+		uv1s             = uv1s,
+		colors           = colors,
+		color_components = color_components,
+		has_normals      = has_normals,
+		has_uvs          = has_uvs,
+		has_uv1s         = has_uv1s,
+		has_tangents     = has_tangents,
+		skin_mats        = skin_mats,
+		joint_values     = joint_values,
+		weight_values    = weight_values,
+		normal_rows      = normal_rows,
+		determinant      = determinant,
+		bind_pos_src     = bind_pos_src,
+		bind_norm_src    = bind_norm_src,
+		bind_tan_src     = bind_tan_src,
+		bind_uv_src      = bind_uv_src,
+		bind_uv1_src     = bind_uv1_src,
+		bind_color_src   = bind_color_src,
+	}
+	if vert_err := append_primitive_vertices(&vert_ctx); vert_err != .None {
+		return vert_err
 	}
 	if !has_normals {
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
@@ -1282,81 +1342,9 @@ append_primitive :: proc(
 		return material_err
 	}
 
-	variant_count := 0
-	if root_ext_value, has_root_ext := field(state.doc.root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
-			   has_root_pl {
-				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := field(root_pl_obj, "variants");
-					   has_variants {
-						if variants_arr, variants_ok := as_array(variants_value);
-						   variants_ok {
-							variant_count = len(variants_arr)
-						}
-					}
-				}
-			}
-		}
-	}
-
-	variant_materials: []int
-	if variant_count > 0 {
-		variant_materials = make([]int, variant_count, context.temp_allocator)
-		for vi in 0 ..< variant_count {
-			variant_materials[vi] = -1
-		}
-
-		materials_count := 0
-		if mats, mats_err := array_field(state.doc.root, "materials"); mats_err == .None {
-			materials_count = len(mats)
-		}
-		if prim_ext_value, has_prim_ext := field(primitive, "extensions"); has_prim_ext {
-			prim_ext_obj, prim_ext_ok := as_object(prim_ext_value)
-			if !prim_ext_ok {
-				return .MalformedGltf
-			}
-			if prim_pl_value, has_prim_pl := field(prim_ext_obj, "KHR_materials_variants");
-			   has_prim_pl {
-				prim_pl_obj, prim_pl_ok := as_object(prim_pl_value)
-				if !prim_pl_ok {
-					return .MalformedGltf
-				}
-				if mappings_value, has_mappings := field(prim_pl_obj, "mappings");
-				   has_mappings {
-					mappings, mappings_ok := as_array(mappings_value)
-					if !mappings_ok {
-						return .MalformedGltf
-					}
-					for mapping_value in mappings {
-						mapping, mapping_ok := as_object(mapping_value)
-						if !mapping_ok {
-							return .MalformedGltf
-						}
-
-						mat_idx, mat_idx_err := int_field(mapping, "material", -1)
-						if mat_idx_err != .None {
-							return mat_idx_err
-						}
-
-						var_idx, var_idx_err := int_field(mapping, "variant", -1)
-						if var_idx_err != .None {
-							return var_idx_err
-						}
-						if mat_idx < 0 ||
-						   mat_idx >= materials_count ||
-						   var_idx < 0 ||
-						   var_idx >= variant_count {
-							return .MalformedGltf
-						}
-						if variant_materials[var_idx] >= 0 {
-							return .MalformedGltf
-						}
-						variant_materials[var_idx] = mat_idx
-					}
-				}
-			}
-		}
+	variant_materials, variant_err := primitive_variant_materials(state, primitive)
+	if variant_err != .None {
+		return variant_err
 	}
 	append(
 		&state.records,

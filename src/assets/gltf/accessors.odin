@@ -630,3 +630,34 @@ accessor_mat4s :: proc(
 	}
 	return values, count_value, .None
 }
+
+@(private)
+accessor_optional :: proc(
+	state: ^Build_State,
+	attributes: json.Object,
+	name: string,
+	components: int,
+	raw_integers := false,
+) -> (
+	values: []f32,
+	present: bool,
+	err: assets.Asset_Error,
+) {
+	index, index_err := int_field(attributes, name, -1)
+	if index_err != .None {
+		return nil, false, index_err
+	}
+	if index < 0 {
+		return nil, false, .None
+	}
+
+	vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers)
+	if acc_err != .None {
+		return nil, false, acc_err
+	}
+	if comps != components {
+		delete(vals, state.doc.allocator)
+		return nil, false, .MalformedGltf
+	}
+	return vals, true, .None
+}
