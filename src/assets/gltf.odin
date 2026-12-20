@@ -3023,6 +3023,7 @@ gltf_load_texture :: proc(
 	wrap_s, wrap_t := memory.Texture_Wrap.Repeat, memory.Texture_Wrap.Repeat
 	mag_filter := memory.Texture_Filter.Linear
 	min_filter := memory.Texture_Min_Filter.Linear_Mipmap_Linear
+	anisotropy := f32(1)
 	sampler_index, sampler_err := gltf_int_field(texture_obj, "sampler", -1)
 	if sampler_err != .None {
 		return {}, sampler_err
@@ -3082,6 +3083,12 @@ gltf_load_texture :: proc(
 		case:
 			return {}, .MalformedGltf
 		}
+
+		aniso_value, aniso_err := gltf_int_field(sampler_obj, "anisotropy", 1)
+		if aniso_err != .None {
+			return {}, aniso_err
+		}
+		anisotropy = clamp(f32(aniso_value), 1, 16)
 	}
 
 	data, owned, bytes_err := gltf_image_bytes(doc, source_index)
@@ -3180,6 +3187,7 @@ gltf_load_texture :: proc(
 	tex.wrap_t = wrap_t
 	tex.mag_filter = mag_filter
 	tex.min_filter = min_filter
+	tex.anisotropy = anisotropy
 	return tex, .None
 }
 

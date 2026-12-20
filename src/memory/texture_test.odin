@@ -233,6 +233,109 @@ test_filter_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_anisotropy_one_matches_isotropic :: proc(t: ^testing.T) {
+	pixels: [16]u32
+	for i in 0 ..< 16 {
+		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
+	}
+	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
+	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
+	derivs := Quad_Derivatives {
+		duv_dx = {0.3, 0.1},
+		duv_dy = {0.05, 0.4},
+	}
+	for space in ([2]Texture_Color_Space{.Encoded_Bytes, .Srgb}) {
+		tex, err := texture_init(4, 4, pixels[:], .Tiled_4x4, space)
+		testing.expect_value(t, err, Texture_Error.None)
+		defer texture_destroy(&tex)
+
+		lod := mip_lod(derivs, 4, 4)
+		for value in ([2]f32{1, 0}) {
+			tex.anisotropy = value
+			rgb := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
+			ref_rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, lod)
+			packed := texture_sample_trilinear_quad4_aniso(&tex, u, v, derivs)
+			ref_packed := texture_sample_trilinear_quad4(&tex, u, v, lod)
+			for lane in 0 ..< 4 {
+				testing.expect_value(t, rgb[lane], ref_rgb[lane])
+				testing.expect_value(t, packed[lane], ref_packed[lane])
+			}
+		}
+	}
+}
+
+@(test)
+test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
+	pixels: [16]u32
+	for i in 0 ..< 16 {
+		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
+	}
+	tex, err := texture_init(4, 4, pixels[:], .Tiled_4x4, .Encoded_Bytes)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+	tex.anisotropy = 16
+
+	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
+	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
+	derivs := Quad_Derivatives {
+		duv_dx = {0.25, 0},
+		duv_dy = {0, 0.001},
+	}
+	got := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
+
+	expected: [4]vmath.Vec3f
+	for i in 0 ..< 16 {
+		off_x := ((f32(i) + 0.5) / 16 - 0.5) * 0.25
+		u_off: [4]f32
+		for lane in 0 ..< 4 {
+			u_off[lane] = u[lane] + off_x
+		}
+		s := texture_sample_trilinear_rgb_quad4(&tex, u_off, v, 0)
+		for lane in 0 ..< 4 {
+			expected[lane] += s[lane]
+		}
+	}
+	for lane in 0 ..< 4 {
+		expected[lane] *= 1.0 / 16
+		testing.expect_value(t, got[lane], expected[lane])
+	}
+
+	iso := texture_sample_trilinear_rgb_quad4(&tex, u, v, mip_lod(derivs, 4, 4))
+	differs := false
+	for lane in 0 ..< 4 {
+		if got[lane] != iso[lane] {
+			differs = true
+		}
+	}
+	testing.expect(t, differs, "anisotropic taps differ from isotropic sample")
+}
+
+@(test)
+test_anisotropy_ineligible_filters_fall_back :: proc(t: ^testing.T) {
+	pixels: [16]u32
+	for i in 0 ..< 16 {
+		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
+	}
+	tex, err := texture_init(4, 4, pixels[:], .Tiled_4x4, .Encoded_Bytes)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+	tex.anisotropy = 16
+	tex.mag_filter = .Nearest
+
+	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
+	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
+	derivs := Quad_Derivatives {
+		duv_dx = {0.3, 0.1},
+		duv_dy = {0.05, 0.4},
+	}
+	got := texture_sample_trilinear_rgb_quad4_aniso(&tex, u, v, derivs)
+	ref := texture_sample_trilinear_rgb_quad4(&tex, u, v, mip_lod(derivs, 4, 4))
+	for lane in 0 ..< 4 {
+		testing.expect_value(t, got[lane], ref[lane])
+	}
+}
+
+@(test)
 test_srgb_transfer_functions_pin_reference_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, srgb_to_linear(0), f32(0))
 	testing.expect(

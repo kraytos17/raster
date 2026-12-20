@@ -2636,6 +2636,42 @@ test_gltf_sampler_wrap_modes :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_gltf_sampler_anisotropy :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	base_json := triangle_json(len(bin), len(png), "", "")
+	plain := strings_replace(
+		base_json,
+		`"textures":[{"source":0}],`,
+		`"textures":[{"source":0,"sampler":0}],"samplers":[{"anisotropy":8}],`,
+	)
+	glb := build_glb(plain, bin)
+	defer delete(glb)
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, submeshes[0].material.base_color_texture.anisotropy, f32(8))
+
+	clamped := strings_replace(plain, `"anisotropy":8`, `"anisotropy":99`)
+	clamped_glb := build_glb(clamped, bin)
+	defer delete(clamped_glb)
+	clamped_subs, clamped_err := parse_gltf_bytes(clamped_glb, ".")
+	testing.expect_value(t, clamped_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&clamped_subs)
+	testing.expect_value(t, clamped_subs[0].material.base_color_texture.anisotropy, f32(16))
+
+	default_glb := build_glb(base_json, bin)
+	defer delete(default_glb)
+	default_subs, default_err := parse_gltf_bytes(default_glb, ".")
+	testing.expect_value(t, default_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&default_subs)
+	testing.expect_value(t, default_subs[0].material.base_color_texture.anisotropy, f32(1))
+}
+
+@(test)
 test_gltf_sampler_filter_modes :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)
 	defer delete(png)

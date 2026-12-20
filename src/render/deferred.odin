@@ -466,7 +466,7 @@ shade_deferred_pbr_tile :: proc(
 					visible_mask  = group_mask[g],
 				}
 
-				lod, mr_lod, normal_lod := pbr_quad_lods(shader, group_uvs[g])
+				derivatives := memory.quad_derivatives(group_uvs[g])
 				store_pbr_quad(
 					fb.color,
 					fb.hdr,
@@ -476,9 +476,7 @@ shade_deferred_pbr_tile :: proc(
 					quad_x,
 					quad_y,
 					&grouped,
-					lod,
-					mr_lod,
-					normal_lod,
+					derivatives,
 				)
 			}
 		}

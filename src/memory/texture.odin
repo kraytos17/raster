@@ -65,6 +65,7 @@ Texture2D :: struct {
 	wrap_t:      Texture_Wrap,
 	mag_filter:  Texture_Filter,
 	min_filter:  Texture_Min_Filter,
+	anisotropy:  f32,
 	allocator:   mem.Allocator,
 }
 
@@ -673,6 +674,45 @@ mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: in
 	return max(cm.log2(max(rho, 1)), 0)
 }
 
+// Anisotropic tap plan for one quad footprint. Ineligible textures (the
+// common case) fall back to the plain trilinear entries bit-exactly.
+@(private)
+aniso_plan :: proc(
+	tex: ^Texture2D,
+	derivatives: Quad_Derivatives,
+) -> (
+	eligible: bool,
+	taps: int,
+	lod_tap: f32,
+	major_duv: vmath.Vec2f,
+) {
+	if tex.anisotropy <= 1 ||
+	   tex.mag_filter == .Nearest ||
+	   tex.min_filter != .Linear_Mipmap_Linear {
+		return false, 1, 0, {}
+	}
+	if len(tex.levels) == 0 {
+		return false, 1, 0, {}
+	}
+
+	w := f32(tex.levels[0].width)
+	h := f32(tex.levels[0].height)
+	ddx_x := derivatives.duv_dx.x * w
+	ddx_y := derivatives.duv_dx.y * h
+	ddy_x := derivatives.duv_dy.x * w
+	ddy_y := derivatives.duv_dy.y * h
+	len_x := cm.sqrt(ddx_x * ddx_x + ddx_y * ddx_y)
+	len_y := cm.sqrt(ddy_x * ddy_x + ddy_y * ddy_y)
+	major := max(len_x, len_y)
+	minor := min(len_x, len_y)
+	ratio := minor > 0 ? major / minor : tex.anisotropy
+	taps_f := clamp(ratio, 1, tex.anisotropy)
+	taps = clamp(int(cm.ceil(taps_f)), 1, 16)
+	lod_tap = clamp(cm.log2(max(major / taps_f, 1)), 0, f32(len(tex.levels) - 1))
+	major_duv = len_x >= len_y ? derivatives.duv_dx : derivatives.duv_dy
+	return true, taps, lod_tap, major_duv
+}
+
 // Four-lane packed trilinear. Blends run wide in the texture's filter domain
 // (bytes for EncodedBytes, linear light for sRGB); sRGB levels are encoded
 // per lane, matching the scalar path exactly.
@@ -1048,6 +1088,95 @@ texture_sample_trilinear_rgb_quad4 :: proc(
 		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], fraction)
 	}
 	return quad4_swizzle(mixed)
+}
+
+// Four-lane RGB trilinear with anisotropic multi-tap sampling along the
+// footprint major axis. Ineligible textures take the plain entry at the
+// derivative LOD, bit-identical to the historical path.
+texture_sample_trilinear_rgb_quad4_aniso :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	derivatives: Quad_Derivatives,
+) -> [4]vmath.Vec3f {
+	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
+	if !eligible {
+		return texture_sample_trilinear_rgb_quad4(
+			tex,
+			u,
+			v,
+			mip_lod(derivatives, tex.levels[0].width, tex.levels[0].height),
+		)
+	}
+
+	acc: [4]vmath.Vec3f
+	for i in 0 ..< taps {
+		t := (f32(i) + 0.5) / f32(taps) - 0.5
+		off := major_duv * t
+		u_off: [4]f32
+		v_off: [4]f32
+		for lane in 0 ..< 4 {
+			u_off[lane] = u[lane] + off.x
+			v_off[lane] = v[lane] + off.y
+		}
+
+		s := texture_sample_trilinear_rgb_quad4(tex, u_off, v_off, lod_tap)
+		for lane in 0 ..< 4 {
+			acc[lane] += s[lane]
+		}
+	}
+
+	scale := 1 / f32(taps)
+	for lane in 0 ..< 4 {
+		acc[lane] *= scale
+	}
+	return acc
+}
+
+// Packed four-lane anisotropic variant. Byte-domain averaging is exact only
+// for Encoded_Bytes textures; others fall back to the plain packed entry.
+texture_sample_trilinear_quad4_aniso :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	derivatives: Quad_Derivatives,
+) -> [4]u32 {
+	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
+	if !eligible || tex.color_space != .Encoded_Bytes {
+		return texture_sample_trilinear_quad4(
+			tex,
+			u,
+			v,
+			mip_lod(derivatives, tex.levels[0].width, tex.levels[0].height),
+		)
+	}
+
+	sums: [4][4]u32
+	for i in 0 ..< taps {
+		t := (f32(i) + 0.5) / f32(taps) - 0.5
+		off := major_duv * t
+		u_off: [4]f32
+		v_off: [4]f32
+		for lane in 0 ..< 4 {
+			u_off[lane] = u[lane] + off.x
+			v_off[lane] = v[lane] + off.y
+		}
+
+		s := texture_sample_trilinear_quad4(tex, u_off, v_off, lod_tap)
+		for lane in 0 ..< 4 {
+			for shift in ([4]u32{24, 16, 8, 0}) {
+				sums[lane][shift / 8] += (s[lane] >> shift) & 0xFF
+			}
+		}
+	}
+
+	out: [4]u32
+	taps_u := u32(taps)
+	for lane in 0 ..< 4 {
+		for channel in 0 ..< 4 {
+			byte_value := (sums[lane][channel] + taps_u / 2) / taps_u
+			out[lane] |= byte_value << u32(channel * 8)
+		}
+	}
+	return out
 }
 
 // SoA channels (B, G, R) to per-lane R,G,B vectors.
