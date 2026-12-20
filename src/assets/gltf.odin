@@ -271,7 +271,7 @@ gltf_component_size :: proc(component_type: int) -> (int, bool) {
 		return 1, true
 	case 5122, 5123:
 		return 2, true
-	case 5125, 5126:
+	case 5124, 5125, 5126:
 		return 4, true
 	}
 	return 0, false
@@ -456,9 +456,6 @@ gltf_accessor_info :: proc(doc: ^Gltf_Doc, index: int) -> (Gltf_Accessor_Info, A
 
 	component_size, size_ok := gltf_component_size(component_type)
 	if !size_ok {
-		if component_type == 5124 {
-			return {}, .UnsupportedGltf
-		}
 		return {}, .MalformedGltf
 	}
 
@@ -570,6 +567,9 @@ gltf_read_component_f32 :: proc(data: []byte, offset: int, info: Gltf_Accessor_I
 	case 5122:
 		value := i16(gltf_read_u16(data, offset))
 		return max(f32(value) / 32767, -1)
+	case 5124:
+		value := transmute(i32)gltf_read_u32(data, offset)
+		return max(f32(value) / 2147483647, -1)
 	}
 	return 0
 }

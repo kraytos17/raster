@@ -1731,6 +1731,77 @@ test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+int32_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 102)
+	values := [9]i32{-2147483648, 0, 0, 2147483647, 0, 0, 0, 2147483647, 0}
+	for i in 0 ..< 9 {
+		u := u32(values[i])
+		bin[i * 4] = u8(u)
+		bin[i * 4 + 1] = u8(u >> 8)
+		bin[i * 4 + 2] = u8(u >> 16)
+		bin[i * 4 + 3] = u8(u >> 24)
+	}
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+int32_triangle_json :: proc(normalized: bool) -> string {
+	normalized_part := `,"normalized":true` if normalized else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":102}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5124,"count":3,"type":"VEC3"`,
+			normalized_part,
+			`},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(test)
+test_gltf_int32_normalized_positions :: proc(t: ^testing.T) {
+	bin := int32_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(int32_triangle_json(true), bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	mesh := &submeshes[0].mesh
+	testing.expect_value(t, mesh.positions[0], vmath.Vec3f{-1, 0, 0})
+	testing.expect_value(t, mesh.positions[1], vmath.Vec3f{1, 0, 0})
+	testing.expect_value(t, mesh.positions[2], vmath.Vec3f{0, 1, 0})
+}
+
+@(test)
+test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
+	bin := int32_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(int32_triangle_json(false), bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.UnsupportedGltf)
+}
+
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {
 	bin := skin_triangle_bin()
