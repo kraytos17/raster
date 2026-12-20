@@ -14,24 +14,26 @@ Floor_Shading :: enum {
 }
 
 Floor_Shader :: struct {
-	model_view_projection:      vmath.Mat4f,
-	light_view_projection:      vmath.Mat4f,
-	texture:                    ^memory.Texture2D,
-	shadow_map:                 ^Shadow_Map, // nil disables shadowing
-	sun_direction:              vmath.Vec3f, // unit, from surface toward the sun
-	ambient:                    f32,
-	sun_scale:                  f32,
-	shadow_bias:                f32,
-	shadow_slope:               f32,
+	model_view_projection:       vmath.Mat4f,
+	light_view_projection:       vmath.Mat4f,
+	texture:                     ^memory.Texture2D,
+	shadow_map:                  ^Shadow_Map, // nil disables shadowing
+	sun_direction:               vmath.Vec3f, // unit, from surface toward the sun
+	ambient:                     f32,
+	sun_scale:                   f32,
+	shadow_bias:                 f32,
+	shadow_slope:                f32,
 	// PBR uniforms below; ignored on the diffuse path.
-	shading:                    Floor_Shading,
-	material:                   pbr.Material,
-	metallic_roughness_texture: ^memory.Texture2D, // nil disables the MR map
-	normal_map:                 ^memory.Texture2D, // nil disables normal mapping
-	emissive_texture:           ^memory.Texture2D, // nil = factor only
-	occlusion_texture:          ^memory.Texture2D, // nil = no occlusion
-	environment:                ^assets.Ibl_Environment, // nil disables IBL
-	eye_position:               vmath.Vec3f,
+	shading:                     Floor_Shading,
+	material:                    pbr.Material,
+	metallic_roughness_texture:  ^memory.Texture2D, // nil disables the MR map
+	normal_map:                  ^memory.Texture2D, // nil disables normal mapping
+	emissive_texture:            ^memory.Texture2D, // nil = factor only
+	occlusion_texture:           ^memory.Texture2D, // nil = no occlusion
+	clearcoat_texture:           ^memory.Texture2D, // nil = factor only (B channel)
+	clearcoat_roughness_texture: ^memory.Texture2D, // nil = factor only (G channel)
+	environment:                 ^assets.Ibl_Environment, // nil disables IBL
+	eye_position:                vmath.Vec3f,
 }
 
 // Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
@@ -1000,6 +1002,26 @@ store_pbr_quad :: proc(
 		}
 	}
 
+	sampled_coat: [4]vmath.Vec3f = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
+	if shader.clearcoat_texture != nil {
+		sampled_coat = memory.texture_sample_trilinear_rgb_quad4(
+			shader.clearcoat_texture,
+			u,
+			v,
+			lod,
+		)
+	}
+
+	sampled_coat_rough: [4]vmath.Vec3f = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
+	if shader.clearcoat_roughness_texture != nil {
+		sampled_coat_rough = memory.texture_sample_trilinear_rgb_quad4(
+			shader.clearcoat_roughness_texture,
+			u,
+			v,
+			lod,
+		)
+	}
+
 	surf_normals: [4]vmath.Vec3f
 	if use_normal_map {
 		// Transpose to SoA, perturb all four lanes identically, transpose
@@ -1066,6 +1088,12 @@ store_pbr_quad :: proc(
 		}
 
 		resolved_quads[lane].alpha *= sampled_alpha[lane]
+		resolved_quads[lane].clearcoat = vmath.saturate(
+			resolved_quads[lane].clearcoat * sampled_coat[lane].z,
+		)
+		resolved_quads[lane].clearcoat_roughness = vmath.saturate(
+			resolved_quads[lane].clearcoat_roughness * sampled_coat_rough[lane].y,
+		)
 		lit_quads[lane] = shadow_lit(shader, samples[lane].light, surf_normals[lane])
 	}
 
@@ -1166,31 +1194,68 @@ store_pbr_quad :: proc(
 
 		coat_factor := vmath.saturate(shader.material.clearcoat)
 		if coat_factor != 0 && do_specular {
-			coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
-			coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
-			sampled_coat := memory.texture_sample_trilinear_rgb_quad4(
-				&ibl.specular,
-				spec_u,
-				spec_v,
-				coat_lod,
-			)
-
-			coat_vdot := transmute(simd.f32x4)view_dot
-			coat_rough := simd.f32x4(coat_roughness)
-			coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
-			coat_xx := transmute([4]f32)coat_dfg_x
-			coat_xy := transmute([4]f32)coat_dfg_y
-			for lane in 0 ..< 4 {
-				if quad.visible_mask & (1 << uint(lane)) == 0 {
-					continue
+			if shader.clearcoat_texture != nil || shader.clearcoat_roughness_texture != nil {
+				coat_factors: [4]f32
+				coat_roughs: [4]f32
+				coat_lods: [4]f32
+				for lane in 0 ..< 4 {
+					coat_factors[lane] = resolved_quads[lane].clearcoat
+					coat_roughs[lane] = resolved_quads[lane].clearcoat_roughness
+					coat_lods[lane] = pbr.env_specular_lod(
+						coat_roughs[lane],
+						len(ibl.specular.levels),
+					)
 				}
-
-				coat_light[lane] = pbr.apply_coat_specular_irradiance(
-					sampled_coat[lane],
-					{coat_xx[lane], coat_xy[lane]},
-					coat_factor,
-					shader.material.env_specular_scale,
+				sampled_coat_env := memory.texture_sample_trilinear_rgb_quad4_per_lane_lod(
+					&ibl.specular,
+					spec_u,
+					spec_v,
+					coat_lods,
 				)
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
+					transmute(simd.f32x4)view_dot,
+					transmute(simd.f32x4)coat_roughs,
+				)
+				coat_xx := transmute([4]f32)coat_dfg_x
+				coat_xy := transmute([4]f32)coat_dfg_y
+				for lane in 0 ..< 4 {
+					if quad.visible_mask & (1 << uint(lane)) == 0 {
+						continue
+					}
+					coat_light[lane] = pbr.apply_coat_specular_irradiance(
+						sampled_coat_env[lane],
+						{coat_xx[lane], coat_xy[lane]},
+						coat_factors[lane],
+						shader.material.env_specular_scale,
+					)
+				}
+			} else {
+				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
+				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
+				sampled_coat1 := memory.texture_sample_trilinear_rgb_quad4(
+					&ibl.specular,
+					spec_u,
+					spec_v,
+					coat_lod,
+				)
+
+				coat_vdot := transmute(simd.f32x4)view_dot
+				coat_rough := simd.f32x4(coat_roughness)
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
+				coat_xx := transmute([4]f32)coat_dfg_x
+				coat_xy := transmute([4]f32)coat_dfg_y
+				for lane in 0 ..< 4 {
+					if quad.visible_mask & (1 << uint(lane)) == 0 {
+						continue
+					}
+
+					coat_light[lane] = pbr.apply_coat_specular_irradiance(
+						sampled_coat1[lane],
+						{coat_xx[lane], coat_xy[lane]},
+						coat_factor,
+						shader.material.env_specular_scale,
+					)
+				}
 			}
 		}
 	}

@@ -1137,3 +1137,76 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 	defer memory.framebuffer_destroy(&diffuse_clear)
 	testing.expect_value(t, diffuse_clear.color[32 * 64 + 32], SCENE_CLEAR_COLOR)
 }
+
+@(test)
+test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
+	mesh := make_test_triangle({0, 0, 1})
+	defer assets.mesh_destroy(&mesh)
+
+	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
+	defer memory.texture_destroy(&base)
+	coat_black := make_pbr_test_texture(t, 0xFF000000, .Encoded_Bytes)
+	defer memory.texture_destroy(&coat_black)
+	coat_blue := make_pbr_test_texture(t, 0xFF0000FF, .Encoded_Bytes)
+	defer memory.texture_destroy(&coat_blue)
+
+	coat_material := pbr.Material {
+		base_color           = {1, 1, 1},
+		perceptual_roughness = 0.9,
+		clearcoat = 1,
+		clearcoat_roughness = 0.5,
+	}
+	control_material := coat_material
+	control_material.clearcoat = 0
+
+	control := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &base},
+		control_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&control)
+	black_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &base, clearcoat = &coat_black},
+		coat_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&black_frame)
+	blue_frame := render_pbr_anchor(
+		t,
+		&mesh,
+		&Pbr_Scene_Textures{base = &base, clearcoat = &coat_blue},
+		coat_material,
+		64,
+		64,
+		PBR_ANCHOR_CAMERA,
+		false,
+		.Pbr,
+	)
+	defer memory.framebuffer_destroy(&blue_frame)
+
+	testing.expect_value(
+		t,
+		black_frame.color[32 * 64 + 32],
+		control.color[32 * 64 + 32],
+	)
+	differs := false
+	for i in 0 ..< len(control.color) {
+		if blue_frame.color[i] != control.color[i] {
+			differs = true
+			break
+		}
+	}
+	testing.expect(t, differs, "clearcoat texture B=255 adds coat specular")
+}

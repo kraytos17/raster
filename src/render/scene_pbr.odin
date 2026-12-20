@@ -16,6 +16,8 @@ Pbr_Scene_Textures :: struct {
 	normal_map:         ^memory.Texture2D,
 	emissive:           ^memory.Texture2D,
 	occlusion:          ^memory.Texture2D,
+	clearcoat:          ^memory.Texture2D,
+	clearcoat_roughness: ^memory.Texture2D,
 	environment:        ^assets.Ibl_Environment,
 }
 
@@ -83,6 +85,16 @@ pbr_draw_state :: proc(
 				   textures.occlusion.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.clearcoat != nil &&
+		   (len(textures.clearcoat.levels) == 0 ||
+				   textures.clearcoat.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
+		if textures.clearcoat_roughness != nil &&
+		   (len(textures.clearcoat_roughness.levels) == 0 ||
+				   textures.clearcoat_roughness.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
 				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
@@ -126,6 +138,8 @@ pbr_draw_state :: proc(
 		normal_map                 = textures.normal_map,
 		emissive_texture           = textures.emissive,
 		occlusion_texture          = textures.occlusion,
+		clearcoat_texture          = textures.clearcoat,
+		clearcoat_roughness_texture = textures.clearcoat_roughness,
 		environment                = textures.environment,
 		eye_position               = camera.position,
 	}

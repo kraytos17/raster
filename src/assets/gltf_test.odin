@@ -1049,3 +1049,54 @@ test_gltf_alpha_cutoff :: proc(t: ^testing.T) {
 	testing.expect_value(t, default_factors.alpha_mode, pbr.Alpha_Mode.Opaque)
 	testing.expect_value(t, default_factors.alpha, f32(1))
 }
+
+@(test)
+test_gltf_clearcoat_extension :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":0.75,"clearcoatRoughnessFactor":0.25,"clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0}}}}]`,
+	)
+	json_text = strings_replace(
+		json_text,
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_clearcoat"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect_value(t, material.factors.clearcoat, f32(0.75))
+	testing.expect_value(t, material.factors.clearcoat_roughness, f32(0.25))
+	testing.expect(t, material.has_clearcoat_texture, "clearcoat texture loaded")
+	testing.expect(t, material.has_clearcoat_roughness_texture, "clearcoat roughness texture loaded")
+	testing.expect_value(t, material.clearcoat_texture.levels[0].width, 1)
+	testing.expect_value(t, material.clearcoat_roughness_texture.levels[0].height, 1)
+}
+
+@(test)
+test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"asset":{"version":"2.0"}`,
+		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform"]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	_, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.UnsupportedGltf)
+}

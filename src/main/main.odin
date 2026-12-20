@@ -70,6 +70,12 @@ render_app_scene :: proc(
 			if sub.material.has_occlusion_texture {
 				textures.occlusion = &sub.material.occlusion_texture
 			}
+			if sub.material.has_clearcoat_texture {
+				textures.clearcoat = &sub.material.clearcoat_texture
+			}
+			if sub.material.has_clearcoat_roughness_texture {
+				textures.clearcoat_roughness = &sub.material.clearcoat_roughness_texture
+			}
 			if sub.material.has_environment {
 				textures.environment = &sub.material.environment
 			}

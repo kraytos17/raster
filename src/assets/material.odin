@@ -19,12 +19,16 @@ Loaded_Pbr_Material :: struct {
 	normal_map_texture:             memory.Texture2D,
 	emissive_texture:               memory.Texture2D,
 	occlusion_texture:              memory.Texture2D,
+	clearcoat_texture:              memory.Texture2D,
+	clearcoat_roughness_texture:    memory.Texture2D,
 	environment:                    Ibl_Environment,
 	has_base_color_texture:         bool,
 	has_metallic_roughness_texture: bool,
 	has_normal_map_texture:         bool,
 	has_emissive_texture:           bool,
 	has_occlusion_texture:          bool,
+	has_clearcoat_texture:          bool,
+	has_clearcoat_roughness_texture: bool,
 	has_environment:                bool,
 }
 
@@ -48,6 +52,12 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 	}
 	if material.has_occlusion_texture {
 		memory.texture_destroy(&material.occlusion_texture)
+	}
+	if material.has_clearcoat_texture {
+		memory.texture_destroy(&material.clearcoat_texture)
+	}
+	if material.has_clearcoat_roughness_texture {
+		memory.texture_destroy(&material.clearcoat_roughness_texture)
 	}
 	if material.has_environment {
 		ibl_environment_destroy(&material.environment)

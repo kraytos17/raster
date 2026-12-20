@@ -2191,6 +2191,67 @@ gltf_decode_material :: proc(
 		}
 		material.factors.alpha_cutoff = vmath.saturate(f32(cutoff))
 	}
+	if ext_value, present := gltf_field(mat_obj, "extensions"); present {
+		extensions, ext_ok := gltf_as_object(ext_value)
+		if !ext_ok {
+			loaded_pbr_material_destroy(&material)
+			return {}, .MalformedGltf
+		}
+		if coat_value, has_coat := gltf_field(extensions, "KHR_materials_clearcoat"); has_coat {
+			coat, coat_ok := gltf_as_object(coat_value)
+			if !coat_ok {
+				loaded_pbr_material_destroy(&material)
+				return {}, .MalformedGltf
+			}
+
+			coat_factor, coat_err := gltf_factor_number(coat, "clearcoatFactor", 0)
+			if coat_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, coat_err
+			}
+
+			material.factors.clearcoat = vmath.saturate(f32(coat_factor))
+			coat_rough, coat_rough_err := gltf_factor_number(coat, "clearcoatRoughnessFactor", 0)
+			if coat_rough_err != .None {
+				loaded_pbr_material_destroy(&material)
+				return {}, coat_rough_err
+			}
+
+			material.factors.clearcoat_roughness = vmath.saturate(f32(coat_rough))
+			if info_value, has_info := gltf_field(coat, "clearcoatTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.clearcoat_texture = tex
+				material.has_clearcoat_texture = true
+			}
+			if info_value, has_info := gltf_field(coat, "clearcoatRoughnessTexture"); has_info {
+				info, info_ok := gltf_as_object(info_value)
+				if !info_ok {
+					loaded_pbr_material_destroy(&material)
+					return {}, .MalformedGltf
+				}
+
+				tex, tex_err := gltf_load_texture(doc, info, .Encoded_Bytes)
+				if tex_err != .None {
+					loaded_pbr_material_destroy(&material)
+					return {}, tex_err
+				}
+
+				material.clearcoat_roughness_texture = tex
+				material.has_clearcoat_roughness_texture = true
+			}
+		}
+	}
 
 	pbr_value, has_pbr := gltf_field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {
@@ -2369,8 +2430,14 @@ parse_gltf_bytes :: proc(
 		if !required_ok {
 			return {}, .MalformedGltf
 		}
-		if len(required) > 0 {
-			return {}, .UnsupportedGltf
+		for entry in required {
+			name, name_ok := entry.(json.String)
+			if !name_ok {
+				return {}, .MalformedGltf
+			}
+			if name != "KHR_materials_clearcoat" {
+				return {}, .UnsupportedGltf
+			}
 		}
 	}
 
