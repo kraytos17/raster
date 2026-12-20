@@ -7,6 +7,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "src:memory"
 import "src:pbr"
 import "src:vmath"
 
@@ -2295,6 +2296,65 @@ test_gltf_ior_and_emissive_strength :: proc(t: ^testing.T) {
 	defer delete(bad_glb)
 	_, bad_err := parse_gltf_bytes(bad_glb, ".")
 	testing.expect_value(t, bad_err, Asset_Error.MalformedGltf)
+}
+
+@(test)
+test_gltf_sampler_wrap_modes :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+
+	base_json := triangle_json(len(bin), len(png), "", "")
+	plain := strings_replace(
+		base_json,
+		`"textures":[{"source":0}],`,
+		`"textures":[{"source":0,"sampler":0}],"samplers":[{"wrapS":33071,"wrapT":33648}],`,
+	)
+	glb := build_glb(plain, bin)
+	defer delete(glb)
+	submeshes, err := parse_gltf_bytes(glb, ".")
+	testing.expect_value(t, err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	testing.expect_value(
+		t,
+		submeshes[0].material.base_color_texture.wrap_s,
+		memory.Texture_Wrap.Clamp_To_Edge,
+	)
+	testing.expect_value(
+		t,
+		submeshes[0].material.base_color_texture.wrap_t,
+		memory.Texture_Wrap.Mirrored_Repeat,
+	)
+
+	bad_mode := strings_replace(plain, `"wrapS":33071`, `"wrapS":9999`)
+	bad_glb := build_glb(bad_mode, bin)
+	defer delete(bad_glb)
+	_, bad_err := parse_gltf_bytes(bad_glb, ".")
+	testing.expect_value(t, bad_err, Asset_Error.MalformedGltf)
+
+	missing := strings_replace(plain, `"sampler":0`, `"sampler":5`)
+	missing_glb := build_glb(missing, bin)
+	defer delete(missing_glb)
+	_, missing_err := parse_gltf_bytes(missing_glb, ".")
+	testing.expect_value(t, missing_err, Asset_Error.MalformedGltf)
+
+	default_glb := build_glb(base_json, bin)
+	defer delete(default_glb)
+	default_subs, default_err := parse_gltf_bytes(default_glb, ".")
+	testing.expect_value(t, default_err, Asset_Error.None)
+	defer gltf_submeshes_destroy(&default_subs)
+	testing.expect_value(
+		t,
+		default_subs[0].material.base_color_texture.wrap_s,
+		memory.Texture_Wrap.Repeat,
+	)
+	testing.expect_value(
+		t,
+		default_subs[0].material.base_color_texture.wrap_t,
+		memory.Texture_Wrap.Repeat,
+	)
 }
 
 @(test)

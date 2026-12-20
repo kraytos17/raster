@@ -38,9 +38,17 @@ Texture_Level :: struct {
 	height_f:      f32,
 }
 
+Texture_Wrap :: enum u8 {
+	Repeat, // zero value: every existing texture
+	Clamp_To_Edge,
+	Mirrored_Repeat,
+}
+
 Texture2D :: struct {
 	levels:      [dynamic]Texture_Level,
 	color_space: Texture_Color_Space,
+	wrap_s:      Texture_Wrap,
+	wrap_t:      Texture_Wrap,
 	allocator:   mem.Allocator,
 }
 
@@ -291,17 +299,72 @@ build_mips :: proc(tex: ^Texture2D) -> Texture_Error {
 	return .None
 }
 
-// Nearest texel with fractional wrap (the level chosen by clamping).
+// Fold a coordinate into [0, 1) under a wrap mode (nearest sampling).
+@(private)
+wrap_unit :: proc(coordinate: f32, mode: Texture_Wrap) -> f32 {
+	folded: f32
+	switch mode {
+	case .Repeat:
+		folded = coordinate - cm.floor(coordinate)
+	case .Clamp_To_Edge:
+		folded = coordinate
+	case .Mirrored_Repeat:
+		period := coordinate - 2 * cm.floor(coordinate * 0.5) // [0, 2)
+		folded = period <= 1 ? period : 2 - period
+	}
+	return clamp(folded, 0, 0.99999994)
+}
+
+// Nearest texel under the texture's wrap modes (the level chosen by clamping).
 texture_sample_nearest :: proc(tex: ^Texture2D, u, v: f32, mip_level := 0) -> u32 {
 	mip := tex.levels[clamp_level(tex, mip_level)]
-	wrap :: proc(coordinate: f32) -> f32 {
-		fractional := coordinate - cm.floor(coordinate)
-		return clamp(fractional, 0, 0.99999994)
-	}
-
-	x := int(wrap(u) * mip.width_f)
-	y := int(wrap(v) * mip.height_f)
+	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
+	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
 	return mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+}
+
+// Two texel indices and the blend fraction along one axis for bilinear
+// filtering under a wrap mode. Repeat is exactly the legacy arithmetic.
+@(private)
+wrap_axis :: proc(
+	coordinate: f32,
+	mode: Texture_Wrap,
+	extent: int,
+	extent_f: f32,
+) -> (
+	index0, index1: int,
+	fraction: f32,
+) {
+	switch mode {
+	case .Repeat:
+		wrapped := coordinate - cm.floor(coordinate)
+		texel := wrapped * extent_f - 0.5
+		floored := cm.floor(texel)
+		base := i32(floored)
+		fraction = texel - floored
+		signed := i32(extent)
+		// base is in [-1, extent - 1], so each wrap needs one side only.
+		index0 = int(base < 0 ? base + signed : base)
+		next := base + 1
+		index1 = int(next >= signed ? next - signed : next)
+	case .Clamp_To_Edge, .Mirrored_Repeat:
+		folded: f32
+		if mode == .Clamp_To_Edge {
+			folded = clamp(coordinate, 0, 1)
+		} else {
+			period := coordinate - 2 * cm.floor(coordinate * 0.5) // [0, 2)
+			folded = period <= 1 ? period : 2 - period
+		}
+
+		texel := folded * extent_f - 0.5
+		floored := cm.floor(texel)
+		base := i32(floored)
+		fraction = texel - floored
+		last := i32(extent) - 1
+		index0 = int(max(base, 0))
+		index1 = int(min(base + 1, last))
+	}
+	return
 }
 
 // Four corner texels and fractions for bilinear filtering, wrapping at the
@@ -310,39 +373,15 @@ texture_sample_nearest :: proc(tex: ^Texture2D, u, v: f32, mip_level := 0) -> u3
 bilinear_corners :: proc(
 	mip: Texture_Level,
 	u, v: f32,
+	wrap_s, wrap_t: Texture_Wrap,
 ) -> (
 	corners: [4]u32,
 	fraction_x, fraction_y: f32,
 ) {
-	wrap :: proc(coordinate: f32) -> f32 {
-		return coordinate - cm.floor(coordinate)
-	}
-
-	texel_x := wrap(u) * mip.width_f - 0.5
-	texel_y := wrap(v) * mip.height_f - 0.5
-	floored_x := cm.floor(texel_x)
-	floored_y := cm.floor(texel_y)
-	base_x := i32(floored_x)
-	base_y := i32(floored_y)
-	fraction_x = texel_x - floored_x
-	fraction_y = texel_y - floored_y
-	// base is in [-1, extent - 1], so each wrap needs one side only.
-	wrap_base :: proc(base: i32, extent: int) -> int {
-		signed := i32(extent)
-		return int(base < 0 ? base + signed : base)
-	}
-
-	wrap_next :: proc(base: i32, extent: int) -> int {
-		signed := i32(extent)
-		next := base + 1
-		return int(next >= signed ? next - signed : next)
-	}
-
-	x0 := wrap_base(base_x, mip.width)
-	x1 := wrap_next(base_x, mip.width)
-	y0 := wrap_base(base_y, mip.height)
-	y1 := wrap_next(base_y, mip.height)
-
+	x0, x1: int
+	y0, y1: int
+	x0, x1, fraction_x = wrap_axis(u, wrap_s, mip.width, mip.width_f)
+	y0, y1, fraction_y = wrap_axis(v, wrap_t, mip.height, mip.height_f)
 	corners[0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
 	corners[1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
 	corners[2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
@@ -354,7 +393,7 @@ bilinear_corners :: proc(
 @(private)
 sample_bilinear_channels :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
 	mip := tex.levels[clamp_level(tex, mip_level)]
-	corners, fx, fy := bilinear_corners(mip, u, v)
+	corners, fx, fy := bilinear_corners(mip, u, v, tex.wrap_s, tex.wrap_t)
 	wx0 := 1 - fx
 	wy0 := 1 - fy
 	result: [4]f32
@@ -373,7 +412,7 @@ sample_bilinear_channels :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> 
 @(private)
 sample_bilinear_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
 	mip := tex.levels[clamp_level(tex, mip_level)]
-	corners, fx, fy := bilinear_corners(mip, u, v)
+	corners, fx, fy := bilinear_corners(mip, u, v, tex.wrap_s, tex.wrap_t)
 	wx0 := 1 - fx
 	wy0 := 1 - fy
 	srgb := tex.color_space == .Srgb
@@ -528,7 +567,7 @@ texture_sample_trilinear_quad4 :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) 
 // sRGB. Channel-major SoA, same order as the scalar lane loop.
 sample_bilinear_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32) -> [4]simd.f32x4 {
 	mip := tex.levels[mip_index]
-	corners, fx, fy := quad4_gather(mip, u, v)
+	corners, fx, fy := quad4_gather(mip, u, v, tex.wrap_s, tex.wrap_t)
 	fxv := transmute(simd.f32x4)fx
 	fyv := transmute(simd.f32x4)fy
 
@@ -692,7 +731,7 @@ texture_init_authored :: proc(
 @(private)
 sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f32 {
 	mip := tex.levels[mip_index]
-	corners, fx, fy := bilinear_corners(mip, u, v)
+	corners, fx, fy := bilinear_corners(mip, u, v, tex.wrap_s, tex.wrap_t)
 	wx0 := 1 - fx
 	wy0 := 1 - fy
 	srgb := tex.color_space == .Srgb
@@ -718,22 +757,47 @@ sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f3
 
 // Per-lane bilinear corners and fractions for one mip level of a quad.
 // Corner order per lane: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
-quad4_gather :: proc(mip: Texture_Level, u, v: [4]f32) -> (corners: [4][4]u32, fx, fy: [4]f32) {
-	uv := transmute(simd.f32x4)u
-	vv := transmute(simd.f32x4)v
-	base_x, base_y, frac_x, frac_y := wide.bilinear_coordinates4(uv, vv, mip.width_f, mip.height_f)
-	fx = transmute([4]f32)frac_x
-	fy = transmute([4]f32)frac_y
+quad4_gather :: proc(
+	mip: Texture_Level,
+	u, v: [4]f32,
+	wrap_s, wrap_t: Texture_Wrap,
+) -> (
+	corners: [4][4]u32,
+	fx, fy: [4]f32,
+) {
+	both_repeat := wrap_s == .Repeat && wrap_t == .Repeat
+	base_x, base_y: [4]i32
+	if both_repeat {
+		uv := transmute(simd.f32x4)u
+		vv := transmute(simd.f32x4)v
+		frac_x, frac_y: simd.f32x4
+		base_x, base_y, frac_x, frac_y = wide.bilinear_coordinates4(
+			uv,
+			vv,
+			mip.width_f,
+			mip.height_f,
+		)
+
+		fx = transmute([4]f32)frac_x
+		fy = transmute([4]f32)frac_y
+	}
+
 	tiled := mip.layout == .Tiled_4x4
 	tile_span := ((mip.width + 3) / 4) * 16
 	for lane in 0 ..< 4 {
-		// base is in [-1, extent - 1], so each wrap needs one side only.
-		x0 := int(base_x[lane] < 0 ? base_x[lane] + i32(mip.width) : base_x[lane])
-		y0 := int(base_y[lane] < 0 ? base_y[lane] + i32(mip.height) : base_y[lane])
-		next_x := base_x[lane] + 1
-		next_y := base_y[lane] + 1
-		x1 := int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
-		y1 := int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
+		x0, x1, y0, y1: int
+		if both_repeat {
+			// base is in [-1, extent - 1], so each wrap needs one side only.
+			x0 = int(base_x[lane] < 0 ? base_x[lane] + i32(mip.width) : base_x[lane])
+			y0 = int(base_y[lane] < 0 ? base_y[lane] + i32(mip.height) : base_y[lane])
+			next_x := base_x[lane] + 1
+			next_y := base_y[lane] + 1
+			x1 = int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
+			y1 = int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
+		} else {
+			x0, x1, fx[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
+			y0, y1, fy[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
+		}
 		if tiled {
 			// Factored tiled offsets: per-axis tile math shared across
 			// the corners sharing that row or column. Identical sums to
@@ -761,7 +825,7 @@ quad4_gather :: proc(mip: Texture_Level, u, v: [4]f32) -> (corners: [4][4]u32, f
 
 sample_bilinear_rgb_quad4 :: proc(tex: ^Texture2D, mip_index: int, u, v: [4]f32) -> [3]simd.f32x4 {
 	mip := tex.levels[mip_index]
-	corners, fx, fy := quad4_gather(mip, u, v)
+	corners, fx, fy := quad4_gather(mip, u, v, tex.wrap_s, tex.wrap_t)
 	fxv := transmute(simd.f32x4)fx
 	fyv := transmute(simd.f32x4)fy
 

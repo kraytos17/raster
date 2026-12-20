@@ -72,6 +72,82 @@ test_bilinear_blending_rounds_half_up_and_wraps :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
+	cols := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := texture_init(2, 2, cols)
+	testing.expect_value(t, err, Texture_Error.None)
+	defer texture_destroy(&tex)
+
+	tex.wrap_s = .Clamp_To_Edge
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.125, 0.5, 0), u32(0xFF000000))
+	testing.expect_value(t, texture_sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFFFFFFF))
+	testing.expect_value(t, texture_sample_trilinear(&tex, 1.5, 0.5, 0), u32(0xFFFFFFFF))
+	testing.expect_value(t, texture_sample_trilinear(&tex, -3, 0.5, 0), u32(0xFF000000))
+	testing.expect_value(t, texture_sample_nearest(&tex, 1.1, 0.1), u32(0xFFFFFFFF))
+	testing.expect_value(t, texture_sample_nearest(&tex, -0.9, 0.1), u32(0xFF000000))
+
+	tex.wrap_s = .Mirrored_Repeat
+	testing.expect_value(t, texture_sample_trilinear(&tex, 1.125, 0.5, 0), u32(0xFFFFFFFF))
+	testing.expect_value(t, texture_sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFF000000))
+	testing.expect_value(t, texture_sample_nearest(&tex, -0.9, 0.1), u32(0xFFFFFFFF))
+
+	tex.wrap_s = .Repeat
+	testing.expect_value(t, texture_sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFFBFBFBF))
+
+	rows := []u32{0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF}
+	tex_t, err_t := texture_init(2, 2, rows)
+	testing.expect_value(t, err_t, Texture_Error.None)
+	defer texture_destroy(&tex_t)
+
+	tex_t.wrap_t = .Clamp_To_Edge
+	testing.expect_value(t, texture_sample_trilinear(&tex_t, 0.5, 0.125, 0), u32(0xFF000000))
+	testing.expect_value(t, texture_sample_trilinear(&tex_t, 0.5, 0.875, 0), u32(0xFFFFFFFF))
+	tex_t.wrap_t = .Repeat
+	testing.expect_value(t, texture_sample_trilinear(&tex_t, 0.5, 0.125, 0), u32(0xFF404040))
+}
+
+@(test)
+test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
+	pixels: [16]u32
+	for i in 0 ..< 16 {
+		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
+	}
+	modes := [2][2]Texture_Wrap{{.Mirrored_Repeat, .Clamp_To_Edge}, {.Repeat, .Clamp_To_Edge}}
+	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
+	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
+	for space in ([2]Texture_Color_Space{.Encoded_Bytes, .Srgb}) {
+		tex, err := texture_init(4, 4, pixels[:], .Tiled_4x4, space)
+		testing.expect_value(t, err, Texture_Error.None)
+		defer texture_destroy(&tex)
+
+		for mode in modes {
+			tex.wrap_s = mode[0]
+			tex.wrap_t = mode[1]
+			quad := texture_sample_trilinear_quad4(&tex, u, v, 0)
+			rgb := texture_sample_trilinear_rgb_quad4(&tex, u, v, 0)
+			for lane in 0 ..< 4 {
+				testing.expect_value(
+					t,
+					quad[lane],
+					texture_sample_trilinear(&tex, u[lane], v[lane], 0),
+				)
+				ref := texture_sample_trilinear_linear(&tex, u[lane], v[lane], 0)
+				testing.expectf(
+					t,
+					rgb[lane] == vmath.Vec3f{ref.x, ref.y, ref.z},
+					"lane %d space %v modes %v: got %v want %v",
+					lane,
+					space,
+					mode,
+					rgb[lane],
+					ref,
+				)
+			}
+		}
+	}
+}
+
+@(test)
 test_srgb_transfer_functions_pin_reference_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, srgb_to_linear(0), f32(0))
 	testing.expect(

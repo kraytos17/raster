@@ -2904,6 +2904,34 @@ gltf_load_texture :: proc(
 		return {}, .MalformedGltf
 	}
 
+	wrap_s, wrap_t := memory.Texture_Wrap.Repeat, memory.Texture_Wrap.Repeat
+	sampler_index, sampler_err := gltf_int_field(texture_obj, "sampler", -1)
+	if sampler_err != .None {
+		return {}, sampler_err
+	}
+	if sampler_index >= 0 {
+		samplers, samplers_err := gltf_array_field(doc.root, "samplers")
+		if samplers_err != .None {
+			return {}, samplers_err
+		}
+
+		sampler_obj, sampler_obj_err := gltf_object_at(samplers, sampler_index)
+		if sampler_obj_err != .None {
+			return {}, sampler_obj_err
+		}
+
+		s_err, t_err: Asset_Error
+		wrap_s, s_err = gltf_sampler_wrap(sampler_obj, "wrapS")
+		if s_err != .None {
+			return {}, s_err
+		}
+
+		wrap_t, t_err = gltf_sampler_wrap(sampler_obj, "wrapT")
+		if t_err != .None {
+			return {}, t_err
+		}
+	}
+
 	data, owned, bytes_err := gltf_image_bytes(doc, source_index)
 	if bytes_err != .None {
 		return {}, bytes_err
@@ -2995,7 +3023,33 @@ gltf_load_texture :: proc(
 	if tex_err != .None {
 		return {}, map_authored_error(tex_err)
 	}
+
+	tex.wrap_s = wrap_s
+	tex.wrap_t = wrap_t
 	return tex, .None
+}
+
+@(private = "file")
+gltf_sampler_wrap :: proc(
+	sampler: json.Object,
+	key: string,
+) -> (
+	memory.Texture_Wrap,
+	Asset_Error,
+) {
+	mode, err := gltf_int_field(sampler, key, 10497)
+	if err != .None {
+		return .Repeat, err
+	}
+	switch mode {
+	case 10497:
+		return .Repeat, .None
+	case 33071:
+		return .Clamp_To_Edge, .None
+	case 33648:
+		return .Mirrored_Repeat, .None
+	}
+	return .Repeat, .MalformedGltf
 }
 
 @(private = "file")
