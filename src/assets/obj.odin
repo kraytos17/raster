@@ -1,22 +1,31 @@
 package assets
 
 import "core:mem"
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
 import "src:vmath"
 
 Mesh :: struct {
-	positions: [dynamic]vmath.Vec3,
-	normals:   [dynamic]vmath.Vec3,
-	uvs:       [dynamic]vmath.Vec2,
-	uv1s:      [dynamic]vmath.Vec2,
-	tangents:  [dynamic]vmath.Vec4, // xyz tangent, w handedness (+1 / -1)
-	colors:    [dynamic]vmath.Vec4,
-	indices:   [dynamic]u32,
+	arena:       ^vmem.Arena,
+	arena_owned: bool,
+	positions:   [dynamic]vmath.Vec3,
+	normals:     [dynamic]vmath.Vec3,
+	uvs:         [dynamic]vmath.Vec2,
+	uv1s:        [dynamic]vmath.Vec2,
+	tangents:    [dynamic]vmath.Vec4, // xyz tangent, w handedness (+1 / -1)
+	colors:      [dynamic]vmath.Vec4,
+	indices:     [dynamic]u32,
 }
 
 mesh_destroy :: proc(mesh: ^Mesh) {
+	if mesh.arena_owned {
+		vmem.arena_destroy(mesh.arena)
+		free(mesh.arena)
+		return
+	}
+
 	delete(mesh.positions)
 	delete(mesh.normals)
 	delete(mesh.uvs)
@@ -168,27 +177,51 @@ fallback_tangent :: proc(normal: vmath.Vec3) -> vmath.Vec3 {
 }
 
 @(private)
+for_each_triangle :: proc(
+	$Accum: typeid,
+	indices: []u32,
+	body_ctx: ^Accum,
+	f: proc(ctx: ^Accum, i0, i1, i2: u32),
+) {
+	for base := 0; base + 3 <= len(indices); base += 3 {
+		f(body_ctx, indices[base], indices[base + 1], indices[base + 2])
+	}
+}
+
+Obj_Tangent_Accum :: struct {
+	mesh:    ^Mesh,
+	acc_tan: []vmath.Vec3,
+	acc_bit: []vmath.Vec3,
+}
+
+@(private = "file")
+obj_accumulate_tangents :: proc(ctx: ^Obj_Tangent_Accum, i0, i1, i2: u32) {
+	mesh := ctx.mesh
+	pair := triangle_tangents(
+		mesh.positions[i0],
+		mesh.positions[i1],
+		mesh.positions[i2],
+		mesh.uvs[i0],
+		mesh.uvs[i1],
+		mesh.uvs[i2],
+	)
+	for target in ([3]int{int(i0), int(i1), int(i2)}) {
+		ctx.acc_tan[target] = ctx.acc_tan[target] + pair.direction
+		ctx.acc_bit[target] = ctx.acc_bit[target] + pair.bitangent
+	}
+}
+
 compute_tangent_frames :: proc(mesh: ^Mesh) {
 	vertex_count := len(mesh.positions)
 	acc_tan := make([]vmath.Vec3, vertex_count, context.temp_allocator)
 	acc_bit := make([]vmath.Vec3, vertex_count, context.temp_allocator)
-	for base := 0; base + 3 <= len(mesh.indices); base += 3 {
-		i0 := int(mesh.indices[base])
-		i1 := int(mesh.indices[base + 1])
-		i2 := int(mesh.indices[base + 2])
-		pair := triangle_tangents(
-			mesh.positions[i0],
-			mesh.positions[i1],
-			mesh.positions[i2],
-			mesh.uvs[i0],
-			mesh.uvs[i1],
-			mesh.uvs[i2],
-		)
-		for target in ([3]int{i0, i1, i2}) {
-			acc_tan[target] = acc_tan[target] + pair.direction
-			acc_bit[target] = acc_bit[target] + pair.bitangent
-		}
+	accum := Obj_Tangent_Accum {
+		mesh    = mesh,
+		acc_tan = acc_tan,
+		acc_bit = acc_bit,
 	}
+
+	for_each_triangle(Obj_Tangent_Accum, mesh.indices[:], &accum, obj_accumulate_tangents)
 	for vertex in 0 ..< vertex_count {
 		normal := mesh.normals[vertex]
 		projection := vmath.dot(normal, acc_tan[vertex])
@@ -217,7 +250,14 @@ parse_obj_buffer :: proc(
 	err: Asset_Error,
 ) {
 	built: Mesh
-	err = parse_obj_into(content, &built, allocator)
+	built.arena = new(vmem.Arena)
+	if arena_err := vmem.arena_init_growing(built.arena); arena_err != nil {
+		free(built.arena)
+		return {}, .AllocationFailed
+	}
+
+	built.arena_owned = true
+	err = parse_obj_into(content, &built, vmem.arena_allocator(built.arena))
 	if err != .None {
 		mesh_destroy(&built)
 		return {}, err

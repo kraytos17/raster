@@ -140,8 +140,16 @@ executor_destroy :: proc(e: ^Tile_Executor) {
 }
 
 // Runs tile_count tiles of work, blocking until every tile is done. The
-// calling thread takes tiles alongside the background workers.
-executor_execute :: proc(e: ^Tile_Executor, tile_count: int, ctx: rawptr, work: Tile_Fn) {
+// calling thread takes tiles alongside the background workers. The typed
+// pair crosses into the persistent Tile_Fn storage at this single cast;
+// Tile_Executor itself stays type-erased (it outlives individual calls).
+executor_execute :: proc(
+	$Ctx: typeid,
+	e: ^Tile_Executor,
+	tile_count: int,
+	ctx: ^Ctx,
+	work: proc(ctx: ^Ctx, tile_index: int),
+) {
 	sync.mutex_lock(&e.execute_mutex)
 	defer sync.mutex_unlock(&e.execute_mutex)
 	if tile_count <= 0 {
@@ -151,7 +159,7 @@ executor_execute :: proc(e: ^Tile_Executor, tile_count: int, ctx: rawptr, work: 
 	sync.mutex_lock(&e.state_mutex)
 	e.tile_count = tile_count
 	e.user = ctx
-	e.function = work
+	e.function = cast(Tile_Fn)work
 	sync.atomic_store(&e.next_tile, 0)
 	e.remaining = len(e.workers)
 	e.generation += 1

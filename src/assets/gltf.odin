@@ -2689,22 +2689,34 @@ gltf_visit_node_inner :: proc(
 }
 
 @(private = "file")
+Gltf_Normal_Accum :: struct {
+	mesh:        ^Mesh,
+	accumulated: []vmath.Vec3,
+}
+
+@(private = "file")
+gltf_accumulate_face_normal :: proc(ctx: ^Gltf_Normal_Accum, i0, i1, i2: u32) {
+	mesh := ctx.mesh
+	face := vmath.cross(
+		mesh.positions[i1] - mesh.positions[i0],
+		mesh.positions[i2] - mesh.positions[i0],
+	)
+
+	ctx.accumulated[i0] = ctx.accumulated[i0] + face
+	ctx.accumulated[i1] = ctx.accumulated[i1] + face
+	ctx.accumulated[i2] = ctx.accumulated[i2] + face
+}
+
+@(private = "file")
 gltf_fill_missing_normals :: proc(state: ^Gltf_Build_State) {
 	mesh := &state.mesh
 	accumulated := make([]vmath.Vec3, len(mesh.positions), context.temp_allocator)
-	for base := 0; base + 3 <= len(mesh.indices); base += 3 {
-		i0 := int(mesh.indices[base])
-		i1 := int(mesh.indices[base + 1])
-		i2 := int(mesh.indices[base + 2])
-		face := vmath.cross(
-			mesh.positions[i1] - mesh.positions[i0],
-			mesh.positions[i2] - mesh.positions[i0],
-		)
-
-		accumulated[i0] = accumulated[i0] + face
-		accumulated[i1] = accumulated[i1] + face
-		accumulated[i2] = accumulated[i2] + face
+	accum := Gltf_Normal_Accum {
+		mesh        = mesh,
+		accumulated = accumulated,
 	}
+
+	for_each_triangle(Gltf_Normal_Accum, mesh.indices[:], &accum, gltf_accumulate_face_normal)
 	for range_pair in state.needs_normals {
 		for vertex in range_pair[0] ..< range_pair[1] {
 			if vmath.length_squared(accumulated[vertex]) == 0 {

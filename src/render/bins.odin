@@ -113,7 +113,7 @@ bin_triangles :: proc(
 		height           = height,
 	}
 
-	executor_execute(executor, worker_count, &ctx, bin_count_worker)
+	executor_execute(Bin_Work_Ctx, executor, worker_count, &ctx, bin_count_worker)
 	for tile in 0 ..< tile_count {
 		running := bins.offsets[tile]
 		for worker in 0 ..< worker_count {
@@ -126,12 +126,12 @@ bin_triangles :: proc(
 	}
 
 	resize(&bins.triangle_indices, bins.offsets[tile_count])
-	executor_execute(executor, worker_count, &ctx, bin_fill_worker)
+	executor_execute(Bin_Work_Ctx, executor, worker_count, &ctx, bin_fill_worker)
 }
 
 @(private = "file")
-bin_count_worker :: proc(ctx: rawptr, worker: int) {
-	c := (^Bin_Work_Ctx)(ctx)
+bin_count_worker :: proc(ctx: ^Bin_Work_Ctx, worker: int) {
+	c := ctx
 	bins := c.bins
 	stride := tile_bin_count(bins) + 1
 	local := bins.worker_cursors[worker * stride:][:stride]
@@ -156,8 +156,8 @@ bin_count_worker :: proc(ctx: rawptr, worker: int) {
 }
 
 @(private = "file")
-bin_fill_worker :: proc(ctx: rawptr, worker: int) {
-	c := (^Bin_Work_Ctx)(ctx)
+bin_fill_worker :: proc(ctx: ^Bin_Work_Ctx, worker: int) {
+	c := ctx
 	bins := c.bins
 	stride := tile_bin_count(bins) + 1
 	cursors := bins.worker_cursors[worker * stride:][:stride]

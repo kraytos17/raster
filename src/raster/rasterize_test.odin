@@ -28,8 +28,8 @@ coverage_destroy :: proc(c: ^Coverage) {
 }
 
 @(private = "file")
-coverage_record :: proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics) {
-	c := (^Coverage)(user)
+coverage_record :: proc(user: ^Coverage, x, y: int, bary: Pixel_Barycentrics) {
+	c := user
 	idx := y * c.width + x
 	if c.hits[idx] == 0 {
 		c.covered += 1
@@ -42,11 +42,6 @@ coverage_record :: proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics) {
 	   math.is_nan(bary.a2) {
 		c.bary_ok = false
 	}
-}
-
-@(private = "file")
-record_sink :: proc(c: ^Coverage) -> Pixel_Sink {
-	return Pixel_Sink{fn = coverage_record, user = c}
 }
 
 @(test)
@@ -68,7 +63,6 @@ test_hundred_edge_sharing_triangles_are_watertight :: proc(t: ^testing.T) {
 
 	c := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&c)
-	sink := record_sink(&c)
 
 	for row in 0 ..< ROWS {
 		for column in 0 ..< COLUMNS {
@@ -82,8 +76,8 @@ test_hundred_edge_sharing_triangles_are_watertight :: proc(t: ^testing.T) {
 			testing.expect_value(t, upper_err, Setup_Error.None)
 			testing.expect_value(t, lower_err, Setup_Error.None)
 
-			rasterize_triangle(upper, SIZE, SIZE, nil, &sink)
-			rasterize_triangle(lower, SIZE, SIZE, nil, &sink)
+			rasterize_triangle(Coverage, upper, SIZE, SIZE, nil, &c, coverage_record)
+			rasterize_triangle(Coverage, lower, SIZE, SIZE, nil, &c, coverage_record)
 		}
 	}
 
@@ -106,14 +100,13 @@ test_vertical_seam_center_column_drawn_once :: proc(t: ^testing.T) {
 	SIZE :: 8
 	c := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&c)
-	sink := record_sink(&c)
 
 	left, left_err := make_screen_triangle({0, 0}, {0.5, 4}, {0.5, 0})
 	right, right_err := make_screen_triangle({0.5, 0}, {0.5, 4}, {4, 2})
 	testing.expect_value(t, left_err, Setup_Error.None)
 	testing.expect_value(t, right_err, Setup_Error.None)
 
-	rasterize_triangle(left, SIZE, SIZE, nil, &sink)
+	rasterize_triangle(Coverage, left, SIZE, SIZE, nil, &c, coverage_record)
 
 	right_sink := Coverage {
 		width   = SIZE,
@@ -122,8 +115,7 @@ test_vertical_seam_center_column_drawn_once :: proc(t: ^testing.T) {
 		bary_ok = true,
 	}
 	defer delete(right_sink.hits)
-	rs := record_sink(&right_sink)
-	rasterize_triangle(right, SIZE, SIZE, nil, &rs)
+	rasterize_triangle(Coverage, right, SIZE, SIZE, nil, &right_sink, coverage_record)
 
 	// Seam column rows 0..3: left covers it, right must not.
 	for y in 0 ..< 4 {
@@ -142,11 +134,10 @@ test_triangle_wider_than_4096_px_has_no_overflow :: proc(t: ^testing.T) {
 	SIZE :: 256
 	c := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&c)
-	sink := record_sink(&c)
 
 	wide, err := make_screen_triangle({-8192, 100}, {0, 8192}, {8192, 100})
 	testing.expect_value(t, err, Setup_Error.None)
-	rasterize_triangle(wide, SIZE, SIZE, nil, &sink)
+	rasterize_triangle(Coverage, wide, SIZE, SIZE, nil, &c, coverage_record)
 
 	testing.expect(t, c.bary_ok, "barycentrics valid")
 	for y in 0 ..< SIZE {
@@ -170,14 +161,6 @@ test_perspective_weights_default_to_screen_weights_when_inv_w_is_one :: proc(t: 
 		ok: ^bool,
 	}
 	check := Check{&c, &weights_identical}
-	sink := Pixel_Sink {
-		fn = proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics) {
-			ch := (^Check)(user)
-			coverage_record(ch.c, x, y, bary)
-			ch.ok^ = ch.ok^ && bary.a0 == bary.l0 && bary.a1 == bary.l1 && bary.a2 == bary.l2
-		},
-		user = &check,
-	}
 
 	tri, err := make_screen_triangle(
 		{10.25, 10.25},
@@ -187,7 +170,19 @@ test_perspective_weights_default_to_screen_weights_when_inv_w_is_one :: proc(t: 
 		{0.25, 0.5, 0.75},
 	)
 	testing.expect_value(t, err, Setup_Error.None)
-	rasterize_triangle(tri, SIZE, SIZE, nil, &sink)
+	rasterize_triangle(
+		Check,
+		tri,
+		SIZE,
+		SIZE,
+		nil,
+		&check,
+		proc(user: ^Check, x, y: int, bary: Pixel_Barycentrics) {
+			ch := user
+			coverage_record(ch.c, x, y, bary)
+			ch.ok^ = ch.ok^ && bary.a0 == bary.l0 && bary.a1 == bary.l1 && bary.a2 == bary.l2
+		},
+	)
 
 	testing.expect(t, c.bary_ok, "barycentrics valid")
 	testing.expect(t, c.covered > 0, "covered pixels")
@@ -208,9 +203,24 @@ test_perspective_weights_match_independent_derivation :: proc(t: ^testing.T) {
 		sums_to_one:   bool,
 	}
 	check := Check{&c, true, true}
-	sink := Pixel_Sink {
-		fn = proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics) {
-			ch := (^Check)(user)
+
+	tri, err := make_screen_triangle(
+		{10.25, 10.25},
+		{20.25, 30.25},
+		{30.25, 10.25},
+		{1, 0.5, 2},
+		{0.25, 0.75, 0.5},
+	)
+	testing.expect_value(t, err, Setup_Error.None)
+	rasterize_triangle(
+		Check,
+		tri,
+		SIZE,
+		SIZE,
+		nil,
+		&check,
+		proc(user: ^Check, x, y: int, bary: Pixel_Barycentrics) {
+			ch := user
 			coverage_record(ch.c, x, y, bary)
 			w_recip := bary.l0 * 1 + bary.l1 * 0.5 + bary.l2 * 2
 			ia0 := (bary.l0 * 1) / w_recip
@@ -223,18 +233,7 @@ test_perspective_weights_match_independent_derivation :: proc(t: ^testing.T) {
 				abs(bary.a2 - ia2) <= 1e-6
 			ch.sums_to_one = ch.sums_to_one && abs(bary.a0 + bary.a1 + bary.a2 - 1) <= 1e-5
 		},
-		user = &check,
-	}
-
-	tri, err := make_screen_triangle(
-		{10.25, 10.25},
-		{20.25, 30.25},
-		{30.25, 10.25},
-		{1, 0.5, 2},
-		{0.25, 0.75, 0.5},
 	)
-	testing.expect_value(t, err, Setup_Error.None)
-	rasterize_triangle(tri, SIZE, SIZE, nil, &sink)
 
 	testing.expect(t, c.bary_ok, "barycentrics valid")
 	testing.expect(t, c.covered > 0, "covered pixels")
@@ -250,7 +249,6 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 
 	c := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&c)
-	sink := record_sink(&c)
 
 	far, far_err := make_screen_triangle(
 		{4.25, 4.25},
@@ -269,7 +267,7 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, far_err, Setup_Error.None)
 	testing.expect_value(t, near_err, Setup_Error.None)
 
-	rasterize_triangle(far, SIZE, SIZE, depth, &sink)
+	rasterize_triangle(Coverage, far, SIZE, SIZE, depth, &c, coverage_record)
 	far_shaded := c.covered
 	testing.expect(t, far_shaded > 0, "far triangle shades pixels")
 	for value in depth {
@@ -277,7 +275,7 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 	}
 
 	near_before := c.covered
-	rasterize_triangle(near, SIZE, SIZE, depth, &sink)
+	rasterize_triangle(Coverage, near, SIZE, SIZE, depth, &c, coverage_record)
 	testing.expect(t, c.covered > near_before, "near triangle shades pixels")
 	for value in depth {
 		testing.expect(t, value >= 0 && value <= 0.75, "near depth range")
@@ -290,7 +288,7 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 	for h in c.hits {
 		hits_before += int(h)
 	}
-	rasterize_triangle(far, SIZE, SIZE, depth, &sink)
+	rasterize_triangle(Coverage, far, SIZE, SIZE, depth, &c, coverage_record)
 	hits_after := 0
 	for h in c.hits {
 		hits_after += int(h)
@@ -314,8 +312,7 @@ test_odd_viewport_region_split_matches_full :: proc(t: ^testing.T) {
 
 	full := coverage_make(W, H)
 	defer coverage_destroy(&full)
-	full_sink := record_sink(&full)
-	rasterize_triangle(tri, W, H, nil, &full_sink)
+	rasterize_triangle(Coverage, tri, W, H, nil, &full, coverage_record)
 	testing.expect(t, full.covered > 0, "triangle covers pixels")
 
 	// Split on an even boundary: regions are always even-aligned in real
@@ -326,8 +323,7 @@ test_odd_viewport_region_split_matches_full :: proc(t: ^testing.T) {
 	for region in regions {
 		part := coverage_make(W, H)
 		defer coverage_destroy(&part)
-		part_sink := record_sink(&part)
-		rasterize_triangle(tri, W, H, nil, &part_sink, region)
+		rasterize_triangle(Coverage, tri, W, H, nil, &part, coverage_record, region)
 		testing.expect(t, part.bary_ok, "region barycentrics valid")
 		for index in 0 ..< W * H {
 			merged.hits[index] += part.hits[index]
@@ -362,9 +358,8 @@ test_fully_covered_viewport_covers_every_pixel_once :: proc(t: ^testing.T) {
 
 	c := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&c)
-	sink := record_sink(&c)
-	rasterize_triangle(upper, SIZE, SIZE, nil, &sink)
-	rasterize_triangle(lower, SIZE, SIZE, nil, &sink)
+	rasterize_triangle(Coverage, upper, SIZE, SIZE, nil, &c, coverage_record)
+	rasterize_triangle(Coverage, lower, SIZE, SIZE, nil, &c, coverage_record)
 	testing.expect(t, c.bary_ok, "barycentrics valid")
 	testing.expect_value(t, c.covered, SIZE * SIZE)
 	for value in c.hits {
@@ -384,8 +379,7 @@ test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
 
 	full := coverage_make(SIZE, SIZE)
 	defer coverage_destroy(&full)
-	full_sink := record_sink(&full)
-	rasterize_triangle(tri, SIZE, SIZE, nil, &full_sink)
+	rasterize_triangle(Coverage, tri, SIZE, SIZE, nil, &full, coverage_record)
 	testing.expect(t, full.covered > 0, "triangle covers pixels")
 
 	half := SIZE / 2
@@ -400,8 +394,7 @@ test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
 	for region in regions {
 		part := coverage_make(SIZE, SIZE)
 		defer coverage_destroy(&part)
-		part_sink := record_sink(&part)
-		rasterize_triangle(tri, SIZE, SIZE, nil, &part_sink, region)
+		rasterize_triangle(Coverage, tri, SIZE, SIZE, nil, &part, coverage_record, region)
 		testing.expect(t, part.bary_ok, "region barycentrics valid")
 		for index in 0 ..< SIZE * SIZE {
 			merged.hits[index] += part.hits[index]

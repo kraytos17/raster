@@ -26,124 +26,15 @@ floor_interpolate_deferred_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
 	lanes: [4]raster.Pixel_Barycentrics,
 ) -> [4]Deferred_Diffuse_Sample {
-	w0, w1, w2 := floor_quad_weights(lanes)
-	uvx := floor_quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := floor_quad_lerp4(
-		a.attrs[ATTR_UV + 1],
-		b.attrs[ATTR_UV + 1],
-		c.attrs[ATTR_UV + 1],
-		w0,
-		w1,
-		w2,
-	)
-
-	u1x := floor_quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := floor_quad_lerp4(
-		a.attrs[ATTR_UV1 + 1],
-		b.attrs[ATTR_UV1 + 1],
-		c.attrs[ATTR_UV1 + 1],
-		w0,
-		w1,
-		w2,
-	)
-	nx := floor_quad_lerp4(
-		a.attrs[ATTR_NORMAL],
-		b.attrs[ATTR_NORMAL],
-		c.attrs[ATTR_NORMAL],
-		w0,
-		w1,
-		w2,
-	)
-	ny := floor_quad_lerp4(
-		a.attrs[ATTR_NORMAL + 1],
-		b.attrs[ATTR_NORMAL + 1],
-		c.attrs[ATTR_NORMAL + 1],
-		w0,
-		w1,
-		w2,
-	)
-	nz := floor_quad_lerp4(
-		a.attrs[ATTR_NORMAL + 2],
-		b.attrs[ATTR_NORMAL + 2],
-		c.attrs[ATTR_NORMAL + 2],
-		w0,
-		w1,
-		w2,
-	)
-	lx := floor_quad_lerp4(
-		a.attrs[ATTR_LIGHT],
-		b.attrs[ATTR_LIGHT],
-		c.attrs[ATTR_LIGHT],
-		w0,
-		w1,
-		w2,
-	)
-	ly := floor_quad_lerp4(
-		a.attrs[ATTR_LIGHT + 1],
-		b.attrs[ATTR_LIGHT + 1],
-		c.attrs[ATTR_LIGHT + 1],
-		w0,
-		w1,
-		w2,
-	)
-	lz := floor_quad_lerp4(
-		a.attrs[ATTR_LIGHT + 2],
-		b.attrs[ATTR_LIGHT + 2],
-		c.attrs[ATTR_LIGHT + 2],
-		w0,
-		w1,
-		w2,
-	)
-	lw := floor_quad_lerp4(
-		a.attrs[ATTR_LIGHT + 3],
-		b.attrs[ATTR_LIGHT + 3],
-		c.attrs[ATTR_LIGHT + 3],
-		w0,
-		w1,
-		w2,
-	)
-	cr := floor_quad_lerp4(
-		a.attrs[ATTR_COLOR],
-		b.attrs[ATTR_COLOR],
-		c.attrs[ATTR_COLOR],
-		w0,
-		w1,
-		w2,
-	)
-	cg := floor_quad_lerp4(
-		a.attrs[ATTR_COLOR + 1],
-		b.attrs[ATTR_COLOR + 1],
-		c.attrs[ATTR_COLOR + 1],
-		w0,
-		w1,
-		w2,
-	)
-	cb := floor_quad_lerp4(
-		a.attrs[ATTR_COLOR + 2],
-		b.attrs[ATTR_COLOR + 2],
-		c.attrs[ATTR_COLOR + 2],
-		w0,
-		w1,
-		w2,
-	)
-	ca := floor_quad_lerp4(
-		a.attrs[ATTR_COLOR + 3],
-		b.attrs[ATTR_COLOR + 3],
-		c.attrs[ATTR_COLOR + 3],
-		w0,
-		w1,
-		w2,
-	)
-
-	cr, cg, cb, ca = floor_quad_color(a, b, c, cr, cg, cb, ca)
+	common := floor_interpolate_quad(a, b, c, lanes, false)
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
-			{uvx[lane], uvy[lane]},
-			{nx[lane], ny[lane], nz[lane]},
-			{lx[lane], ly[lane], lz[lane], lw[lane]},
-			{cr[lane], cg[lane], cb[lane], ca[lane]},
-			{u1x[lane], u1y[lane]},
+			common[lane].uv,
+			common[lane].normal,
+			common[lane].light,
+			common[lane].color,
+			common[lane].uv1,
 		}
 	}
 	return out

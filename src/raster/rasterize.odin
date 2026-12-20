@@ -16,9 +16,13 @@ Raster_Region :: struct {
 // Unrestricted walk: clamped to the viewport below.
 FULL_REGION :: Raster_Region{0, 0, max(int), max(int)}
 
+// Per-visible-pixel callback in raw form, used only inside
+// rasterize_triangle's adapter instantiation below.
+Pixel_Emit_Raw :: proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics)
+
 // Per-visible-pixel callback, built on the quad walk by rasterize_triangle.
 Pixel_Sink :: struct {
-	fn:   proc(user: rawptr, x, y: int, bary: Pixel_Barycentrics),
+	fn:   Pixel_Emit_Raw,
 	user: rawptr,
 }
 
@@ -341,21 +345,29 @@ pixel_adapter :: proc(user: ^Pixel_Sink, quad_x, quad_y: int, quad: ^Quad_Baryce
 	}
 }
 
-// Pixel-level entry: calls sink.fn once per visible covered pixel, quad by quad.
+// Pixel-level entry: calls emit once per visible covered pixel, quad by quad.
+// The typed user/emit pair crosses into the raw Pixel_Sink adapter at this
+// single documented cast; the quad seam above stays fully typed.
 rasterize_triangle :: proc(
+	$Ctx: typeid,
 	tri: Screen_Triangle,
 	viewport_width, viewport_height: int,
 	depth: []f32,
-	sink: ^Pixel_Sink,
+	user: ^Ctx,
+	emit: proc(user: ^Ctx, x, y: int, bary: Pixel_Barycentrics),
 	region: Raster_Region = FULL_REGION,
 ) {
+	sink := Pixel_Sink {
+		fn   = cast(Pixel_Emit_Raw)emit,
+		user = user,
+	}
 	rasterize_triangle_quads(
 		Pixel_Sink,
 		tri,
 		viewport_width,
 		viewport_height,
 		depth,
-		sink,
+		&sink,
 		pixel_adapter,
 		region,
 	)

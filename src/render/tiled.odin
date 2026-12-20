@@ -102,8 +102,8 @@ Tiled_Prepare_Ctx :: struct {
 }
 
 @(private = "file")
-tiled_prepare_worker :: proc(ctx: rawptr, worker: int) {
-	c := (^Tiled_Prepare_Ctx)(ctx)
+tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
+	c := ctx
 	begin, end := partition_range(c.work_count, c.worker_count, worker)
 	prepared := &c.out[worker]
 	clear(prepared)
@@ -218,7 +218,13 @@ draw_tiled_mesh :: proc(
 		double_sided = shader.material.double_sided,
 	}
 
-	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)
+	executor_execute(
+		Tiled_Prepare_Ctx,
+		&state.executor,
+		worker_count,
+		&prepare_ctx,
+		tiled_prepare_worker,
+	)
 	if sync.atomic_load(&failed) != 0 {
 		return false
 	}
@@ -243,6 +249,7 @@ draw_tiled_mesh :: proc(
 	}
 
 	executor_execute(
+		Tiled_Raster_Ctx,
 		&state.executor,
 		tile_bin_count(&state.bins),
 		&raster_ctx,
@@ -263,8 +270,8 @@ Tiled_Raster_Ctx :: struct {
 }
 
 @(private = "file")
-tiled_raster_worker :: proc(ctx: rawptr, tile: int) {
-	c := (^Tiled_Raster_Ctx)(ctx)
+tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
+	c := ctx
 	bins := &c.state.bins
 	tile_x := tile % bins.columns
 	tile_y := tile / bins.columns
@@ -379,7 +386,13 @@ render_shadow_map_tiled :: proc(
 		double_sided = double_sided,
 	}
 
-	executor_execute(&state.executor, worker_count, &prepare_ctx, tiled_prepare_worker)
+	executor_execute(
+		Tiled_Prepare_Ctx,
+		&state.executor,
+		worker_count,
+		&prepare_ctx,
+		tiled_prepare_worker,
+	)
 	if sync.atomic_load(&failed) != 0 {
 		return false
 	}
@@ -401,6 +414,7 @@ render_shadow_map_tiled :: proc(
 	}
 
 	executor_execute(
+		Tiled_Shadow_Ctx,
 		&state.executor,
 		tile_bin_count(&state.bins),
 		&shadow_ctx,
@@ -440,8 +454,8 @@ Tiled_Shadow_Ctx :: struct {
 }
 
 @(private = "file")
-tiled_shadow_worker :: proc(ctx: rawptr, tile: int) {
-	c := (^Tiled_Shadow_Ctx)(ctx)
+tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
+	c := ctx
 	bins := &c.state.bins
 	tile_x := tile % bins.columns
 	tile_y := tile / bins.columns

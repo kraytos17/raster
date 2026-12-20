@@ -1,5 +1,6 @@
 package assets
 
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -13,6 +14,8 @@ Ibl_Environment :: struct {
 }
 
 Loaded_Pbr_Material :: struct {
+	arena:                             ^vmem.Arena,
+	arena_owned:                       bool,
 	factors:                           pbr.Material,
 	base_color_texture:                memory.Texture2D,
 	metallic_roughness_texture:        memory.Texture2D,
@@ -54,6 +57,15 @@ ibl_environment_destroy :: proc(env: ^Ibl_Environment) {
 }
 
 loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
+	if material.arena_owned {
+		if material.has_environment {
+			ibl_environment_destroy(&material.environment)
+		}
+
+		vmem.arena_destroy(material.arena)
+		free(material.arena)
+		return
+	}
 	if material.has_base_color_texture {
 		memory.texture_destroy(&material.base_color_texture)
 	}
@@ -294,8 +306,17 @@ load_pbr_material_buffer :: proc(
 	material: Loaded_Pbr_Material,
 	err: Asset_Error,
 ) {
+	material.arena = new(vmem.Arena)
+	if arena_err := vmem.arena_init_growing(material.arena); arena_err != nil {
+		free(material.arena)
+		material.arena = nil
+		return {}, .AllocationFailed
+	}
+
+	material.arena_owned = true
 	material.factors = pbr.material_default()
 	if len(source) == 0 {
+		loaded_pbr_material_destroy(&material)
 		return {}, .MalformedMaterial
 	}
 
@@ -404,6 +425,7 @@ load_pbr_material_buffer :: proc(
 				image.pixels,
 				.Tiled_4x4,
 				space,
+				vmem.arena_allocator(material.arena),
 			)
 			if tex_err != .None {
 				loaded_pbr_material_destroy(&material)
