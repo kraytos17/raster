@@ -526,6 +526,241 @@ resolve_quad_materials :: proc(
 	return resolved_quads, lit_quads
 }
 
+@(private)
+shade_and_store_quad :: proc(
+	color: []u32,
+	hdr: []f32,
+	width: int,
+	shader: ^Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+	surf_normals: [4]vmath.Vec3,
+	resolved_quads: [4]pbr.Material,
+	lit_quads: [4]bool,
+	sampled_occlusion: [4]vmath.Vec3,
+) {
+	ambient_irradiance := vmath.Vec3{shader.ambient, shader.ambient, shader.ambient}
+	irradiance: [4]vmath.Vec3
+	env_specular: [4]vmath.Vec3
+	dfg: [4]vmath.Vec2
+	coat_light: [4]vmath.Vec3
+	for lane in 0 ..< 4 {
+		irradiance[lane] = ambient_irradiance
+	}
+	if shader.environment != nil {
+		ibl := shader.environment
+		shading_normal: [4]vmath.Vec3
+		view_direction: [4]vmath.Vec3
+		view_dot: [4]f32
+		rough: [4]f32
+		// SoA copies for the vector block below; invisible lanes hold zeros.
+		snx, sny, snz, vdx, vdy, vdz: [4]f32
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+
+			sn := vmath.normalize(surf_normals[lane])
+			vd := vmath.normalize(shader.eye_position - samples[lane].position)
+			shading_normal[lane] = sn
+			view_direction[lane] = vd
+			view_dot[lane] = vmath.dot(sn, vd)
+			rough[lane] = resolved_quads[lane].perceptual_roughness
+			snx[lane], sny[lane], snz[lane] = sn.x, sn.y, sn.z
+			vdx[lane], vdy[lane], vdz[lane] = vd.x, vd.y, vd.z
+		}
+
+		dfg_x, dfg_y := wide.brdf_dfg4(simd.from_array(view_dot), simd.from_array(rough))
+		rnx, rny, rnz := wide.reflection4(
+			simd.from_array(snx),
+			simd.from_array(sny),
+			simd.from_array(snz),
+			simd.from_array(vdx),
+			simd.from_array(vdy),
+			simd.from_array(vdz),
+			simd.from_array(view_dot),
+		)
+		eu, ev := wide.octahedral_encode4(
+			simd.from_array(snx),
+			simd.from_array(sny),
+			simd.from_array(snz),
+		)
+
+		su, sv := wide.octahedral_encode4(rnx, rny, rnz)
+		ax := simd.to_array(dfg_x)
+		ay := simd.to_array(dfg_y)
+		eu_arr := simd.to_array(eu)
+		ev_arr := simd.to_array(ev)
+		su_arr := simd.to_array(su)
+		sv_arr := simd.to_array(sv)
+		env_u, env_v: [4]f32
+		spec_u1, spec_v1: [4]f32
+		for lane in 0 ..< 4 {
+			dfg[lane] = {ax[lane], ay[lane]}
+			env_u[lane] = eu_arr[lane]
+			env_v[lane] = ev_arr[lane]
+			spec_u1[lane] = su_arr[lane]
+			spec_v1[lane] = sv_arr[lane]
+		}
+
+		sampled_irradiance := texture.sample_trilinear_rgb_quad4_lod(
+			&ibl.irradiance,
+			env_u,
+			env_v,
+			0,
+		)
+
+		do_specular := shader.material.env_specular_scale != 0
+		spec_lods: [4]f32
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+
+			irradiance[lane] = sampled_irradiance[lane]
+			if do_specular {
+				spec_lods[lane] = pbr.env_specular_lod(
+					resolved_quads[lane].perceptual_roughness,
+					len(ibl.specular.levels),
+				)
+			}
+		}
+		if do_specular {
+			env_specular = texture.sample_trilinear_rgb_quad4_per_lane_lod(
+				&ibl.specular,
+				spec_u1,
+				spec_v1,
+				spec_lods,
+			)
+		}
+
+		coat_factor := vmath.saturate(shader.material.clearcoat)
+		if coat_factor != 0 && do_specular {
+			if shader.clearcoat_texture != nil || shader.clearcoat_roughness_texture != nil {
+				coat_factors: [4]f32
+				coat_roughs: [4]f32
+				coat_lods: [4]f32
+				for lane in 0 ..< 4 {
+					coat_factors[lane] = resolved_quads[lane].clearcoat
+					coat_roughs[lane] = resolved_quads[lane].clearcoat_roughness
+					coat_lods[lane] = pbr.env_specular_lod(
+						coat_roughs[lane],
+						len(ibl.specular.levels),
+					)
+				}
+
+				sampled_coat_env := texture.sample_trilinear_rgb_quad4_per_lane_lod(
+					&ibl.specular,
+					spec_u1,
+					spec_v1,
+					coat_lods,
+				)
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
+					simd.from_array(view_dot),
+					simd.from_array(coat_roughs),
+				)
+
+				coat_xx := simd.to_array(coat_dfg_x)
+				coat_xy := simd.to_array(coat_dfg_y)
+				for lane in 0 ..< 4 {
+					if quad.visible_mask & (1 << uint(lane)) == 0 {
+						continue
+					}
+					coat_light[lane] = pbr.apply_coat_specular_irradiance(
+						sampled_coat_env[lane],
+						{coat_xx[lane], coat_xy[lane]},
+						coat_factors[lane],
+						shader.material.env_specular_scale,
+					)
+				}
+			} else {
+				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
+				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
+				sampled_coat1 := texture.sample_trilinear_rgb_quad4_lod(
+					&ibl.specular,
+					spec_u1,
+					spec_v1,
+					coat_lod,
+				)
+
+				coat_vdot := simd.from_array(view_dot)
+				coat_rough := simd.f32x4(coat_roughness)
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
+				coat_xx := simd.to_array(coat_dfg_x)
+				coat_xy := simd.to_array(coat_dfg_y)
+				for lane in 0 ..< 4 {
+					if quad.visible_mask & (1 << uint(lane)) == 0 {
+						continue
+					}
+					coat_light[lane] = pbr.apply_coat_specular_irradiance(
+						sampled_coat1[lane],
+						{coat_xx[lane], coat_xy[lane]},
+						coat_factor,
+						shader.material.env_specular_scale,
+					)
+				}
+			}
+		}
+	}
+	for lane in 0 ..< 4 {
+		if quad.visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+		if resolved_quads[lane].alpha_mode == .Mask &&
+		   resolved_quads[lane].alpha < resolved_quads[lane].alpha_cutoff {
+			continue
+		}
+
+		shaded := shade_pbr(
+			shader,
+			resolved_quads[lane],
+			samples[lane].position,
+			surf_normals[lane],
+			samples[lane].tangent,
+			lit_quads[lane],
+			irradiance[lane],
+			env_specular[lane],
+			dfg[lane],
+			coat_light[lane],
+			vmath.saturate(
+				1 + (sampled_occlusion[lane].x - 1) * resolved_quads[lane].occlusion_strength,
+			),
+		)
+		if hdr != nil {
+			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
+			if resolved_quads[lane].alpha_mode == .Blend {
+				a := resolved_quads[lane].alpha
+				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
+				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
+				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
+			} else {
+				hdr[index] = shaded.x
+				hdr[index + 1] = shaded.y
+				hdr[index + 2] = shaded.z
+			}
+			continue
+		}
+
+		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
+		sr := texture.linear_to_srgb(shaded.x) * 255
+		sg := texture.linear_to_srgb(shaded.y) * 255
+		sb := texture.linear_to_srgb(shaded.z) * 255
+		if resolved_quads[lane].alpha_mode == .Blend {
+			a := resolved_quads[lane].alpha
+			dst := color[pixel_index]
+			dr := f32((dst >> 16) & 0xFF)
+			dg := f32((dst >> 8) & 0xFF)
+			db := f32(dst & 0xFF)
+			color[pixel_index] = texture.pack_channels(
+				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
+			)
+		} else {
+			color[pixel_index] = texture.pack_channels({sb, sg, sr, 255})
+		}
+	}
+}
+
 // Textured PBR store for one 2x2 quad. Lanes run the same scalar
 // arithmetic in the same order as the wide SIMD path in
 // detail::store_shaded_quad, so output is bit-identical: base/MR/normal
@@ -766,225 +1001,20 @@ store_pbr_quad :: proc(
 	}
 
 	resolved_quads, lit_quads := resolve_quad_materials(&resolve_ctx)
-	ambient_irradiance := vmath.Vec3{shader.ambient, shader.ambient, shader.ambient}
-	irradiance: [4]vmath.Vec3
-	env_specular: [4]vmath.Vec3
-	dfg: [4]vmath.Vec2
-	coat_light: [4]vmath.Vec3
-	for lane in 0 ..< 4 {
-		irradiance[lane] = ambient_irradiance
-	}
-	if shader.environment != nil {
-		ibl := shader.environment
-		shading_normal: [4]vmath.Vec3
-		view_direction: [4]vmath.Vec3
-		view_dot: [4]f32
-		rough: [4]f32
-		// SoA copies for the vector block below; invisible lanes hold zeros.
-		snx, sny, snz, vdx, vdy, vdz: [4]f32
-		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 {
-				continue
-			}
-
-			sn := vmath.normalize(surf_normals[lane])
-			vd := vmath.normalize(shader.eye_position - samples[lane].position)
-			shading_normal[lane] = sn
-			view_direction[lane] = vd
-			view_dot[lane] = vmath.dot(sn, vd)
-			rough[lane] = resolved_quads[lane].perceptual_roughness
-			snx[lane], sny[lane], snz[lane] = sn.x, sn.y, sn.z
-			vdx[lane], vdy[lane], vdz[lane] = vd.x, vd.y, vd.z
-		}
-
-		dfg_x, dfg_y := wide.brdf_dfg4(simd.from_array(view_dot), simd.from_array(rough))
-		rnx, rny, rnz := wide.reflection4(
-			simd.from_array(snx),
-			simd.from_array(sny),
-			simd.from_array(snz),
-			simd.from_array(vdx),
-			simd.from_array(vdy),
-			simd.from_array(vdz),
-			simd.from_array(view_dot),
-		)
-		eu, ev := wide.octahedral_encode4(
-			simd.from_array(snx),
-			simd.from_array(sny),
-			simd.from_array(snz),
-		)
-
-		su, sv := wide.octahedral_encode4(rnx, rny, rnz)
-		ax := simd.to_array(dfg_x)
-		ay := simd.to_array(dfg_y)
-		eu_arr := simd.to_array(eu)
-		ev_arr := simd.to_array(ev)
-		su_arr := simd.to_array(su)
-		sv_arr := simd.to_array(sv)
-		env_u, env_v: [4]f32
-		spec_u1, spec_v1: [4]f32
-		for lane in 0 ..< 4 {
-			dfg[lane] = {ax[lane], ay[lane]}
-			env_u[lane] = eu_arr[lane]
-			env_v[lane] = ev_arr[lane]
-			spec_u1[lane] = su_arr[lane]
-			spec_v1[lane] = sv_arr[lane]
-		}
-
-		sampled_irradiance := texture.sample_trilinear_rgb_quad4_lod(
-			&ibl.irradiance,
-			env_u,
-			env_v,
-			0,
-		)
-
-		do_specular := shader.material.env_specular_scale != 0
-		spec_lods: [4]f32
-		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 {
-				continue
-			}
-
-			irradiance[lane] = sampled_irradiance[lane]
-			if do_specular {
-				spec_lods[lane] = pbr.env_specular_lod(
-					resolved_quads[lane].perceptual_roughness,
-					len(ibl.specular.levels),
-				)
-			}
-		}
-		if do_specular {
-			env_specular = texture.sample_trilinear_rgb_quad4_per_lane_lod(
-				&ibl.specular,
-				spec_u1,
-				spec_v1,
-				spec_lods,
-			)
-		}
-
-		coat_factor := vmath.saturate(shader.material.clearcoat)
-		if coat_factor != 0 && do_specular {
-			if shader.clearcoat_texture != nil || shader.clearcoat_roughness_texture != nil {
-				coat_factors: [4]f32
-				coat_roughs: [4]f32
-				coat_lods: [4]f32
-				for lane in 0 ..< 4 {
-					coat_factors[lane] = resolved_quads[lane].clearcoat
-					coat_roughs[lane] = resolved_quads[lane].clearcoat_roughness
-					coat_lods[lane] = pbr.env_specular_lod(
-						coat_roughs[lane],
-						len(ibl.specular.levels),
-					)
-				}
-
-				sampled_coat_env := texture.sample_trilinear_rgb_quad4_per_lane_lod(
-					&ibl.specular,
-					spec_u1,
-					spec_v1,
-					coat_lods,
-				)
-				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
-					simd.from_array(view_dot),
-					simd.from_array(coat_roughs),
-				)
-
-				coat_xx := simd.to_array(coat_dfg_x)
-				coat_xy := simd.to_array(coat_dfg_y)
-				for lane in 0 ..< 4 {
-					if quad.visible_mask & (1 << uint(lane)) == 0 {
-						continue
-					}
-					coat_light[lane] = pbr.apply_coat_specular_irradiance(
-						sampled_coat_env[lane],
-						{coat_xx[lane], coat_xy[lane]},
-						coat_factors[lane],
-						shader.material.env_specular_scale,
-					)
-				}
-			} else {
-				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
-				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
-				sampled_coat1 := texture.sample_trilinear_rgb_quad4_lod(
-					&ibl.specular,
-					spec_u1,
-					spec_v1,
-					coat_lod,
-				)
-
-				coat_vdot := simd.from_array(view_dot)
-				coat_rough := simd.f32x4(coat_roughness)
-				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
-				coat_xx := simd.to_array(coat_dfg_x)
-				coat_xy := simd.to_array(coat_dfg_y)
-				for lane in 0 ..< 4 {
-					if quad.visible_mask & (1 << uint(lane)) == 0 {
-						continue
-					}
-					coat_light[lane] = pbr.apply_coat_specular_irradiance(
-						sampled_coat1[lane],
-						{coat_xx[lane], coat_xy[lane]},
-						coat_factor,
-						shader.material.env_specular_scale,
-					)
-				}
-			}
-		}
-	}
-	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
-			continue
-		}
-		if resolved_quads[lane].alpha_mode == .Mask &&
-		   resolved_quads[lane].alpha < resolved_quads[lane].alpha_cutoff {
-			continue
-		}
-
-		shaded := shade_pbr(
-			shader,
-			resolved_quads[lane],
-			samples[lane].position,
-			surf_normals[lane],
-			samples[lane].tangent,
-			lit_quads[lane],
-			irradiance[lane],
-			env_specular[lane],
-			dfg[lane],
-			coat_light[lane],
-			vmath.saturate(
-				1 + (sampled_occlusion[lane].x - 1) * resolved_quads[lane].occlusion_strength,
-			),
-		)
-		if hdr != nil {
-			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			if resolved_quads[lane].alpha_mode == .Blend {
-				a := resolved_quads[lane].alpha
-				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
-				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
-				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
-			} else {
-				hdr[index] = shaded.x
-				hdr[index + 1] = shaded.y
-				hdr[index + 2] = shaded.z
-			}
-			continue
-		}
-
-		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		sr := texture.linear_to_srgb(shaded.x) * 255
-		sg := texture.linear_to_srgb(shaded.y) * 255
-		sb := texture.linear_to_srgb(shaded.z) * 255
-		if resolved_quads[lane].alpha_mode == .Blend {
-			a := resolved_quads[lane].alpha
-			dst := color[pixel_index]
-			dr := f32((dst >> 16) & 0xFF)
-			dg := f32((dst >> 8) & 0xFF)
-			db := f32(dst & 0xFF)
-			color[pixel_index] = texture.pack_channels(
-				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
-			)
-		} else {
-			color[pixel_index] = texture.pack_channels({sb, sg, sr, 255})
-		}
-	}
+	shade_and_store_quad(
+		color,
+		hdr,
+		width,
+		shader,
+		quad,
+		quad_x,
+		quad_y,
+		samples,
+		surf_normals,
+		resolved_quads,
+		lit_quads,
+		sampled_occlusion,
+	)
 }
 
 // Rasterizer user context for one PBR triangle's quads.
