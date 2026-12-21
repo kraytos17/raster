@@ -309,6 +309,50 @@ shade_pbr :: proc(
 	}
 }
 
+@(private)
+sample_slot_rgb :: proc(
+	tex: ^texture.Texture2D,
+	u, v, u1, v1: [4]f32,
+	use_uv1: bool,
+	transform: pbr.Uv_Transform,
+	derivatives: texture.Quad_Derivatives,
+	fallback: [4]vmath.Vec3,
+) -> [4]vmath.Vec3 {
+	if tex == nil {
+		return fallback
+	}
+
+	su, sv := u, v
+	if use_uv1 {
+		su, sv = u1, v1
+	}
+
+	apply_uv_transform(&su, &sv, transform)
+	return texture.sample_trilinear_rgb_quad4(tex, su, sv, derivatives)
+}
+
+@(private)
+sample_slot_packed :: proc(
+	tex: ^texture.Texture2D,
+	u, v, u1, v1: [4]f32,
+	use_uv1: bool,
+	transform: pbr.Uv_Transform,
+	derivatives: texture.Quad_Derivatives,
+	fallback: [4]u32,
+) -> [4]u32 {
+	if tex == nil {
+		return fallback
+	}
+
+	su, sv := u, v
+	if use_uv1 {
+		su, sv = u1, v1
+	}
+
+	apply_uv_transform(&su, &sv, transform)
+	return texture.sample_trilinear_quad4(tex, su, sv, derivatives)
+}
+
 // Textured PBR store for one 2x2 quad. Lanes run the same scalar
 // arithmetic in the same order as the wide SIMD path in
 // detail::store_shaded_quad, so output is bit-identical: base/MR/normal
@@ -335,260 +379,191 @@ store_pbr_quad :: proc(
 		v1[lane] = samples[lane].uv1.y
 	}
 
+	sampled_base := sample_slot_rgb(
+		shader.texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.base_texcoord == 1,
+		shader.material.base_transform,
+		derivatives,
+		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+	)
+	sampled_mr := sample_slot_rgb(
+		shader.metallic_roughness_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.mr_texcoord == 1,
+		shader.material.mr_transform,
+		derivatives,
+		{},
+	)
+
+	use_normal_map := shader.normal_map != nil
+	sampled_normal := sample_slot_rgb(
+		shader.normal_map,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.normal_texcoord == 1,
+		shader.material.normal_transform,
+		derivatives,
+		{},
+	)
+	sampled_emissive := sample_slot_rgb(
+		shader.emissive_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.emissive_texcoord == 1,
+		shader.material.emissive_transform,
+		derivatives,
+		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+	)
+	sampled_occlusion := sample_slot_rgb(
+		shader.occlusion_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.occlusion_texcoord == 1,
+		shader.material.occlusion_transform,
+		derivatives,
+		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+	)
+
 	base_u, base_v := u, v
 	if shader.material.base_texcoord == 1 {
 		base_u, base_v = u1, v1
 	}
 
-	mr_u, mr_v := u, v
-	if shader.material.mr_texcoord == 1 {
-		mr_u, mr_v = u1, v1
-	}
-
-	normal_u, normal_v := u, v
-	if shader.material.normal_texcoord == 1 {
-		normal_u, normal_v = u1, v1
-	}
-
-	emissive_u, emissive_v := u, v
-	if shader.material.emissive_texcoord == 1 {
-		emissive_u, emissive_v = u1, v1
-	}
-
-	occlusion_u, occlusion_v := u, v
-	if shader.material.occlusion_texcoord == 1 {
-		occlusion_u, occlusion_v = u1, v1
-	}
-
-	coat_u, coat_v := u, v
-	if shader.material.clearcoat_texcoord == 1 {
-		coat_u, coat_v = u1, v1
-	}
-
-	coat_rough_u, coat_rough_v := u, v
-	if shader.material.coat_rough_texcoord == 1 {
-		coat_rough_u, coat_rough_v = u1, v1
-	}
-
-	spec_u, spec_v := u, v
-	if shader.material.specular_texcoord == 1 {
-		spec_u, spec_v = u1, v1
-	}
-
-	spec_color_u, spec_color_v := u, v
-	if shader.material.specular_color_texcoord == 1 {
-		spec_color_u, spec_color_v = u1, v1
-	}
-
-	sheen_color_u, sheen_color_v := u, v
-	if shader.material.sheen_color_texcoord == 1 {
-		sheen_color_u, sheen_color_v = u1, v1
-	}
-
-	aniso_u, aniso_v := u, v
-	if shader.material.anisotropy_texcoord == 1 {
-		aniso_u, aniso_v = u1, v1
-	}
-
-	irid_u, irid_v := u, v
-	if shader.material.iridescence_texcoord == 1 {
-		irid_u, irid_v = u1, v1
-	}
-
-	irid_thick_u, irid_thick_v := u, v
-	if shader.material.iridescence_thickness_texcoord == 1 {
-		irid_thick_u, irid_thick_v = u1, v1
-	}
-
-	trans_u, trans_v := u, v
-	if shader.material.transmission_texcoord == 1 {
-		trans_u, trans_v = u1, v1
-	}
-
-	sheen_rough_u, sheen_rough_v := u, v
-	if shader.material.sheen_roughness_texcoord == 1 {
-		sheen_rough_u, sheen_rough_v = u1, v1
-	}
-
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
-	apply_uv_transform(&mr_u, &mr_v, shader.material.mr_transform)
-	apply_uv_transform(&normal_u, &normal_v, shader.material.normal_transform)
-	apply_uv_transform(&emissive_u, &emissive_v, shader.material.emissive_transform)
-	apply_uv_transform(&occlusion_u, &occlusion_v, shader.material.occlusion_transform)
-	apply_uv_transform(&coat_u, &coat_v, shader.material.clearcoat_transform)
-	apply_uv_transform(&coat_rough_u, &coat_rough_v, shader.material.coat_rough_transform)
-	apply_uv_transform(&spec_u, &spec_v, shader.material.specular_transform)
-	apply_uv_transform(&spec_color_u, &spec_color_v, shader.material.specular_color_transform)
-	apply_uv_transform(&sheen_color_u, &sheen_color_v, shader.material.sheen_color_transform)
-	apply_uv_transform(&sheen_rough_u, &sheen_rough_v, shader.material.sheen_roughness_transform)
-	apply_uv_transform(&aniso_u, &aniso_v, shader.material.anisotropy_transform)
-	apply_uv_transform(&irid_u, &irid_v, shader.material.iridescence_transform)
-	apply_uv_transform(
-		&irid_thick_u,
-		&irid_thick_v,
-		shader.material.iridescence_thickness_transform,
-	)
-	apply_uv_transform(&trans_u, &trans_v, shader.material.transmission_transform)
-
-	sampled_base := texture.sample_trilinear_rgb_quad4(
-		shader.texture,
-		base_u,
-		base_v,
-		derivatives,
-	)
-
-	sampled_mr: [4]vmath.Vec3
-	if shader.metallic_roughness_texture != nil {
-		sampled_mr = texture.sample_trilinear_rgb_quad4(
-			shader.metallic_roughness_texture,
-			mr_u,
-			mr_v,
-			derivatives,
-		)
-	}
-
-	sampled_normal: [4]vmath.Vec3
-	use_normal_map := shader.normal_map != nil
-	if use_normal_map {
-		sampled_normal = texture.sample_trilinear_rgb_quad4(
-			shader.normal_map,
-			normal_u,
-			normal_v,
-			derivatives,
-		)
-	}
-
-	sampled_emissive: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
-	if shader.emissive_texture != nil {
-		sampled_emissive = texture.sample_trilinear_rgb_quad4(
-			shader.emissive_texture,
-			emissive_u,
-			emissive_v,
-			derivatives,
-		)
-	}
-
-	sampled_occlusion: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
-	if shader.occlusion_texture != nil {
-		sampled_occlusion = texture.sample_trilinear_rgb_quad4(
-			shader.occlusion_texture,
-			occlusion_u,
-			occlusion_v,
-			derivatives,
-		)
-	}
-
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
-		packed_alpha := texture.sample_trilinear_quad4(
-			shader.texture,
-			base_u,
-			base_v,
-			derivatives,
-		)
+		packed_alpha := texture.sample_trilinear_quad4(shader.texture, base_u, base_v, derivatives)
 		for lane in 0 ..< 4 {
 			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
 		}
 	}
 
-	sampled_coat: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
-	if shader.clearcoat_texture != nil {
-		sampled_coat = texture.sample_trilinear_rgb_quad4(
-			shader.clearcoat_texture,
-			coat_u,
-			coat_v,
-			derivatives,
-		)
-	}
-
-	sampled_coat_rough: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
-	if shader.clearcoat_roughness_texture != nil {
-		sampled_coat_rough = texture.sample_trilinear_rgb_quad4(
-			shader.clearcoat_roughness_texture,
-			coat_rough_u,
-			coat_rough_v,
-			derivatives,
-		)
-	}
-
-	sampled_specular: [4]vmath.Vec3 = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}
-	if shader.specular_texture != nil {
-		sampled_specular = texture.sample_trilinear_rgb_quad4(
-			shader.specular_texture,
-			spec_u,
-			spec_v,
-			derivatives,
-		)
-	}
-
-	sampled_spec_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
-	if shader.specular_color_texture != nil {
-		sampled_spec_color = texture.sample_trilinear_rgb_quad4(
-			shader.specular_color_texture,
-			spec_color_u,
-			spec_color_v,
-			derivatives,
-		)
-	}
-
-	sampled_sheen_color: [4]vmath.Vec3 = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
-	if shader.sheen_color_texture != nil {
-		sampled_sheen_color = texture.sample_trilinear_rgb_quad4(
-			shader.sheen_color_texture,
-			sheen_color_u,
-			sheen_color_v,
-			derivatives,
-		)
-	}
-
-	sampled_irid: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
-	if shader.iridescence_texture != nil {
-		sampled_irid = texture.sample_trilinear_rgb_quad4(
-			shader.iridescence_texture,
-			irid_u,
-			irid_v,
-			derivatives,
-		)
-	}
-
-	sampled_transmission: [4]vmath.Vec3 = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}
-	if shader.transmission_factor_texture != nil {
-		sampled_transmission = texture.sample_trilinear_rgb_quad4(
-			shader.transmission_factor_texture,
-			trans_u,
-			trans_v,
-			derivatives,
-		)
-	}
-
-	sampled_irid_thick: [4]vmath.Vec3 = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}
-	if shader.iridescence_thickness_texture != nil {
-		sampled_irid_thick = texture.sample_trilinear_rgb_quad4(
-			shader.iridescence_thickness_texture,
-			irid_thick_u,
-			irid_thick_v,
-			derivatives,
-		)
-	}
-
-	sampled_aniso: [4]vmath.Vec3 = {{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}}
-	if shader.anisotropy_texture != nil {
-		sampled_aniso = texture.sample_trilinear_rgb_quad4(
-			shader.anisotropy_texture,
-			aniso_u,
-			aniso_v,
-			derivatives,
-		)
-	}
+	sampled_coat := sample_slot_rgb(
+		shader.clearcoat_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.clearcoat_texcoord == 1,
+		shader.material.clearcoat_transform,
+		derivatives,
+		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
+	)
+	sampled_coat_rough := sample_slot_rgb(
+		shader.clearcoat_roughness_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.coat_rough_texcoord == 1,
+		shader.material.coat_rough_transform,
+		derivatives,
+		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+	)
+	sampled_specular := sample_slot_rgb(
+		shader.specular_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.specular_texcoord == 1,
+		shader.material.specular_transform,
+		derivatives,
+		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
+	)
+	sampled_spec_color := sample_slot_rgb(
+		shader.specular_color_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.specular_color_texcoord == 1,
+		shader.material.specular_color_transform,
+		derivatives,
+		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+	)
+	sampled_sheen_color := sample_slot_rgb(
+		shader.sheen_color_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.sheen_color_texcoord == 1,
+		shader.material.sheen_color_transform,
+		derivatives,
+		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+	)
+	sampled_irid := sample_slot_rgb(
+		shader.iridescence_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.iridescence_texcoord == 1,
+		shader.material.iridescence_transform,
+		derivatives,
+		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
+	)
+	sampled_transmission := sample_slot_rgb(
+		shader.transmission_factor_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.transmission_texcoord == 1,
+		shader.material.transmission_transform,
+		derivatives,
+		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
+	)
+	sampled_irid_thick := sample_slot_rgb(
+		shader.iridescence_thickness_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.iridescence_thickness_texcoord == 1,
+		shader.material.iridescence_thickness_transform,
+		derivatives,
+		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+	)
+	sampled_aniso := sample_slot_rgb(
+		shader.anisotropy_texture,
+		u,
+		v,
+		u1,
+		v1,
+		shader.material.anisotropy_texcoord == 1,
+		shader.material.anisotropy_transform,
+		derivatives,
+		{{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}},
+	)
 
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
 	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
-	if shader.sheen_roughness_texture != nil {
-		packed := texture.sample_trilinear_quad4(
+	{
+		packed := sample_slot_packed(
 			shader.sheen_roughness_texture,
-			sheen_rough_u,
-			sheen_rough_v,
+			u,
+			v,
+			u1,
+			v1,
+			shader.material.sheen_roughness_texcoord == 1,
+			shader.material.sheen_roughness_transform,
 			derivatives,
+			{0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF},
 		)
 		for lane in 0 ..< 4 {
 			sampled_sheen_rough_a[lane] = f32(packed[lane] >> 24) / 255
