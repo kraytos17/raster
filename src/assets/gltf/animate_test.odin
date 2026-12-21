@@ -1,6 +1,9 @@
 package gltf
 
+import "core:fmt"
 import "core:math"
+import "core:mem"
+import "core:strings"
 import "core:testing"
 import "src:assets"
 import "src:vmath"
@@ -414,4 +417,427 @@ test_gltf_morph_uv_color_animate :: proc(t: ^testing.T) {
 	apply_animation(sub, 0)
 	testing.expect_value(t, sub.mesh.uvs[0], vmath.Vec2{0, 0})
 	testing.expect_value(t, sub.mesh.colors[0], vmath.Vec4{0.5, 0.5, 0.5, 1})
+}
+
+@(private)
+skin_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 266)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	return bin
+}
+
+@(private)
+skin_triangle_json :: proc(with_weights: bool) -> string {
+	weights_attr := `,"WEIGHTS_0":3` if with_weights else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2`,
+			weights_attr,
+			`},"indices":4}]}],`,
+			`"buffers":[{"byteLength":266}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+skin_anim_bin :: proc() -> []byte {
+	bin := make([]byte, 298)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	put_f32s(bin, 266, []f32{0, 2})
+	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
+	return bin
+}
+
+@(private)
+skin_anim_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
+			`"buffers":[{"byteLength":298}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":274,"byteLength":24}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+skin_cubic_bin :: proc() -> []byte {
+	bin := make([]byte, 346)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	put_f32s(bin, 266, []f32{0, 2})
+	// Per key: [inTangent, value, outTangent], zero tangents.
+	put_f32s(bin, 274, []f32{0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0})
+	return bin
+}
+
+@(private)
+skin_cubic_json :: proc(output_count: int) -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"CUBICSPLINE","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
+			`"buffers":[{"byteLength":346}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":274,"byteLength":72}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":`,
+			fmt.tprintf("%d", output_count),
+			`,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+morph_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 174)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 132, []f32{2, 0, 0, 2, 0, 0, 2, 0, 0})
+	put_u16s(bin, 168, []u16{0, 1, 2})
+	return bin
+}
+
+@(private)
+morph_triangle_json :: proc(node_weights: string, mesh_weights: string) -> string {
+	node_part := ""
+	if node_weights != "" {
+		node_part = strings.concatenate(
+			[]string{`,"weights":[`, node_weights, `]`},
+			context.temp_allocator,
+		)
+	}
+	mesh_part := ""
+	if mesh_weights != "" {
+		mesh_part = strings.concatenate(
+			[]string{`"weights":[`, mesh_weights, `],`},
+			context.temp_allocator,
+		)
+	}
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0`,
+			node_part,
+			`}],`,
+			`"meshes":[{`,
+			mesh_part,
+			`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"targets":[{"POSITION":4,"NORMAL":5}]}]}],`,
+			`"buffers":[{"byteLength":174}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":168,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":36}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+skin_morph_anim_bin :: proc() -> []byte {
+	bin := make([]byte, 342)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	put_f32s(bin, 266, []f32{0, 2})
+	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
+	put_f32s(bin, 298, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 334, []f32{0, 1})
+	return bin
+}
+
+@(private)
+skin_morph_anim_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"weights":[0],"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7},{"input":6,"interpolation":"LINEAR","output":9}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}},{"sampler":1,"target":{"node":0,"path":"weights"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4,"targets":[{"POSITION":8}]}]}],`,
+			`"buffers":[{"byteLength":342}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":274,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":298,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":334,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"},` +
+			`{"bufferView":8,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":9,"componentType":5126,"count":2,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+skin_multi_anim_bin :: proc() -> []byte {
+	bin := make([]byte, 322)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
+	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
+	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
+	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	put_f32s(bin, 132, identity[:])
+	put_f32s(bin, 196, identity[:])
+	put_u16s(bin, 260, []u16{0, 1, 2})
+	put_f32s(bin, 266, []f32{0, 2})
+	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
+	put_f32s(bin, 298, []f32{0, 20, 0, 0, 40, 0})
+	return bin
+}
+
+@(private)
+skin_multi_anim_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
+			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]},{"samplers":[{"input":6,"interpolation":"LINEAR","output":8}],"channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
+			`"buffers":[{"byteLength":322}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
+			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":274,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":298,"byteLength":24}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
+			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"},` +
+			`{"bufferView":8,"componentType":5126,"count":2,"type":"VEC3"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+morph_unskinned_anim_bin :: proc() -> []byte {
+	bin := make([]byte, 190)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 132, []f32{2, 0, 0, 2, 0, 0, 2, 0, 0})
+	put_u16s(bin, 168, []u16{0, 1, 2})
+	put_f32s(bin, 174, []f32{0, 2})
+	put_f32s(bin, 182, []f32{0, 1})
+	return bin
+}
+
+@(private)
+morph_unskinned_anim_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"weights":[0]}],`,
+			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"targets":[{"POSITION":4,"NORMAL":5}]}]}],`,
+			`"buffers":[{"byteLength":190}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":168,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":174,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":182,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":7,"componentType":5126,"count":2,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+morph_uv_color_bin :: proc() -> []byte {
+	bin := make([]byte, 310)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
+	put_f32s(bin, 132, []f32{2, 0, 0, 2, 0, 0, 2, 0, 0})
+	put_u16s(bin, 168, []u16{0, 1, 2})
+	put_f32s(bin, 174, []f32{0.5, 0, 0.5, 0, 0.5, 0})
+	put_f32s(bin, 198, []f32{0.5, 0.5, 0.5, 1, 0.5, 0.5, 0.5, 1, 0.5, 0.5, 0.5, 1})
+	put_f32s(bin, 246, []f32{0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0})
+	put_f32s(bin, 294, []f32{0, 2})
+	put_f32s(bin, 302, []f32{0, 1})
+	return bin
+}
+
+@(private)
+morph_uv_color_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0,"weights":[0]}],`,
+			`"animations":[{"samplers":[{"input":9,"interpolation":"LINEAR","output":10}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":7},"indices":3,"targets":[{"POSITION":4,"NORMAL":5,"TEXCOORD_0":6,"COLOR_0":8}]}]}],`,
+			`"buffers":[{"byteLength":310}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":168,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":132,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":174,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":198,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":246,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":294,"byteLength":8},` +
+			`{"buffer":0,"byteOffset":302,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":6,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":7,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":8,"componentType":5126,"count":3,"type":"VEC4"},` +
+			`{"bufferView":9,"componentType":5126,"count":2,"type":"SCALAR"},` +
+			`{"bufferView":10,"componentType":5126,"count":2,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
 }

@@ -1,5 +1,6 @@
 package gltf
 
+import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -305,4 +306,260 @@ test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
 
 	_, err := parse_bytes(glb, ".")
 	testing.expect_value(t, err, assets.Asset_Error.UnsupportedGltf)
+}
+
+@(private)
+texcoord_triangle_bin :: proc(png: []byte) -> []byte {
+	bin := make([]byte, 126 + len(png))
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0.25, 0.75, 0.5, 0.5, 1, 0})
+	put_u16s(bin, 120, []u16{0, 1, 2})
+	copy(bin[126:], png)
+	return bin
+}
+
+@(private)
+texcoord_triangle_json :: proc(bin_length: int, png_length: int, with_texcoord: bool) -> string {
+	texcoord_part := `,"texCoord":1` if with_texcoord else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,`,
+			`"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":4},"indices":3,"material":0}]}],`,
+			`"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0`,
+			texcoord_part,
+			`}}}],`,
+			`"textures":[{"source":0}],`,
+			`"images":[{"bufferView":5,"mimeType":"image/png"}],`,
+			`"buffers":[{"byteLength":`,
+			fmt.tprintf("%d", bin_length),
+			`}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":120,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":126,"byteLength":`,
+			fmt.tprintf("%d", png_length),
+			`}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
+			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC2"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private = "file")
+sparse_triangle_bin :: proc(sparse_index: u16) -> []byte {
+	bin := make([]byte, 118)
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{sparse_index})
+	put_f32s(bin, 100, []f32{5, 5, 5})
+	put_u16s(bin, 112, []u16{0, 1, 2})
+	return bin
+}
+
+@(private = "file")
+sparse_triangle_json :: proc(omit_base_view: bool) -> string {
+	base_view_part := `"bufferView":0,` if !omit_base_view else ""
+	sparse_part := `,"sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":4}}`
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":118}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":2},` +
+			`{"buffer":0,"byteOffset":100,"byteLength":12},` +
+			`{"buffer":0,"byteOffset":112,"byteLength":6}],`,
+			`"accessors":[` + `{`,
+			base_view_part,
+			`"componentType":5126,"count":3,"type":"VEC3"`,
+			sparse_part,
+			`},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(private)
+parse_sparse_triangle :: proc(
+	t: ^testing.T,
+	sparse_index: u16,
+	omit_base_view: bool,
+) -> (
+	mesh: assets.Mesh,
+	err: assets.Asset_Error,
+) {
+	bin := sparse_triangle_bin(sparse_index)
+	defer delete(bin)
+	glb := build_glb(sparse_triangle_json(omit_base_view), bin)
+	defer delete(glb)
+	submeshes, parse_err := parse_bytes(glb, ".")
+	if parse_err != .None {
+		return {}, parse_err
+	}
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	result := submeshes[0].mesh
+	submeshes[0].mesh = {}
+	return result, .None
+}
+
+
+@(private = "file")
+strip_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 136)
+	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0})
+	put_f32s(bin, 48, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 96, []f32{0, 0, 1, 0, 0, 1, 1, 1})
+	put_u16s(bin, 128, []u16{0, 1, 2, 3})
+	return bin
+}
+
+@(private = "file")
+strip_triangle_json :: proc(mode: int) -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"mode":`,
+			fmt.tprintf("%d", mode),
+			`}]}],`,
+			`"buffers":[{"byteLength":136}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":48,"byteLength":48},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":32},` +
+			`{"buffer":0,"byteOffset":128,"byteLength":8}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":4,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+@(private)
+parse_strip_triangle :: proc(
+	t: ^testing.T,
+	mode: int,
+) -> (
+	indices: [dynamic]u32,
+	err: assets.Asset_Error,
+) {
+	bin := strip_triangle_bin()
+	defer delete(bin)
+	glb := build_glb(strip_triangle_json(mode), bin)
+	defer delete(glb)
+	submeshes, parse_err := parse_bytes(glb, ".")
+	if parse_err != .None {
+		return nil, parse_err
+	}
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	result := make([dynamic]u32, 0, context.allocator)
+	append(&result, ..submeshes[0].mesh.indices[:])
+	return result, .None
+}
+
+
+@(private)
+int32_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 102)
+	values := [9]i32{-2147483648, 0, 0, 2147483647, 0, 0, 0, 2147483647, 0}
+	for i in 0 ..< 9 {
+		u := u32(values[i])
+		bin[i * 4] = u8(u)
+		bin[i * 4 + 1] = u8(u >> 8)
+		bin[i * 4 + 2] = u8(u >> 16)
+		bin[i * 4 + 3] = u8(u >> 24)
+	}
+	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
+	put_u16s(bin, 96, []u16{0, 1, 2})
+	return bin
+}
+
+@(private)
+int32_triangle_json :: proc(normalized: bool) -> string {
+	normalized_part := `,"normalized":true` if normalized else ""
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":102}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
+			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
+			`"accessors":[` + `{"bufferView":0,"componentType":5124,"count":3,"type":"VEC3"`,
+			normalized_part,
+			`},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
+}
+
+
+@(private)
+quantized_triangle_bin :: proc() -> []byte {
+	bin := make([]byte, 70)
+	put_u16s(bin, 0, []u16{transmute(u16)i16(-100), 0, 0, 100, 0, 0, 0, 100, 0})
+	put_f32s(bin, 20, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
+	bin[56] = 0
+	bin[57] = 0
+	bin[58] = 255
+	bin[59] = 0
+	bin[60] = 0
+	bin[61] = 255
+	put_u16s(bin, 64, []u16{0, 1, 2})
+	return bin
+}
+
+@(private)
+quantized_triangle_json :: proc() -> string {
+	return strings.concatenate(
+		[]string {
+			`{"asset":{"version":"2.0"},"extensionsRequired":["KHR_mesh_quantization"],"scene":0,"scenes":[{"nodes":[0]}],`,
+			`"nodes":[{"mesh":0}],`,
+			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
+			`"buffers":[{"byteLength":70}],`,
+			`"bufferViews":[` +
+			`{"buffer":0,"byteOffset":0,"byteLength":18},` +
+			`{"buffer":0,"byteOffset":20,"byteLength":36},` +
+			`{"buffer":0,"byteOffset":56,"byteLength":6},` +
+			`{"buffer":0,"byteOffset":64,"byteLength":6}],`,
+			`"accessors":[` +
+			`{"bufferView":0,"componentType":5122,"count":3,"type":"VEC3"},` +
+			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC2"},` +
+			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
+		},
+		context.temp_allocator,
+	)
 }
