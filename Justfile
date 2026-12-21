@@ -47,6 +47,7 @@ test:
 	{{ odin }} test src/raster {{ collection }}
 	{{ odin }} test src/render {{ collection }}
 	{{ odin }} test src/render/floor {{ collection }}
+	{{ odin }} test src/render/camera {{ collection }}
 	{{ odin }} test src/render/tiled {{ collection }}
 	{{ odin }} test src/pbr {{ collection }}
 	{{ odin }} test src/wide {{ collection }}
