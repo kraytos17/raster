@@ -492,6 +492,119 @@ decode_material_texture :: proc(
 }
 
 @(private)
+decode_pbr_core :: proc(
+	doc: ^Doc,
+	mat_obj: json.Object,
+	material: ^assets.Loaded_Pbr_Material,
+) -> assets.Asset_Error {
+	pbr_value, has_pbr := field(mat_obj, "pbrMetallicRoughness")
+	if !has_pbr {
+		return .None
+	}
+
+	pbr_obj, pbr_ok := as_object(pbr_value)
+	if !pbr_ok {
+		assets.loaded_pbr_material_destroy(material)
+		return .MalformedGltf
+	}
+	if factor_value, present := field(pbr_obj, "baseColorFactor"); present {
+		factor, factor_ok := as_array(factor_value)
+		if !factor_ok || len(factor) > 4 {
+			assets.loaded_pbr_material_destroy(material)
+			return .MalformedGltf
+		}
+
+		channels: [3]f64 = {1, 1, 1}
+		for index in 0 ..< min(len(factor), 3) {
+			number, num_ok := float(factor[index])
+			if !num_ok {
+				assets.loaded_pbr_material_destroy(material)
+				return .MalformedGltf
+			}
+			channels[index] = number
+		}
+		material.factors.base_color = {
+			vmath.saturate(f32(channels[0])),
+			vmath.saturate(f32(channels[1])),
+			vmath.saturate(f32(channels[2])),
+		}
+		if len(factor) == 4 {
+			alpha_num, alpha_ok := float(factor[3])
+			if !alpha_ok {
+				assets.loaded_pbr_material_destroy(material)
+				return .MalformedGltf
+			}
+			material.factors.alpha = vmath.saturate(f32(alpha_num))
+		}
+	}
+
+	metallic, metallic_err := factor_number(pbr_obj, "metallicFactor", 1)
+	if metallic_err != .None {
+		assets.loaded_pbr_material_destroy(material)
+		return metallic_err
+	}
+
+	material.factors.metallic = vmath.saturate(f32(metallic))
+	roughness, roughness_err := factor_number(pbr_obj, "roughnessFactor", 1)
+	if roughness_err != .None {
+		assets.loaded_pbr_material_destroy(material)
+		return roughness_err
+	}
+
+	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
+
+	Texture_Slot :: struct {
+		key:         string,
+		color_space: texture.Color_Space,
+	}
+
+	slots := [3]Texture_Slot {
+		{"baseColorTexture", .Srgb},
+		{"metallicRoughnessTexture", .Encoded_Bytes},
+		{"normalTexture", .Encoded_Bytes},
+	}
+	for slot, slot_index in slots {
+		info_value, present := field(pbr_obj, slot.key)
+		if !present {
+			continue
+		}
+
+		tex, coord, tf, tf_present, tex_err := decode_material_texture(
+			doc,
+			info_value,
+			slot.color_space,
+		)
+		if tex_err != .None {
+			assets.loaded_pbr_material_destroy(material)
+			return tex_err
+		}
+		switch slot_index {
+		case 0:
+			material.base_color_texture = tex
+			material.has_base_color_texture = true
+			material.factors.base_texcoord = coord
+			if tf_present {
+				material.factors.base_transform = tf
+			}
+		case 1:
+			material.metallic_roughness_texture = tex
+			material.has_metallic_roughness_texture = true
+			material.factors.mr_texcoord = coord
+			if tf_present {
+				material.factors.mr_transform = tf
+			}
+		case 2:
+			material.normal_map_texture = tex
+			material.has_normal_map_texture = true
+			material.factors.normal_texcoord = coord
+			if tf_present {
+				material.factors.normal_transform = tf
+			}
+		}
+	}
+	return .None
+}
+
 decode_material :: proc(
 	doc: ^Doc,
 	material_index: int,
@@ -645,111 +758,8 @@ decode_material :: proc(
 			return {}, ext_err
 		}
 	}
-
-	pbr_value, has_pbr := field(mat_obj, "pbrMetallicRoughness")
-	if !has_pbr {
-		return material, .None
-	}
-
-	pbr_obj, pbr_ok := as_object(pbr_value)
-	if !pbr_ok {
-		assets.loaded_pbr_material_destroy(&material)
-		return {}, .MalformedGltf
-	}
-	if factor_value, present := field(pbr_obj, "baseColorFactor"); present {
-		factor, factor_ok := as_array(factor_value)
-		if !factor_ok || len(factor) > 4 {
-			assets.loaded_pbr_material_destroy(&material)
-			return {}, .MalformedGltf
-		}
-
-		channels: [3]f64 = {1, 1, 1}
-		for index in 0 ..< min(len(factor), 3) {
-			number, num_ok := float(factor[index])
-			if !num_ok {
-				assets.loaded_pbr_material_destroy(&material)
-				return {}, .MalformedGltf
-			}
-			channels[index] = number
-		}
-		material.factors.base_color = {
-			vmath.saturate(f32(channels[0])),
-			vmath.saturate(f32(channels[1])),
-			vmath.saturate(f32(channels[2])),
-		}
-		if len(factor) == 4 {
-			alpha_num, alpha_ok := float(factor[3])
-			if !alpha_ok {
-				assets.loaded_pbr_material_destroy(&material)
-				return {}, .MalformedGltf
-			}
-			material.factors.alpha = vmath.saturate(f32(alpha_num))
-		}
-	}
-
-	metallic, metallic_err := factor_number(pbr_obj, "metallicFactor", 1)
-	if metallic_err != .None {
-		assets.loaded_pbr_material_destroy(&material)
-		return {}, metallic_err
-	}
-
-	material.factors.metallic = vmath.saturate(f32(metallic))
-	roughness, roughness_err := factor_number(pbr_obj, "roughnessFactor", 1)
-	if roughness_err != .None {
-		assets.loaded_pbr_material_destroy(&material)
-		return {}, roughness_err
-	}
-
-	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
-
-	Texture_Slot :: struct {
-		key:         string,
-		color_space: texture.Color_Space,
-	}
-
-	slots := [3]Texture_Slot {
-		{"baseColorTexture", .Srgb},
-		{"metallicRoughnessTexture", .Encoded_Bytes},
-		{"normalTexture", .Encoded_Bytes},
-	}
-	for slot, slot_index in slots {
-		info_value, present := field(pbr_obj, slot.key)
-		if !present {
-			continue
-		}
-
-		tex, coord, tf, tf_present, tex_err := decode_material_texture(
-			doc,
-			info_value,
-			slot.color_space,
-		)
-		if tex_err != .None {
-			assets.loaded_pbr_material_destroy(&material)
-			return {}, tex_err
-		}
-		switch slot_index {
-		case 0:
-			material.base_color_texture = tex
-			material.has_base_color_texture = true
-			material.factors.base_texcoord = coord
-			if tf_present {
-				material.factors.base_transform = tf
-			}
-		case 1:
-			material.metallic_roughness_texture = tex
-			material.has_metallic_roughness_texture = true
-			material.factors.mr_texcoord = coord
-			if tf_present {
-				material.factors.mr_transform = tf
-			}
-		case 2:
-			material.normal_map_texture = tex
-			material.has_normal_map_texture = true
-			material.factors.normal_texcoord = coord
-			if tf_present {
-				material.factors.normal_transform = tf
-			}
-		}
+	if core_err := decode_pbr_core(doc, mat_obj, &material); core_err != .None {
+		return {}, core_err
 	}
 	return material, .None
 }
