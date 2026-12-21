@@ -225,6 +225,99 @@ image_pixels_to_u32 :: proc(
 	return result, .None
 }
 
+@(private)
+Texture_Sampler_State :: struct {
+	wrap_s:     texture.Wrap,
+	wrap_t:     texture.Wrap,
+	mag_filter: texture.Filter,
+	min_filter: texture.Min_Filter,
+	anisotropy: f32,
+}
+
+@(private)
+resolve_texture_sampler :: proc(
+	doc: ^Doc,
+	texture_obj: json.Object,
+) -> (
+	state: Texture_Sampler_State,
+	err: assets.Asset_Error,
+) {
+	state = {
+		wrap_s = .Repeat,
+		wrap_t = .Repeat,
+		mag_filter = .Linear,
+		min_filter = .Linear_Mipmap_Linear,
+		anisotropy = 1,
+	}
+	sampler_index, sampler_err := int_field(texture_obj, "sampler", -1)
+	if sampler_err != .None {
+		return {}, sampler_err
+	}
+	if sampler_index >= 0 {
+		samplers, samplers_err := array_field(doc.root, "samplers")
+		if samplers_err != .None {
+			return {}, samplers_err
+		}
+
+		sampler_obj, sampler_obj_err := object_at(samplers, sampler_index)
+		if sampler_obj_err != .None {
+			return {}, sampler_obj_err
+		}
+
+		s_err, t_err: assets.Asset_Error
+		state.wrap_s, s_err = sampler_wrap(sampler_obj, "wrapS")
+		if s_err != .None {
+			return {}, s_err
+		}
+
+		state.wrap_t, t_err = sampler_wrap(sampler_obj, "wrapT")
+		if t_err != .None {
+			return {}, t_err
+		}
+
+		mag_value, mag_err := int_field(sampler_obj, "magFilter", 9729)
+		if mag_err != .None {
+			return {}, mag_err
+		}
+		switch mag_value {
+		case 9728:
+			state.mag_filter = .Nearest
+		case 9729:
+			state.mag_filter = .Linear
+		case:
+			return {}, .MalformedGltf
+		}
+
+		min_value, min_err := int_field(sampler_obj, "minFilter", 9987)
+		if min_err != .None {
+			return {}, min_err
+		}
+		switch min_value {
+		case 9728:
+			state.min_filter = .Nearest
+		case 9729:
+			state.min_filter = .Linear
+		case 9984:
+			state.min_filter = .Nearest_Mipmap_Nearest
+		case 9985:
+			state.min_filter = .Nearest_Mipmap_Linear
+		case 9986:
+			state.min_filter = .Linear_Mipmap_Nearest
+		case 9987:
+			state.min_filter = .Linear_Mipmap_Linear
+		case:
+			return {}, .MalformedGltf
+		}
+
+		aniso_value, aniso_err := int_field(sampler_obj, "anisotropy", 1)
+		if aniso_err != .None {
+			return {}, aniso_err
+		}
+		state.anisotropy = clamp(f32(aniso_value), 1, 16)
+	}
+	return state, .None
+}
+
 @(private = "file")
 load_texture :: proc(
 	doc: ^Doc,
@@ -254,76 +347,14 @@ load_texture :: proc(
 		return {}, .MalformedGltf
 	}
 
-	wrap_s, wrap_t := texture.Wrap.Repeat, texture.Wrap.Repeat
-	mag_filter := texture.Filter.Linear
-	min_filter := texture.Min_Filter.Linear_Mipmap_Linear
-	anisotropy := f32(1)
-	sampler_index, sampler_err := int_field(texture_obj, "sampler", -1)
-	if sampler_err != .None {
-		return {}, sampler_err
+	sampler_state, sampler_resolve_err := resolve_texture_sampler(doc, texture_obj)
+	if sampler_resolve_err != .None {
+		return {}, sampler_resolve_err
 	}
-	if sampler_index >= 0 {
-		samplers, samplers_err := array_field(doc.root, "samplers")
-		if samplers_err != .None {
-			return {}, samplers_err
-		}
-
-		sampler_obj, sampler_obj_err := object_at(samplers, sampler_index)
-		if sampler_obj_err != .None {
-			return {}, sampler_obj_err
-		}
-
-		s_err, t_err: assets.Asset_Error
-		wrap_s, s_err = sampler_wrap(sampler_obj, "wrapS")
-		if s_err != .None {
-			return {}, s_err
-		}
-
-		wrap_t, t_err = sampler_wrap(sampler_obj, "wrapT")
-		if t_err != .None {
-			return {}, t_err
-		}
-
-		mag_value, mag_err := int_field(sampler_obj, "magFilter", 9729)
-		if mag_err != .None {
-			return {}, mag_err
-		}
-		switch mag_value {
-		case 9728:
-			mag_filter = .Nearest
-		case 9729:
-			mag_filter = .Linear
-		case:
-			return {}, .MalformedGltf
-		}
-
-		min_value, min_err := int_field(sampler_obj, "minFilter", 9987)
-		if min_err != .None {
-			return {}, min_err
-		}
-		switch min_value {
-		case 9728:
-			min_filter = .Nearest
-		case 9729:
-			min_filter = .Linear
-		case 9984:
-			min_filter = .Nearest_Mipmap_Nearest
-		case 9985:
-			min_filter = .Nearest_Mipmap_Linear
-		case 9986:
-			min_filter = .Linear_Mipmap_Nearest
-		case 9987:
-			min_filter = .Linear_Mipmap_Linear
-		case:
-			return {}, .MalformedGltf
-		}
-
-		aniso_value, aniso_err := int_field(sampler_obj, "anisotropy", 1)
-		if aniso_err != .None {
-			return {}, aniso_err
-		}
-		anisotropy = clamp(f32(aniso_value), 1, 16)
-	}
+	wrap_s, wrap_t := sampler_state.wrap_s, sampler_state.wrap_t
+	mag_filter := sampler_state.mag_filter
+	min_filter := sampler_state.min_filter
+	anisotropy := sampler_state.anisotropy
 
 	data, owned, bytes_err := image_bytes(doc, source_index)
 	if bytes_err != .None {
