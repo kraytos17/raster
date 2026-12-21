@@ -8,11 +8,11 @@ import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
 import "src:memory/texture"
+import "src:presenter"
 import "src:render"
 import cam "src:render/camera"
 import "src:render/floor"
 import "src:render/tiled"
-import "src:presenter"
 import "src:vmath"
 import "vendor:sdl3"
 
@@ -274,7 +274,18 @@ render_app_scene :: proc(
 	)
 }
 
-main :: proc() {
+@(private)
+Cli_Options :: struct {
+	term_mode:     bool,
+	gltf_path:     string,
+	variant_arg:   string,
+	glyphs:        presenter.Glyph_Mode,
+	term_protocol: string,
+	frame_limit:   int,
+}
+
+@(private)
+parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	frame_limit := 0
 	term_mode := false
 	gltf_path := ""
@@ -285,7 +296,6 @@ main :: proc() {
 	glyphs_invalid := false
 	term_protocol := ""
 	term_protocol_missing := false
-	args := os.args[1:]
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--terminal" {
 			term_mode = true
@@ -337,18 +347,116 @@ main :: proc() {
 	}
 	if gltf_missing {
 		fmt.eprintln("raster-odin: --gltf requires a path")
-		return
+		return {}, false
 	}
 	if variant_missing {
 		fmt.eprintln("raster-odin: --variant requires a name or index")
-		return
+		return {}, false
 	}
 	if glyphs_invalid {
-		fmt.eprintln("raster-odin: --glyphs requires 'quad', 'half', or 'braille'")
-		return
+		fmt.eprintln("raster-odin: --options.glyphs requires 'quad', 'half', or 'braille'")
+		return {}, false
 	}
 	if term_protocol_missing {
 		fmt.eprintln("raster-odin: --term-protocol requires a value")
+		return {}, false
+	}
+	return Cli_Options {
+			term_mode = term_mode,
+			gltf_path = gltf_path,
+			variant_arg = variant_arg,
+			glyphs = glyphs,
+			term_protocol = term_protocol,
+			frame_limit = frame_limit,
+		},
+		true
+}
+
+@(private)
+load_gltf_scene :: proc(
+	options: Cli_Options,
+	submeshes: ^[dynamic]gltf.Submesh,
+	authored_cam: ^gltf.Authored_Camera,
+	lights: ^[dynamic]gltf.Light,
+	variant_names: ^[dynamic]string,
+	white: ^texture.Texture2D,
+	tile_renderer: ^tiled.Tile_Renderer,
+	camera: ^cam.FREE_LOOK_CAMERA,
+) -> (
+	variant_index: int,
+	ok: bool,
+) {
+	variant_index = -1
+	loaded_subs, load_err := gltf.load(
+		options.gltf_path,
+		authored_camera = authored_cam,
+		lights = lights,
+		variant_names = variant_names,
+	)
+	if load_err != .None {
+		fmt.eprintln(
+			fmt.tprintf("raster-odin: could not load %s: %v", options.gltf_path, load_err),
+		)
+		return -1, false
+	}
+	if options.variant_arg != "" {
+		resolved_index, resolve_result := resolve_variant_arg(
+			options.variant_arg,
+			variant_names[:],
+		)
+		switch resolve_result {
+		case .Index_Out_Of_Range:
+			fmt.eprintln(
+				fmt.tprintf("raster-odin: variant index out of range: %s", options.variant_arg),
+			)
+			return -1, false
+		case .Unknown_Name:
+			fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", options.variant_arg))
+			return -1, false
+		case .Ok:
+			variant_index = resolved_index
+		}
+	}
+
+	submeshes^ = loaded_subs
+	white_tex, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	if white_err != .None {
+		fmt.eprintln("raster-odin: texture setup failed:", white_err)
+		return -1, false
+	}
+
+	white^ = white_tex
+	if !tiled.tile_renderer_init(tile_renderer, 4) {
+		fmt.eprintln("raster-odin: tile renderer setup failed")
+		return -1, false
+	}
+
+	initial_sun_toward, _, _ := tiled.authored_sun(lights[:])
+	if !tiled.shadow_map_tiled_multi(
+		&tile_renderer.state,
+		tiled.scene_light_view_projection(initial_sun_toward),
+		submeshes,
+	) {
+		fmt.eprintln("raster-odin: shadow map setup failed")
+		return -1, false
+	}
+	if authored_cam.fov_y > 0 {
+		camera^ = cam.free_look_camera_from_forward(
+			authored_cam.position,
+			authored_cam.forward,
+			authored_cam.fov_y,
+			authored_cam.near,
+			authored_cam.far,
+		)
+	} else {
+		camera^ = gltf_scene_framed_camera(submeshes, f32(WIDTH) / f32(HEIGHT))
+	}
+	return variant_index, true
+}
+
+main :: proc() {
+	options, args_ok := parse_cli_args(os.args[1:])
+	if !args_ok {
 		return
 	}
 
@@ -376,66 +484,21 @@ main :: proc() {
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
-	if gltf_path != "" {
-		loaded_subs, load_err := gltf.load(
-			gltf_path,
-			authored_camera = &authored_cam,
-			lights = &lights,
-			variant_names = &variant_names,
-		)
-		if load_err != .None {
-			fmt.eprintln(fmt.tprintf("raster-odin: could not load %s: %v", gltf_path, load_err))
-			return
-		}
-		if variant_arg != "" {
-			resolved_index, resolve_result := resolve_variant_arg(variant_arg, variant_names[:])
-			switch resolve_result {
-			case .Index_Out_Of_Range:
-				fmt.eprintln(
-					fmt.tprintf("raster-odin: variant index out of range: %s", variant_arg),
-				)
-				return
-			case .Unknown_Name:
-				fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", variant_arg))
-				return
-			case .Ok:
-				variant_index = resolved_index
-			}
-		}
-
-		submeshes = loaded_subs
-		white_tex, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
-		if white_err != .None {
-			fmt.eprintln("raster-odin: texture setup failed:", white_err)
-			return
-		}
-
-		white = white_tex
-		if !tiled.tile_renderer_init(&tile_renderer, 4) {
-			fmt.eprintln("raster-odin: tile renderer setup failed")
-			return
-		}
-
-		initial_sun_toward, _, _ := tiled.authored_sun(lights[:])
-		if !tiled.shadow_map_tiled_multi(
-			&tile_renderer.state,
-			tiled.scene_light_view_projection(initial_sun_toward),
+	if options.gltf_path != "" {
+		loaded_variant_index, load_ok := load_gltf_scene(
+			options,
 			&submeshes,
-		) {
-			fmt.eprintln("raster-odin: shadow map setup failed")
+			&authored_cam,
+			&lights,
+			&variant_names,
+			&white,
+			&tile_renderer,
+			&camera,
+		)
+		if !load_ok {
 			return
 		}
-		if authored_cam.fov_y > 0 {
-			camera = cam.free_look_camera_from_forward(
-				authored_cam.position,
-				authored_cam.forward,
-				authored_cam.fov_y,
-				authored_cam.near,
-				authored_cam.far,
-			)
-		} else {
-			camera = gltf_scene_framed_camera(&submeshes, f32(WIDTH) / f32(HEIGHT))
-		}
+		variant_index = loaded_variant_index
 	} else {
 		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		if mesh_err != .None {
@@ -467,15 +530,15 @@ main :: proc() {
 		}
 		tex = loaded_tex
 	}
-	defer if gltf_path != "" {
+	defer if options.gltf_path != "" {
 		gltf.destroy_submeshes(&submeshes)
 		tiled.tile_renderer_destroy(&tile_renderer)
 	}
-	defer if gltf_path == "" {
+	defer if options.gltf_path == "" {
 		assets.mesh_destroy(&mesh)
 		texture.destroy(&tex)
 	}
-	defer if gltf_path != "" {
+	defer if options.gltf_path != "" {
 		texture.destroy(&white)
 	}
 
@@ -500,12 +563,19 @@ main :: proc() {
 		tile_renderer = &tile_renderer,
 		shadow        = &shadow,
 		prepared      = &prepared,
-		use_gltf      = gltf_path != "",
+		use_gltf      = options.gltf_path != "",
 		lights        = lights,
 		variant_index = variant_index,
 	}
-	if term_mode {
-		run_terminal(&fb, &scene, camera, frame_limit, glyphs, term_protocol)
+	if options.term_mode {
+		run_terminal(
+			&fb,
+			&scene,
+			camera,
+			options.frame_limit,
+			options.glyphs,
+			options.term_protocol,
+		)
 		return
 	}
 	if !sdl3.Init({.VIDEO}) {
@@ -539,7 +609,7 @@ main :: proc() {
 	presented := 0
 	running := true
 	for running {
-		if frame_limit > 0 && presented >= frame_limit {
+		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
 		}
 
