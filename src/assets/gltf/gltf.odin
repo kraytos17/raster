@@ -104,20 +104,21 @@ parse_container :: proc(
 }
 
 @(private)
-build_submeshes :: proc(
+bucket_records :: proc(
 	state: ^Build_State,
 	doc: ^Doc,
 	allocator := context.allocator,
 ) -> (
-	[dynamic]Submesh,
-	assets.Asset_Error,
+	sub_list: [dynamic]Submesh,
+	bucket_materials: [dynamic]int,
+	bucket_variant_sigs: [dynamic][]int,
+	rig_taken: []bool,
+	has_tangents: bool,
+	variant_count: int,
 ) {
-	sub_list := make([dynamic]Submesh, 0, 4, allocator)
-	bucket_materials := make([dynamic]int, 0, 4, allocator)
-	bucket_variant_sigs: [dynamic][]int
-	defer delete(bucket_variant_sigs)
-
-	variant_count := 0
+	sub_list = make([dynamic]Submesh, 0, 4, allocator)
+	bucket_materials = make([dynamic]int, 0, 4, allocator)
+	variant_count = 0
 	if root_ext_value, has_root_ext := field(doc.root, "extensions"); has_root_ext {
 		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
 			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
@@ -134,8 +135,8 @@ build_submeshes :: proc(
 		}
 	}
 
-	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
-	rig_taken := make([]bool, len(state.rigs), context.temp_allocator)
+	has_tangents = len(state.mesh.tangents) == len(state.mesh.positions)
+	rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
 		bucket := -1
 		for bi in 0 ..< len(bucket_materials) {
@@ -288,6 +289,25 @@ build_submeshes :: proc(
 			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
 		}
 	}
+	return sub_list, bucket_materials, bucket_variant_sigs, rig_taken, has_tangents, variant_count
+}
+
+@(private)
+build_submeshes :: proc(
+	state: ^Build_State,
+	doc: ^Doc,
+	allocator := context.allocator,
+) -> (
+	[dynamic]Submesh,
+	assets.Asset_Error,
+) {
+	sub_list, bucket_materials, bucket_variant_sigs, rig_taken, _, variant_count := bucket_records(
+		state,
+		doc,
+		allocator,
+	)
+
+	defer delete(bucket_variant_sigs)
 	for bi in 0 ..< len(sub_list) {
 		decoded, material_err := decode_material(doc, bucket_materials[bi])
 		if material_err != .None {
