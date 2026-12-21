@@ -226,24 +226,19 @@ resolve_quad_materials :: proc(
 }
 
 @(private)
-shade_and_store_quad :: proc(
-	color: []u32,
-	hdr: []f32,
-	width: int,
+gather_ibl_environment :: proc(
 	shader: ^Shader,
 	quad: ^raster.Quad_Barycentrics,
-	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
 	resolved_quads: [4]pbr.Material,
-	lit_quads: [4]bool,
-	sampled_occlusion: [4]vmath.Vec3,
+) -> (
+	irradiance: [4]vmath.Vec3,
+	env_specular: [4]vmath.Vec3,
+	dfg: [4]vmath.Vec2,
+	coat_light: [4]vmath.Vec3,
 ) {
 	ambient_irradiance := vmath.Vec3{shader.ambient, shader.ambient, shader.ambient}
-	irradiance: [4]vmath.Vec3
-	env_specular: [4]vmath.Vec3
-	dfg: [4]vmath.Vec2
-	coat_light: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
 		irradiance[lane] = ambient_irradiance
 	}
@@ -402,6 +397,30 @@ shade_and_store_quad :: proc(
 			}
 		}
 	}
+	return irradiance, env_specular, dfg, coat_light
+}
+
+@(private)
+shade_and_store_quad :: proc(
+	color: []u32,
+	hdr: []f32,
+	width: int,
+	shader: ^Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+	surf_normals: [4]vmath.Vec3,
+	resolved_quads: [4]pbr.Material,
+	lit_quads: [4]bool,
+	sampled_occlusion: [4]vmath.Vec3,
+) {
+	irradiance, env_specular, dfg, coat_light := gather_ibl_environment(
+		shader,
+		quad,
+		samples,
+		surf_normals,
+		resolved_quads,
+	)
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
