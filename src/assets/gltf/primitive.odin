@@ -425,6 +425,108 @@ primitive_variant_materials :: proc(
 	return variant_materials, .None
 }
 
+@(private)
+Prim_Attributes :: struct {
+	normals:          []f32,
+	has_normals:      bool,
+	uvs:              []f32,
+	has_uvs:          bool,
+	uv1s:             []f32,
+	has_uv1s:         bool,
+	tangents:         []f32,
+	has_tangents:     bool,
+	colors:           []f32,
+	color_components: int,
+}
+
+@(private)
+fetch_optional_attributes :: proc(
+	state: ^Build_State,
+	attributes: json.Object,
+	vertex_count: int,
+) -> (
+	attrs: Prim_Attributes,
+	err: assets.Asset_Error,
+) {
+	doc := state.doc
+	normals, has_normals, normals_err := accessor_optional(state, attributes, "NORMAL", 3)
+	if normals_err != .None {
+		if has_normals { delete(normals, doc.allocator) }
+		return {}, normals_err
+	}
+
+	uvs, has_uvs, uvs_err := accessor_optional(state, attributes, "TEXCOORD_0", 2, true)
+	if uvs_err != .None {
+		if has_normals { delete(normals, doc.allocator) }
+		if has_uvs { delete(uvs, doc.allocator) }
+		return {}, uvs_err
+	}
+
+	uv1s, has_uv1s, uv1s_err := accessor_optional(state, attributes, "TEXCOORD_1", 2, true)
+	if uv1s_err != .None {
+		if has_normals { delete(normals, doc.allocator) }
+		if has_uvs { delete(uvs, doc.allocator) }
+		if has_uv1s { delete(uv1s, doc.allocator) }
+		return {}, uv1s_err
+	}
+
+	tangents, has_tangents, tangents_err := accessor_optional(state, attributes, "TANGENT", 4)
+	if tangents_err != .None {
+		if has_normals { delete(normals, doc.allocator) }
+		if has_uvs { delete(uvs, doc.allocator) }
+		if has_uv1s { delete(uv1s, doc.allocator) }
+		if has_tangents { delete(tangents, doc.allocator) }
+		return {}, tangents_err
+	}
+
+	colors: []f32
+	color_components := 0
+	{
+		color_index, color_index_err := int_field(attributes, "COLOR_0", -1)
+		if color_index_err != .None {
+			if has_normals { delete(normals, doc.allocator) }
+			if has_uvs { delete(uvs, doc.allocator) }
+			if has_uv1s { delete(uv1s, doc.allocator) }
+			if has_tangents { delete(tangents, doc.allocator) }
+			return {}, color_index_err
+		}
+		if color_index >= 0 {
+			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index)
+			if acc_err != .None {
+				if has_normals { delete(normals, doc.allocator) }
+				if has_uvs { delete(uvs, doc.allocator) }
+				if has_uv1s { delete(uv1s, doc.allocator) }
+				if has_tangents { delete(tangents, doc.allocator) }
+				return {}, acc_err
+			}
+			if (comps != 3 && comps != 4) || color_count != vertex_count {
+				delete(color_vals, doc.allocator)
+				if has_normals { delete(normals, doc.allocator) }
+				if has_uvs { delete(uvs, doc.allocator) }
+				if has_uv1s { delete(uv1s, doc.allocator) }
+				if has_tangents { delete(tangents, doc.allocator) }
+				return {}, .MalformedGltf
+			}
+
+			colors = color_vals
+			color_components = comps
+		}
+	}
+	attrs = Prim_Attributes {
+		normals          = normals,
+		has_normals      = has_normals,
+		uvs              = uvs,
+		has_uvs          = has_uvs,
+		uv1s             = uv1s,
+		has_uv1s         = has_uv1s,
+		tangents         = tangents,
+		has_tangents     = has_tangents,
+		colors           = colors,
+		color_components = color_components,
+	}
+	return attrs, .None
+}
+
 append_primitive :: proc(
 	state: ^Build_State,
 	primitive: json.Object,
@@ -471,52 +573,15 @@ append_primitive :: proc(
 		return .MalformedGltf
 	}
 
-	normals, has_normals, normals_err := accessor_optional(state, attributes, "NORMAL", 3)
-	if normals_err != .None {
-		return normals_err
+	attrs, attrs_err := fetch_optional_attributes(state, attributes, vertex_count)
+	if attrs_err != .None {
+		return attrs_err
 	}
-	defer if has_normals { delete(normals, doc.allocator) }
-
-	uvs, has_uvs, uvs_err := accessor_optional(state, attributes, "TEXCOORD_0", 2, true)
-	if uvs_err != .None {
-		return uvs_err
-	}
-	defer if has_uvs { delete(uvs, doc.allocator) }
-
-	uv1s, has_uv1s, uv1s_err := accessor_optional(state, attributes, "TEXCOORD_1", 2, true)
-	if uv1s_err != .None {
-		return uv1s_err
-	}
-	defer if has_uv1s { delete(uv1s, doc.allocator) }
-
-	tangents, has_tangents, tangents_err := accessor_optional(state, attributes, "TANGENT", 4)
-	if tangents_err != .None {
-		return tangents_err
-	}
-	defer if has_tangents { delete(tangents, doc.allocator) }
-
-	colors: []f32
-	color_components := 0
-	{
-		color_index, color_index_err := int_field(attributes, "COLOR_0", -1)
-		if color_index_err != .None {
-			return color_index_err
-		}
-		if color_index >= 0 {
-			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index)
-			if acc_err != .None {
-				return acc_err
-			}
-			if (comps != 3 && comps != 4) || color_count != vertex_count {
-				delete(color_vals, doc.allocator)
-				return .MalformedGltf
-			}
-
-			colors = color_vals
-			color_components = comps
-		}
-	}
-	defer if colors != nil { delete(colors, doc.allocator) }
+	defer if attrs.has_normals { delete(attrs.normals, doc.allocator) }
+	defer if attrs.has_uvs { delete(attrs.uvs, doc.allocator) }
+	defer if attrs.has_uv1s { delete(attrs.uv1s, doc.allocator) }
+	defer if attrs.has_tangents { delete(attrs.tangents, doc.allocator) }
+	defer if attrs.colors != nil { delete(attrs.colors, doc.allocator) }
 
 	skin_mats, ibms, joint_values, weight_values, skin_err := build_skin_data(
 		state,
@@ -531,13 +596,13 @@ append_primitive :: proc(
 	defer if ibms != nil { delete(ibms, doc.allocator) }
 	defer if joint_values != nil { delete(joint_values, doc.allocator) }
 	defer if weight_values != nil { delete(weight_values, doc.allocator) }
-	if has_normals && len(normals) != vertex_count * 3 {
+	if attrs.has_normals && len(attrs.normals) != vertex_count * 3 {
 		return .MalformedGltf
 	}
-	if has_uvs && len(uvs) != vertex_count * 2 {
+	if attrs.has_uvs && len(attrs.uvs) != vertex_count * 2 {
 		return .MalformedGltf
 	}
-	if has_tangents && len(tangents) != vertex_count * 4 {
+	if attrs.has_tangents && len(attrs.tangents) != vertex_count * 4 {
 		return .MalformedGltf
 	}
 
@@ -551,16 +616,16 @@ append_primitive :: proc(
 		morph_weights,
 		vertex_count,
 		positions,
-		normals,
-		tangents,
-		uvs,
-		uv1s,
-		colors,
-		has_uvs,
-		has_uv1s,
-		has_normals,
-		has_tangents,
-		color_components,
+		attrs.normals,
+		attrs.tangents,
+		attrs.uvs,
+		attrs.uv1s,
+		attrs.colors,
+		attrs.has_uvs,
+		attrs.has_uv1s,
+		attrs.has_normals,
+		attrs.has_tangents,
+		attrs.color_components,
 	)
 	if morph_err != .None {
 		return morph_err
@@ -590,16 +655,16 @@ append_primitive :: proc(
 		vertex_count     = vertex_count,
 		world            = world,
 		positions        = positions,
-		normals          = normals,
-		tangents         = tangents,
-		uvs              = uvs,
-		uv1s             = uv1s,
-		colors           = colors,
-		color_components = color_components,
-		has_normals      = has_normals,
-		has_uvs          = has_uvs,
-		has_uv1s         = has_uv1s,
-		has_tangents     = has_tangents,
+		normals          = attrs.normals,
+		tangents         = attrs.tangents,
+		uvs              = attrs.uvs,
+		uv1s             = attrs.uv1s,
+		colors           = attrs.colors,
+		color_components = attrs.color_components,
+		has_normals      = attrs.has_normals,
+		has_uvs          = attrs.has_uvs,
+		has_uv1s         = attrs.has_uv1s,
+		has_tangents     = attrs.has_tangents,
 		skin_mats        = skin_mats,
 		joint_values     = joint_values,
 		weight_values    = weight_values,
@@ -615,10 +680,10 @@ append_primitive :: proc(
 	if vert_err := append_primitive_vertices(&vert_ctx); vert_err != .None {
 		return vert_err
 	}
-	if !has_normals {
+	if !attrs.has_normals {
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
 	}
-	if !has_tangents {
+	if !attrs.has_tangents {
 		state.any_tangent_missing = true
 	}
 
@@ -653,8 +718,8 @@ append_primitive :: proc(
 			material_index = material_index,
 			skin_index = skin_index,
 			skinned = skin_mats != nil,
-			has_normals = has_normals,
-			has_tangents = has_tangents,
+			has_normals = attrs.has_normals,
+			has_tangents = attrs.has_tangents,
 			node_index = node_index,
 			morph_count = prim_morph_count,
 			morph_start = prim_morph_start,
