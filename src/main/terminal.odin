@@ -8,8 +8,8 @@ import posix "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
 import "src:memory"
-import cam "src:render/camera"
 import "src:presenter"
+import cam "src:render/camera"
 import "src:vmath"
 
 Terminal_Size :: struct {
@@ -86,6 +86,158 @@ kitty_query_supported :: proc() -> bool {
 	return false
 }
 
+Terminal_Raw_Mode :: struct {
+	saved:  posix.termios,
+	active: bool,
+	fd:     posix.FD,
+}
+
+// Raw, non-blocking-by-termios input. VMIN=0/VTIME=0 makes read()
+// return immediately when no bytes are pending, WITHOUT setting
+// O_NONBLOCK: stdin and stdout share one tty file description, so
+// O_NONBLOCK would make large frame writes fail with EAGAIN mid-frame
+// and tear the screen.
+@(private)
+terminal_raw_enter :: proc() -> Terminal_Raw_Mode {
+	mode := Terminal_Raw_Mode {
+		fd = posix.FD(0),
+	}
+	if cterm.is_terminal(os.stdin) {
+		if posix.tcgetattr(mode.fd, &mode.saved) == .OK {
+			raw := mode.saved
+			raw.c_lflag -= {.ECHO, .ICANON, .ISIG, .IEXTEN}
+			raw.c_iflag -= {.ICRNL}
+			raw.c_cc[.VMIN] = 0
+			raw.c_cc[.VTIME] = 0
+			if posix.tcsetattr(mode.fd, .TCSANOW, &raw) == .OK {
+				mode.active = true
+			}
+		}
+	}
+	return mode
+}
+
+@(private)
+terminal_raw_leave :: proc(mode: ^Terminal_Raw_Mode, protocol: presenter.Term_Protocol) {
+	if mode.active {
+		posix.tcsetattr(mode.fd, .TCSANOW, &mode.saved)
+		write_all_string(TERMINAL_LEAVE_MOUSE)
+	}
+	if protocol == .Kitty {
+		del_builder := strings.builder_make()
+		presenter.kitty_delete_frame(&del_builder, 1)
+		write_all_string(strings.to_string(del_builder))
+		strings.builder_destroy(&del_builder)
+	}
+	write_all_string(TERMINAL_LEAVE)
+}
+
+@(private)
+select_term_protocol :: proc(
+	protocol_override: string,
+) -> (
+	protocol: presenter.Term_Protocol,
+	proto_forced: bool,
+	sync_output: bool,
+	wrap_tmux: bool,
+	frame_interval: time.Duration,
+) {
+	protocol, proto_forced = presenter.term_protocol_from_env(env_lookup_adapter)
+	if protocol_override != "" {
+		if p2, f2 := presenter.term_protocol_from_override(protocol_override); f2 {
+			protocol, proto_forced = p2, true
+		}
+	}
+
+	sync_output = presenter.term_sync_supported(env_lookup_adapter)
+	_, wrap_tmux = os.lookup_env_alloc("TMUX", context.temp_allocator)
+	frame_interval = 33 * time.Millisecond
+	if protocol != .Unicode {
+		frame_interval = 50 * time.Millisecond
+	}
+	return protocol, proto_forced, sync_output, wrap_tmux, frame_interval
+}
+
+@(private)
+Terminal_Input_State :: struct {
+	camera:         cam.FREE_LOOK_CAMERA,
+	camera_touched: bool,
+	glyphs:         presenter.Glyph_Mode,
+	dirty:          bool,
+	running:        bool,
+}
+
+@(private)
+terminal_poll_input :: proc(
+	state: ^Terminal_Input_State,
+	scene: ^App_Scene,
+	pres: ^presenter.Presenter,
+	parser: ^presenter.Input_Parser,
+	keys: ^[dynamic]presenter.Key,
+) -> bool {
+	input: [64]byte
+	for {
+		n, read_err := os.read(os.stdin, input[:])
+		if read_err != nil || n == 0 {
+			break
+		}
+
+		presenter.input_feed(parser, input[:n], keys)
+		if n < len(input) {
+			break
+		}
+	}
+
+	presenter.input_tick(parser, keys)
+	step := cam.free_look_movement_speed(state.camera) * (1.0 / 30.0)
+	forward := vmath.Vec3{math.sin(state.camera.yaw), 0, -math.cos(state.camera.yaw)}
+	right := vmath.Vec3{math.cos(state.camera.yaw), 0, math.sin(state.camera.yaw)}
+	for key in keys {
+		switch key {
+		case .Quit:
+			state.running = false
+		case .Forward:
+			state.camera.position += forward * step
+		case .Back:
+			state.camera.position -= forward * step
+		case .Left:
+			state.camera.position -= right * step
+		case .Right:
+			state.camera.position += right * step
+		case .Rise:
+			state.camera.position.y += step
+		case .Fall:
+			state.camera.position.y -= step
+		case .Wheel_Forward:
+			state.camera.position += forward * step * 2
+		case .Wheel_Back:
+			state.camera.position -= forward * step * 2
+		case .Next_Animation:
+			scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
+			scene.anim_time = 0
+		case .Toggle_Glyphs:
+			switch state.glyphs {
+			case .Quadrant:
+				state.glyphs = .Braille
+			case .Braille:
+				state.glyphs = .Half
+			case .Half:
+				state.glyphs = .Quadrant
+			}
+			presenter.presenter_reset(pres)
+		}
+		if key != .Quit {
+			state.dirty = true
+		}
+		if key != .Quit && key != .Toggle_Glyphs && key != .Next_Animation {
+			state.camera_touched = true
+		}
+	}
+
+	clear(keys)
+	return !state.running
+}
+
 run_terminal :: proc(
 	fb: ^memory.Framebuffer,
 	scene: ^App_Scene,
@@ -96,59 +248,21 @@ run_terminal :: proc(
 ) {
 	protocol: presenter.Term_Protocol = .Unicode
 	proto_forced := false
-	camera := initial_camera
-	camera_touched := false
-	glyphs := initial_glyphs
-	// Raw, non-blocking-by-termios input. VMIN=0/VTIME=0 makes read()
-	// return immediately when no bytes are pending, WITHOUT setting
-	// O_NONBLOCK: stdin and stdout share one tty file description, so
-	// O_NONBLOCK would make large frame writes fail with EAGAIN mid-frame
-	// and tear the screen.
-	saved: posix.termios
-	raw_active := false
-	stdin_fd := posix.FD(0)
-	if cterm.is_terminal(os.stdin) {
-		if posix.tcgetattr(stdin_fd, &saved) == .OK {
-			raw := saved
-			raw.c_lflag -= {.ECHO, .ICANON, .ISIG, .IEXTEN}
-			raw.c_iflag -= {.ICRNL}
-			raw.c_cc[.VMIN] = 0
-			raw.c_cc[.VTIME] = 0
-			if posix.tcsetattr(stdin_fd, .TCSANOW, &raw) == .OK {
-				raw_active = true
-			}
-		}
-	}
-	defer {
-		if raw_active {
-			posix.tcsetattr(stdin_fd, .TCSANOW, &saved)
-			write_all_string(TERMINAL_LEAVE_MOUSE)
-		}
-		if protocol == .Kitty {
-			del_builder := strings.builder_make()
-			presenter.kitty_delete_frame(&del_builder, 1)
-			write_all_string(strings.to_string(del_builder))
-			strings.builder_destroy(&del_builder)
-		}
-		write_all_string(TERMINAL_LEAVE)
+	input_state := Terminal_Input_State {
+		camera  = initial_camera,
+		glyphs  = initial_glyphs,
+		dirty   = true,
+		running = true,
 	}
 
-	protocol, proto_forced = presenter.term_protocol_from_env(env_lookup_adapter)
-	if protocol_override != "" {
-		if p2, f2 := presenter.term_protocol_from_override(protocol_override); f2 {
-			protocol, proto_forced = p2, true
-		}
-	}
+	raw_mode := terminal_raw_enter()
+	defer terminal_raw_leave(&raw_mode, protocol)
+	selected_protocol, selected_forced, sync_output, wrap_tmux, frame_interval :=
+		select_term_protocol(protocol_override)
 
-	sync_output := presenter.term_sync_supported(env_lookup_adapter)
-	_, wrap_tmux := os.lookup_env_alloc("TMUX", context.temp_allocator)
-	frame_interval := 33 * time.Millisecond
-	if protocol != .Unicode {
-		frame_interval = 50 * time.Millisecond
-	}
-
+	protocol, proto_forced = selected_protocol, selected_forced
 	write_all_string(TERMINAL_ENTER)
-	if raw_active {
+	if raw_mode.active {
 		write_all_string(TERMINAL_ENTER_MOUSE)
 	}
 	if protocol == .Unicode && !proto_forced && cterm.is_terminal(os.stdin) {
@@ -169,78 +283,16 @@ run_terminal :: proc(
 	keys := make([dynamic]presenter.Key, 0, 32)
 	defer delete(keys)
 
-	dirty := true
 	cols, rows := -1, -1
 	cell_aspect: f32 = -1
 	presented := 0
-	running := true
-	for running {
+	for input_state.running {
 		if frame_limit > 0 && presented >= frame_limit {
 			break
 		}
 
 		frame_start := time.now()
-		input: [64]byte
-		for {
-			n, read_err := os.read(os.stdin, input[:])
-			if read_err != nil || n == 0 {
-				break
-			}
-
-			presenter.input_feed(&parser, input[:n], &keys)
-			if n < len(input) {
-				break
-			}
-		}
-
-		presenter.input_tick(&parser, &keys)
-		step := cam.free_look_movement_speed(camera) * (1.0 / 30.0)
-		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
-		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
-		for key in keys {
-			switch key {
-			case .Quit:
-				running = false
-			case .Forward:
-				camera.position += forward * step
-			case .Back:
-				camera.position -= forward * step
-			case .Left:
-				camera.position -= right * step
-			case .Right:
-				camera.position += right * step
-			case .Rise:
-				camera.position.y += step
-			case .Fall:
-				camera.position.y -= step
-			case .Wheel_Forward:
-				camera.position += forward * step * 2
-			case .Wheel_Back:
-				camera.position -= forward * step * 2
-			case .Next_Animation:
-				scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
-				scene.anim_time = 0
-			case .Toggle_Glyphs:
-				switch glyphs {
-				case .Quadrant:
-					glyphs = .Braille
-				case .Braille:
-					glyphs = .Half
-				case .Half:
-					glyphs = .Quadrant
-				}
-				presenter.presenter_reset(&pres)
-			}
-			if key != .Quit {
-				dirty = true
-			}
-			if key != .Quit && key != .Toggle_Glyphs && key != .Next_Animation {
-				camera_touched = true
-			}
-		}
-
-		clear(&keys)
-		if !running {
+		if terminal_poll_input(&input_state, scene, &pres, &parser, &keys) {
 			break
 		}
 
@@ -267,17 +319,17 @@ run_terminal :: proc(
 					break
 				}
 			}
-			if !camera_touched {
-				camera = camera_for_aspect(scene, f32(fb.width) / f32(fb.height))
+			if !input_state.camera_touched {
+				input_state.camera = camera_for_aspect(scene, f32(fb.width) / f32(fb.height))
 			}
 
-			dirty = true
+			input_state.dirty = true
 			if grid_changed {
 				presenter.presenter_reset(&pres)
 				write_all_string("\x1b[2J")
 			}
 		}
-		if !dirty && frame_limit == 0 {
+		if !input_state.dirty && frame_limit == 0 {
 			elapsed := time.since(frame_start)
 			if elapsed < frame_interval {
 				time.sleep(frame_interval - elapsed)
@@ -286,7 +338,7 @@ run_terminal :: proc(
 		}
 
 		scene.anim_time += 1.0 / 30.0
-		if !render_app_scene(scene, fb, camera) {
+		if !render_app_scene(scene, fb, input_state.camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
 		}
@@ -299,7 +351,15 @@ run_terminal :: proc(
 
 		wrap_start := strings.builder_len(builder)
 		if protocol == .Unicode {
-			presenter.encode_frame(&pres, fb, cols, rows, cell_aspect, glyphs, &builder)
+			presenter.encode_frame(
+				&pres,
+				fb,
+				cols,
+				rows,
+				cell_aspect,
+				input_state.glyphs,
+				&builder,
+			)
 		} else {
 			origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
 				fb.width,
@@ -357,7 +417,15 @@ run_terminal :: proc(
 			case .Unicode:
 			}
 			if !encoded_image {
-				presenter.encode_frame(&pres, fb, cols, rows, cell_aspect, glyphs, &builder)
+				presenter.encode_frame(
+					&pres,
+					fb,
+					cols,
+					rows,
+					cell_aspect,
+					input_state.glyphs,
+					&builder,
+				)
 			}
 		}
 		if wrap_tmux {
@@ -371,7 +439,7 @@ run_terminal :: proc(
 		}
 
 		presented += 1
-		dirty = false
+		input_state.dirty = false
 		elapsed := time.since(frame_start)
 		if elapsed < frame_interval {
 			time.sleep(frame_interval - elapsed)
