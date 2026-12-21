@@ -9,7 +9,7 @@ import cterm "core:terminal"
 import "core:time"
 import "src:memory"
 import cam "src:render/camera"
-import "src:terminal"
+import "src:presenter"
 import "src:vmath"
 
 Terminal_Size :: struct {
@@ -48,7 +48,7 @@ camera_for_aspect :: proc(scene: ^App_Scene, aspect: f32) -> cam.FREE_LOOK_CAMER
 	return gltf_framed_camera(scene.mesh, aspect)
 }
 
-// Interactive terminal presenter: renders the scene to stdout as ANSI
+// Interactive terminal pres: renders the scene to stdout as ANSI
 // quadrant-block cells. The render resolution tracks the terminal size and
 // true cell aspect, so the image fills the window and refits on resize.
 // Keys mirror SDL bindings (WASD/arrows move, E/Q vertical); the mouse
@@ -91,10 +91,10 @@ run_terminal :: proc(
 	scene: ^App_Scene,
 	initial_camera: cam.FREE_LOOK_CAMERA,
 	frame_limit: int,
-	initial_glyphs: terminal.Glyph_Mode,
+	initial_glyphs: presenter.Glyph_Mode,
 	protocol_override: string,
 ) {
-	protocol: terminal.Term_Protocol = .Unicode
+	protocol: presenter.Term_Protocol = .Unicode
 	proto_forced := false
 	camera := initial_camera
 	camera_touched := false
@@ -126,21 +126,21 @@ run_terminal :: proc(
 		}
 		if protocol == .Kitty {
 			del_builder := strings.builder_make()
-			terminal.kitty_delete_frame(&del_builder, 1)
+			presenter.kitty_delete_frame(&del_builder, 1)
 			write_all_string(strings.to_string(del_builder))
 			strings.builder_destroy(&del_builder)
 		}
 		write_all_string(TERMINAL_LEAVE)
 	}
 
-	protocol, proto_forced = terminal.term_protocol_from_env(env_lookup_adapter)
+	protocol, proto_forced = presenter.term_protocol_from_env(env_lookup_adapter)
 	if protocol_override != "" {
-		if p2, f2 := terminal.term_protocol_from_override(protocol_override); f2 {
+		if p2, f2 := presenter.term_protocol_from_override(protocol_override); f2 {
 			protocol, proto_forced = p2, true
 		}
 	}
 
-	sync_output := terminal.term_sync_supported(env_lookup_adapter)
+	sync_output := presenter.term_sync_supported(env_lookup_adapter)
 	_, wrap_tmux := os.lookup_env_alloc("TMUX", context.temp_allocator)
 	frame_interval := 33 * time.Millisecond
 	if protocol != .Unicode {
@@ -162,11 +162,11 @@ run_terminal :: proc(
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
 
-	presenter := terminal.presenter_init()
-	defer terminal.presenter_destroy(&presenter)
+	pres := presenter.presenter_init()
+	defer presenter.presenter_destroy(&pres)
 
-	parser: terminal.Input_Parser
-	keys := make([dynamic]terminal.Key, 0, 32)
+	parser: presenter.Input_Parser
+	keys := make([dynamic]presenter.Key, 0, 32)
 	defer delete(keys)
 
 	dirty := true
@@ -187,13 +187,13 @@ run_terminal :: proc(
 				break
 			}
 
-			terminal.input_feed(&parser, input[:n], &keys)
+			presenter.input_feed(&parser, input[:n], &keys)
 			if n < len(input) {
 				break
 			}
 		}
 
-		terminal.input_tick(&parser, &keys)
+		presenter.input_tick(&parser, &keys)
 		step := cam.free_look_movement_speed(camera) * (1.0 / 30.0)
 		forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
 		right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
@@ -229,7 +229,7 @@ run_terminal :: proc(
 				case .Half:
 					glyphs = .Quadrant
 				}
-				terminal.presenter_reset(&presenter)
+				presenter.presenter_reset(&pres)
 			}
 			if key != .Quit {
 				dirty = true
@@ -259,7 +259,7 @@ run_terminal :: proc(
 		grid_changed := new_cols != cols || new_rows != rows
 		if grid_changed || new_aspect != cell_aspect {
 			cols, rows, cell_aspect = new_cols, new_rows, new_aspect
-			width, height := terminal.presenter_render_size(cols, rows, cell_aspect)
+			width, height := presenter.presenter_render_size(cols, rows, cell_aspect)
 			if width != fb.width || height != fb.height {
 				if resize_err := memory.framebuffer_resize(fb, width, height);
 				   resize_err != .None {
@@ -273,7 +273,7 @@ run_terminal :: proc(
 
 			dirty = true
 			if grid_changed {
-				terminal.presenter_reset(&presenter)
+				presenter.presenter_reset(&pres)
 				write_all_string("\x1b[2J")
 			}
 		}
@@ -299,9 +299,9 @@ run_terminal :: proc(
 
 		wrap_start := strings.builder_len(builder)
 		if protocol == .Unicode {
-			terminal.encode_frame(&presenter, fb, cols, rows, cell_aspect, glyphs, &builder)
+			presenter.encode_frame(&pres, fb, cols, rows, cell_aspect, glyphs, &builder)
 		} else {
-			origin_c, origin_r, used_c, used_r := terminal.presenter_fit(
+			origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
 				fb.width,
 				fb.height,
 				cols,
@@ -314,13 +314,13 @@ run_terminal :: proc(
 			encoded_image := false
 			switch protocol {
 			case .Kitty:
-				png_bytes, png_ok := terminal.encode_fb_png(fb, fb.width, fb.height)
+				png_bytes, png_ok := presenter.encode_fb_png(fb, fb.width, fb.height)
 				if png_ok {
 					if image_sent {
-						terminal.kitty_delete_frame(&builder, 1)
+						presenter.kitty_delete_frame(&builder, 1)
 					}
 
-					terminal.kitty_encode_frame(
+					presenter.kitty_encode_frame(
 						&builder,
 						png_bytes[:],
 						1,
@@ -337,9 +337,9 @@ run_terminal :: proc(
 					encoded_image = true
 				}
 			case .ITerm2:
-				png_bytes, png_ok := terminal.encode_fb_png(fb, fb.width, fb.height)
+				png_bytes, png_ok := presenter.encode_fb_png(fb, fb.width, fb.height)
 				if png_ok {
-					terminal.iterm2_encode_frame(
+					presenter.iterm2_encode_frame(
 						&builder,
 						png_bytes[:],
 						used_c,
@@ -353,15 +353,15 @@ run_terminal :: proc(
 				}
 			case .Sixel:
 				fmt.sbprintf(&builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
-				encoded_image = terminal.sixel_encode_frame(&builder, fb, fb.width, fb.height)
+				encoded_image = presenter.sixel_encode_frame(&builder, fb, fb.width, fb.height)
 			case .Unicode:
 			}
 			if !encoded_image {
-				terminal.encode_frame(&presenter, fb, cols, rows, cell_aspect, glyphs, &builder)
+				presenter.encode_frame(&pres, fb, cols, rows, cell_aspect, glyphs, &builder)
 			}
 		}
 		if wrap_tmux {
-			terminal.tmux_wrap(&builder, wrap_start)
+			presenter.tmux_wrap(&builder, wrap_start)
 		}
 		if sync_output {
 			strings.write_string(&builder, "\x1b[?2026l")

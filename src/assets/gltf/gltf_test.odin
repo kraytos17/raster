@@ -1493,7 +1493,7 @@ morph_uv_color_json :: proc() -> string {
 }
 
 
-@(private = "file")
+@(private)
 authored_camera_bin :: proc() -> []byte {
 	bin := make([]byte, 102)
 	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
@@ -1503,7 +1503,7 @@ authored_camera_bin :: proc() -> []byte {
 	return bin
 }
 
-@(private = "file")
+@(private)
 authored_camera_json :: proc(orthographic: bool) -> string {
 	cam := `{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0.1,"zfar":50}}`
 	if !orthographic {
@@ -1533,7 +1533,7 @@ authored_camera_json :: proc(orthographic: bool) -> string {
 	)
 }
 
-@(private = "file")
+@(private)
 punctual_lights_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -1558,51 +1558,8 @@ punctual_lights_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_punctual_lights :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(punctual_lights_json(), bin)
-	defer delete(glb)
 
-	lights: [dynamic]Light
-	defer delete(lights)
-	submeshes, err := parse_bytes(glb, ".", lights = &lights)
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(lights), 3)
-	testing.expect_value(t, lights[0].kind, Light_Kind.Directional)
-	testing.expect_value(t, lights[0].color, vmath.Vec3{1, 0.5, 0.25})
-	testing.expect_value(t, lights[0].intensity, f32(2))
-	testing.expect_value(t, lights[0].direction, vmath.Vec3{0, 0, -1})
-	testing.expect_value(t, lights[0].position, vmath.Vec3{1, 2, 3})
-	testing.expect_value(t, lights[1].kind, Light_Kind.Point)
-	testing.expect_value(t, lights[1].position, vmath.Vec3{0, 5, 0})
-	testing.expect_value(t, lights[1].range, f32(7))
-	testing.expect_value(t, lights[2].kind, Light_Kind.Spot)
-	testing.expect_value(t, lights[2].inner_cone, f32(0.25))
-	testing.expect_value(t, lights[2].outer_cone, f32(1.0))
-
-	bad_type := strings_replace(punctual_lights_json(), `"type":"directional"`, `"type":"laser"`)
-	bad_type_glb := build_glb(bad_type, bin)
-	defer delete(bad_type_glb)
-	_, type_err := parse_bytes(bad_type_glb, ".", lights = &lights)
-	testing.expect_value(t, type_err, assets.Asset_Error.MalformedGltf)
-
-	bad_index := strings_replace(punctual_lights_json(), `"light":0`, `"light":9`)
-	bad_index_glb := build_glb(bad_index, bin)
-	defer delete(bad_index_glb)
-	_, index_err := parse_bytes(bad_index_glb, ".", lights = &lights)
-	testing.expect_value(t, index_err, assets.Asset_Error.MalformedGltf)
-
-	bad_intensity := strings_replace(punctual_lights_json(), `"intensity":2`, `"intensity":-1`)
-	bad_intensity_glb := build_glb(bad_intensity, bin)
-	defer delete(bad_intensity_glb)
-	_, intensity_err := parse_bytes(bad_intensity_glb, ".", lights = &lights)
-	testing.expect_value(t, intensity_err, assets.Asset_Error.MalformedGltf)
-}
-
-@(private = "file")
+@(private)
 variants_json :: proc() -> string {
 	return strings.concatenate(
 		[]string {
@@ -1631,100 +1588,8 @@ variants_json :: proc() -> string {
 	)
 }
 
-@(test)
-test_gltf_material_variants :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(variants_json(), bin)
-	defer delete(glb)
 
-	names: [dynamic]string
-	defer {
-		for name in names {
-			delete(name)
-		}
-		delete(names)
-	}
-	submeshes, err := parse_bytes(glb, ".", variant_names = &names)
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, len(submeshes), 2)
-	testing.expect_value(t, len(names), 2)
-	testing.expect_value(t, names[0], "A")
-	testing.expect_value(t, names[1], "B")
 
-	mapped_index := -1
-	plain_index := -1
-	for i in 0 ..< len(submeshes) {
-		if len(submeshes[i].variant_present) == 2 && submeshes[i].variant_present[0] {
-			mapped_index = i
-		} else {
-			plain_index = i
-		}
-	}
-	testing.expect(t, mapped_index >= 0 && plain_index >= 0, "both primitives bucketed")
-
-	mapped := &submeshes[mapped_index]
-	default_material, default_ok := submesh_variant_material(mapped, -1)
-	testing.expect(
-		t,
-		default_ok && default_material == &mapped.material,
-		"default variant material",
-	)
-	variant_a, a_ok := submesh_variant_material(mapped, 0)
-	testing.expect(t, a_ok, "variant A present")
-	testing.expect_value(t, variant_a.factors.base_color, vmath.Vec3{1, 0, 0})
-	variant_b, b_ok := submesh_variant_material(mapped, 1)
-	testing.expect(t, b_ok, "variant B present")
-	testing.expect_value(t, variant_b.factors.base_color, vmath.Vec3{0, 1, 0})
-
-	plain := &submeshes[plain_index]
-	_, plain_ok := submesh_variant_material(plain, 0)
-	testing.expect(t, !plain_ok, "unmapped primitive skipped for variant")
-
-	duplicate := strings_replace(
-		variants_json(),
-		`{"material":2,"variant":1}`,
-		`{"material":2,"variant":0}`,
-	)
-	dup_glb := build_glb(duplicate, bin)
-	defer delete(dup_glb)
-	_, dup_err := parse_bytes(dup_glb, ".")
-	testing.expect_value(t, dup_err, assets.Asset_Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(authored_camera_json(false), bin)
-	defer delete(glb)
-
-	cam: Authored_Camera
-	submeshes, err := parse_bytes(glb, ".", authored_camera = &cam)
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 5})
-	testing.expect_value(t, cam.forward, vmath.Vec3{0, 0, -1})
-	testing.expect_value(t, cam.fov_y, f32(0.5))
-	testing.expect_value(t, cam.near, f32(0.1))
-	testing.expect_value(t, cam.far, f32(50))
-}
-
-@(test)
-test_gltf_authored_camera_orthographic_skipped :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(authored_camera_json(true), bin)
-	defer delete(glb)
-
-	cam: Authored_Camera
-	submeshes, err := parse_bytes(glb, ".", authored_camera = &cam)
-	testing.expect_value(t, err, assets.Asset_Error.None)
-	defer destroy_submeshes(&submeshes)
-	testing.expect_value(t, cam.fov_y, f32(0))
-	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 0})
-}
 
 @(test)
 test_gltf_joints_without_weights_rejected :: proc(t: ^testing.T) {

@@ -12,7 +12,7 @@ import "src:render"
 import cam "src:render/camera"
 import "src:render/floor"
 import "src:render/tiled"
-import "src:terminal"
+import "src:presenter"
 import "src:vmath"
 import "vendor:sdl3"
 
@@ -336,7 +336,7 @@ main :: proc() {
 	gltf_missing := false
 	variant_arg := ""
 	variant_missing := false
-	glyphs := terminal.Glyph_Mode.Quadrant
+	glyphs := presenter.Glyph_Mode.Quadrant
 	glyphs_invalid := false
 	term_protocol := ""
 	term_protocol_missing := false

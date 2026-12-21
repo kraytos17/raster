@@ -32,7 +32,7 @@ check:
 	{{ odin }} check src/render/tiled {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 	{{ odin }} check src/pbr {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 	{{ odin }} check src/wide {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/terminal {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/presenter {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
@@ -50,7 +50,7 @@ test:
 	{{ odin }} test src/render/tiled {{ collection }}
 	{{ odin }} test src/pbr {{ collection }}
 	{{ odin }} test src/wide {{ collection }}
-	{{ odin }} test src/terminal {{ collection }}
+	{{ odin }} test src/presenter {{ collection }}
 	{{ odin }} test src/main {{ collection }}
 
 # Run one package's tests: `just test-one render`, `just test-one assets`.
