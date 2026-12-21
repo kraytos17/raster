@@ -155,6 +155,48 @@ Prim_Vertex_Ctx :: struct {
 }
 
 @(private)
+skin_blend_transform :: proc(
+	ctx: ^Prim_Vertex_Ctx,
+	vertex: int,
+) -> (
+	transform: vmath.Mat4,
+	skin_weights: [4]f32,
+	err: assets.Asset_Error,
+) {
+	sum: f32
+	for c in 0 ..< 4 {
+		sum += ctx.weight_values[vertex * 4 + c]
+	}
+	if !(sum > 0) || sum > 1e30 {
+		return {}, {}, .MalformedGltf
+	}
+
+	blended: vmath.Mat4
+	for c in 0 ..< 4 {
+		joint := ctx.joint_values[vertex * 4 + c]
+		if int(joint) >= len(ctx.skin_mats) {
+			return {}, {}, .MalformedGltf
+		}
+
+		w := ctx.weight_values[vertex * 4 + c] / sum
+		skin_weights[c] = w
+		if w == 0 {
+			continue
+		}
+
+		m := ctx.skin_mats[joint]
+		for col in 0 ..< 4 {
+			for row in 0 ..< 4 {
+				blended[col][row] += m[col][row] * w
+			}
+		}
+	}
+
+	transform = blended
+	return blended, skin_weights, .None
+}
+
+@(private)
 append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> assets.Asset_Error {
 	state := ctx.state
 	for vertex in 0 ..< ctx.vertex_count {
@@ -162,35 +204,11 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> assets.Asset_Error {
 		transform := ctx.world
 		skin_weights: [4]f32
 		if ctx.skin_mats != nil {
-			sum: f32
-			for c in 0 ..< 4 {
-				sum += ctx.weight_values[vertex * 4 + c]
+			blended, weights, blend_err := skin_blend_transform(ctx, vertex)
+			if blend_err != .None {
+				return blend_err
 			}
-			if !(sum > 0) || sum > 1e30 {
-				return .MalformedGltf
-			}
-
-			blended: vmath.Mat4
-			for c in 0 ..< 4 {
-				joint := ctx.joint_values[vertex * 4 + c]
-				if int(joint) >= len(ctx.skin_mats) {
-					return .MalformedGltf
-				}
-
-				w := ctx.weight_values[vertex * 4 + c] / sum
-				skin_weights[c] = w
-				if w == 0 {
-					continue
-				}
-
-				m := ctx.skin_mats[joint]
-				for col in 0 ..< 4 {
-					for row in 0 ..< 4 {
-						blended[col][row] += m[col][row] * w
-					}
-				}
-			}
-			transform = blended
+			transform, skin_weights = blended, weights
 		}
 
 		p := vmath.mul_mat_vec(
