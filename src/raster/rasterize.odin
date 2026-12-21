@@ -113,6 +113,130 @@ shade_covered_quad :: proc(
 	emit(user, quad_x, quad_y, &quad)
 }
 
+@(private)
+rasterize_wide_pair :: proc(
+	$Ctx: typeid,
+	tri: Screen_Triangle,
+	depth: []f32,
+	viewport_width: int,
+	corner_edges: ^[4][3]i64,
+	quad_accumulator: ^[3]i64,
+	quad_x, quad_y: int,
+	user: ^Ctx,
+	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
+	hiz: ^HiZ_Pyramid = nil,
+) -> bool {
+	b_edges: [4][3]i64
+	for edge in 0 ..< 3 {
+		base := quad_accumulator^[edge] + 2 * tri.step_x[edge]
+		b_edges[0][edge] = base
+		b_edges[1][edge] = base + tri.step_x[edge]
+		b_edges[2][edge] = base + tri.step_y[edge]
+		b_edges[3][edge] = b_edges[1][edge] + tri.step_y[edge]
+	}
+
+	coverage_b: u32
+	if region_is_trivially_covered(
+		tri,
+		i32(quad_x + 2),
+		i32(quad_y),
+		i32(quad_x + 4),
+		i32(quad_y + 2),
+	) {
+		coverage_b = 0xF
+	} else {
+		if covers_pixel(b_edges[0], tri.bias) {
+			coverage_b |= 0x1
+		}
+		if covers_pixel(b_edges[1], tri.bias) {
+			coverage_b |= 0x2
+		}
+		if covers_pixel(b_edges[2], tri.bias) {
+			coverage_b |= 0x4
+		}
+		if covers_pixel(b_edges[3], tri.bias) {
+			coverage_b |= 0x8
+		}
+	}
+
+	e1, e2: [8]f32
+	for corner in 0 ..< 4 {
+		e1[corner] = f32(corner_edges^[corner][1])
+		e2[corner] = f32(corner_edges^[corner][2])
+		e1[corner + 4] = f32(b_edges[corner][1])
+		e2[corner + 4] = f32(b_edges[corner][2])
+	}
+
+	l0, l1, l2 := wide.barycentric_weights8(
+		transmute(simd.f32x8)e1,
+		transmute(simd.f32x8)e2,
+		tri.inv_area,
+	)
+
+	a0 := transmute([8]f32)l0
+	a1 := transmute([8]f32)l1
+	a2 := transmute([8]f32)l2
+	weights_a, weights_b: [4][3]f32
+	for corner in 0 ..< 4 {
+		weights_a[corner] = {a0[corner], a1[corner], a2[corner]}
+		weights_b[corner] = {a0[corner + 4], a1[corner + 4], a2[corner + 4]}
+	}
+
+	coverage_a: u32
+	if covers_pixel(corner_edges^[0], tri.bias) {
+		coverage_a |= 0x1
+	}
+	if covers_pixel(corner_edges^[1], tri.bias) {
+		coverage_a |= 0x2
+	}
+	if covers_pixel(corner_edges^[2], tri.bias) {
+		coverage_a |= 0x4
+	}
+	if covers_pixel(corner_edges^[3], tri.bias) {
+		coverage_a |= 0x8
+	}
+	if coverage_a == 0 && coverage_b == 0 {
+		for edge in 0 ..< 3 {
+			quad_accumulator^[edge] += 4 * tri.step_x[edge]
+		}
+		return true
+	}
+	if coverage_a != 0 {
+		shade_covered_quad(
+			Ctx,
+			tri,
+			depth,
+			viewport_width,
+			quad_x,
+			quad_y,
+			&weights_a,
+			coverage_a,
+			user,
+			emit,
+			hiz,
+		)
+	}
+	if coverage_b != 0 {
+		shade_covered_quad(
+			Ctx,
+			tri,
+			depth,
+			viewport_width,
+			quad_x + 2,
+			quad_y,
+			&weights_b,
+			coverage_b,
+			user,
+			emit,
+			hiz,
+		)
+	}
+	for edge in 0 ..< 3 {
+		quad_accumulator^[edge] += 4 * tri.step_x[edge]
+	}
+	return true
+}
+
 // Walks every quad overlapping the triangle's box clamped to the viewport
 // and `region`. depth, when non-nil, is a row-major reverse-Z plane of
 // viewport_width.
@@ -161,126 +285,29 @@ rasterize_triangle_quads :: proc(
 			}
 			// AVX2 wide pair: two adjacent full quads share one 8-wide
 			// barycentric derivation, then re-enter the same per-quad
-			// shader. Gate mirrors the C++ path exactly.
+			// shader.
 			if use_wide_pairs &&
 			   quad_width == 2 &&
 			   quad_height == 2 &&
 			   x_end - quad_x >= 4 &&
 			   quad_x >= x_begin &&
 			   quad_y >= y_begin {
-				b_edges: [4][3]i64
-				for edge in 0 ..< 3 {
-					base := quad_accumulator[edge] + 2 * tri.step_x[edge]
-					b_edges[0][edge] = base
-					b_edges[1][edge] = base + tri.step_x[edge]
-					b_edges[2][edge] = base + tri.step_y[edge]
-					b_edges[3][edge] = b_edges[1][edge] + tri.step_y[edge]
-				}
-
-				coverage_b: u32
-				if region_is_trivially_covered(
+				if rasterize_wide_pair(
+					Ctx,
 					tri,
-					i32(quad_x + 2),
-					i32(quad_y),
-					i32(quad_x + 4),
-					i32(quad_y + 2),
+					depth,
+					viewport_width,
+					&corner_edges,
+					&quad_accumulator,
+					quad_x,
+					quad_y,
+					user,
+					emit,
+					hiz,
 				) {
-					coverage_b = 0xF
-				} else {
-					if covers_pixel(b_edges[0], tri.bias) {
-						coverage_b |= 0x1
-					}
-					if covers_pixel(b_edges[1], tri.bias) {
-						coverage_b |= 0x2
-					}
-					if covers_pixel(b_edges[2], tri.bias) {
-						coverage_b |= 0x4
-					}
-					if covers_pixel(b_edges[3], tri.bias) {
-						coverage_b |= 0x8
-					}
-				}
-
-				e1, e2: [8]f32
-				for corner in 0 ..< 4 {
-					e1[corner] = f32(corner_edges[corner][1])
-					e2[corner] = f32(corner_edges[corner][2])
-					e1[corner + 4] = f32(b_edges[corner][1])
-					e2[corner + 4] = f32(b_edges[corner][2])
-				}
-
-				l0, l1, l2 := wide.barycentric_weights8(
-					transmute(simd.f32x8)e1,
-					transmute(simd.f32x8)e2,
-					tri.inv_area,
-				)
-
-				a0 := transmute([8]f32)l0
-				a1 := transmute([8]f32)l1
-				a2 := transmute([8]f32)l2
-				weights_a, weights_b: [4][3]f32
-				for corner in 0 ..< 4 {
-					weights_a[corner] = {a0[corner], a1[corner], a2[corner]}
-					weights_b[corner] = {a0[corner + 4], a1[corner + 4], a2[corner + 4]}
-				}
-
-				coverage_a: u32
-				if covers_pixel(corner_edges[0], tri.bias) {
-					coverage_a |= 0x1
-				}
-				if covers_pixel(corner_edges[1], tri.bias) {
-					coverage_a |= 0x2
-				}
-				if covers_pixel(corner_edges[2], tri.bias) {
-					coverage_a |= 0x4
-				}
-				if covers_pixel(corner_edges[3], tri.bias) {
-					coverage_a |= 0x8
-				}
-				if coverage_a == 0 && coverage_b == 0 {
-					for edge in 0 ..< 3 {
-						quad_accumulator[edge] += 4 * tri.step_x[edge]
-					}
-
 					quad_x += 2
 					continue
 				}
-				if coverage_a != 0 {
-					shade_covered_quad(
-						Ctx,
-						tri,
-						depth,
-						viewport_width,
-						quad_x,
-						quad_y,
-						&weights_a,
-						coverage_a,
-						user,
-						emit,
-						hiz,
-					)
-				}
-				if coverage_b != 0 {
-					shade_covered_quad(
-						Ctx,
-						tri,
-						depth,
-						viewport_width,
-						quad_x + 2,
-						quad_y,
-						&weights_b,
-						coverage_b,
-						user,
-						emit,
-						hiz,
-					)
-				}
-				for edge in 0 ..< 3 {
-					quad_accumulator[edge] += 4 * tri.step_x[edge]
-				}
-
-				quad_x += 2
-				continue
 			}
 
 			coverage: u32
