@@ -126,6 +126,31 @@ test_gltf_emissive_factor_and_texture :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.emissive_texture.levels[0].height, 1)
 }
 
+// glTF puts normalTexture on the material itself, not under
+// pbrMetallicRoughness.
+@(test)
+test_gltf_normal_texture_on_material :: proc(t: ^testing.T) {
+	png := test_png_bytes(t)
+	defer delete(png)
+	bin := triangle_bin(png)
+	defer delete(bin)
+	json_text := strings_replace(
+		triangle_json(len(bin), len(png), "", ""),
+		`"baseColorTexture":{"index":0}}}]`,
+		`"baseColorTexture":{"index":0}},"normalTexture":{"index":0}}]`,
+	)
+	glb := build_glb(json_text, bin)
+	defer delete(glb)
+
+	submeshes, err := parse_bytes(glb, ".")
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer destroy_submeshes(&submeshes)
+	testing.expect_value(t, len(submeshes), 1)
+	material := &submeshes[0].material
+	testing.expect(t, material.has_normal_map_texture, "normal map loaded")
+	testing.expect_value(t, material.normal_map_texture.levels[0].width, 1)
+}
+
 @(test)
 test_gltf_emissive_factor_only :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)

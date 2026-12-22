@@ -589,10 +589,9 @@ decode_pbr_core :: proc(
 		color_space: texture.Color_Space,
 	}
 
-	slots := [3]Texture_Slot {
+	slots := [2]Texture_Slot {
 		{"baseColorTexture", .Srgb},
 		{"metallicRoughnessTexture", .Encoded_Bytes},
-		{"normalTexture", .Encoded_Bytes},
 	}
 	for slot, slot_index in slots {
 		info_value, present := field(pbr_obj, slot.key)
@@ -623,13 +622,6 @@ decode_pbr_core :: proc(
 			material.factors.mr_texcoord = coord
 			if tf_present {
 				material.factors.mr_transform = tf
-			}
-		case 2:
-			material.normal_map_texture = tex
-			material.has_normal_map_texture = true
-			material.factors.normal_texcoord = coord
-			if tf_present {
-				material.factors.normal_transform = tf
 			}
 		}
 	}
@@ -686,6 +678,24 @@ decode_material :: proc(
 		material.factors.emissive_texcoord = coord
 		if tf_present {
 			material.factors.emissive_transform = tf
+		}
+	}
+	if info_value, present := field(mat_obj, "normalTexture"); present {
+		tex, coord, tf, tf_present, tex_err := decode_material_texture(
+			doc,
+			info_value,
+			.Encoded_Bytes,
+		)
+		if tex_err != .None {
+			assets.loaded_pbr_material_destroy(&material)
+			return {}, tex_err
+		}
+
+		material.normal_map_texture = tex
+		material.has_normal_map_texture = true
+		material.factors.normal_texcoord = coord
+		if tf_present {
+			material.factors.normal_transform = tf
 		}
 	}
 	if info_value, present := field(mat_obj, "occlusionTexture"); present {
