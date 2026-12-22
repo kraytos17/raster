@@ -16,6 +16,7 @@ sample_slot_rgb :: proc(
 	transform: pbr.Uv_Transform,
 	derivatives: texture.Quad_Derivatives,
 	fallback: [4]vmath.Vec3,
+	cache: ^texture.Footprint_Cache,
 ) -> [4]vmath.Vec3 {
 	if tex == nil {
 		return fallback
@@ -27,7 +28,7 @@ sample_slot_rgb :: proc(
 	}
 
 	apply_uv_transform(&su, &sv, transform)
-	return texture.sample_trilinear_rgb_quad4(tex, su, sv, derivatives)
+	return texture.sample_trilinear_rgb_quad4(tex, su, sv, derivatives, cache)
 }
 
 @(private)
@@ -38,6 +39,7 @@ sample_slot_packed :: proc(
 	transform: pbr.Uv_Transform,
 	derivatives: texture.Quad_Derivatives,
 	fallback: [4]u32,
+	cache: ^texture.Footprint_Cache,
 ) -> [4]u32 {
 	if tex == nil {
 		return fallback
@@ -49,7 +51,7 @@ sample_slot_packed :: proc(
 	}
 
 	apply_uv_transform(&su, &sv, transform)
-	return texture.sample_trilinear_quad4(tex, su, sv, derivatives)
+	return texture.sample_trilinear_quad4(tex, su, sv, derivatives, cache)
 }
 
 @(private)
@@ -556,6 +558,8 @@ store_pbr_quad :: proc(
 	v: [4]f32
 	u1: [4]f32
 	v1: [4]f32
+	// Material textures usually share size and coordinates.
+	footprints: texture.Footprint_Cache
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv.x
 		v[lane] = samples[lane].uv.y
@@ -573,6 +577,7 @@ store_pbr_quad :: proc(
 		shader.material.base_transform,
 		derivatives,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+		&footprints,
 	)
 	sampled_mr := sample_slot_rgb(
 		shader.metallic_roughness_texture,
@@ -584,6 +589,7 @@ store_pbr_quad :: proc(
 		shader.material.mr_transform,
 		derivatives,
 		{},
+		&footprints,
 	)
 
 	use_normal_map := shader.normal_map != nil
@@ -597,6 +603,7 @@ store_pbr_quad :: proc(
 		shader.material.normal_transform,
 		derivatives,
 		{},
+		&footprints,
 	)
 	sampled_emissive := sample_slot_rgb(
 		shader.emissive_texture,
@@ -608,6 +615,7 @@ store_pbr_quad :: proc(
 		shader.material.emissive_transform,
 		derivatives,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+		&footprints,
 	)
 	sampled_occlusion := sample_slot_rgb(
 		shader.occlusion_texture,
@@ -619,6 +627,7 @@ store_pbr_quad :: proc(
 		shader.material.occlusion_transform,
 		derivatives,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+		&footprints,
 	)
 
 	base_u, base_v := u, v
@@ -629,7 +638,13 @@ store_pbr_quad :: proc(
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
-		packed_alpha := texture.sample_trilinear_quad4(shader.texture, base_u, base_v, derivatives)
+		packed_alpha := texture.sample_trilinear_quad4(
+			shader.texture,
+			base_u,
+			base_v,
+			derivatives,
+			&footprints,
+		)
 		for lane in 0 ..< 4 {
 			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
 		}
@@ -645,6 +660,7 @@ store_pbr_quad :: proc(
 		shader.material.clearcoat_transform,
 		derivatives,
 		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
+		&footprints,
 	)
 	sampled_coat_rough := sample_slot_rgb(
 		shader.clearcoat_roughness_texture,
@@ -656,6 +672,7 @@ store_pbr_quad :: proc(
 		shader.material.coat_rough_transform,
 		derivatives,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+		&footprints,
 	)
 	sampled_specular := sample_slot_rgb(
 		shader.specular_texture,
@@ -667,6 +684,7 @@ store_pbr_quad :: proc(
 		shader.material.specular_transform,
 		derivatives,
 		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
+		&footprints,
 	)
 	sampled_spec_color := sample_slot_rgb(
 		shader.specular_color_texture,
@@ -678,6 +696,7 @@ store_pbr_quad :: proc(
 		shader.material.specular_color_transform,
 		derivatives,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+		&footprints,
 	)
 	sampled_sheen_color := sample_slot_rgb(
 		shader.sheen_color_texture,
@@ -689,6 +708,7 @@ store_pbr_quad :: proc(
 		shader.material.sheen_color_transform,
 		derivatives,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+		&footprints,
 	)
 	sampled_irid := sample_slot_rgb(
 		shader.iridescence_texture,
@@ -700,6 +720,7 @@ store_pbr_quad :: proc(
 		shader.material.iridescence_transform,
 		derivatives,
 		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
+		&footprints,
 	)
 	sampled_transmission := sample_slot_rgb(
 		shader.transmission_factor_texture,
@@ -711,6 +732,7 @@ store_pbr_quad :: proc(
 		shader.material.transmission_transform,
 		derivatives,
 		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
+		&footprints,
 	)
 	sampled_irid_thick := sample_slot_rgb(
 		shader.iridescence_thickness_texture,
@@ -722,6 +744,7 @@ store_pbr_quad :: proc(
 		shader.material.iridescence_thickness_transform,
 		derivatives,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+		&footprints,
 	)
 	sampled_aniso := sample_slot_rgb(
 		shader.anisotropy_texture,
@@ -733,6 +756,7 @@ store_pbr_quad :: proc(
 		shader.material.anisotropy_transform,
 		derivatives,
 		{{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}},
+		&footprints,
 	)
 
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
@@ -748,6 +772,7 @@ store_pbr_quad :: proc(
 			shader.material.sheen_roughness_transform,
 			derivatives,
 			{0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF},
+			&footprints,
 		)
 		for lane in 0 ..< 4 {
 			sampled_sheen_rough_a[lane] = f32(packed[lane] >> 24) / 255
