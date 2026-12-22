@@ -448,7 +448,6 @@ mip_blend :: proc(lod: f32, top: int) -> (low, high: int, fraction: f32) {
 	}
 	return
 }
-// Trilinear, packed output. sRGB textures mix in linear light and re-encode.
 
 // Mip LOD from texel-space derivative lengths, clamped at zero.
 mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: int) -> f32 {
