@@ -1,13 +1,17 @@
-package main
+package render
 
 import "core:math"
 import "src:assets"
 import "src:assets/gltf"
-import cam "src:render/camera"
+import "src:render/camera"
 import "src:render/tiled"
 import "src:vmath"
 
-framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> cam.FREE_LOOK_CAMERA {
+// Head-on camera that fits the bounds, with margin, at the given aspect.
+framed_camera_from_bounds :: proc(
+	mins, maxs: vmath.Vec3,
+	aspect: f32,
+) -> camera.FREE_LOOK_CAMERA {
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(tiled.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * aspect
@@ -29,7 +33,7 @@ framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> cam.FR
 	return {position = {center.x, center.y, center.z + dist}, focus = center, has_focus = true}
 }
 
-gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> cam.FREE_LOOK_CAMERA {
+mesh_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> camera.FREE_LOOK_CAMERA {
 	mins := mesh.positions[0]
 	maxs := mins
 	for position in mesh.positions {
@@ -46,7 +50,7 @@ gltf_framed_camera :: proc(mesh: ^assets.Mesh, aspect: f32) -> cam.FREE_LOOK_CAM
 gltf_scene_framed_camera :: proc(
 	submeshes: ^[dynamic]gltf.Submesh,
 	aspect: f32,
-) -> cam.FREE_LOOK_CAMERA {
+) -> camera.FREE_LOOK_CAMERA {
 	mins := submeshes[0].mesh.positions[0]
 	maxs := mins
 	for i in 0 ..< len(submeshes^) {

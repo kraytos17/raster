@@ -204,6 +204,12 @@ main :: proc() {
 		return
 	}
 	switch args[1] {
+	case "frame":
+		run_frame(args)
+	case "present":
+		run_present(args)
+	case "compare":
+		run_compare(args)
 	case "raster-stages":
 		run_raster_stages(args)
 	case "pbr-profile":

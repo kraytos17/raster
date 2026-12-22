@@ -9,6 +9,7 @@ import cterm "core:terminal"
 import "core:time"
 import "src:memory"
 import "src:presenter"
+import "src:render"
 import cam "src:render/camera"
 import "src:vmath"
 
@@ -43,9 +44,9 @@ write_all_string :: proc(text: string) {
 // whose curated SDL pose deliberately crosses the viewport edge).
 camera_for_aspect :: proc(scene: ^App_Scene, aspect: f32) -> cam.FREE_LOOK_CAMERA {
 	if scene.use_gltf {
-		return gltf_scene_framed_camera(scene.submeshes, aspect)
+		return render.gltf_scene_framed_camera(scene.submeshes, aspect)
 	}
-	return gltf_framed_camera(scene.mesh, aspect)
+	return render.mesh_framed_camera(scene.mesh, aspect)
 }
 
 // Interactive terminal pres: renders the scene to stdout as ANSI

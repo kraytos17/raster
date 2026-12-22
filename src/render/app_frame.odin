@@ -1,0 +1,234 @@
+package render
+
+import "core:time"
+import "src:assets"
+import "src:assets/gltf"
+import "src:memory"
+import "src:memory/texture"
+import "src:render/camera"
+import "src:render/floor"
+import "src:render/tiled"
+
+bind_submesh_textures :: proc(
+	material: ^assets.Loaded_Pbr_Material,
+	textures: ^tiled.Pbr_Scene_Textures,
+	white: ^texture.Texture2D,
+	lights: []gltf.Light,
+) {
+	textures.lights = lights
+	if material.has_base_color_texture {
+		textures.base = &material.base_color_texture
+	} else {
+		textures.base = white
+	}
+	if material.has_metallic_roughness_texture {
+		textures.metallic_roughness = &material.metallic_roughness_texture
+	}
+	if material.has_normal_map_texture {
+		textures.normal_map = &material.normal_map_texture
+	}
+	if material.has_emissive_texture {
+		textures.emissive = &material.emissive_texture
+	}
+	if material.has_occlusion_texture {
+		textures.occlusion = &material.occlusion_texture
+	}
+	if material.has_clearcoat_texture {
+		textures.clearcoat = &material.clearcoat_texture
+	}
+	if material.has_clearcoat_roughness_texture {
+		textures.clearcoat_roughness = &material.clearcoat_roughness_texture
+	}
+	if material.has_specular_texture {
+		textures.specular = &material.specular_texture
+	}
+	if material.has_specular_color_texture {
+		textures.specular_color = &material.specular_color_texture
+	}
+	if material.has_sheen_color_texture {
+		textures.sheen_color = &material.sheen_color_texture
+	}
+	if material.has_sheen_roughness_texture {
+		textures.sheen_roughness = &material.sheen_roughness_texture
+	}
+	if material.has_anisotropy_texture {
+		textures.anisotropy = &material.anisotropy_texture
+	}
+	if material.has_iridescence_texture {
+		textures.iridescence = &material.iridescence_texture
+	}
+	if material.has_iridescence_thickness_texture {
+		textures.iridescence_thickness = &material.iridescence_thickness_texture
+	}
+	if material.has_transmission_texture {
+		textures.transmission_factor = &material.transmission_texture
+	}
+	if material.has_environment {
+		textures.environment = &material.environment
+	}
+}
+
+// Caller-owned state of one glTF frame.
+Gltf_Frame :: struct {
+	submeshes:     ^[dynamic]gltf.Submesh,
+	white:         ^texture.Texture2D,
+	lights:        []gltf.Light,
+	renderer:      ^tiled.Tile_Renderer,
+	variant_index: int,
+	anim_time:     f32,
+	anim_index:    int,
+}
+
+Frame_Timings :: struct {
+	anim_ms:         f64,
+	shadow_ms:       f64,
+	draw_ms:         f64,
+	transmissive_ms: f64,
+}
+
+@(private = "file")
+lap_ms :: proc(tick: ^time.Tick) -> f64 {
+	now := time.tick_now()
+	elapsed := time.duration_milliseconds(time.tick_diff(tick^, now))
+	tick^ = now
+	return elapsed
+}
+
+// Animates, shadows (only when animated; the static map is rendered at load)
+// and draws every submesh: opaque, then blended, then transmissive against a
+// copy of the frame. `anim_count` is the largest animation count of any rig.
+render_gltf_frame :: proc(
+	fb: ^memory.Framebuffer,
+	frame: Gltf_Frame,
+	cam: camera.FREE_LOOK_CAMERA,
+	timings: ^Frame_Timings = nil,
+) -> (
+	anim_count: int,
+	ok: bool,
+) {
+	tick := time.tick_now()
+	animated := false
+	for i in 0 ..< len(frame.submeshes^) {
+		sub := &frame.submeshes^[i]
+		gltf.apply_animation(sub, frame.anim_time, frame.anim_index)
+		if sub.skin_rig != nil {
+			anim_count = max(anim_count, len(sub.skin_rig.anims))
+			if sub.skin_rig.has_anim {
+				animated = true
+			}
+		}
+	}
+	if timings != nil {
+		timings.anim_ms = lap_ms(&tick)
+	}
+
+	sun_toward, _, _ := tiled.authored_sun(frame.lights)
+	if animated &&
+	   !tiled.shadow_map_tiled_multi(
+			   &frame.renderer.state,
+			   tiled.scene_light_view_projection(sun_toward),
+			   frame.submeshes,
+		   ) {
+		return anim_count, false
+	}
+	if timings != nil {
+		timings.shadow_ms = lap_ms(&tick)
+	}
+
+	cleared := false
+	has_transmissive := false
+	for i in 0 ..< len(frame.submeshes^) {
+		active, active_ok := gltf.submesh_variant_material(
+			&frame.submeshes^[i],
+			frame.variant_index,
+		)
+		if active_ok && active.factors.transmission > 0 {
+			has_transmissive = true
+			break
+		}
+	}
+	for pass in 0 ..< 2 {
+		for i in 0 ..< len(frame.submeshes^) {
+			sub := &frame.submeshes^[i]
+			active_material, active_ok := gltf.submesh_variant_material(sub, frame.variant_index)
+			if !active_ok {
+				continue
+			}
+			if has_transmissive && active_material.factors.transmission > 0 {
+				continue
+			}
+
+			is_blend := active_material.factors.alpha_mode == .Blend
+			if (pass == 1) != is_blend {
+				continue
+			}
+
+			textures := tiled.Pbr_Scene_Textures{}
+			bind_submesh_textures(active_material, &textures, frame.white, frame.lights)
+			if !tiled.scene_tiled(
+				fb,
+				&sub.mesh,
+				&textures,
+				active_material.factors,
+				cam,
+				&frame.renderer.state,
+				true,
+				.Pbr,
+				nil,
+				nil,
+				{},
+				!cleared,
+				true,
+			) {
+				return anim_count, false
+			}
+			cleared = true
+		}
+	}
+	if timings != nil {
+		timings.draw_ms = lap_ms(&tick)
+	}
+	if has_transmissive {
+		trans_tex, trans_ok := make_transmission_texture(fb)
+		if trans_ok {
+			defer texture.destroy(&trans_tex)
+		}
+
+		prepared_scratch: [dynamic]floor.Prepared_Triangle
+		defer delete(prepared_scratch)
+		for i in 0 ..< len(frame.submeshes^) {
+			sub := &frame.submeshes^[i]
+			active_material, active_ok := gltf.submesh_variant_material(sub, frame.variant_index)
+			if !active_ok || active_material.factors.transmission <= 0 {
+				continue
+			}
+
+			textures := tiled.Pbr_Scene_Textures{}
+			bind_submesh_textures(active_material, &textures, frame.white, frame.lights)
+			if trans_ok {
+				textures.transmission = &trans_tex
+			}
+			if !scene_pbr(
+				fb,
+				&sub.mesh,
+				&textures,
+				active_material.factors,
+				cam,
+				nil,
+				&prepared_scratch,
+				false,
+				.Pbr,
+				nil,
+				nil,
+				{},
+				false,
+			) {
+				return anim_count, false
+			}
+		}
+	}
+	if timings != nil {
+		timings.transmissive_ms = lap_ms(&tick)
+	}
+	return anim_count, true
+}
