@@ -166,6 +166,7 @@ render_gltf_frame :: proc(
 				mesh     = &sub.mesh,
 				material = active_material.factors,
 			}
+
 			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
 			append(&draws, draw)
 		}
@@ -194,6 +195,7 @@ render_gltf_frame :: proc(
 				mesh     = &sub.mesh,
 				material = active_material.factors,
 			}
+
 			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
 			if trans_ok {
 				draw.textures.transmission = (^texture.Texture2D)(rawptr(&trans_tex))

@@ -8,10 +8,7 @@ import "src:render/tiled"
 import "src:vmath"
 
 // Head-on camera that fits the bounds, with margin, at the given aspect.
-framed_camera_from_bounds :: proc(
-	mins, maxs: vmath.Vec3,
-	aspect: f32,
-) -> camera.FREE_LOOK_CAMERA {
+framed_camera_from_bounds :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> camera.FREE_LOOK_CAMERA {
 	center := (mins + maxs) * 0.5
 	tan_half_y := f32(math.tan(tiled.SCENE_FOV_Y / 2))
 	tan_half_x := tan_half_y * aspect

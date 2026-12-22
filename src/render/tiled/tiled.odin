@@ -61,7 +61,6 @@ tile_render_state_init :: proc(
 ) -> bool {
 	state^ = Tile_Render_State {
 		allocator            = allocator,
-		use_hierarchical_z   = true,
 		use_deferred_shading = true,
 	}
 	if !executor_init(&state.executor, concurrency, allocator) {
@@ -203,17 +202,18 @@ tiled_prepare_worker_impl :: proc(
 ) {
 	begin, end := partition_range(c.total, c.worker_count, worker)
 	prepared := &c.out[worker]
-
 	scratch: floor.Stats_Local
 	local := &scratch
 	if c.diagnostics != nil {
 		local = &c.diagnostics[worker]
 	}
+
 	offset := 0
 	for range in c.ranges {
 		if offset >= end {
 			return
 		}
+
 		low, high := max(begin, offset), min(end, offset + range.count)
 		if low < high {
 			first := range.first_triangle + low - offset
@@ -272,14 +272,13 @@ tile_region :: proc(columns, tile, width, height: int) -> raster.Raster_Region {
 	}
 }
 
-	executor_execute(
-		Tiled_Prepare_Ctx,
-		&state.executor,
-		worker_count,
-		&prepare_ctx,
-		tiled_prepare_worker,
-	)
-	if sync.atomic_load(&failed) != 0 {
+@(private = "file")
+hiz_culls :: proc(
+	c: ^Tiled_Raster_Ctx,
+	hiz: ^raster.HiZ_Pyramid,
+	tri: ^floor.Prepared_Triangle,
+) -> bool {
+	if hiz == nil || !raster.depth_hierarchy_culls_triangle(hiz, tri.setup) {
 		return false
 	}
 	if c.hiz_culled != nil {
@@ -297,17 +296,20 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	if c.clear {
 		memory.clear_tile(c.fb, tile % bins.columns, tile / bins.columns, SCENE_CLEAR_COLOR, 0)
 	}
+
 	bin := tile_bin_indices(bins, tile)
 	if len(bin) == 0 {
 		return
 	}
 
+	region := tile_region(bins.columns, tile, c.fb.width, c.fb.height)
 	hiz: raster.HiZ_Pyramid
 	hiz_ptr: ^raster.HiZ_Pyramid = nil
 	if c.state.use_hierarchical_z {
 		raster.depth_hierarchy_build(&hiz, c.fb.depth, c.fb.width, region)
 		hiz_ptr = &hiz
 	}
+
 	prepared := c.state.thread_prepared
 	shaders := c.state.draw_shaders[:]
 	draw := binned_triangle(prepared, bin[0]).draw
@@ -388,6 +390,7 @@ shadow_pass :: proc(
 			&stats,
 		)
 	}
+
 	worker_count := executor_concurrency(&state.executor)
 	reserve_prepared(&state.thread_shadow_prepared, worker_count, total)
 	failed := 0
@@ -515,11 +518,13 @@ scene_tiled_draws :: proc(
 	if diagnostics != nil {
 		floor.diagnostics_reset(diagnostics)
 	}
+
 	clear(&state.draw_shaders)
 	for &draw in draws {
 		if !assets.valid_scene_chunks(draw.chunks, len(draw.mesh.indices) / 3) {
 			return false
 		}
+
 		draw_state, ok := pbr_draw_state(fb, &draw.textures, draw.material, cam, shading, false)
 		if !ok {
 			return false
@@ -580,6 +585,7 @@ scene_tiled_draws :: proc(
 	if sync.atomic_load(&failed) != 0 {
 		return false
 	}
+
 	floor.diagnostics_merge(&stats, diagnostics)
 	for &slot in state.thread_diagnostics {
 		floor.diagnostics_merge(&slot, diagnostics)
@@ -628,6 +634,7 @@ scene_tiled :: proc(
 		if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
 			return false
 		}
+
 		draw_state, ok := pbr_draw_state(fb, textures, material, cam, shading, false)
 		if !ok ||
 		   !shadow_map_tiled(
@@ -643,6 +650,7 @@ scene_tiled :: proc(
 			return false
 		}
 	}
+
 	draws := [1]Frame_Draw{{mesh, textures^, material, chunks}}
 	return scene_tiled_draws(
 		fb,

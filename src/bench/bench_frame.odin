@@ -33,17 +33,20 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	if !tiled.tile_renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
+
 	if !scene.use_gltf {
 		mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		image, image_err := assets.load_tga("assets/textures/pbr_base.tga")
 		if mesh_err != .None || image_err != .None {
 			bench_fail("could not load bundled sphere scene")
 		}
+
 		defer delete(image.pixels)
 		tex, tex_err := texture.init(image.width, image.height, image.pixels, .Tiled_4x4, .Srgb)
 		if tex_err != .None {
 			bench_fail("texture setup failed")
 		}
+
 		scene.mesh, scene.tex = mesh, tex
 		if !render.obj_scene_prepare(&scene.renderer, &scene.mesh) {
 			bench_fail("shadow map setup failed")
@@ -62,6 +65,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	if load_err != .None || white_err != .None {
 		bench_fail(fmt.tprintf("could not load %s: %v", path, load_err))
 	}
+
 	scene.submeshes, scene.white = submeshes, white
 	sun_toward, _, _ := tiled.authored_sun(scene.lights[:])
 	if !tiled.shadow_map_tiled_multi(
@@ -93,6 +97,7 @@ app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 		assets.mesh_destroy(&scene.mesh)
 		texture.destroy(&scene.tex)
 	}
+
 	delete(scene.lights)
 	tiled.tile_renderer_destroy(&scene.renderer)
 }
@@ -142,6 +147,7 @@ run_frame :: proc(args: []string) {
 	if len(args) < 3 {
 		bench_usage_error("frame <obj|path.glb> [width] [height] [frames] [workers] [dump.tga]")
 	}
+
 	path := args[2]
 	width := parse_extent(args, 3, 640)
 	height := parse_extent(args, 4, 480)
@@ -155,6 +161,7 @@ run_frame :: proc(args: []string) {
 	if fb_err != .None {
 		bench_fail("framebuffer setup failed")
 	}
+
 	defer memory.framebuffer_destroy(&fb)
 
 	Stage :: enum {
@@ -165,6 +172,7 @@ run_frame :: proc(args: []string) {
 		Transmissive,
 		Tonemap,
 	}
+
 	samples: [Stage][]f64
 	for &stage in samples {
 		stage = make([]f64, frames)
@@ -244,6 +252,7 @@ run_present :: proc(args: []string) {
 	if len(args) < 3 {
 		bench_usage_error("present <obj|path.glb> [cols] [rows] [reps]")
 	}
+
 	cols := parse_extent(args, 3, 200)
 	rows := parse_extent(args, 4, 50)
 	reps := parse_extent(args, 5, 20)
@@ -256,6 +265,7 @@ run_present :: proc(args: []string) {
 	if fb_err != .None {
 		bench_fail("framebuffer setup failed")
 	}
+
 	defer memory.framebuffer_destroy(&fb)
 	timings: render.Frame_Timings
 	app_scene_draw(&scene, &fb, 0, &timings)
@@ -331,12 +341,15 @@ run_present :: proc(args: []string) {
 				if !ok {
 					bench_fail("png encode failed")
 				}
+
+				presenter.iterm2_encode_frame(&builder, png[:], used_c, used_r, origin_c, origin_r)
 				delete(png)
 			case .Sixel:
 				if !presenter.sixel_encode_frame(&builder, &fb, width, height, sixel, executor) {
 					bench_fail("sixel encode failed")
 				}
 			}
+
 			samples[i] = time.duration_milliseconds(time.tick_since(start))
 			free_all(context.temp_allocator)
 		}
@@ -355,11 +368,13 @@ run_compare :: proc(args: []string) {
 	if len(args) < 4 {
 		bench_usage_error("compare <a.tga> <b.tga>")
 	}
+
 	a, a_err := assets.load_tga(args[2])
 	b, b_err := assets.load_tga(args[3])
 	if a_err != .None || b_err != .None {
 		bench_fail("could not load compare inputs")
 	}
+
 	defer delete(a.pixels)
 	defer delete(b.pixels)
 	if a.width != b.width || a.height != b.height {
@@ -375,11 +390,13 @@ run_compare :: proc(args: []string) {
 			worst = max(worst, diff)
 			squared += f64(diff * diff)
 		}
+
 		max_diff = max(max_diff, worst)
 		if worst > 2 {
 			over2 += 1
 		}
 	}
+
 	mse := squared / f64(len(a.pixels) * 3)
 	psnr := "inf" if mse == 0 else fmt.tprintf("%.2f", 10 * math.log10(255 * 255 / mse))
 	fmt.printf(
