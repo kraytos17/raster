@@ -672,6 +672,7 @@ textured_surface :: proc(
 		vmath.saturate(factors.base_color.y * base_linear.y),
 		vmath.saturate(factors.base_color.z * base_linear.z),
 	}
+
 	metallic = vmath.saturate(factors.metallic * (has_mr_texture ? mr_linear.z : 1))
 	roughness = vmath.saturate(factors.perceptual_roughness * (has_mr_texture ? mr_linear.y : 1))
 	return

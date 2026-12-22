@@ -139,6 +139,26 @@ Surface :: struct {
 	anisotropy_direction:                                       vmath.Vec2,
 }
 
+// Writes one pixel's fields over the draw material.
+apply_surface :: proc(material: ^pbr.Material, surface: ^Surface) {
+	material.base_color = surface.base_color
+	material.metallic = surface.metallic
+	material.perceptual_roughness = surface.roughness
+	material.emissive = surface.emissive
+	material.specular_color_factor = surface.specular_color
+	material.sheen_color_factor = surface.sheen_color
+	material.alpha = surface.alpha
+	material.clearcoat = surface.clearcoat
+	material.clearcoat_roughness = surface.clearcoat_roughness
+	material.specular_factor = surface.specular_factor
+	material.sheen_roughness_factor = surface.sheen_roughness
+	material.iridescence = surface.iridescence
+	material.transmission = surface.transmission
+	material.iridescence_thickness = surface.iridescence_thickness
+	material.anisotropy = surface.anisotropy
+	material.anisotropy_direction = surface.anisotropy_direction
+}
+
 @(private)
 resolve_quad_materials :: proc(
 	ctx: ^Pbr_Resolve_Ctx,
@@ -161,6 +181,7 @@ resolve_quad_materials :: proc(
 			ctx.sampled_mr[lane],
 			shader.metallic_roughness_texture != nil,
 		)
+
 		color := ctx.samples[lane].color
 		surface := &surfaces[lane]
 		surface^ = {
@@ -422,49 +443,64 @@ shade_and_store_quad :: proc(
 		surf_normals,
 		surfaces,
 	)
-	material := base^
+
+	surfaces := surfaces
+	occlusion: [4]f32
+	for lane in 0 ..< 4 {
+		occlusion[lane] = vmath.saturate(
+			1 + (sampled_occlusion[lane].x - 1) * base.occlusion_strength,
+		)
+	}
+	wide_shaded := pbr_core_eligible(shader, base)
+	shaded4: [4]vmath.Vec3
+	material: pbr.Material
+	if wide_shaded {
+		shaded4 = shade_pbr4(
+			shader,
+			base,
+			&surfaces,
+			samples,
+			surf_normals,
+			lit_quads,
+			irradiance,
+			env_specular,
+			dfg,
+			occlusion,
+		)
+	} else {
+		material = base^
+	}
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
 		}
-		surface := surfaces[lane]
-		if material.alpha_mode == .Mask && surface.alpha < material.alpha_cutoff {
+
+		surface := &surfaces[lane]
+		if base.alpha_mode == .Mask && surface.alpha < base.alpha_cutoff {
 			continue
 		}
 
-		material.base_color = surface.base_color
-		material.metallic = surface.metallic
-		material.perceptual_roughness = surface.roughness
-		material.emissive = surface.emissive
-		material.specular_color_factor = surface.specular_color
-		material.sheen_color_factor = surface.sheen_color
-		material.alpha = surface.alpha
-		material.clearcoat = surface.clearcoat
-		material.clearcoat_roughness = surface.clearcoat_roughness
-		material.specular_factor = surface.specular_factor
-		material.sheen_roughness_factor = surface.sheen_roughness
-		material.iridescence = surface.iridescence
-		material.transmission = surface.transmission
-		material.iridescence_thickness = surface.iridescence_thickness
-		material.anisotropy = surface.anisotropy
-		material.anisotropy_direction = surface.anisotropy_direction
-		shaded := shade_pbr(
-			shader,
-			material,
-			samples[lane].position,
-			surf_normals[lane],
-			samples[lane].tangent,
-			lit_quads[lane],
-			irradiance[lane],
-			env_specular[lane],
-			dfg[lane],
-			coat_light[lane],
-			vmath.saturate(1 + (sampled_occlusion[lane].x - 1) * material.occlusion_strength),
-		)
+		shaded := shaded4[lane]
+		if !wide_shaded {
+			apply_surface(&material, surface)
+			shaded = shade_pbr(
+				shader,
+				material,
+				samples[lane].position,
+				surf_normals[lane],
+				samples[lane].tangent,
+				lit_quads[lane],
+				irradiance[lane],
+				env_specular[lane],
+				dfg[lane],
+				coat_light[lane],
+				occlusion[lane],
+			)
+		}
 		if hdr != nil {
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			if material.alpha_mode == .Blend {
-				a := material.alpha
+			if base.alpha_mode == .Blend {
+				a := surface.alpha
 				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
 				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
 				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
@@ -477,12 +513,12 @@ shade_and_store_quad :: proc(
 		}
 
 		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		if material.alpha_mode == .Blend {
+		if base.alpha_mode == .Blend {
 			// Blending needs the unquantized channels.
 			sr := texture.linear_to_srgb(shaded.x) * 255
 			sg := texture.linear_to_srgb(shaded.y) * 255
 			sb := texture.linear_to_srgb(shaded.z) * 255
-			a := material.alpha
+			a := surface.alpha
 			dst := color[pixel_index]
 			dr := f32((dst >> 16) & 0xFF)
 			dg := f32((dst >> 8) & 0xFF)
