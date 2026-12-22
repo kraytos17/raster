@@ -137,6 +137,22 @@ test_depth_hierarchy_culling_is_conservative :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_depth_hierarchy_min_rect_sees_rows_under_narrower_nodes :: proc(t: ^testing.T) {
+	depth: [16 * 16]f32
+	for &value in depth {
+		value = 1
+	}
+	// Right of the 4x4 node, below the first 2x2 node of the query's top row.
+	depth[2 * 16 + 4] = 0.25
+
+	hiz: HiZ_Pyramid
+	depth_hierarchy_build(&hiz, depth[:], 16, Raster_Region{0, 0, 16, 16})
+	minimum, valid := depth_hierarchy_min_rect(&hiz, Raster_Region{0, 0, 6, 4})
+	testing.expect(t, valid)
+	testing.expect_value(t, minimum, f32(0.25))
+}
+
+@(test)
 test_depth_hierarchy_min_rect_matches_brute_force_exhaustively :: proc(t: ^testing.T) {
 	WIDTH :: 33
 	HEIGHT :: 19

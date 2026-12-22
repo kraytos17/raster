@@ -161,9 +161,8 @@ depth_hierarchy_min_rect :: proc(
 			level_width := memory.TILE_SIZE >> uint(level)
 			node_index := level_offsets[level] + (y / size) * level_width + x / size
 			minimum = min(minimum, hiz.min_depth[node_index])
-			if row_size == 0 {
-				row_size = size
-			}
+			// Advance by the smallest node so no column skips rows.
+			row_size = size if row_size == 0 else min(row_size, size)
 			x += size
 		}
 		y += row_size
