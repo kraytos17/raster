@@ -31,7 +31,7 @@ Shadow_Caster :: struct {
 // A run of one draw's triangles that survived chunk culling.
 Work_Range :: struct {
 	mesh:           ^assets.Mesh,
-	user:           rawptr, // the draw's vertex shader state
+	user:           rawptr, // the draw's vertex shader state, nil for shadow casters
 	draw:           u32,
 	double_sided:   bool,
 	first_triangle: int,
@@ -44,7 +44,7 @@ Tile_Render_State :: struct {
 	executor:               Tile_Executor,
 	bins:                   Tile_Bins,
 	thread_prepared:        [dynamic][dynamic]floor.Prepared_Triangle,
-	thread_shadow_prepared: [dynamic][dynamic]floor.Prepared_Triangle,
+	thread_shadow_prepared: [dynamic][dynamic]floor.Shadow_Triangle,
 	thread_diagnostics:     [dynamic]floor.Stats_Local,
 	draw_shaders:           [dynamic]floor.Shader,
 	work_ranges:            [dynamic]Work_Range,
@@ -69,7 +69,7 @@ tile_render_state_init :: proc(
 
 	state.shadow_map = floor.shadow_map_init(allocator)
 	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
-	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
+	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Shadow_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
 	state.draw_shaders = make([dynamic]floor.Shader, allocator)
 	state.work_ranges = make([dynamic]Work_Range, allocator)
@@ -103,7 +103,7 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 // repeat frames with the same sizes allocate nothing.
 @(private = "file")
 reserve_prepared :: proc(
-	prepared: ^[dynamic][dynamic]floor.Prepared_Triangle,
+	prepared: ^[dynamic][dynamic]$T,
 	worker_count, triangle_count: int,
 ) {
 	resize(prepared, worker_count)
@@ -157,31 +157,57 @@ Tiled_Prepare_Ctx :: struct {
 	out:          ^[dynamic][dynamic]floor.Prepared_Triangle,
 	failed:       ^int, // atomic flag
 	diagnostics:  ^[dynamic]floor.Stats_Local,
-	is_depth:     bool,
 }
 
 // Erased-storage boundary (like Tile_Fn): ctx storage is rebuilt per
-// render call, so the cast pair below is the only type erasure left on
-// this path.
+// render call, so the cast below is the only type erasure left on this path.
 tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
-	if ctx.is_depth {
-		depth_fn := cast(proc(
-			user: ^Depth_Shader,
-			position: vmath.Vec3,
-			uv: vmath.Vec2,
-			normal: vmath.Vec3,
-			tangent: vmath.Vec4,
-		) -> raster.Clip_Vertex)ctx.vertex_fn
-		tiled_prepare_worker_impl(Depth_Shader, depth_fn, ctx, worker)
-	} else {
-		floor_fn := cast(proc(
-			user: ^floor.Shader,
-			position: vmath.Vec3,
-			uv: vmath.Vec2,
-			normal: vmath.Vec3,
-			tangent: vmath.Vec4,
-		) -> raster.Clip_Vertex)ctx.vertex_fn
-		tiled_prepare_worker_impl(floor.Shader, floor_fn, ctx, worker)
+	floor_fn := cast(proc(
+		user: ^floor.Shader,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex)ctx.vertex_fn
+	tiled_prepare_worker_impl(floor.Shader, floor_fn, ctx, worker)
+}
+
+Tiled_Depth_Prepare_Ctx :: struct {
+	ranges:       []Work_Range,
+	total:        int, // triangles across all ranges
+	mvp:          vmath.Mat4,
+	worker_count: int,
+	out:          ^[dynamic][dynamic]floor.Shadow_Triangle,
+	failed:       ^int, // atomic flag
+}
+
+@(private = "file")
+tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, worker: int) {
+	begin, end := partition_range(c.total, c.worker_count, worker)
+	offset := 0
+	for range in c.ranges {
+		if offset >= end {
+			return
+		}
+
+		low, high := max(begin, offset), min(end, offset + range.count)
+		if low < high {
+			first := range.first_triangle + low - offset
+			if !meshprep.prepare_depth_range(
+				c.mvp,
+				range.mesh,
+				floor.SHADOW_MAP_SIZE,
+				floor.SHADOW_MAP_SIZE,
+				first,
+				first + high - low,
+				&c.out[worker],
+				range.double_sided,
+			) {
+				sync.atomic_store(c.failed, 1)
+				return
+			}
+		}
+		offset += range.count
 	}
 }
 
@@ -253,10 +279,7 @@ Tiled_Raster_Ctx :: struct {
 }
 
 @(private = "file")
-binned_triangle :: proc(
-	prepared: [dynamic][dynamic]floor.Prepared_Triangle,
-	packed: u64,
-) -> ^floor.Prepared_Triangle {
+binned_triangle :: proc(prepared: [dynamic][dynamic]$T, packed: u64) -> ^T {
 	return &prepared[unpack_triangle_worker(packed)][unpack_triangle_local(packed)]
 }
 
@@ -369,10 +392,6 @@ shadow_pass :: proc(
 	state: ^Tile_Render_State,
 	clear_map: bool,
 ) -> bool {
-	depth_shader := Depth_Shader {
-		model_view_projection = light_view_projection,
-	}
-
 	clear(&state.work_ranges)
 	stats: floor.Stats_Local
 	total := 0
@@ -381,7 +400,6 @@ shadow_pass :: proc(
 			&state.work_ranges,
 			{
 				mesh = caster.mesh,
-				user = rawptr(&depth_shader),
 				draw = u32(i),
 				double_sided = caster.double_sided,
 			},
@@ -394,23 +412,20 @@ shadow_pass :: proc(
 	worker_count := executor_concurrency(&state.executor)
 	reserve_prepared(&state.thread_shadow_prepared, worker_count, total)
 	failed := 0
-	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(meshprep.Vertex_Fn)depth_vertex,
-		is_depth     = true,
+	prepare_ctx := Tiled_Depth_Prepare_Ctx {
 		ranges       = state.work_ranges[:],
 		total        = total,
-		width        = floor.SHADOW_MAP_SIZE,
-		height       = floor.SHADOW_MAP_SIZE,
+		mvp          = light_view_projection,
 		worker_count = worker_count,
 		out          = &state.thread_shadow_prepared,
 		failed       = &failed,
 	}
 	executor_execute(
-		Tiled_Prepare_Ctx,
+		Tiled_Depth_Prepare_Ctx,
 		&state.executor,
 		worker_count,
 		&prepare_ctx,
-		tiled_prepare_worker,
+		tiled_depth_prepare_worker,
 	)
 	if sync.atomic_load(&failed) != 0 {
 		return false
@@ -498,7 +513,7 @@ tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 	}
 	for packed in tile_bin_indices(bins, tile) {
 		tri := binned_triangle(c.state.thread_shadow_prepared, packed)
-		rasterize_shadow_setup(c.depth, c.size, tri, region)
+		rasterize_shadow_setup(c.depth, c.size, tri.setup, region)
 	}
 }
 

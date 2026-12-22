@@ -53,7 +53,6 @@ is_finite_f32 :: proc(value: f32) -> bool {
 	return !cm.is_nan(value) && !cm.is_inf(value)
 }
 
-@(private = "file")
 is_finite_vec4 :: proc(value: vmath.Vec4) -> bool {
 	return(
 		is_finite_f32(value.x) &&

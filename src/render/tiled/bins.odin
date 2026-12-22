@@ -1,7 +1,6 @@
 package tiled
 
 import "core:slice"
-import "src:render/floor"
 
 RASTER_TILE_SIZE :: 16
 
@@ -74,9 +73,9 @@ tile_bins_reserve :: proc(bins: ^Tile_Bins, width, height: int, triangle_referen
 	}
 }
 
-Bin_Work_Ctx :: struct {
+Bin_Work_Ctx :: struct($T: typeid) {
 	bins:             ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]floor.Prepared_Triangle,
+	worker_triangles: ^[dynamic][dynamic]T,
 	width, height:    int,
 }
 
@@ -86,7 +85,7 @@ Bin_Work_Ctx :: struct {
 // vectors directly, avoiding a merged copy.
 bin_triangles :: proc(
 	bins: ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]floor.Prepared_Triangle,
+	worker_triangles: ^[dynamic][dynamic]$T,
 	width, height: int,
 	executor: ^Tile_Executor,
 ) {
@@ -107,14 +106,14 @@ bin_triangles :: proc(
 	slice.fill(bins.offsets[:], 0)
 	stride := tile_count + 1
 	resize(&bins.worker_cursors, worker_count * stride)
-	ctx := Bin_Work_Ctx {
+	ctx := Bin_Work_Ctx(T) {
 		bins             = bins,
 		worker_triangles = worker_triangles,
 		width            = width,
 		height           = height,
 	}
 
-	executor_execute(Bin_Work_Ctx, executor, worker_count, &ctx, bin_count_worker)
+	executor_execute(Bin_Work_Ctx(T), executor, worker_count, &ctx, bin_count_worker)
 	for tile in 0 ..< tile_count {
 		running := bins.offsets[tile]
 		for worker in 0 ..< worker_count {
@@ -127,11 +126,11 @@ bin_triangles :: proc(
 	}
 
 	resize(&bins.triangle_indices, bins.offsets[tile_count])
-	executor_execute(Bin_Work_Ctx, executor, worker_count, &ctx, bin_fill_worker)
+	executor_execute(Bin_Work_Ctx(T), executor, worker_count, &ctx, bin_fill_worker)
 }
 
 @(private = "file")
-bin_count_worker :: proc(ctx: ^Bin_Work_Ctx, worker: int) {
+bin_count_worker :: proc(ctx: ^Bin_Work_Ctx($T), worker: int) {
 	c := ctx
 	bins := c.bins
 	stride := tile_bin_count(bins) + 1
@@ -157,7 +156,7 @@ bin_count_worker :: proc(ctx: ^Bin_Work_Ctx, worker: int) {
 }
 
 @(private = "file")
-bin_fill_worker :: proc(ctx: ^Bin_Work_Ctx, worker: int) {
+bin_fill_worker :: proc(ctx: ^Bin_Work_Ctx($T), worker: int) {
 	c := ctx
 	bins := c.bins
 	stride := tile_bin_count(bins) + 1

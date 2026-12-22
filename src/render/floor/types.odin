@@ -11,6 +11,11 @@ Prepared_Triangle :: struct {
 	draw:     u32, // index of the owning draw in a batched tiled pass
 }
 
+// Depth passes rasterize coverage and depth only.
+Shadow_Triangle :: struct {
+	setup: raster.Screen_Triangle,
+}
+
 Punctual_Kind :: enum u8 {
 	Directional,
 	Point,

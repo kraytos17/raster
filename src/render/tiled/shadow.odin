@@ -29,13 +29,13 @@ record_nothing :: proc(user: ^int, quad_x, quad_y: int, quad: ^raster.Quad_Baryc
 rasterize_shadow_setup :: proc(
 	depth: []f32,
 	size: int,
-	tri: ^floor.Prepared_Triangle,
+	setup: raster.Screen_Triangle,
 	region: raster.Raster_Region = raster.FULL_REGION,
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
 	raster.rasterize_triangle_quads(
 		int,
-		tri.setup,
+		setup,
 		size,
 		size,
 		depth,
@@ -99,7 +99,7 @@ shadow_map :: proc(
 
 	floor.shadow_map_clear(shadow)
 	for &triangle in prepared {
-		rasterize_shadow_setup(shadow.depth, floor.SHADOW_MAP_SIZE, &triangle)
+		rasterize_shadow_setup(shadow.depth, floor.SHADOW_MAP_SIZE, triangle.setup)
 	}
 	return true
 }
