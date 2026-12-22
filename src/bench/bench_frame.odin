@@ -244,6 +244,7 @@ Present_Encoder :: enum {
 	Cells_Half,
 	Cells_Braille,
 	Kitty,
+	Kitty_Shm,
 	ITerm2,
 	Sixel,
 }
@@ -289,6 +290,10 @@ run_present :: proc(args: []string) {
 	defer delete(samples)
 	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
 	executor := &scene.renderer.state.executor
+	shm: presenter.Kitty_Shm
+	defer presenter.kitty_shm_destroy(&shm)
+	sixel := presenter.sixel_state_init()
+	defer presenter.sixel_state_destroy(sixel)
 	for encoder in Present_Encoder {
 		for i in 0 ..< reps {
 			presenter.presenter_reset(&pres)
@@ -318,6 +323,20 @@ run_present :: proc(args: []string) {
 					origin_r,
 				)
 				delete(png)
+			case .Kitty_Shm:
+				if !presenter.kitty_shm_encode_frame(
+					&builder,
+					&shm,
+					fb.color,
+					width,
+					height,
+					used_c,
+					used_r,
+					origin_c,
+					origin_r,
+				) {
+					bench_fail("shared memory encode failed")
+				}
 			case .ITerm2:
 				png, ok := presenter.encode_fb_png(&fb, width, height)
 				if !ok {
@@ -325,7 +344,7 @@ run_present :: proc(args: []string) {
 				}
 				delete(png)
 			case .Sixel:
-				if !presenter.sixel_encode_frame(&builder, &fb, width, height) {
+				if !presenter.sixel_encode_frame(&builder, &fb, width, height, sixel, executor) {
 					bench_fail("sixel encode failed")
 				}
 			}

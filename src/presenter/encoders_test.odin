@@ -33,7 +33,7 @@ test_kitty_encode_frame_structure :: proc(t: ^testing.T) {
 	out := strings.to_string(builder)
 	testing.expect(
 		t,
-		strings.contains(out, "\x1b_Ga=T,f=100,i=1,s=2,h=2,c=1,r=1,m=0;"),
+		strings.contains(out, "\x1b_Ga=T,f=100,i=1,s=2,v=2,c=1,r=1,m=0;"),
 		"first chunk keys",
 	)
 	testing.expect(t, strings.count(out, "\x1b\\") >= 1, "chunk terminators")
@@ -54,7 +54,7 @@ test_kitty_encode_frame_chunks_at_4096 :: proc(t: ^testing.T) {
 	}
 	kitty_encode_frame(&builder, png_bytes, 7, 10, 10, 3, 2, 0, 0)
 	out := strings.to_string(builder)
-	testing.expect(t, strings.contains(out, "i=7,s=10,h=10,c=3,r=2,m=1;"), "first chunk continues")
+	testing.expect(t, strings.contains(out, "i=7,s=10,v=10,c=3,r=2,m=1;"), "first chunk continues")
 	payload := extract_payloads(t, out)
 	testing.expect(t, len(payload) > 8192, "multi-chunk payload present")
 	decoded, dec_err := base64.decode(payload, allocator = context.temp_allocator)

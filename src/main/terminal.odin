@@ -64,6 +64,30 @@ env_lookup_adapter :: proc(name: string) -> (string, bool) {
 // Response bytes are consumed here and never reach the input parser.
 kitty_query_supported :: proc() -> bool {
 	write_all_string("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c")
+	return kitty_reply_ok("i=31")
+}
+
+// Asks the terminal to load a one-pixel shared-memory image; only a terminal
+// on this machine can.
+kitty_shm_supported :: proc() -> bool {
+	buffer: [64]u8
+	name := presenter.kitty_shm_name(buffer[:], 0)
+	if !presenter.kitty_shm_write(name, {0}) {
+		return false
+	}
+	defer posix.shm_unlink(name)
+
+	query := strings.builder_make(context.temp_allocator)
+	if !presenter.kitty_shm_command(&query, "i=32,s=1,v=1,a=q,t=s,f=24", name) {
+		return false
+	}
+	strings.write_string(&query, "\x1b[c")
+	write_all_string(strings.to_string(query))
+	return kitty_reply_ok("i=32")
+}
+
+// Reads the reply to a graphics query followed by a device-attributes request.
+kitty_reply_ok :: proc(id: string) -> bool {
 	acc: [2048]u8
 	acc_len := 0
 	start := time.now()
@@ -75,7 +99,7 @@ kitty_query_supported :: proc() -> bool {
 			copy(acc[acc_len:acc_len + take], tmp[:take])
 			acc_len += take
 			text := string(acc[:acc_len])
-			if idx := strings.index(text, "i=31"); idx >= 0 && strings.contains(text[idx:], "OK") {
+			if idx := strings.index(text, id); idx >= 0 && strings.contains(text[idx:], "OK") {
 				return true
 			}
 			if acc_len >= 2 && acc[acc_len - 1] == 'c' {
@@ -274,6 +298,17 @@ run_terminal :: proc(
 		}
 	}
 
+	use_shm :=
+		protocol == .Kitty &&
+		!wrap_tmux &&
+		raw_mode.active &&
+		cterm.is_terminal(os.stdin) &&
+		kitty_shm_supported()
+	shm: presenter.Kitty_Shm
+	defer presenter.kitty_shm_destroy(&shm)
+	sixel := presenter.sixel_state_init()
+	defer presenter.sixel_state_destroy(sixel)
+
 	image_sent := false
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
@@ -377,6 +412,27 @@ run_terminal :: proc(
 			encoded_image := false
 			switch protocol {
 			case .Kitty:
+				if use_shm {
+					if image_sent {
+						presenter.kitty_delete_frame(&builder, 1)
+					}
+					encoded_image = presenter.kitty_shm_encode_frame(
+						&builder,
+						&shm,
+						fb.color,
+						fb.width,
+						fb.height,
+						used_c,
+						used_r,
+						origin_c,
+						origin_r,
+					)
+					image_sent |= encoded_image
+					use_shm = encoded_image
+				}
+				if encoded_image {
+					break
+				}
 				png_bytes, png_ok := presenter.encode_fb_png(fb, fb.width, fb.height)
 				if png_ok {
 					if image_sent {
@@ -416,7 +472,14 @@ run_terminal :: proc(
 				}
 			case .Sixel:
 				fmt.sbprintf(&builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
-				encoded_image = presenter.sixel_encode_frame(&builder, fb, fb.width, fb.height)
+				encoded_image = presenter.sixel_encode_frame(
+					&builder,
+					fb,
+					fb.width,
+					fb.height,
+					sixel,
+					&scene.tile_renderer.state.executor,
+				)
 			case .Unicode:
 			}
 			if !encoded_image {
@@ -428,6 +491,7 @@ run_terminal :: proc(
 					cell_aspect,
 					input_state.glyphs,
 					&builder,
+					&scene.tile_renderer.state.executor,
 				)
 			}
 		}

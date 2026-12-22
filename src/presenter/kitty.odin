@@ -34,7 +34,7 @@ kitty_encode_frame :: proc(
 		if first {
 			fmt.sbprintf(
 				builder,
-				"\x1b_Ga=T,f=100,i=%d,s=%d,h=%d,c=%d,r=%d,m=%d;",
+				"\x1b_Ga=T,f=100,i=%d,s=%d,v=%d,c=%d,r=%d,m=%d;",
 				id,
 				px_w,
 				px_h,

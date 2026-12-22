@@ -25,7 +25,9 @@ test_sixel_encode_two_color_roundtrip :: proc(t: ^testing.T) {
 
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
-	testing.expect(t, sixel_encode_frame(&builder, &fb, 4, 2), "sixel encodes")
+	state := sixel_state_init()
+	defer sixel_state_destroy(state)
+	testing.expect(t, sixel_encode_frame(&builder, &fb, 4, 2, state), "sixel encodes")
 	out := strings.to_string(builder)
 	testing.expect(t, strings.has_prefix(out, "\x1bPq\"1;1;4;2"), "sixel header")
 	testing.expect(t, strings.has_suffix(out, "\x1b\\"), "sixel terminator")
