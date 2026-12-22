@@ -220,7 +220,8 @@ tile_is_clear :: proc(fb: ^Framebuffer, tile_x, tile_y: int, clear_color: u32) -
 	return true
 }
 
-// Clears one 16x16 tile; out-of-extent tiles are ignored.
+// Clears one 16x16 tile; out-of-extent tiles are ignored. With an HDR plane the
+// colour plane is left alone: it is defined only after present_tonemap.
 clear_tile :: proc(
 	fb: ^Framebuffer,
 	tile_x, tile_y: int,
@@ -241,9 +242,10 @@ clear_tile :: proc(
 	end_y := min(start_y + TILE_SIZE, fb.height)
 	for y in start_y ..< end_y {
 		row := y * fb.width
-		slice.fill(fb.color[row + start_x:row + end_x], clear_color)
 		slice.fill(fb.depth[row + start_x:row + end_x], clear_depth)
-		if fb.hdr != nil {
+		if fb.hdr == nil {
+			slice.fill(fb.color[row + start_x:row + end_x], clear_color)
+		} else {
 			r := texture.srgb_byte_to_linear((clear_color >> 16) & 0xFF)
 			g := texture.srgb_byte_to_linear((clear_color >> 8) & 0xFF)
 			b := texture.srgb_byte_to_linear(clear_color & 0xFF)
