@@ -192,10 +192,6 @@ executor_run_tiles :: proc(e: ^Tile_Executor) {
 executor_worker :: proc(data: rawptr) {
 	arg := (^Executor_Worker_Arg)(data)
 	e := arg.executor
-	when ODIN_OS == .Linux {
-		pin_worker_to_cpu(arg.index)
-	}
-
 	observed: uint
 	for {
 		sync.mutex_lock(&e.state_mutex)

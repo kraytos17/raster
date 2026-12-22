@@ -316,6 +316,9 @@ Tiled_Raster_Ctx :: struct {
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
+	if len(tile_bin_indices(bins, tile)) == 0 {
+		return
+	}
 	tile_x := tile % bins.columns
 	tile_y := tile / bins.columns
 	region := raster.Raster_Region {
@@ -501,6 +504,9 @@ Tiled_Shadow_Ctx :: struct {
 tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
+	if len(tile_bin_indices(bins, tile)) == 0 {
+		return
+	}
 	tile_x := tile % bins.columns
 	tile_y := tile / bins.columns
 	region := raster.Raster_Region {

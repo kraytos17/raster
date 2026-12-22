@@ -253,7 +253,7 @@ load_gltf_scene :: proc(
 	}
 
 	white^ = white_tex
-	if !tiled.tile_renderer_init(tile_renderer, 4) {
+	if !tiled.tile_renderer_init(tile_renderer, 0) {
 		fmt.eprintln("raster-odin: tile renderer setup failed")
 		return -1, false
 	}
