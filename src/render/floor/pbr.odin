@@ -473,7 +473,7 @@ draw_pbr_triangle_indexed :: proc(
 	triangle_index: int,
 	stats: ^Stats_Local,
 ) -> bool {
-	fan: raster.Clip_Fan
+	fan: raster.Clip_Fan = ---
 	ok := clip_source_triangle(Shader, vertex, shader, mesh, triangle_index, 1, &fan, stats)
 	if !ok {
 		return false

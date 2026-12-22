@@ -42,7 +42,7 @@ prepare_mesh_range_tracked :: proc(
 		clear(prepared)
 	}
 	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
-		fan: raster.Clip_Fan
+		fan: raster.Clip_Fan = ---
 		ok := floor.clip_source_triangle(
 			Ctx,
 			vertex_fn,
