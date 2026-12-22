@@ -316,11 +316,16 @@ hiz_culls :: proc(
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
+	bin := tile_bin_indices(bins, tile)
 	if c.clear {
-		memory.clear_tile(c.fb, tile % bins.columns, tile / bins.columns, SCENE_CLEAR_COLOR, 0)
+		tile_x, tile_y := tile % bins.columns, tile / bins.columns
+		// An empty tile left clear by an earlier frame needs no writes.
+		if len(bin) == 0 && memory.tile_is_clear(c.fb, tile_x, tile_y, SCENE_CLEAR_COLOR) {
+			return
+		}
+		memory.clear_tile(c.fb, tile_x, tile_y, SCENE_CLEAR_COLOR, 0)
 	}
 
-	bin := tile_bin_indices(bins, tile)
 	if len(bin) == 0 {
 		return
 	}

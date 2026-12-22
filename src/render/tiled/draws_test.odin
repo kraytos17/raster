@@ -23,6 +23,65 @@ draws_triangle :: proc(z, offset: f32) -> assets.Mesh {
 	return mesh
 }
 
+// Tiles a mesh leaves behind must be cleared again, while untouched ones may be
+// skipped: reusing a framebuffer matches rendering into a fresh one.
+@(test)
+test_reused_framebuffer_leaves_no_ghost_after_tonemap :: proc(t: ^testing.T) {
+	left := draws_triangle(0, -1.2)
+	right := draws_triangle(0, 1.2)
+	defer assets.mesh_destroy(&left)
+	defer assets.mesh_destroy(&right)
+	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, white_err, texture.Error.None)
+	defer texture.destroy(&white)
+
+	cam := camera.FREE_LOOK_CAMERA {
+		position = {0, 0, 3},
+	}
+	state: Tile_Render_State
+	testing.expect(t, tile_render_state_init(&state, 4), "state init")
+	defer tile_render_state_destroy(&state)
+	reused, reused_err := memory.framebuffer_init_ex(96, 64, true)
+	fresh, fresh_err := memory.framebuffer_init_ex(96, 64, true)
+	testing.expect_value(t, reused_err, memory.Framebuffer_Error.None)
+	testing.expect_value(t, fresh_err, memory.Framebuffer_Error.None)
+	defer memory.framebuffer_destroy(&reused)
+	defer memory.framebuffer_destroy(&fresh)
+
+	render :: proc(
+		t: ^testing.T,
+		fb: ^memory.Framebuffer,
+		mesh: ^assets.Mesh,
+		white: ^texture.Texture2D,
+		cam: camera.FREE_LOOK_CAMERA,
+		state: ^Tile_Render_State,
+	) {
+		draws := [1]Frame_Draw {
+			{mesh = mesh, textures = {base = white}, material = pbr.material_default()},
+		}
+		testing.expect(
+			t,
+			scene_tiled_draws(fb, draws[:], cam, state, false, .Pbr, true),
+			"draw",
+		)
+		memory.present_tonemap(fb)
+	}
+
+	render(t, &reused, &left, &white, cam, &state)
+	// The second frame vacates the left tiles; the third can skip them.
+	render(t, &reused, &right, &white, cam, &state)
+	render(t, &reused, &right, &white, cam, &state)
+	render(t, &fresh, &right, &white, cam, &state)
+
+	differing := 0
+	for color, i in reused.color {
+		if color != fresh.color[i] || reused.depth[i] != fresh.depth[i] {
+			differing += 1
+		}
+	}
+	testing.expect_value(t, differing, 0)
+}
+
 // A batched pass over overlapping draws, the second alpha-blended over the
 // first, must composite exactly like one scene_tiled call per draw.
 @(test)

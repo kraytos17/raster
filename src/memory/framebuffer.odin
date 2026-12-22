@@ -184,6 +184,42 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 	return .None
 }
 
+// True when an HDR tile already holds what clear_tile would write at depth 0:
+// every depth +0 and every HDR triple the linear clear colour, bit for bit.
+// Reading is cheaper than rewriting. False without HDR and for partial tiles.
+tile_is_clear :: proc(fb: ^Framebuffer, tile_x, tile_y: int, clear_color: u32) -> bool {
+	start_x := tile_x * TILE_SIZE
+	start_y := tile_y * TILE_SIZE
+	if fb.hdr == nil || start_x + TILE_SIZE > fb.width || start_y + TILE_SIZE > fb.height {
+		return false
+	}
+
+	r := texture.srgb_byte_to_linear((clear_color >> 16) & 0xFF)
+	g := texture.srgb_byte_to_linear((clear_color >> 8) & 0xFF)
+	b := texture.srgb_byte_to_linear(clear_color & 0xFF)
+	// Eight RGB triples are three vectors of eight floats.
+	pattern := [3]F32x8 {
+		{r, g, b, r, g, b, r, g},
+		{b, r, g, b, r, g, b, r},
+		{g, b, r, g, b, r, g, b},
+	}
+	for y in start_y ..< start_y + TILE_SIZE {
+		row := y * fb.width + start_x
+		different: #simd[8]u32
+		for first := row; first < row + TILE_SIZE; first += 8 {
+			different |= intrinsics.unaligned_load((^#simd[8]u32)(&fb.depth[first]))
+			for k in 0 ..< 3 {
+				lanes := intrinsics.unaligned_load((^#simd[8]u32)(&fb.hdr[first * 3 + k * 8]))
+				different |= lanes ~ transmute(#simd[8]u32)pattern[k]
+			}
+		}
+		if simd.reduce_or(different) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Clears one 16x16 tile; out-of-extent tiles are ignored.
 clear_tile :: proc(
 	fb: ^Framebuffer,

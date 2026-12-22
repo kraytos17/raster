@@ -76,6 +76,33 @@ test_clear_tile_clears_only_its_tile :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_tile_is_clear_detects_any_change :: proc(t: ^testing.T) {
+	CLEAR :: 0xFF101018
+	fb, err := framebuffer_init_ex(40, 16, true)
+	testing.expect_value(t, err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&fb)
+	testing.expect(t, !tile_is_clear(&fb, 1, 0, CLEAR), "a fresh buffer holds zeros")
+	clear_tile(&fb, 1, 0, CLEAR, 0)
+	testing.expect(t, tile_is_clear(&fb, 1, 0, CLEAR), "cleared tile")
+	clear_tile(&fb, 2, 0, CLEAR, 0)
+	testing.expect(t, !tile_is_clear(&fb, 2, 0, CLEAR), "partial tiles are never skipped")
+
+	// Last pixel of the tile: one depth, then one HDR channel.
+	last := 15 * fb.width + 31
+	fb.depth[last] = 0.5
+	testing.expect(t, !tile_is_clear(&fb, 1, 0, CLEAR), "written depth")
+	fb.depth[last] = 0
+	fb.hdr[last * 3 + 2] += 0.25
+	testing.expect(t, !tile_is_clear(&fb, 1, 0, CLEAR), "written color")
+
+	plain, plain_err := framebuffer_init(16, 16)
+	testing.expect_value(t, plain_err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&plain)
+	clear_tile(&plain, 0, 0, CLEAR, 0)
+	testing.expect(t, !tile_is_clear(&plain, 0, 0, CLEAR), "no HDR plane")
+}
+
+@(test)
 test_clear_tile_ignores_outside_extent :: proc(t: ^testing.T) {
 	fb, err := framebuffer_init(18, 17)
 	testing.expect_value(t, err, Framebuffer_Error.None)
