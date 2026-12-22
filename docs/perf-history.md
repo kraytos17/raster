@@ -514,3 +514,12 @@ checksums reproduce the pinned table exactly; HDR-on (`pbr-profile
 (`f1416264edd086c1`), and deferred-vs-forward parity under HDR is
 unit-tested after tonemap. Cleared pixels take the sRGB-decoded clear
 color through ACES, so the app background shifts slightly vs LDR mode.
+
+## Near-integer mip blends sample one level
+
+Trilinear blends within 1/32 of a mip level now sample only that level
+(`mip_blend` in `src/memory/texture/load.odin`): about 11% off the `full`
+`pbr-profile` median. The output is visually identical rather than
+bit-identical (worst case over the bundled models at 640x480 and 1920x1080:
+PSNR 77 dB, max channel difference 8), so the `full` anchor moved from
+`9beff7c1d4f42477` to `e7c5ee0dd55c50e1`.

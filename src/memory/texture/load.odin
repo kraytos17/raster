@@ -424,15 +424,30 @@ filter_plan :: proc(
 		r := clamp(int(cm.floor(clamped + 0.5)), 0, top_i)
 		return false, r, r, 0
 	case .Nearest_Mipmap_Linear:
-		low := int(cm.floor(clamped))
-		return true, low, min(low + 1, top_i), clamped - f32(low)
+		low, high, blend := mip_blend(clamped, top_i)
+		return true, low, high, blend
 	case .Linear_Mipmap_Linear:
-		low := int(cm.floor(clamped))
-		return false, low, min(low + 1, top_i), clamped - f32(low)
+		low, high, blend := mip_blend(clamped, top_i)
+		return false, low, high, blend
 	}
 	return false, 0, 0, 0
 }
 
+// Levels and weight of a between-mips blend for a LOD already clamped to
+// [0, top]. Within 1/32 of a level only that level is sampled.
+@(private)
+mip_blend :: proc(lod: f32, top: int) -> (low, high: int, fraction: f32) {
+	low = int(cm.floor(lod))
+	high = min(low + 1, top)
+	fraction = lod - f32(low)
+	if fraction < 1.0 / 32 {
+		return low, low, 0
+	}
+	if fraction > 31.0 / 32 {
+		return high, high, 0
+	}
+	return
+}
 // Trilinear, packed output. sRGB textures mix in linear light and re-encode.
 
 // Mip LOD from texel-space derivative lengths, clamped at zero.

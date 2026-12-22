@@ -56,11 +56,8 @@ sample_trilinear_quad4_lod :: proc(tex: ^Texture2D, u, v: [4]f32, lod: f32) -> [
 		return out
 	}
 
-	top := f32(len(tex.levels) - 1)
-	clamped_lod := clamp(lod, 0, top)
-	low_level := int(cm.floor(clamped_lod))
-	high_level := min(low_level + 1, len(tex.levels) - 1)
-	fraction := clamped_lod - f32(low_level)
+	top := len(tex.levels) - 1
+	low_level, high_level, fraction := mip_blend(clamp(lod, 0, f32(top)), top)
 	srgb := tex.color_space == .Srgb
 	low := sample_bilinear_quad4(tex, low_level, u, v)
 	if low_level == high_level {
@@ -406,11 +403,8 @@ sample_trilinear_rgb_quad4_lod :: proc(
 		return out
 	}
 
-	top := f32(len(tex.levels) - 1)
-	clamped_lod := clamp(lod, 0, top)
-	low_level := int(cm.floor(clamped_lod))
-	high_level := min(low_level + 1, len(tex.levels) - 1)
-	fraction := clamped_lod - f32(low_level)
+	top := len(tex.levels) - 1
+	low_level, high_level, fraction := mip_blend(clamp(lod, 0, f32(top)), top)
 	low := sample_bilinear_rgb_quad4(tex, low_level, u, v)
 	if low_level == high_level {
 		return quad4_swizzle(low)
@@ -546,10 +540,8 @@ sample_trilinear_rgb_quad4_per_lane_lod :: proc(
 
 	out: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
-		clamped := clamp(lods[lane], 0, f32(len(tex.levels) - 1))
-		low_level := int(cm.floor(clamped))
-		high_level := min(low_level + 1, len(tex.levels) - 1)
-		fraction := clamped - f32(low_level)
+		top := len(tex.levels) - 1
+		low_level, high_level, fraction := mip_blend(clamp(lods[lane], 0, f32(top)), top)
 		low := sample_bilinear_rgb(tex, low_level, u[lane], v[lane])
 		if low_level == high_level {
 			out[lane] = {low[2], low[1], low[0]}

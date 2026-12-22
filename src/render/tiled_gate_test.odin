@@ -46,7 +46,7 @@ PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
 		use_env = true,
 		env_specular_scale = 1,
 		shading = .Pbr,
-		checksum = 0x9beff7c1d4f42477,
+		checksum = 0xe7c5ee0dd55c50e1,
 	},
 	{
 		name = "diffuse baseline",
