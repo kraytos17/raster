@@ -272,8 +272,25 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 	}
 	i := y_begin * fb.width
 	end := y_end * fb.width
+	// Flat areas, the background above all, repeat the same 8 pixels: a block
+	// whose input bits equal the previous one's reuses its output. Comparing
+	// bits keeps NaN and signed zero from matching anything else.
+	previous: [3]#simd[8]u32
+	repeatable := false
 	for ; i + 8 <= end; i += 8 {
 		source := raw_data(fb.hdr[i * 3:][:24])
+		input: [3]#simd[8]u32
+		for k in 0 ..< 3 {
+			input[k] = intrinsics.unaligned_load((^#simd[8]u32)(&source[k * 8]))
+		}
+		changed :=
+			(input[0] ~ previous[0]) | (input[1] ~ previous[1]) | (input[2] ~ previous[2])
+		if repeatable && simd.reduce_or(changed) == 0 {
+			copy(fb.color[i:i + 8], fb.color[i - 8:i])
+			continue
+		}
+		previous, repeatable = input, true
+
 		mapped: [24]f32 = ---
 		for k in 0 ..< 3 {
 			lanes := intrinsics.unaligned_load((^F32x8)(&source[k * 8]))

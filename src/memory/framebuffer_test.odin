@@ -136,3 +136,39 @@ test_present_tonemap_aces_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, (fb.color[3] >> 16) & 0xFF, u32(0))
 	testing.expect(t, fb.color[1] != fb.color[2], "tonemap distinguishes values")
 }
+
+// Blocks repeated from the previous one are copied; the result must still equal
+// tonemapping every pixel on its own, which a 1x1 framebuffer does.
+@(test)
+test_present_tonemap_repeated_blocks_match_single_pixels :: proc(t: ^testing.T) {
+	// 37x3 leaves a scalar tail after the last 8-pixel block.
+	fb, err := framebuffer_init_ex(37, 3, true)
+	single, single_err := framebuffer_init_ex(1, 1, true)
+	testing.expect_value(t, err, Framebuffer_Error.None)
+	testing.expect_value(t, single_err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&fb)
+	defer framebuffer_destroy(&single)
+	flat := [3]f32{0.25, 0.5, 0.75}
+	for i in 0 ..< len(fb.color) {
+		copy(fb.hdr[i * 3:][:3], flat[:])
+	}
+	// One channel differs inside an otherwise repeated block, and non-finite
+	// values sit in two identical neighbouring blocks.
+	fb.hdr[19 * 3 + 2] = 0.1
+	for i in ([]int{48, 56}) {
+		fb.hdr[i * 3] = cm.sqrt(f32(-1))
+		fb.hdr[i * 3 + 1] = cm.inf_f32(1)
+	}
+	present_tonemap(&fb)
+
+	differing := 0
+	for color, i in fb.color {
+		copy(single.hdr, fb.hdr[i * 3:][:3])
+		present_tonemap(&single)
+		if color != single.color[0] {
+			differing += 1
+		}
+	}
+	testing.expect_value(t, differing, 0)
+	testing.expect(t, fb.color[19] != fb.color[18], "the changed pixel is visible")
+}
