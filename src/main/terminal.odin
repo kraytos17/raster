@@ -166,7 +166,6 @@ select_term_protocol :: proc(
 	proto_forced: bool,
 	sync_output: bool,
 	wrap_tmux: bool,
-	frame_interval: time.Duration,
 ) {
 	protocol, proto_forced = presenter.term_protocol_from_env(env_lookup_adapter)
 	if protocol_override != "" {
@@ -177,11 +176,7 @@ select_term_protocol :: proc(
 
 	sync_output = presenter.term_sync_supported(env_lookup_adapter)
 	_, wrap_tmux = os.lookup_env_alloc("TMUX", context.temp_allocator)
-	frame_interval = 33 * time.Millisecond
-	if protocol != .Unicode {
-		frame_interval = 50 * time.Millisecond
-	}
-	return protocol, proto_forced, sync_output, wrap_tmux, frame_interval
+	return protocol, proto_forced, sync_output, wrap_tmux
 }
 
 @(private)
@@ -214,7 +209,7 @@ terminal_poll_input :: proc(
 		}
 	}
 
-	presenter.input_tick(parser, keys)
+	presenter.input_tick(parser, keys, time.tick_now())
 	step := cam.free_look_movement_speed(state.camera) * (1.0 / 30.0)
 	forward := vmath.Vec3{math.sin(state.camera.yaw), 0, -math.cos(state.camera.yaw)}
 	right := vmath.Vec3{math.cos(state.camera.yaw), 0, math.sin(state.camera.yaw)}
@@ -269,6 +264,7 @@ run_terminal :: proc(
 	scene: ^App_Scene,
 	initial_camera: cam.FREE_LOOK_CAMERA,
 	frame_limit: int,
+	fps: int,
 	initial_glyphs: presenter.Glyph_Mode,
 	protocol_override: string,
 ) {
@@ -283,8 +279,10 @@ run_terminal :: proc(
 
 	raw_mode := terminal_raw_enter()
 	defer terminal_raw_leave(&raw_mode, protocol)
-	selected_protocol, selected_forced, sync_output, wrap_tmux, frame_interval :=
-		select_term_protocol(protocol_override)
+	selected_protocol, selected_forced, sync_output, wrap_tmux := select_term_protocol(
+		protocol_override,
+	)
+	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
 
 	protocol, proto_forced = selected_protocol, selected_forced
 	write_all_string(TERMINAL_ENTER)
@@ -294,7 +292,6 @@ run_terminal :: proc(
 	if protocol == .Unicode && !proto_forced && cterm.is_terminal(os.stdin) {
 		if kitty_query_supported() {
 			protocol = .Kitty
-			frame_interval = 50 * time.Millisecond
 		}
 	}
 
@@ -323,7 +320,11 @@ run_terminal :: proc(
 	cols, rows := -1, -1
 	cell_aspect: f32 = -1
 	presented := 0
+	loop_start := time.tick_now()
+	rendered_at := loop_start
 	for input_state.running {
+		// Nothing in temp storage survives an iteration.
+		defer free_all(context.temp_allocator)
 		if frame_limit > 0 && presented >= frame_limit {
 			break
 		}
@@ -366,15 +367,20 @@ run_terminal :: proc(
 				write_all_string("\x1b[2J")
 			}
 		}
-		if !input_state.dirty && frame_limit == 0 {
+		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 {
+			// Poll floor keeps an uncapped idle loop from spinning.
+			idle_interval := max(frame_interval, 16 * time.Millisecond)
 			elapsed := time.since(frame_start)
-			if elapsed < frame_interval {
-				time.sleep(frame_interval - elapsed)
+			if elapsed < idle_interval {
+				time.sleep(idle_interval - elapsed)
 			}
 			continue
 		}
 
-		scene.anim_time += 1.0 / 30.0
+		now := time.tick_now()
+		frame_dt := time.duration_seconds(time.tick_diff(rendered_at, now))
+		rendered_at = now
+		scene.anim_time += f32(min(frame_dt, MAX_FRAME_DT))
 		if !render_app_scene(scene, fb, input_state.camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
@@ -512,5 +518,10 @@ run_terminal :: proc(
 			time.sleep(frame_interval - elapsed)
 		}
 	}
-	fmt.eprintln("raster-odin: presented", presented, "frames")
+	seconds := time.duration_seconds(time.tick_since(loop_start))
+	fmt.eprintfln(
+		"raster-odin: presented %d frames (%.1f fps)",
+		presented,
+		f64(presented) / max(seconds, 1e-9),
+	)
 }

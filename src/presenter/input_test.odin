@@ -2,6 +2,7 @@ package presenter
 
 import "core:slice"
 import "core:testing"
+import "core:time"
 
 @(private = "file")
 feed_text :: proc(parser: ^Input_Parser, text: string, keys: ^[dynamic]Key) {
@@ -37,24 +38,26 @@ test_input_split_sequence_waits_for_completion :: proc(t: ^testing.T) {
 	defer delete(keys)
 
 	feed_text(&parser, "\x1b", &keys)
-	input_tick(&parser, &keys)
+	input_tick(&parser, &keys, time.tick_now())
 	testing.expect_value(t, len(keys), 0)
 	feed_text(&parser, "[", &keys)
 	feed_text(&parser, "A", &keys)
-	input_tick(&parser, &keys)
+	input_tick(&parser, &keys, time.tick_add(time.tick_now(), time.Second))
 	expect_keys(t, keys, {.Forward}, "split CSI completes without Quit")
 }
 
 @(test)
-test_input_lone_escape_quits_after_two_ticks :: proc(t: ^testing.T) {
+test_input_lone_escape_quits_after_timeout :: proc(t: ^testing.T) {
 	parser: Input_Parser
 	keys := make([dynamic]Key)
 	defer delete(keys)
 
+	start := time.tick_now()
 	feed_text(&parser, "\x1b", &keys)
-	input_tick(&parser, &keys)
+	input_tick(&parser, &keys, start)
+	input_tick(&parser, &keys, time.tick_add(start, ESCAPE_TIMEOUT / 2))
 	testing.expect_value(t, len(keys), 0)
-	input_tick(&parser, &keys)
+	input_tick(&parser, &keys, time.tick_add(start, ESCAPE_TIMEOUT))
 	expect_keys(t, keys, {.Quit}, "lone ESC quits")
 	testing.expect_value(t, parser.length, 0)
 }

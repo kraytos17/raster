@@ -20,6 +20,7 @@ WIDTH :: 640
 HEIGHT :: 480
 MOUSE_SENSITIVITY :: 0.0025
 MAX_FRAME_DT :: 0.25
+DEFAULT_FPS :: 60
 
 App_Scene :: struct {
 	mesh:          ^assets.Mesh,
@@ -109,6 +110,7 @@ Cli_Options :: struct {
 	glyphs:        presenter.Glyph_Mode,
 	term_protocol: string,
 	frame_limit:   int,
+	fps:           int, // terminal frame cap, 0 = uncapped
 }
 
 @(private)
@@ -123,7 +125,21 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	glyphs_invalid := false
 	term_protocol := ""
 	term_protocol_missing := false
+	fps := DEFAULT_FPS
+	fps_invalid := false
 	for index := 0; index < len(args); index += 1 {
+		if args[index] == "--fps" {
+			parsed, ok := -1, false
+			if index + 1 < len(args) {
+				parsed, ok = strconv.parse_int(args[index + 1])
+				index += 1
+			}
+			if ok && parsed >= 0 {
+				fps = parsed
+			} else {
+				fps_invalid = true
+			}
+		}
 		if args[index] == "--terminal" {
 			term_mode = true
 		}
@@ -188,7 +204,12 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		fmt.eprintln("raster-odin: --term-protocol requires a value")
 		return {}, false
 	}
+	if fps_invalid {
+		fmt.eprintln("raster-odin: --fps requires a frame rate (0 = uncapped)")
+		return {}, false
+	}
 	return Cli_Options {
+			fps = fps,
 			term_mode = term_mode,
 			gltf_path = gltf_path,
 			variant_arg = variant_arg,
@@ -399,6 +420,7 @@ main :: proc() {
 			&scene,
 			camera,
 			options.frame_limit,
+			options.fps,
 			options.glyphs,
 			options.term_protocol,
 		)
@@ -434,6 +456,8 @@ main :: proc() {
 	prev_tab := false
 	presented := 0
 	running := true
+	loop_start := sdl3.GetTicksNS()
+	title_ns, title_frames := loop_start, 0
 	for running {
 		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
@@ -504,6 +528,16 @@ main :: proc() {
 		sdl3.RenderTexture(renderer, target, nil, nil)
 		sdl3.RenderPresent(renderer)
 		presented += 1
+		if now - title_ns >= 1_000_000_000 {
+			rate := f64(presented - title_frames) * 1e9 / f64(now - title_ns)
+			sdl3.SetWindowTitle(window, fmt.ctprintf("raster-odin — %.0f FPS", rate))
+			title_ns, title_frames = now, presented
+		}
+		free_all(context.temp_allocator)
 	}
-	fmt.println("raster-odin: presented", presented, "frames")
+	fmt.printfln(
+		"raster-odin: presented %d frames (%.1f fps)",
+		presented,
+		f64(presented) * 1e9 / f64(max(1, sdl3.GetTicksNS() - loop_start)),
+	)
 }

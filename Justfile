@@ -71,6 +71,7 @@ run *args: build
 	./bin/raster {{ args }}
 
 # Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
+# `--fps N` caps the frame rate (default 60, 0 = uncapped).
 run-terminal *args: build
 	./bin/raster --terminal {{ args }}
 

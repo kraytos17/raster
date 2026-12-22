@@ -1,5 +1,7 @@
 package presenter
 
+import "core:time"
+
 // Decoded terminal input actions. Wheel actions come from SGR mouse
 // reporting (1006); arrows arrive as CSI (`ESC [ A`) or SS3 (`ESC O A`,
 // sent in application-cursor mode and by alternate-scroll wheel events).
@@ -19,13 +21,16 @@ Key :: enum {
 
 INPUT_PENDING_CAPACITY :: 128
 
+@(private)
+ESCAPE_TIMEOUT :: 50 * time.Millisecond
+
 // Incremental parser: sequences may arrive split across reads, so partial
 // escape sequences stay pending until completed. A lone ESC only becomes
-// Quit after it stays alone through input_tick calls (one per frame).
+// Quit after it stays alone for ESCAPE_TIMEOUT, as observed by input_tick.
 Input_Parser :: struct {
-	pending:    [INPUT_PENDING_CAPACITY]u8,
-	length:     int,
-	esc_waited: int,
+	pending:   [INPUT_PENDING_CAPACITY]u8,
+	length:    int,
+	esc_since: time.Tick, // first tick that saw the lone ESC, zero = none
 }
 
 @(private = "file")
@@ -100,7 +105,7 @@ plain_key :: proc(b: u8) -> (Key, bool) {
 // Appends bytes read from stdin and decodes every complete sequence.
 input_feed :: proc(parser: ^Input_Parser, bytes: []u8, keys: ^[dynamic]Key) {
 	if len(bytes) > 0 {
-		parser.esc_waited = 0
+		parser.esc_since = {}
 	}
 	for b in bytes {
 		if parser.length >= INPUT_PENDING_CAPACITY {
@@ -172,17 +177,18 @@ input_feed :: proc(parser: ^Input_Parser, bytes: []u8, keys: ^[dynamic]Key) {
 	parser.length = remaining
 }
 
-// Call once per frame. A lone ESC that stays alone across two ticks (no
-// continuation bytes) is a real Escape key press and becomes Quit.
-input_tick :: proc(parser: ^Input_Parser, keys: ^[dynamic]Key) {
-	if parser.length == 1 && parser.pending[0] == 27 {
-		parser.esc_waited += 1
-		if parser.esc_waited >= 2 {
-			append(keys, Key.Quit)
-			parser.length = 0
-			parser.esc_waited = 0
-		}
+// Call once per frame. A lone ESC with no continuation bytes for
+// ESCAPE_TIMEOUT is a real Escape key press and becomes Quit.
+input_tick :: proc(parser: ^Input_Parser, keys: ^[dynamic]Key, now: time.Tick) {
+	if parser.length != 1 || parser.pending[0] != 27 {
+		parser.esc_since = {}
 		return
 	}
-	parser.esc_waited = 0
+	if parser.esc_since == {} {
+		parser.esc_since = now
+	} else if time.tick_diff(parser.esc_since, now) >= ESCAPE_TIMEOUT {
+		append(keys, Key.Quit)
+		parser.length = 0
+		parser.esc_since = {}
+	}
 }
