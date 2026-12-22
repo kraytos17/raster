@@ -25,7 +25,9 @@ remaining C++ gaps: none.
 ## Requirements
 
 - **Build:** `odin` on `PATH` (developed against the bundled nightly).
-- **Runtime:** SDL3 shared library (`libSDL3.so`).
+- **CPU:** x86-64-v3 (AVX2; Haswell or newer).
+- **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
+  `--fps N` (default 60, `0` = uncapped).
 - **Optional:** `just`, a C compiler for Odin's LLVM backend is bundled.
 
 ## Building & Running

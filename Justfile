@@ -13,7 +13,7 @@ doctor:
 # Build the SDL shell.
 build:
 	mkdir -p bin
-	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed
+	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed -microarch:x86-64-v3
 
 # Parse, type-check, and vet every package (examples-repo CI flags).
 check:
@@ -61,10 +61,10 @@ test-one pkg:
 # Full verification: type-check, all tests, app build, bench build.
 verify: check test build bench
 
-# Build the pbr-profile benchmark.
+# Build the pbr-profile benchmark. Both builds need x86-64-v3 (Haswell or newer).
 bench:
 	mkdir -p bin
-	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed
+	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed -microarch:x86-64-v3
 
 # Run the app (SDL): `just run`, `just run -- --frames 2`.
 run *args: build
