@@ -161,9 +161,9 @@ quad4_pack :: proc(tex: ^Texture2D, levels: [4]simd.f32x4, srgb: bool) -> [4]u32
 		encoded: [4]f32
 		if srgb {
 			encoded = {
-				linear_to_srgb(blue[lane]) * 255,
-				linear_to_srgb(green[lane]) * 255,
-				linear_to_srgb(red[lane]) * 255,
+				f32(encode_srgb_byte(blue[lane])),
+				f32(encode_srgb_byte(green[lane])),
+				f32(encode_srgb_byte(red[lane])),
 				alpha[lane] * 255,
 			}
 		} else {

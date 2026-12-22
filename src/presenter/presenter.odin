@@ -330,9 +330,9 @@ box_average_frac :: proc(fb: ^memory.Framebuffer, fx0, fy0, fx1, fy1: f32) -> u3
 	}
 
 	inv := 1 / total
-	r := texture.quantize_channel(texture.linear_to_srgb(sum_r * inv) * 255)
-	g := texture.quantize_channel(texture.linear_to_srgb(sum_g * inv) * 255)
-	b := texture.quantize_channel(texture.linear_to_srgb(sum_b * inv) * 255)
+	r := texture.encode_srgb_byte(sum_r * inv)
+	g := texture.encode_srgb_byte(sum_g * inv)
+	b := texture.encode_srgb_byte(sum_b * inv)
 	return (min(r, 255) << 16) | (min(g, 255) << 8) | min(b, 255)
 }
 

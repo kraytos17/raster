@@ -1,8 +1,8 @@
 package memory
 
 import "base:intrinsics"
-import cm "core:math"
 import "core:mem"
+import "core:simd"
 import "core:slice"
 import "src:memory/texture"
 
@@ -240,42 +240,57 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 }
 
 @(private = "file")
-aces_tonemap :: proc(x: f32) -> f32 {
-	return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+F32x8 :: #simd[8]f32
+
+// ACES fitted curve. Non-finite channels become 0 and inputs are clamped to
+// [0, 65504] first, so huge finite values cannot overflow into NaN.
+@(private = "file")
+tonemap_lanes :: #force_inline proc "contextless" (v: F32x8) -> F32x8 {
+	finite := simd.lanes_le(simd.abs(v), F32x8(max(f32)))
+	x := simd.clamp(simd.select(finite, v, F32x8(0)), F32x8(0), F32x8(65504))
+	numerator := x * (F32x8(2.51) * x + F32x8(0.03))
+	denominator := x * (F32x8(2.43) * x + F32x8(0.59)) + F32x8(0.14)
+	return simd.clamp(numerator / denominator, F32x8(0), F32x8(1))
 }
 
-// Converts the linear HDR plane into the u32 display buffer (ACES fitted
-// tonemap, exposure 1.0, then sRGB encode + quantize). No-op in LDR mode.
-// Non-finite channels become 0; inputs are clamped to [0, 65504] before
-// the curve so huge finite values cannot overflow into NaN.
-present_tonemap :: proc(fb: ^Framebuffer) {
+@(private = "file")
+pack_display :: #force_inline proc(r, g, b: f32) -> u32 {
+	return(
+		0xFF000000 |
+		texture.encode_srgb_byte(r) << 16 |
+		texture.encode_srgb_byte(g) << 8 |
+		texture.encode_srgb_byte(b) \
+	)
+}
+
+// Tonemaps rows [y_begin, y_end) of the linear HDR plane into the u32 display
+// buffer (exposure 1.0, sRGB encode + quantize). No-op in LDR mode. Disjoint
+// row ranges may run concurrently.
+present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 	if fb.hdr == nil {
 		return
 	}
-	for i in 0 ..< len(fb.color) {
-		r := fb.hdr[i * 3]
-		g := fb.hdr[i * 3 + 1]
-		b := fb.hdr[i * 3 + 2]
-		if cm.is_nan(r) || cm.is_inf(r) {
-			r = 0
+	i := y_begin * fb.width
+	end := y_end * fb.width
+	for ; i + 8 <= end; i += 8 {
+		source := raw_data(fb.hdr[i * 3:][:24])
+		mapped: [24]f32 = ---
+		for k in 0 ..< 3 {
+			lanes := intrinsics.unaligned_load((^F32x8)(&source[k * 8]))
+			intrinsics.unaligned_store((^F32x8)(&mapped[k * 8]), tonemap_lanes(lanes))
 		}
-		if cm.is_nan(g) || cm.is_inf(g) {
-			g = 0
+		for p in 0 ..< 8 {
+			fb.color[i + p] = pack_display(mapped[p * 3], mapped[p * 3 + 1], mapped[p * 3 + 2])
 		}
-		if cm.is_nan(b) || cm.is_inf(b) {
-			b = 0
-		}
-
-		r = clamp(r, 0, 65504)
-		g = clamp(g, 0, 65504)
-		b = clamp(b, 0, 65504)
-		fb.color[i] = texture.pack_channels(
-			{
-				texture.linear_to_srgb(aces_tonemap(b)) * 255,
-				texture.linear_to_srgb(aces_tonemap(g)) * 255,
-				texture.linear_to_srgb(aces_tonemap(r)) * 255,
-				255,
-			},
-		)
 	}
+	for ; i < end; i += 1 {
+		mapped := simd.to_array(
+			tonemap_lanes(F32x8{fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2], 0, 0, 0, 0, 0}),
+		)
+		fb.color[i] = pack_display(mapped[0], mapped[1], mapped[2])
+	}
+}
+
+present_tonemap :: proc(fb: ^Framebuffer) {
+	present_tonemap_rows(fb, 0, fb.height)
 }

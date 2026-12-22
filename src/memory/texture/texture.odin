@@ -96,9 +96,9 @@ sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
 		if srgb {
 			low := sample_linear(tex, u, v, low_level)
 			encoded := [4]f32 {
-				linear_to_srgb(low[0]) * 255,
-				linear_to_srgb(low[1]) * 255,
-				linear_to_srgb(low[2]) * 255,
+				f32(encode_srgb_byte(low[0])),
+				f32(encode_srgb_byte(low[1])),
+				f32(encode_srgb_byte(low[2])),
 				low[3] * 255,
 			}
 			return pack_channels(encoded)
@@ -113,9 +113,9 @@ sample_trilinear :: proc(tex: ^Texture2D, u, v, lod: f32) -> u32 {
 		}
 
 		encoded := [4]f32 {
-			linear_to_srgb(mix(low[0], high[0], fraction)) * 255,
-			linear_to_srgb(mix(low[1], high[1], fraction)) * 255,
-			linear_to_srgb(mix(low[2], high[2], fraction)) * 255,
+			f32(encode_srgb_byte(mix(low[0], high[0], fraction))),
+			f32(encode_srgb_byte(mix(low[1], high[1], fraction))),
+			f32(encode_srgb_byte(mix(low[2], high[2], fraction))),
 			mix(low[3], high[3], fraction) * 255,
 		}
 		return pack_channels(encoded)

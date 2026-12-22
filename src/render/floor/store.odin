@@ -461,10 +461,11 @@ shade_and_store_quad :: proc(
 		}
 
 		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		sr := texture.linear_to_srgb(shaded.x) * 255
-		sg := texture.linear_to_srgb(shaded.y) * 255
-		sb := texture.linear_to_srgb(shaded.z) * 255
 		if resolved_quads[lane].alpha_mode == .Blend {
+			// Blending needs the unquantized channels.
+			sr := texture.linear_to_srgb(shaded.x) * 255
+			sg := texture.linear_to_srgb(shaded.y) * 255
+			sb := texture.linear_to_srgb(shaded.z) * 255
 			a := resolved_quads[lane].alpha
 			dst := color[pixel_index]
 			dr := f32((dst >> 16) & 0xFF)
@@ -474,7 +475,11 @@ shade_and_store_quad :: proc(
 				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
 			)
 		} else {
-			color[pixel_index] = texture.pack_channels({sb, sg, sr, 255})
+			color[pixel_index] =
+				0xFF000000 |
+				texture.encode_srgb_byte(shaded.x) << 16 |
+				texture.encode_srgb_byte(shaded.y) << 8 |
+				texture.encode_srgb_byte(shaded.z)
 		}
 	}
 }

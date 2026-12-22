@@ -253,11 +253,6 @@ load_gltf_scene :: proc(
 	}
 
 	white^ = white_tex
-	if !tiled.tile_renderer_init(tile_renderer, 0) {
-		fmt.eprintln("raster-odin: tile renderer setup failed")
-		return -1, false
-	}
-
 	initial_sun_toward, _, _ := tiled.authored_sun(lights[:])
 	if !tiled.shadow_map_tiled_multi(
 		&tile_renderer.state,
@@ -311,6 +306,11 @@ main :: proc() {
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
+	if !tiled.tile_renderer_init(&tile_renderer, 0) {
+		fmt.eprintln("raster-odin: tile renderer setup failed")
+		return
+	}
+	defer tiled.tile_renderer_destroy(&tile_renderer)
 	if options.gltf_path != "" {
 		loaded_variant_index, load_ok := load_gltf_scene(
 			options,
@@ -359,7 +359,6 @@ main :: proc() {
 	}
 	defer if options.gltf_path != "" {
 		gltf.destroy_submeshes(&submeshes)
-		tiled.tile_renderer_destroy(&tile_renderer)
 	}
 	defer if options.gltf_path == "" {
 		assets.mesh_destroy(&mesh)
@@ -498,7 +497,7 @@ main :: proc() {
 			return
 		}
 
-		memory.present_tonemap(&fb)
+		tiled.present_tonemap_tiled(&fb, &tile_renderer)
 		sdl3.UpdateTexture(target, nil, raw_data(fb.color), WIDTH * 4)
 		sdl3.SetRenderDrawColor(renderer, 0x10, 0x10, 0x18, 0xFF)
 		sdl3.RenderClear(renderer)

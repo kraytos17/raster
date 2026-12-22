@@ -188,7 +188,7 @@ run_frame :: proc(args: []string) {
 		start := time.tick_now()
 		app_scene_draw(&scene, &fb, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
-		memory.present_tonemap(&fb)
+		tiled.present_tonemap_tiled(&fb, &scene.renderer)
 		if index >= FRAME_WARMUPS {
 			i := index - FRAME_WARMUPS
 			samples[.Total][i] = time.duration_milliseconds(time.tick_since(start))

@@ -11,6 +11,7 @@ import "src:memory"
 import "src:presenter"
 import "src:render"
 import cam "src:render/camera"
+import "src:render/tiled"
 import "src:vmath"
 
 Terminal_Size :: struct {
@@ -344,7 +345,7 @@ run_terminal :: proc(
 			break
 		}
 
-		memory.present_tonemap(fb)
+		tiled.present_tonemap_tiled(fb, scene.tile_renderer)
 		strings.builder_reset(&builder)
 		if sync_output {
 			strings.write_string(&builder, "\x1b[?2026h")
