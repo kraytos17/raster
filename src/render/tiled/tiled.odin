@@ -1,6 +1,7 @@
 package tiled
 
 import "base:runtime"
+import "core:slice"
 import "core:sync"
 import "src:assets"
 import "src:assets/gltf"
@@ -12,6 +13,31 @@ import "src:render/floor"
 import "src:render/meshprep"
 import "src:vmath"
 
+// One mesh with its textures and material, drawn in list order.
+Frame_Draw :: struct {
+	mesh:     ^assets.Mesh,
+	textures: Pbr_Scene_Textures,
+	material: pbr.Material,
+	chunks:   []assets.SceneChunk,
+}
+
+// One mesh rendered into a shadow map.
+Shadow_Caster :: struct {
+	mesh:         ^assets.Mesh,
+	double_sided: bool,
+	chunks:       []assets.SceneChunk,
+}
+
+// A run of one draw's triangles that survived chunk culling.
+Work_Range :: struct {
+	mesh:           ^assets.Mesh,
+	user:           rawptr, // the draw's vertex shader state
+	draw:           u32,
+	double_sided:   bool,
+	first_triangle: int,
+	count:          int,
+}
+
 // Persistent per-worker scratch plus the executor and bins, retained across
 // frames so steady-state rendering allocates nothing.
 Tile_Render_State :: struct {
@@ -20,6 +46,8 @@ Tile_Render_State :: struct {
 	thread_prepared:        [dynamic][dynamic]floor.Prepared_Triangle,
 	thread_shadow_prepared: [dynamic][dynamic]floor.Prepared_Triangle,
 	thread_diagnostics:     [dynamic]floor.Stats_Local,
+	draw_shaders:           [dynamic]floor.Shader,
+	work_ranges:            [dynamic]Work_Range,
 	shadow_map:             floor.Shadow_Map,
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
@@ -44,6 +72,8 @@ tile_render_state_init :: proc(
 	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
 	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
+	state.draw_shaders = make([dynamic]floor.Shader, allocator)
+	state.work_ranges = make([dynamic]Work_Range, allocator)
 	return true
 }
 
@@ -62,47 +92,72 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 
 	delete(state.thread_shadow_prepared)
 	delete(state.thread_diagnostics)
+	delete(state.draw_shaders)
+	delete(state.work_ranges)
 	floor.shadow_map_destroy(&state.shadow_map, allocator)
 	state^ = Tile_Render_State {
 		allocator = allocator,
 	}
 }
 
-// Sizes per-worker scratch for a viewport and mesh. Reserve keeps capacity,
-// so repeat frames with the same sizes allocate nothing.
-tile_render_state_reserve :: proc(state: ^Tile_Render_State, width, height, triangle_count: int) {
-	worker_count := executor_concurrency(&state.executor)
-	tile_bins_reserve(&state.bins, width, height, tile_bin_count(&state.bins) * 8)
-	resize(&state.thread_prepared, worker_count)
-	resize(&state.thread_shadow_prepared, worker_count)
-	resize(&state.thread_diagnostics, worker_count)
-	chunk_reserve := (triangle_count + worker_count - 1) / worker_count * 8 + 1
-	for &chunk in state.thread_prepared {
+// Sizes per-worker scratch for a triangle total. Reserve keeps capacity, so
+// repeat frames with the same sizes allocate nothing.
+@(private = "file")
+reserve_prepared :: proc(
+	prepared: ^[dynamic][dynamic]floor.Prepared_Triangle,
+	worker_count, triangle_count: int,
+) {
+	resize(prepared, worker_count)
+	for &chunk in prepared {
 		clear(&chunk)
-		reserve(&chunk, chunk_reserve)
+		reserve(&chunk, triangle_count / worker_count + 64)
 	}
-	for &chunk in state.thread_shadow_prepared {
-		clear(&chunk)
-		reserve(&chunk, chunk_reserve)
+}
+
+// Appends the draw's visible triangle runs and returns their triangle total.
+@(private = "file")
+append_work_ranges :: proc(
+	ranges: ^[dynamic]Work_Range,
+	range: Work_Range,
+	chunks: []assets.SceneChunk,
+	mvp: vmath.Mat4,
+	stats: ^floor.Stats_Local,
+) -> (
+	total: int,
+) {
+	triangle_count := len(range.mesh.indices) / 3
+	range := range
+	if len(chunks) == 0 {
+		range.count = triangle_count
+		append(ranges, range)
+		return triangle_count
 	}
+	for chunk in chunks {
+		stats.source_chunks += 1
+		if assets.chunk_outside_clip_frustum(mvp, chunk, 1) {
+			stats.frustum_rejected_chunks += 1
+			continue
+		}
+
+		range.first_triangle = chunk.first_triangle
+		range.count =
+			min(chunk.first_triangle + chunk.triangle_count, triangle_count) - chunk.first_triangle
+		append(ranges, range)
+		total += range.count
+	}
+	return total
 }
 
 Tiled_Prepare_Ctx :: struct {
 	vertex_fn:    meshprep.Vertex_Fn,
-	user:         rawptr,
-	mesh:         ^assets.Mesh,
+	ranges:       []Work_Range,
+	total:        int, // triangles across all ranges
 	width:        int,
 	height:       int,
-	guard_band:   f32,
-	work_count:   int,
 	worker_count: int,
 	out:          ^[dynamic][dynamic]floor.Prepared_Triangle,
 	failed:       ^int, // atomic flag
 	diagnostics:  ^[dynamic]floor.Stats_Local,
-	chunks:       []assets.SceneChunk,
-	mvp:          vmath.Mat4,
-	lod:          vmath.Vec3,
-	double_sided: bool,
 	is_depth:     bool,
 }
 
@@ -118,7 +173,7 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 			normal: vmath.Vec3,
 			tangent: vmath.Vec4,
 		) -> raster.Clip_Vertex)ctx.vertex_fn
-		tiled_prepare_worker_impl(Depth_Shader, depth_fn, (^Depth_Shader)(ctx.user), ctx, worker)
+		tiled_prepare_worker_impl(Depth_Shader, depth_fn, ctx, worker)
 	} else {
 		floor_fn := cast(proc(
 			user: ^floor.Shader,
@@ -127,10 +182,12 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 			normal: vmath.Vec3,
 			tangent: vmath.Vec4,
 		) -> raster.Clip_Vertex)ctx.vertex_fn
-		tiled_prepare_worker_impl(floor.Shader, floor_fn, (^floor.Shader)(ctx.user), ctx, worker)
+		tiled_prepare_worker_impl(floor.Shader, floor_fn, ctx, worker)
 	}
 }
 
+// Prepares this worker's share of the range list, in list order, so the
+// concatenated worker output stays in (draw, triangle) order.
 @(private = "file")
 tiled_prepare_worker_impl :: proc(
 	$Ctx: typeid,
@@ -141,125 +198,79 @@ tiled_prepare_worker_impl :: proc(
 		normal: vmath.Vec3,
 		tangent: vmath.Vec4,
 	) -> raster.Clip_Vertex,
-	user: ^Ctx,
 	c: ^Tiled_Prepare_Ctx,
 	worker: int,
 ) {
-	begin, end := partition_range(c.work_count, c.worker_count, worker)
+	begin, end := partition_range(c.total, c.worker_count, worker)
 	prepared := &c.out[worker]
-	clear(prepared)
 
 	scratch: floor.Stats_Local
 	local := &scratch
 	if c.diagnostics != nil {
 		local = &c.diagnostics[worker]
 	}
-	if len(c.chunks) == 0 {
-		if !meshprep.prepare_mesh_range_tracked(
-			Ctx,
-			vertex_fn,
-			user,
-			c.mesh,
-			c.width,
-			c.height,
-			c.guard_band,
-			begin,
-			end,
-			prepared,
-			local,
-			false,
-			c.double_sided,
-		) {
-			sync.atomic_store(c.failed, 1)
-		}
-		return
-	}
-
-	triangle_count := len(c.mesh.indices) / 3
-	for chunk_index in begin ..< end {
-		chunk := c.chunks[chunk_index]
-		local.source_chunks += 1
-		if assets.chunk_outside_clip_frustum(c.mvp, chunk, c.guard_band) {
-			local.frustum_rejected_chunks += 1
-			continue
-		}
-
-		_ = assets.chunk_distance_to(chunk, c.lod)
-		last := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
-		if !meshprep.prepare_mesh_range_tracked(
-			Ctx,
-			vertex_fn,
-			user,
-			c.mesh,
-			c.width,
-			c.height,
-			c.guard_band,
-			chunk.first_triangle,
-			last,
-			prepared,
-			local,
-			false,
-			c.double_sided,
-		) {
-			sync.atomic_store(c.failed, 1)
+	offset := 0
+	for range in c.ranges {
+		if offset >= end {
 			return
 		}
+		low, high := max(begin, offset), min(end, offset + range.count)
+		if low < high {
+			first := range.first_triangle + low - offset
+			appended := len(prepared)
+			if !meshprep.prepare_mesh_range_tracked(
+				Ctx,
+				vertex_fn,
+				(^Ctx)(range.user),
+				range.mesh,
+				c.width,
+				c.height,
+				1,
+				first,
+				first + high - low,
+				prepared,
+				local,
+				false,
+				range.double_sided,
+			) {
+				sync.atomic_store(c.failed, 1)
+				return
+			}
+			for &triangle in prepared[appended:] {
+				triangle.draw = range.draw
+			}
+		}
+		offset += range.count
 	}
 }
 
-// Serial draw of the whole mesh through the tiled path: parallel prepare,
-// CSR binning, then one worker per tile rasterizing its bin with a tile
-// region. Per-tile lists are in global input order, and tiles are disjoint,
-// so output is bit-identical to the serial draw.
-// When chunks are bound, workers partition the chunk list in input order,
-// cull each chunk, and append surviving triangle ranges in global order.
-draw_tiled_mesh :: proc(
-	fb: ^memory.Framebuffer,
-	shader: ^floor.Shader,
-	mesh: ^assets.Mesh,
-	guard_band: f32,
-	state: ^Tile_Render_State,
-	allow_allocation: bool,
-	diagnostics: ^floor.Stats = nil,
-	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3 = {},
-) -> bool {
-	width, height := fb.width, fb.height
-	triangle_count := len(mesh.indices) / 3
-	worker_count := executor_concurrency(&state.executor)
-	if allow_allocation {
-		tile_render_state_reserve(state, width, height, triangle_count)
-	}
+Tiled_Raster_Ctx :: struct {
+	fb:         ^memory.Framebuffer,
+	state:      ^Tile_Render_State,
+	pbr:        bool,
+	clear:      bool,
+	hiz_culled: ^int,
+}
 
-	have_diagnostics := len(state.thread_diagnostics) == worker_count
-	if have_diagnostics {
-		for &slot in state.thread_diagnostics {
-			slot = {}
-		}
-	}
+@(private = "file")
+binned_triangle :: proc(
+	prepared: [dynamic][dynamic]floor.Prepared_Triangle,
+	packed: u64,
+) -> ^floor.Prepared_Triangle {
+	return &prepared[unpack_triangle_worker(packed)][unpack_triangle_local(packed)]
+}
 
-	failed := 0
-	thread_diagnostics: ^[dynamic]floor.Stats_Local
-	if have_diagnostics {
-		thread_diagnostics = &state.thread_diagnostics
+@(private = "file")
+tile_region :: proc(columns, tile, width, height: int) -> raster.Raster_Region {
+	tile_x := tile % columns
+	tile_y := tile / columns
+	return {
+		min_x = tile_x * RASTER_TILE_SIZE,
+		min_y = tile_y * RASTER_TILE_SIZE,
+		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, width),
+		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, height),
 	}
-	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(meshprep.Vertex_Fn)floor.vertex,
-		user         = shader,
-		mesh         = mesh,
-		width        = width,
-		height       = height,
-		guard_band   = guard_band,
-		work_count   = triangle_count if len(chunks) == 0 else len(chunks),
-		worker_count = worker_count,
-		out          = &state.thread_prepared,
-		failed       = &failed,
-		diagnostics  = thread_diagnostics,
-		chunks       = chunks,
-		mvp          = shader.model_view_projection,
-		lod          = lod,
-		double_sided = shader.material.double_sided,
-	}
+}
 
 	executor_execute(
 		Tiled_Prepare_Ctx,
@@ -271,61 +282,24 @@ draw_tiled_mesh :: proc(
 	if sync.atomic_load(&failed) != 0 {
 		return false
 	}
-	if have_diagnostics {
-		for &slot in state.thread_diagnostics {
-			floor.diagnostics_merge(&slot, diagnostics)
-		}
-	}
-
-	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
-	hiz_culled := 0
-	hiz_culled_ptr: ^int = nil
-	if state.use_hierarchical_z && diagnostics != nil {
-		hiz_culled_ptr = &hiz_culled
-	}
-	raster_ctx := Tiled_Raster_Ctx {
-		fb         = fb,
-		shader     = shader,
-		state      = state,
-		pbr        = shader.shading == .Pbr,
-		hiz_culled = hiz_culled_ptr,
-	}
-
-	executor_execute(
-		Tiled_Raster_Ctx,
-		&state.executor,
-		tile_bin_count(&state.bins),
-		&raster_ctx,
-		tiled_raster_worker,
-	)
-	if hiz_culled_ptr != nil {
-		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
+	if c.hiz_culled != nil {
+		sync.atomic_add(c.hiz_culled, 1)
 	}
 	return true
 }
 
-Tiled_Raster_Ctx :: struct {
-	fb:         ^memory.Framebuffer,
-	shader:     ^floor.Shader,
-	state:      ^Tile_Render_State,
-	pbr:        bool,
-	hiz_culled: ^int,
-}
-
+// Rasterizes one tile's bin. Deferred shading flushes the G-buffer whenever
+// the draw changes, so draws composite in list order.
 @(private = "file")
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
-	if len(tile_bin_indices(bins, tile)) == 0 {
-		return
+	if c.clear {
+		memory.clear_tile(c.fb, tile % bins.columns, tile / bins.columns, SCENE_CLEAR_COLOR, 0)
 	}
-	tile_x := tile % bins.columns
-	tile_y := tile / bins.columns
-	region := raster.Raster_Region {
-		min_x = tile_x * RASTER_TILE_SIZE,
-		min_y = tile_y * RASTER_TILE_SIZE,
-		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, c.fb.width),
-		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, c.fb.height),
+	bin := tile_bin_indices(bins, tile)
+	if len(bin) == 0 {
+		return
 	}
 
 	hiz: raster.HiZ_Pyramid
@@ -334,53 +308,49 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		raster.depth_hierarchy_build(&hiz, c.fb.depth, c.fb.width, region)
 		hiz_ptr = &hiz
 	}
+	prepared := c.state.thread_prepared
+	shaders := c.state.draw_shaders[:]
+	draw := binned_triangle(prepared, bin[0]).draw
 	if c.state.use_deferred_shading && c.pbr {
 		buffer := &deferred_pbr_buffer
 		deferred_pbr_reset(buffer)
-		for packed in tile_bin_indices(bins, tile) {
-			worker := unpack_triangle_worker(packed)
-			local := unpack_triangle_local(packed)
-			tri := &c.state.thread_prepared[worker][local]
-			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
-				if c.hiz_culled != nil {
-					sync.atomic_add(c.hiz_culled, 1)
-				}
-				continue
+		for packed in bin {
+			tri := binned_triangle(prepared, packed)
+			if tri.draw != draw {
+				shade_deferred_pbr_tile(c.fb, &shaders[draw], region, buffer)
+				deferred_pbr_reset(buffer)
+				draw = tri.draw
 			}
-			rasterize_prepared_deferred_pbr(c.fb, tri, region, hiz_ptr, buffer)
+			if !hiz_culls(c, hiz_ptr, tri) {
+				rasterize_prepared_deferred_pbr(c.fb, tri, region, hiz_ptr, buffer)
+			}
 		}
-		shade_deferred_pbr_tile(c.fb, c.shader, region, buffer)
+		shade_deferred_pbr_tile(c.fb, &shaders[draw], region, buffer)
 	} else if c.state.use_deferred_shading {
 		buffer := &deferred_diffuse_buffer
 		deferred_diffuse_reset(buffer)
-		for packed in tile_bin_indices(bins, tile) {
-			worker := unpack_triangle_worker(packed)
-			local := unpack_triangle_local(packed)
-			tri := &c.state.thread_prepared[worker][local]
-			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
-				if c.hiz_culled != nil {
-					sync.atomic_add(c.hiz_culled, 1)
-				}
-				continue
+		for packed in bin {
+			tri := binned_triangle(prepared, packed)
+			if tri.draw != draw {
+				shade_deferred_diffuse_tile(c.fb, &shaders[draw], region, buffer)
+				deferred_diffuse_reset(buffer)
+				draw = tri.draw
 			}
-			rasterize_prepared_deferred_diffuse(c.fb, tri, region, hiz_ptr, buffer)
+			if !hiz_culls(c, hiz_ptr, tri) {
+				rasterize_prepared_deferred_diffuse(c.fb, tri, region, hiz_ptr, buffer)
+			}
 		}
-		shade_deferred_diffuse_tile(c.fb, c.shader, region, buffer)
+		shade_deferred_diffuse_tile(c.fb, &shaders[draw], region, buffer)
 	} else {
-		for packed in tile_bin_indices(bins, tile) {
-			worker := unpack_triangle_worker(packed)
-			local := unpack_triangle_local(packed)
-			tri := &c.state.thread_prepared[worker][local]
-			if hiz_ptr != nil && raster.depth_hierarchy_culls_triangle(hiz_ptr, tri.setup) {
-				if c.hiz_culled != nil {
-					sync.atomic_add(c.hiz_culled, 1)
-				}
+		for packed in bin {
+			tri := binned_triangle(prepared, packed)
+			if hiz_culls(c, hiz_ptr, tri) {
 				continue
 			}
 			if c.pbr {
-				floor.rasterize_prepared_pbr(c.fb, c.shader, tri, region, hiz_ptr)
+				floor.rasterize_prepared_pbr(c.fb, &shaders[tri.draw], tri, region, hiz_ptr)
 			} else {
-				floor.rasterize_prepared_diffuse(c.fb, c.shader, tri, region, hiz_ptr)
+				floor.rasterize_prepared_diffuse(c.fb, &shaders[tri.draw], tri, region, hiz_ptr)
 			}
 		}
 	}
@@ -389,50 +359,49 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 // Depth-only shadow pass over tiles: parallel prepare into per-worker
 // scratch, CSR binning, then one worker per shadow-map tile rasterizing
 // depth with a no-op fragment.
-shadow_map_tiled :: proc(
+@(private = "file")
+shadow_pass :: proc(
 	shadow: ^floor.Shadow_Map,
 	light_view_projection: vmath.Mat4,
-	mesh: ^assets.Mesh,
+	casters: []Shadow_Caster,
 	state: ^Tile_Render_State,
-	chunks: []assets.SceneChunk = nil,
-	lod: vmath.Vec3 = {},
-	clear_map := true,
-	double_sided: bool = false,
+	clear_map: bool,
 ) -> bool {
-	worker_count := executor_concurrency(&state.executor)
-	if len(state.thread_shadow_prepared) != worker_count {
-		resize(&state.thread_shadow_prepared, worker_count)
-	}
-
-	triangle_count := len(mesh.indices) / 3
-	chunk_reserve := (triangle_count + worker_count - 1) / worker_count * 8 + 1
-	for &chunk in state.thread_shadow_prepared {
-		clear(&chunk)
-		reserve(&chunk, chunk_reserve)
-	}
 	depth_shader := Depth_Shader {
 		model_view_projection = light_view_projection,
 	}
 
+	clear(&state.work_ranges)
+	stats: floor.Stats_Local
+	total := 0
+	for caster, i in casters {
+		total += append_work_ranges(
+			&state.work_ranges,
+			{
+				mesh = caster.mesh,
+				user = rawptr(&depth_shader),
+				draw = u32(i),
+				double_sided = caster.double_sided,
+			},
+			caster.chunks,
+			light_view_projection,
+			&stats,
+		)
+	}
+	worker_count := executor_concurrency(&state.executor)
+	reserve_prepared(&state.thread_shadow_prepared, worker_count, total)
 	failed := 0
 	prepare_ctx := Tiled_Prepare_Ctx {
 		vertex_fn    = cast(meshprep.Vertex_Fn)depth_vertex,
 		is_depth     = true,
-		user         = &depth_shader,
-		mesh         = mesh,
+		ranges       = state.work_ranges[:],
+		total        = total,
 		width        = floor.SHADOW_MAP_SIZE,
 		height       = floor.SHADOW_MAP_SIZE,
-		guard_band   = 1,
-		work_count   = triangle_count if len(chunks) == 0 else len(chunks),
 		worker_count = worker_count,
 		out          = &state.thread_shadow_prepared,
 		failed       = &failed,
-		chunks       = chunks,
-		mvp          = light_view_projection,
-		lod          = lod,
-		double_sided = double_sided,
 	}
-
 	executor_execute(
 		Tiled_Prepare_Ctx,
 		&state.executor,
@@ -451,15 +420,12 @@ shadow_map_tiled :: proc(
 		floor.SHADOW_MAP_SIZE,
 		&state.executor,
 	)
-	if clear_map {
-		floor.shadow_map_clear(shadow)
-	}
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = shadow.depth,
 		size  = floor.SHADOW_MAP_SIZE,
+		clear = clear_map,
 		state = state,
 	}
-
 	executor_execute(
 		Tiled_Shadow_Ctx,
 		&state.executor,
@@ -470,33 +436,50 @@ shadow_map_tiled :: proc(
 	return true
 }
 
-// Renders every submesh's depth into the shared shadow map (cleared once
-// before the first), so parts shadow each other correctly.
+shadow_map_tiled :: proc(
+	shadow: ^floor.Shadow_Map,
+	light_view_projection: vmath.Mat4,
+	mesh: ^assets.Mesh,
+	state: ^Tile_Render_State,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3 = {},
+	clear_map := true,
+	double_sided: bool = false,
+) -> bool {
+	casters := [1]Shadow_Caster{{mesh, double_sided, chunks}}
+	return shadow_pass(shadow, light_view_projection, casters[:], state, clear_map)
+}
+
+// Renders every caster's depth into the state's shadow map in one pass.
+shadow_map_tiled_draws :: proc(
+	state: ^Tile_Render_State,
+	light_view_projection: vmath.Mat4,
+	casters: []Shadow_Caster,
+) -> bool {
+	return shadow_pass(&state.shadow_map, light_view_projection, casters, state, true)
+}
+
+// Renders every submesh's depth into the shared shadow map, so parts shadow
+// each other correctly.
 shadow_map_tiled_multi :: proc(
 	state: ^Tile_Render_State,
 	light_view_projection: vmath.Mat4,
 	submeshes: ^[dynamic]gltf.Submesh,
 ) -> bool {
-	for i in 0 ..< len(submeshes^) {
-		if !shadow_map_tiled(
-			&state.shadow_map,
-			light_view_projection,
-			&submeshes^[i].mesh,
-			state,
-			nil,
-			{},
-			i == 0,
-			submeshes^[i].material.factors.double_sided,
-		) {
-			return false
+	casters := make([]Shadow_Caster, len(submeshes^), context.temp_allocator)
+	for &caster, i in casters {
+		caster = {
+			mesh         = &submeshes^[i].mesh,
+			double_sided = submeshes^[i].material.factors.double_sided,
 		}
 	}
-	return true
+	return shadow_map_tiled_draws(state, light_view_projection, casters)
 }
 
 Tiled_Shadow_Ctx :: struct {
 	depth: []f32,
 	size:  int,
+	clear: bool,
 	state: ^Tile_Render_State,
 }
 
@@ -504,27 +487,128 @@ Tiled_Shadow_Ctx :: struct {
 tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
-	if len(tile_bin_indices(bins, tile)) == 0 {
-		return
-	}
-	tile_x := tile % bins.columns
-	tile_y := tile / bins.columns
-	region := raster.Raster_Region {
-		min_x = tile_x * RASTER_TILE_SIZE,
-		min_y = tile_y * RASTER_TILE_SIZE,
-		max_x = min((tile_x + 1) * RASTER_TILE_SIZE, c.size),
-		max_y = min((tile_y + 1) * RASTER_TILE_SIZE, c.size),
+	region := tile_region(bins.columns, tile, c.size, c.size)
+	if c.clear {
+		for y in region.min_y ..< region.max_y {
+			slice.fill(c.depth[y * c.size + region.min_x:y * c.size + region.max_x], 0)
+		}
 	}
 	for packed in tile_bin_indices(bins, tile) {
-		worker := unpack_triangle_worker(packed)
-		local := unpack_triangle_local(packed)
-		tri := &c.state.thread_shadow_prepared[worker][local]
+		tri := binned_triangle(c.state.thread_shadow_prepared, packed)
 		rasterize_shadow_setup(c.depth, c.size, tri, region)
 	}
 }
 
-// Serial-equivalent scene render through the tile state. Setup matches
-// scene_pbr exactly; only preparation and rasterization are tiled.
+// Serial-equivalent scene render through the tile state: every draw is
+// prepared and binned in one dispatch, then each tile composites them in list
+// order. With shadows enabled the state's shadow map must already be rendered.
+scene_tiled_draws :: proc(
+	fb: ^memory.Framebuffer,
+	draws: []Frame_Draw,
+	cam: camera.FREE_LOOK_CAMERA,
+	state: ^Tile_Render_State,
+	shadows_enabled: bool,
+	shading: floor.Shading,
+	clear_framebuffer: bool,
+	diagnostics: ^floor.Stats = nil,
+) -> bool {
+	if diagnostics != nil {
+		floor.diagnostics_reset(diagnostics)
+	}
+	clear(&state.draw_shaders)
+	for &draw in draws {
+		if !assets.valid_scene_chunks(draw.chunks, len(draw.mesh.indices) / 3) {
+			return false
+		}
+		draw_state, ok := pbr_draw_state(fb, &draw.textures, draw.material, cam, shading, false)
+		if !ok {
+			return false
+		}
+		if shadows_enabled {
+			draw_state.shader.shadow_map = &state.shadow_map
+		}
+		append(&state.draw_shaders, draw_state.shader)
+	}
+
+	clear(&state.work_ranges)
+	stats: floor.Stats_Local
+	total := 0
+	for draw, i in draws {
+		shader := &state.draw_shaders[i]
+		total += append_work_ranges(
+			&state.work_ranges,
+			{
+				mesh = draw.mesh,
+				user = shader,
+				draw = u32(i),
+				double_sided = shader.material.double_sided,
+			},
+			draw.chunks,
+			shader.model_view_projection,
+			&stats,
+		)
+	}
+
+	width, height := fb.width, fb.height
+	worker_count := executor_concurrency(&state.executor)
+	tile_bins_reserve(&state.bins, width, height, tile_bin_count(&state.bins) * 8)
+	reserve_prepared(&state.thread_prepared, worker_count, total)
+	resize(&state.thread_diagnostics, worker_count)
+	for &slot in state.thread_diagnostics {
+		slot = {}
+	}
+
+	failed := 0
+	prepare_ctx := Tiled_Prepare_Ctx {
+		vertex_fn    = cast(meshprep.Vertex_Fn)floor.vertex,
+		ranges       = state.work_ranges[:],
+		total        = total,
+		width        = width,
+		height       = height,
+		worker_count = worker_count,
+		out          = &state.thread_prepared,
+		failed       = &failed,
+		diagnostics  = &state.thread_diagnostics,
+	}
+	executor_execute(
+		Tiled_Prepare_Ctx,
+		&state.executor,
+		worker_count,
+		&prepare_ctx,
+		tiled_prepare_worker,
+	)
+	if sync.atomic_load(&failed) != 0 {
+		return false
+	}
+	floor.diagnostics_merge(&stats, diagnostics)
+	for &slot in state.thread_diagnostics {
+		floor.diagnostics_merge(&slot, diagnostics)
+	}
+
+	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
+	hiz_culled := 0
+	raster_ctx := Tiled_Raster_Ctx {
+		fb         = fb,
+		state      = state,
+		pbr        = shading == .Pbr,
+		clear      = clear_framebuffer,
+		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
+	}
+	executor_execute(
+		Tiled_Raster_Ctx,
+		&state.executor,
+		tile_bin_count(&state.bins),
+		&raster_ctx,
+		tiled_raster_worker,
+	)
+	if raster_ctx.hiz_culled != nil {
+		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
+	}
+	return true
+}
+
+// One-mesh scene render that also renders the mesh's shadow map unless the
+// caller already did.
 scene_tiled :: proc(
 	fb: ^memory.Framebuffer,
 	mesh: ^assets.Mesh,
@@ -540,35 +624,36 @@ scene_tiled :: proc(
 	clear_framebuffer := true,
 	shadows_pre_rendered := false,
 ) -> bool {
-	if diagnostics != nil {
-		floor.diagnostics_reset(diagnostics)
-	}
-	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
-		return false
-	}
-
-	draw_state, ok := pbr_draw_state(fb, textures, material, cam, shading, clear_framebuffer)
-	if !ok {
-		return false
-	}
-	if shadows_enabled {
-		if !shadows_pre_rendered {
-			if !shadow_map_tiled(
-				&state.shadow_map,
-				draw_state.light_view_projection,
-				mesh,
-				state,
-				chunks,
-				lod,
-				true,
-				material.double_sided,
-			) {
-				return false
-			}
+	if shadows_enabled && !shadows_pre_rendered {
+		if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
+			return false
 		}
-		draw_state.shader.shadow_map = &state.shadow_map
+		draw_state, ok := pbr_draw_state(fb, textures, material, cam, shading, false)
+		if !ok ||
+		   !shadow_map_tiled(
+				   &state.shadow_map,
+				   draw_state.light_view_projection,
+				   mesh,
+				   state,
+				   chunks,
+				   lod,
+				   true,
+				   material.double_sided,
+			   ) {
+			return false
+		}
 	}
-	return draw_tiled_mesh(fb, &draw_state.shader, mesh, 1, state, true, diagnostics, chunks, lod)
+	draws := [1]Frame_Draw{{mesh, textures^, material, chunks}}
+	return scene_tiled_draws(
+		fb,
+		draws[:],
+		cam,
+		state,
+		shadows_enabled,
+		shading,
+		clear_framebuffer,
+		diagnostics,
+	)
 }
 
 // Owns a Tile_Render_State with resolved worker concurrency.

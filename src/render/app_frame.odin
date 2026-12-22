@@ -6,7 +6,6 @@ import "src:assets/gltf"
 import "src:memory"
 import "src:memory/texture"
 import "src:render/camera"
-import "src:render/floor"
 import "src:render/tiled"
 
 bind_submesh_textures :: proc(
@@ -135,7 +134,7 @@ render_gltf_frame :: proc(
 		timings.shadow_ms = lap_ms(&tick)
 	}
 
-	cleared := false
+	draws := make([dynamic]tiled.Frame_Draw, 0, len(frame.submeshes^), context.temp_allocator)
 	has_transmissive := false
 	for i in 0 ..< len(frame.submeshes^) {
 		active, active_ok := gltf.submesh_variant_material(
@@ -163,39 +162,27 @@ render_gltf_frame :: proc(
 				continue
 			}
 
-			textures := tiled.Pbr_Scene_Textures{}
-			bind_submesh_textures(active_material, &textures, frame.white, frame.lights)
-			if !tiled.scene_tiled(
-				fb,
-				&sub.mesh,
-				&textures,
-				active_material.factors,
-				cam,
-				&frame.renderer.state,
-				true,
-				.Pbr,
-				nil,
-				nil,
-				{},
-				!cleared,
-				true,
-			) {
-				return anim_count, false
+			draw := tiled.Frame_Draw {
+				mesh     = &sub.mesh,
+				material = active_material.factors,
 			}
-			cleared = true
+			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
+			append(&draws, draw)
 		}
+	}
+	if !tiled.scene_tiled_draws(fb, draws[:], cam, &frame.renderer.state, true, .Pbr, true) {
+		return anim_count, false
 	}
 	if timings != nil {
 		timings.draw_ms = lap_ms(&tick)
 	}
 	if has_transmissive {
 		trans_tex, trans_ok := make_transmission_texture(fb)
-		if trans_ok {
-			defer texture.destroy(&trans_tex)
+		defer if trans_ok {
+			texture.destroy(&trans_tex)
 		}
 
-		prepared_scratch: [dynamic]floor.Prepared_Triangle
-		defer delete(prepared_scratch)
+		clear(&draws)
 		for i in 0 ..< len(frame.submeshes^) {
 			sub := &frame.submeshes^[i]
 			active_material, active_ok := gltf.submesh_variant_material(sub, frame.variant_index)
@@ -203,28 +190,25 @@ render_gltf_frame :: proc(
 				continue
 			}
 
-			textures := tiled.Pbr_Scene_Textures{}
-			bind_submesh_textures(active_material, &textures, frame.white, frame.lights)
+			draw := tiled.Frame_Draw {
+				mesh     = &sub.mesh,
+				material = active_material.factors,
+			}
+			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
 			if trans_ok {
-				textures.transmission = &trans_tex
+				draw.textures.transmission = (^texture.Texture2D)(rawptr(&trans_tex))
 			}
-			if !scene_pbr(
-				fb,
-				&sub.mesh,
-				&textures,
-				active_material.factors,
-				cam,
-				nil,
-				&prepared_scratch,
-				false,
-				.Pbr,
-				nil,
-				nil,
-				{},
-				false,
-			) {
-				return anim_count, false
-			}
+			append(&draws, draw)
+		}
+
+		// Transmissive surfaces composite forward, without shadows.
+		state := &frame.renderer.state
+		deferred := state.use_deferred_shading
+		state.use_deferred_shading = false
+		drawn := tiled.scene_tiled_draws(fb, draws[:], cam, state, false, .Pbr, false)
+		state.use_deferred_shading = deferred
+		if !drawn {
+			return anim_count, false
 		}
 	}
 	if timings != nil {

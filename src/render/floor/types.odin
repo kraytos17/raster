@@ -8,6 +8,7 @@ import "src:vmath"
 Prepared_Triangle :: struct {
 	setup:    raster.Screen_Triangle,
 	vertices: [3]raster.Clip_Vertex,
+	draw:     u32, // index of the owning draw in a batched tiled pass
 }
 
 Punctual_Kind :: enum u8 {
