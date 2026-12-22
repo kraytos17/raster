@@ -104,6 +104,7 @@ quad_perturb_normals :: proc(
 @(private)
 Pbr_Resolve_Ctx :: struct {
 	shader:                ^Shader,
+	base:                  ^pbr.Material,
 	quad:                  ^raster.Quad_Barycentrics,
 	samples:               ^[4]Pbr_Sample,
 	surf_normals:          [4]vmath.Vec3,
@@ -123,11 +124,26 @@ Pbr_Resolve_Ctx :: struct {
 	sampled_aniso:         [4]vmath.Vec3,
 }
 
+// The draw-constant part of every pixel's material: saturated factors and
+// resolved UV transforms, with no texture applied.
+pbr_draw_material :: proc(shader: ^Shader) -> pbr.Material {
+	return pbr.resolve_textured_material(shader.material, {1, 1, 1}, {}, false)
+}
+
+// The material fields that can differ between pixels of one draw.
+Surface :: struct {
+	base_color, emissive, specular_color, sheen_color:          vmath.Vec3,
+	metallic, roughness, alpha, clearcoat, clearcoat_roughness: f32,
+	specular_factor, sheen_roughness, iridescence:              f32,
+	transmission, iridescence_thickness, anisotropy:            f32,
+	anisotropy_direction:                                       vmath.Vec2,
+}
+
 @(private)
 resolve_quad_materials :: proc(
 	ctx: ^Pbr_Resolve_Ctx,
 ) -> (
-	resolved_quads: [4]pbr.Material,
+	surfaces: [4]Surface,
 	lit_quads: [4]bool,
 ) {
 	shader := ctx.shader
@@ -138,72 +154,56 @@ resolve_quad_materials :: proc(
 			continue
 		}
 
-		resolved_quads[lane] = pbr.resolve_textured_material(
+		base := ctx.base
+		base_color, metallic, roughness := pbr.textured_surface(
 			shader.material,
 			ctx.sampled_base[lane],
 			ctx.sampled_mr[lane],
 			shader.metallic_roughness_texture != nil,
 		)
-		resolved_quads[lane].base_color = {
-			resolved_quads[lane].base_color.x * ctx.samples[lane].color.x,
-			resolved_quads[lane].base_color.y * ctx.samples[lane].color.y,
-			resolved_quads[lane].base_color.z * ctx.samples[lane].color.z,
+		color := ctx.samples[lane].color
+		surface := &surfaces[lane]
+		surface^ = {
+			base_color            = base_color * vmath.Vec3{color.x, color.y, color.z},
+			metallic              = metallic,
+			roughness             = roughness,
+			emissive              = base.emissive * ctx.sampled_emissive[lane],
+			alpha                 = base.alpha * ctx.sampled_alpha[lane],
+			clearcoat             = vmath.saturate(base.clearcoat * ctx.sampled_coat[lane].z),
+			clearcoat_roughness   = vmath.saturate(
+				base.clearcoat_roughness * ctx.sampled_coat_rough[lane].y,
+			),
+			specular_factor       = vmath.saturate(
+				base.specular_factor * ctx.sampled_specular[lane].z,
+			),
+			specular_color        = base.specular_color_factor * ctx.sampled_spec_color[lane],
+			sheen_color           = base.sheen_color_factor * ctx.sampled_sheen_color[lane],
+			sheen_roughness       = vmath.saturate(
+				base.sheen_roughness_factor * ctx.sampled_sheen_rough_a[lane],
+			),
+			iridescence           = base.iridescence,
+			transmission          = base.transmission,
+			iridescence_thickness = base.iridescence_thickness,
+			anisotropy            = base.anisotropy,
+			anisotropy_direction  = base.anisotropy_direction,
 		}
-		resolved_quads[lane].emissive = {
-			resolved_quads[lane].emissive.x * ctx.sampled_emissive[lane].x,
-			resolved_quads[lane].emissive.y * ctx.sampled_emissive[lane].y,
-			resolved_quads[lane].emissive.z * ctx.sampled_emissive[lane].z,
-		}
-
-		resolved_quads[lane].alpha *= ctx.sampled_alpha[lane]
-		resolved_quads[lane].clearcoat = vmath.saturate(
-			resolved_quads[lane].clearcoat * ctx.sampled_coat[lane].z,
-		)
-		resolved_quads[lane].clearcoat_roughness = vmath.saturate(
-			resolved_quads[lane].clearcoat_roughness * ctx.sampled_coat_rough[lane].y,
-		)
-		resolved_quads[lane].specular_factor = vmath.saturate(
-			resolved_quads[lane].specular_factor * ctx.sampled_specular[lane].z,
-		)
-
-		spec_cf := resolved_quads[lane].specular_color_factor
-		resolved_quads[lane].specular_color_factor = {
-			spec_cf.x * ctx.sampled_spec_color[lane].x,
-			spec_cf.y * ctx.sampled_spec_color[lane].y,
-			spec_cf.z * ctx.sampled_spec_color[lane].z,
-		}
-
-		sheen_cf := resolved_quads[lane].sheen_color_factor
-		resolved_quads[lane].sheen_color_factor = {
-			sheen_cf.x * ctx.sampled_sheen_color[lane].x,
-			sheen_cf.y * ctx.sampled_sheen_color[lane].y,
-			sheen_cf.z * ctx.sampled_sheen_color[lane].z,
-		}
-
-		resolved_quads[lane].sheen_roughness_factor = vmath.saturate(
-			resolved_quads[lane].sheen_roughness_factor * ctx.sampled_sheen_rough_a[lane],
-		)
 		if shader.iridescence_texture != nil {
-			resolved_quads[lane].iridescence = vmath.saturate(
-				resolved_quads[lane].iridescence * ctx.sampled_irid[lane].x,
-			)
+			surface.iridescence = vmath.saturate(surface.iridescence * ctx.sampled_irid[lane].x)
 		}
 		if shader.transmission_factor_texture != nil {
-			resolved_quads[lane].transmission = vmath.saturate(
-				resolved_quads[lane].transmission * ctx.sampled_transmission[lane].x,
+			surface.transmission = vmath.saturate(
+				surface.transmission * ctx.sampled_transmission[lane].x,
 			)
 		}
 		if shader.iridescence_thickness_texture != nil {
-			resolved_quads[lane].iridescence_thickness = vmath.lerp(
-				resolved_quads[lane].iridescence_thickness_minimum,
-				resolved_quads[lane].iridescence_thickness_maximum,
+			surface.iridescence_thickness = vmath.lerp(
+				base.iridescence_thickness_minimum,
+				base.iridescence_thickness_maximum,
 				ctx.sampled_irid_thick[lane].y,
 			)
 		}
 		if shader.anisotropy_texture != nil {
-			resolved_quads[lane].anisotropy = vmath.saturate(
-				resolved_quads[lane].anisotropy * ctx.sampled_aniso[lane].z,
-			)
+			surface.anisotropy = vmath.saturate(surface.anisotropy * ctx.sampled_aniso[lane].z)
 
 			aniso_dir2 := vmath.Vec2 {
 				ctx.sampled_aniso[lane].x * 2 - 1,
@@ -214,7 +214,7 @@ resolve_quad_materials :: proc(
 			if aniso_len2 > 0 {
 				aniso_inv_len := 1 / math.sqrt(aniso_len2)
 				aniso_dir2 = {aniso_dir2.x * aniso_inv_len, aniso_dir2.y * aniso_inv_len}
-				resolved_quads[lane].anisotropy_direction = {
+				surface.anisotropy_direction = {
 					aniso_cos * aniso_dir2.x - aniso_sin * aniso_dir2.y,
 					aniso_sin * aniso_dir2.x + aniso_cos * aniso_dir2.y,
 				}
@@ -222,7 +222,7 @@ resolve_quad_materials :: proc(
 		}
 		lit_quads[lane] = shadow_lit(shader, ctx.samples[lane].light, ctx.surf_normals[lane])
 	}
-	return resolved_quads, lit_quads
+	return surfaces, lit_quads
 }
 
 @(private)
@@ -231,7 +231,7 @@ gather_ibl_environment :: proc(
 	quad: ^raster.Quad_Barycentrics,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
-	resolved_quads: [4]pbr.Material,
+	surfaces: [4]Surface,
 ) -> (
 	irradiance: [4]vmath.Vec3,
 	env_specular: [4]vmath.Vec3,
@@ -260,7 +260,7 @@ gather_ibl_environment :: proc(
 			shading_normal[lane] = sn
 			view_direction[lane] = vd
 			view_dot[lane] = vmath.dot(sn, vd)
-			rough[lane] = resolved_quads[lane].perceptual_roughness
+			rough[lane] = surfaces[lane].roughness
 			snx[lane], sny[lane], snz[lane] = sn.x, sn.y, sn.z
 			vdx[lane], vdy[lane], vdz[lane] = vd.x, vd.y, vd.z
 		}
@@ -315,7 +315,7 @@ gather_ibl_environment :: proc(
 			irradiance[lane] = sampled_irradiance[lane]
 			if do_specular {
 				spec_lods[lane] = pbr.env_specular_lod(
-					resolved_quads[lane].perceptual_roughness,
+					surfaces[lane].roughness,
 					len(ibl.specular.levels),
 				)
 			}
@@ -336,8 +336,8 @@ gather_ibl_environment :: proc(
 				coat_roughs: [4]f32
 				coat_lods: [4]f32
 				for lane in 0 ..< 4 {
-					coat_factors[lane] = resolved_quads[lane].clearcoat
-					coat_roughs[lane] = resolved_quads[lane].clearcoat_roughness
+					coat_factors[lane] = surfaces[lane].clearcoat
+					coat_roughs[lane] = surfaces[lane].clearcoat_roughness
 					coat_lods[lane] = pbr.env_specular_lod(
 						coat_roughs[lane],
 						len(ibl.specular.levels),
@@ -410,7 +410,8 @@ shade_and_store_quad :: proc(
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
-	resolved_quads: [4]pbr.Material,
+	base: ^pbr.Material,
+	surfaces: [4]Surface,
 	lit_quads: [4]bool,
 	sampled_occlusion: [4]vmath.Vec3,
 ) {
@@ -419,20 +420,37 @@ shade_and_store_quad :: proc(
 		quad,
 		samples,
 		surf_normals,
-		resolved_quads,
+		surfaces,
 	)
+	material := base^
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
 		}
-		if resolved_quads[lane].alpha_mode == .Mask &&
-		   resolved_quads[lane].alpha < resolved_quads[lane].alpha_cutoff {
+		surface := surfaces[lane]
+		if material.alpha_mode == .Mask && surface.alpha < material.alpha_cutoff {
 			continue
 		}
 
+		material.base_color = surface.base_color
+		material.metallic = surface.metallic
+		material.perceptual_roughness = surface.roughness
+		material.emissive = surface.emissive
+		material.specular_color_factor = surface.specular_color
+		material.sheen_color_factor = surface.sheen_color
+		material.alpha = surface.alpha
+		material.clearcoat = surface.clearcoat
+		material.clearcoat_roughness = surface.clearcoat_roughness
+		material.specular_factor = surface.specular_factor
+		material.sheen_roughness_factor = surface.sheen_roughness
+		material.iridescence = surface.iridescence
+		material.transmission = surface.transmission
+		material.iridescence_thickness = surface.iridescence_thickness
+		material.anisotropy = surface.anisotropy
+		material.anisotropy_direction = surface.anisotropy_direction
 		shaded := shade_pbr(
 			shader,
-			resolved_quads[lane],
+			material,
 			samples[lane].position,
 			surf_normals[lane],
 			samples[lane].tangent,
@@ -441,14 +459,12 @@ shade_and_store_quad :: proc(
 			env_specular[lane],
 			dfg[lane],
 			coat_light[lane],
-			vmath.saturate(
-				1 + (sampled_occlusion[lane].x - 1) * resolved_quads[lane].occlusion_strength,
-			),
+			vmath.saturate(1 + (sampled_occlusion[lane].x - 1) * material.occlusion_strength),
 		)
 		if hdr != nil {
 			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			if resolved_quads[lane].alpha_mode == .Blend {
-				a := resolved_quads[lane].alpha
+			if material.alpha_mode == .Blend {
+				a := material.alpha
 				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
 				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
 				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
@@ -461,12 +477,12 @@ shade_and_store_quad :: proc(
 		}
 
 		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		if resolved_quads[lane].alpha_mode == .Blend {
+		if material.alpha_mode == .Blend {
 			// Blending needs the unquantized channels.
 			sr := texture.linear_to_srgb(shaded.x) * 255
 			sg := texture.linear_to_srgb(shaded.y) * 255
 			sb := texture.linear_to_srgb(shaded.z) * 255
-			a := resolved_quads[lane].alpha
+			a := material.alpha
 			dst := color[pixel_index]
 			dr := f32((dst >> 16) & 0xFF)
 			dg := f32((dst >> 8) & 0xFF)
@@ -498,6 +514,7 @@ store_pbr_quad :: proc(
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
 	derivatives: texture.Quad_Derivatives,
+	base: ^pbr.Material,
 ) {
 	u: [4]f32
 	v: [4]f32
@@ -704,6 +721,7 @@ store_pbr_quad :: proc(
 	surf_normals := quad_perturb_normals(samples, sampled_normal, use_normal_map)
 	resolve_ctx := Pbr_Resolve_Ctx {
 		shader                = shader,
+		base                  = base,
 		quad                  = quad,
 		samples               = samples,
 		surf_normals          = surf_normals,
@@ -723,7 +741,7 @@ store_pbr_quad :: proc(
 		sampled_aniso         = sampled_aniso,
 	}
 
-	resolved_quads, lit_quads := resolve_quad_materials(&resolve_ctx)
+	surfaces, lit_quads := resolve_quad_materials(&resolve_ctx)
 	shade_and_store_quad(
 		color,
 		hdr,
@@ -734,7 +752,8 @@ store_pbr_quad :: proc(
 		quad_y,
 		samples,
 		surf_normals,
-		resolved_quads,
+		base,
+		surfaces,
 		lit_quads,
 		sampled_occlusion,
 	)

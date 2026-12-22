@@ -314,6 +314,7 @@ Pbr_Draw_Context :: struct {
 	hdr:     []f32,
 	width:   int,
 	shader:  ^Shader,
+	base:    pbr.Material,
 	a, b, c: raster.Clip_Vertex,
 }
 
@@ -325,6 +326,7 @@ store_pbr_samples :: proc(
 	quad: ^raster.Quad_Barycentrics,
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
+	base: ^pbr.Material,
 ) {
 	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
@@ -332,7 +334,7 @@ store_pbr_samples :: proc(
 	}
 
 	derivatives := texture.quad_derivatives(u)
-	store_pbr_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives)
+	store_pbr_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives, base)
 }
 
 @(private = "file")
@@ -343,7 +345,17 @@ draw_pbr_quad_emit :: proc(
 ) {
 	ctx := user
 	samples := interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
-	store_pbr_samples(ctx.color, ctx.hdr, ctx.width, ctx.shader, quad, quad_x, quad_y, &samples)
+	store_pbr_samples(
+		ctx.color,
+		ctx.hdr,
+		ctx.width,
+		ctx.shader,
+		quad,
+		quad_x,
+		quad_y,
+		&samples,
+		&ctx.base,
+	)
 }
 
 // Rasterizes one prepared triangle with the PBR shader into the color and
@@ -360,6 +372,7 @@ rasterize_prepared_pbr :: proc(
 		hdr    = fb.hdr,
 		width  = fb.width,
 		shader = shader,
+		base   = pbr_draw_material(shader),
 		a      = tri.vertices[0],
 		b      = tri.vertices[1],
 		c      = tri.vertices[2],

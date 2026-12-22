@@ -308,6 +308,7 @@ shade_deferred_pbr_tile :: proc(
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Pbr_Buffer,
 ) {
+	base := floor.pbr_draw_material(shader)
 	for gy in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
 		for gx in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
 			mask: u32
@@ -379,6 +380,7 @@ shade_deferred_pbr_tile :: proc(
 					quad_y,
 					&grouped,
 					derivatives,
+					&base,
 				)
 			}
 		}

@@ -656,22 +656,42 @@ env_specular_lod :: proc(perceptual_roughness: f32, levels: int) -> f32 {
 	return vmath.saturate(perceptual_roughness) * max_lod
 }
 
-// Combine per-draw factors with texture samples. mr_linear: G = roughness,
-// B = metallic (R/A ignored). Clearcoat stays factors-only.
+// The factors that base colour and metallic-roughness samples modulate.
+// mr_linear: G = roughness, B = metallic (R/A ignored).
+textured_surface :: proc(
+	factors: Material,
+	base_linear: vmath.Vec3,
+	mr_linear: vmath.Vec3,
+	has_mr_texture: bool,
+) -> (
+	base_color: vmath.Vec3,
+	metallic, roughness: f32,
+) {
+	base_color = {
+		vmath.saturate(factors.base_color.x * base_linear.x),
+		vmath.saturate(factors.base_color.y * base_linear.y),
+		vmath.saturate(factors.base_color.z * base_linear.z),
+	}
+	metallic = vmath.saturate(factors.metallic * (has_mr_texture ? mr_linear.z : 1))
+	roughness = vmath.saturate(factors.perceptual_roughness * (has_mr_texture ? mr_linear.y : 1))
+	return
+}
+
+// Combine per-draw factors with texture samples. Clearcoat stays factors-only.
 resolve_textured_material :: proc(
 	factors: Material,
 	base_linear: vmath.Vec3,
 	mr_linear: vmath.Vec3,
 	has_mr_texture: bool,
 ) -> Material {
-	metallic := vmath.saturate(factors.metallic * (has_mr_texture ? mr_linear.z : 1))
-	roughness := vmath.saturate(factors.perceptual_roughness * (has_mr_texture ? mr_linear.y : 1))
+	base_color, metallic, roughness := textured_surface(
+		factors,
+		base_linear,
+		mr_linear,
+		has_mr_texture,
+	)
 	return Material {
-		base_color = {
-			vmath.saturate(factors.base_color.x * base_linear.x),
-			vmath.saturate(factors.base_color.y * base_linear.y),
-			vmath.saturate(factors.base_color.z * base_linear.z),
-		},
+		base_color = base_color,
 		metallic = metallic,
 		perceptual_roughness = roughness,
 		env_specular_scale = factors.env_specular_scale,
