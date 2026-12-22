@@ -1,12 +1,12 @@
 package presenter
 
 import "base:runtime"
-import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
 import "src:memory"
 import "src:memory/texture"
+import "src:render/tiled"
 
 // Quadrant glyphs indexed by the foreground subpixel mask. Bits: 1=top-left,
 // 2=top-right, 4=bottom-left (bit 8, bottom-right, is always background, so
@@ -49,6 +49,7 @@ MAX_RENDER_PIXELS :: 480_000
 // key table, forcing a full redraw.
 Presenter :: struct {
 	prev:      []u64,
+	cells:     []u64,
 	sub:       []u32,
 	cols:      int,
 	rows:      int,
@@ -68,9 +69,113 @@ presenter_destroy :: proc(p: ^Presenter) {
 		delete(p.sub, p.allocator)
 		p.sub = nil
 	}
+	if p.cells != nil {
+		delete(p.cells, p.allocator)
+		p.cells = nil
+	}
 
 	p.cols = 0
 	p.rows = 0
+}
+
+// Runs `count` independent work items on the executor, or inline without one.
+@(private)
+presenter_dispatch :: proc(
+	$Ctx: typeid,
+	executor: ^tiled.Tile_Executor,
+	count: int,
+	ctx: ^Ctx,
+	work: proc(ctx: ^Ctx, index: int),
+) {
+	if executor == nil {
+		for index in 0 ..< count {
+			work(ctx, index)
+		}
+		return
+	}
+	tiled.executor_execute(Ctx, executor, count, ctx, work)
+}
+
+@(private = "file")
+Downsample_Ctx :: struct {
+	p:                                  ^Presenter,
+	fb:                                 ^memory.Framebuffer,
+	sw:                                 int,
+	origin_x, origin_y, used_w, used_h: int,
+	bar:                                u32,
+}
+
+@(private = "file")
+downsample_row :: proc(c: ^Downsample_Ctx, gy: int) {
+	for gx in 0 ..< c.sw {
+		if gx < c.origin_x ||
+		   gx >= c.origin_x + c.used_w ||
+		   gy < c.origin_y ||
+		   gy >= c.origin_y + c.used_h {
+			c.p.sub[gy * c.sw + gx] = c.bar
+			continue
+		}
+
+		rel_x := gx - c.origin_x
+		rel_y := gy - c.origin_y
+		fx0 := f32(rel_x) * f32(c.fb.width) / f32(c.used_w)
+		fx1 := f32(rel_x + 1) * f32(c.fb.width) / f32(c.used_w)
+		fy0 := f32(rel_y) * f32(c.fb.height) / f32(c.used_h)
+		fy1 := f32(rel_y + 1) * f32(c.fb.height) / f32(c.used_h)
+		c.p.sub[gy * c.sw + gx] = box_average_frac(c.fb, fx0, fy0, fx1, fy1)
+	}
+}
+
+@(private = "file")
+Cell_Ctx :: struct {
+	p:                      ^Presenter,
+	ncols, sub_w, sub_h, sw: int,
+	mode:                   Glyph_Mode,
+}
+
+// Cell key: bit 63 set, glyph bits at 48, fg at 24, bg at 0.
+@(private = "file")
+choose_cell_row :: proc(c: ^Cell_Ctx, cy: int) {
+	for cx in 0 ..< c.ncols {
+		colors_all: [8][3]int
+		for sy in 0 ..< c.sub_h {
+			for sx in 0 ..< c.sub_w {
+				colors_all[sy * c.sub_w + sx] = unpack_rgb(
+					c.p.sub[(cy * c.sub_h + sy) * c.sw + cx * c.sub_w + sx],
+				)
+			}
+		}
+
+		bits, fg, bg := choose_cell(colors_all, c.sub_w, c.sub_h, c.mode)
+		c.p.cells[cy * c.ncols + cx] = u64(1) << 63 | u64(bits) << 48 | u64(fg) << 24 | u64(bg)
+	}
+}
+
+@(private)
+write_uint :: proc(builder: ^strings.Builder, value: int) {
+	digits: [20]u8
+	at := len(digits)
+	rest := value
+	for {
+		at -= 1
+		digits[at] = '0' + u8(rest % 10)
+		rest /= 10
+		if rest == 0 {
+			break
+		}
+	}
+	strings.write_bytes(builder, digits[at:])
+}
+
+@(private = "file")
+write_color :: proc(builder: ^strings.Builder, prefix: string, color: u32) {
+	strings.write_string(builder, prefix)
+	write_uint(builder, int((color >> 16) & 0xFF))
+	strings.write_byte(builder, ';')
+	write_uint(builder, int((color >> 8) & 0xFF))
+	strings.write_byte(builder, ';')
+	write_uint(builder, int(color & 0xFF))
+	strings.write_byte(builder, 'm')
 }
 
 // Forces the next encode to redraw every cell.
@@ -351,6 +456,7 @@ encode_frame :: proc(
 	cell_aspect: f32,
 	mode: Glyph_Mode,
 	builder: ^strings.Builder,
+	executor: ^tiled.Tile_Executor = nil,
 ) {
 	if fb.width < 1 || fb.height < 1 || len(fb.color) == 0 {
 		return
@@ -392,71 +498,63 @@ encode_frame :: proc(
 		sub_h,
 	)
 
-	bar := fb.color[0] & 0x00FF_FFFF
-	for gy in 0 ..< sh {
-		for gx in 0 ..< sw {
-			if gx < origin_x ||
-			   gx >= origin_x + used_w ||
-			   gy < origin_y ||
-			   gy >= origin_y + used_h {
-				p.sub[gy * sw + gx] = bar
-				continue
-			}
-
-			rel_x := gx - origin_x
-			rel_y := gy - origin_y
-			fx0 := f32(rel_x) * f32(fb.width) / f32(used_w)
-			fx1 := f32(rel_x + 1) * f32(fb.width) / f32(used_w)
-			fy0 := f32(rel_y) * f32(fb.height) / f32(used_h)
-			fy1 := f32(rel_y + 1) * f32(fb.height) / f32(used_h)
-			p.sub[gy * sw + gx] = box_average_frac(fb, fx0, fy0, fx1, fy1)
-		}
+	downsample := Downsample_Ctx {
+		p        = p,
+		fb       = fb,
+		sw       = sw,
+		origin_x = origin_x,
+		origin_y = origin_y,
+		used_w   = used_w,
+		used_h   = used_h,
+		bar      = fb.color[0] & 0x00FF_FFFF,
 	}
+	presenter_dispatch(Downsample_Ctx, executor, sh, &downsample, downsample_row)
+
+	if len(p.cells) < cell_count {
+		if p.cells != nil {
+			delete(p.cells, p.allocator)
+		}
+		p.cells = make([]u64, cell_count, p.allocator)
+	}
+	cells := Cell_Ctx {
+		p     = p,
+		ncols = ncols,
+		sub_w = sub_w,
+		sub_h = sub_h,
+		sw    = sw,
+		mode  = mode,
+	}
+	presenter_dispatch(Cell_Ctx, executor, nrows, &cells, choose_cell_row)
 
 	cur_x, cur_y := -1, -1
 	last_fg: u32 = 0x100_0000
 	last_bg: u32 = 0x100_0000
 	for cy in 0 ..< nrows {
 		for cx in 0 ..< ncols {
-			colors_all: [8][3]int
-			for sy in 0 ..< sub_h {
-				for sx in 0 ..< sub_w {
-					colors_all[sy * sub_w + sx] = unpack_rgb(
-						p.sub[(cy * sub_h + sy) * sw + cx * sub_w + sx],
-					)
-				}
-			}
-
-			bits, fg, bg := choose_cell(colors_all, sub_w, sub_h, mode)
-			key := u64(1) << 63 | u64(bits) << 48 | u64(fg) << 24 | u64(bg)
 			index := cy * ncols + cx
+			key := p.cells[index]
 			if p.prev[index] == key {
 				continue
 			}
 
 			p.prev[index] = key
+			bits := int((key >> 48) & 0x7FFF)
+			fg := u32(key >> 24) & 0xFF_FFFF
+			bg := u32(key) & 0xFF_FFFF
 			if cur_x != cx || cur_y != cy {
-				fmt.sbprintf(builder, "\x1b[%d;%dH", cy + 1, cx + 1)
+				strings.write_string(builder, "\x1b[")
+				write_uint(builder, cy + 1)
+				strings.write_byte(builder, ';')
+				write_uint(builder, cx + 1)
+				strings.write_byte(builder, 'H')
 				cur_x, cur_y = cx, cy
 			}
 			if bits != 0 && fg != last_fg {
-				fmt.sbprintf(
-					builder,
-					"\x1b[38;2;%d;%d;%dm",
-					(fg >> 16) & 0xFF,
-					(fg >> 8) & 0xFF,
-					fg & 0xFF,
-				)
+				write_color(builder, "\x1b[38;2;", fg)
 				last_fg = fg
 			}
 			if bg != last_bg {
-				fmt.sbprintf(
-					builder,
-					"\x1b[48;2;%d;%d;%dm",
-					(bg >> 16) & 0xFF,
-					(bg >> 8) & 0xFF,
-					bg & 0xFF,
-				)
+				write_color(builder, "\x1b[48;2;", bg)
 				last_bg = bg
 			}
 			if mode == .Braille {

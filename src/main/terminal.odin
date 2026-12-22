@@ -361,6 +361,7 @@ run_terminal :: proc(
 				cell_aspect,
 				input_state.glyphs,
 				&builder,
+				&scene.tile_renderer.state.executor,
 			)
 		} else {
 			origin_c, origin_r, used_c, used_r := presenter.presenter_fit(

@@ -20,14 +20,25 @@ encode_fb_png :: proc(
 
 	pixels := make([dynamic]byte, 0, px_w * px_h * 4, allocator)
 	defer delete(pixels)
-	for dy in 0 ..< px_h {
-		fy0 := f32(dy) * f32(fb.height) / f32(px_h)
-		fy1 := f32(dy + 1) * f32(fb.height) / f32(px_h)
-		for dx in 0 ..< px_w {
-			fx0 := f32(dx) * f32(fb.width) / f32(px_w)
-			fx1 := f32(dx + 1) * f32(fb.width) / f32(px_w)
-			rgb := box_average_frac(fb, fx0, fy0, fx1, fy1)
-			append(&pixels, u8((rgb >> 16) & 0xFF), u8((rgb >> 8) & 0xFF), u8(rgb & 0xFF), 255)
+	if px_w == fb.width && px_h == fb.height {
+		// 1:1: the box filter would reproduce every pixel.
+		resize(&pixels, px_w * px_h * 4)
+		for color, i in fb.color {
+			pixels[i * 4] = u8(color >> 16)
+			pixels[i * 4 + 1] = u8(color >> 8)
+			pixels[i * 4 + 2] = u8(color)
+			pixels[i * 4 + 3] = 255
+		}
+	} else {
+		for dy in 0 ..< px_h {
+			fy0 := f32(dy) * f32(fb.height) / f32(px_h)
+			fy1 := f32(dy + 1) * f32(fb.height) / f32(px_h)
+			for dx in 0 ..< px_w {
+				fx0 := f32(dx) * f32(fb.width) / f32(px_w)
+				fx1 := f32(dx + 1) * f32(fb.width) / f32(px_w)
+				rgb := box_average_frac(fb, fx0, fy0, fx1, fy1)
+				append(&pixels, u8((rgb >> 16) & 0xFF), u8((rgb >> 8) & 0xFF), u8(rgb & 0xFF), 255)
+			}
 		}
 	}
 

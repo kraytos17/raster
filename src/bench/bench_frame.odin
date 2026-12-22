@@ -288,6 +288,7 @@ run_present :: proc(args: []string) {
 	samples := make([]f64, reps)
 	defer delete(samples)
 	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
+	executor := &scene.renderer.state.executor
 	for encoder in Present_Encoder {
 		for i in 0 ..< reps {
 			presenter.presenter_reset(&pres)
@@ -295,11 +296,11 @@ run_present :: proc(args: []string) {
 			start := time.tick_now()
 			switch encoder {
 			case .Cells_Quadrant:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Quadrant, &builder)
+				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Quadrant, &builder, executor)
 			case .Cells_Half:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Half, &builder)
+				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Half, &builder, executor)
 			case .Cells_Braille:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Braille, &builder)
+				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Braille, &builder, executor)
 			case .Kitty:
 				png, ok := presenter.encode_fb_png(&fb, width, height)
 				if !ok {
