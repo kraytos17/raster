@@ -369,7 +369,7 @@ run_terminal :: proc(
 		}
 		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 {
 			// Poll floor keeps an uncapped idle loop from spinning.
-			idle_interval := max(frame_interval, 16 * time.Millisecond)
+			idle_interval := max(frame_interval, 4 * time.Millisecond)
 			elapsed := time.since(frame_start)
 			if elapsed < idle_interval {
 				time.sleep(idle_interval - elapsed)
