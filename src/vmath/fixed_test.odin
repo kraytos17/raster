@@ -14,22 +14,24 @@ test_fixed_point_conversion_and_pixel_centers :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_round_half_even_matches_nearbyint :: proc(t: ^testing.T) {
-	// Exact halves round to even; non-halves round normally.
-	testing.expect_value(t, round_half_even(0.5), f32(0))
-	testing.expect_value(t, round_half_even(1.5), f32(2))
-	testing.expect_value(t, round_half_even(2.5), f32(2))
-	testing.expect_value(t, round_half_even(3.5), f32(4))
-	testing.expect_value(t, round_half_even(-0.5), f32(-0.0))
-	testing.expect_value(t, round_half_even(-2.5), f32(-2.0))
-	testing.expect_value(t, round_half_even(-3.5), f32(-4.0))
-	testing.expect_value(t, round_half_even(2.3), f32(2))
-	testing.expect_value(t, round_half_even(2.7), f32(3))
-	testing.expect_value(t, round_half_even(-2.7), f32(-3.0))
-	testing.expect_value(t, round_half_even(0.0), f32(0))
-	// Magnitudes at and past 2^23 have no fractional bits.
-	testing.expect_value(t, round_half_even(8388608.0), f32(8388608.0))
-	testing.expect_value(t, round_half_even(-8388609.0), f32(-8388609.0))
+test_fixed_point_rounding_ties_to_even_and_saturates :: proc(t: ^testing.T) {
+	// Sixteenths of these values: exact halves round to even.
+	cases := [?][2]f32 {
+		{0.5, 0},
+		{1.5, 2},
+		{2.5, 2},
+		{3.5, 4},
+		{-0.5, 0},
+		{-2.5, -2},
+		{-3.5, -4},
+		{2.3, 2},
+		{2.7, 3},
+		{-2.7, -3},
+	}
+	for c in cases {
+		testing.expect_value(t, to_fixed(c.x / 16), i32(c.y))
+	}
+	testing.expect_value(t, to_fixed(8388608.0), i32(134217728))
 	// Out-of-range and NaN inputs convert to INT32_MIN like cvttps.
 	testing.expect_value(t, to_fixed(1e30), min(i32))
 	testing.expect_value(t, to_fixed(-1e30), min(i32))
