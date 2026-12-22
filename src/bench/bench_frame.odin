@@ -12,7 +12,6 @@ import "src:memory/texture"
 import "src:presenter"
 import "src:render"
 import cam "src:render/camera"
-import "src:render/floor"
 import "src:render/tiled"
 
 // The app's frame path (HDR framebuffer, PBR, tonemap), headless.
@@ -25,8 +24,6 @@ App_Bench_Scene :: struct {
 	white:     texture.Texture2D,
 	lights:    [dynamic]gltf.Light,
 	renderer:  tiled.Tile_Renderer,
-	shadow:    floor.Shadow_Map,
-	prepared:  [dynamic]floor.Prepared_Triangle,
 	camera:    cam.FREE_LOOK_CAMERA,
 }
 
@@ -36,7 +33,6 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	if !tiled.tile_renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
-	scene.shadow = floor.shadow_map_init()
 	if !scene.use_gltf {
 		mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		image, image_err := assets.load_tga("assets/textures/pbr_base.tga")
@@ -49,6 +45,9 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 			bench_fail("texture setup failed")
 		}
 		scene.mesh, scene.tex = mesh, tex
+		if !render.obj_scene_prepare(&scene.renderer, &scene.mesh) {
+			bench_fail("shadow map setup failed")
+		}
 		scene.camera = {
 			position = {0.1, -0.2, 3.5},
 			yaw      = 0.07,
@@ -95,8 +94,6 @@ app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 		texture.destroy(&scene.tex)
 	}
 	delete(scene.lights)
-	delete(scene.prepared)
-	floor.shadow_map_destroy(&scene.shadow)
 	tiled.tile_renderer_destroy(&scene.renderer)
 }
 
@@ -124,15 +121,7 @@ app_scene_draw :: proc(
 		)
 	} else {
 		start := time.tick_now()
-		ok = render.scene_diffuse(
-			fb,
-			&scene.mesh,
-			&scene.tex,
-			scene.camera,
-			&scene.shadow,
-			&scene.prepared,
-			true,
-		)
+		ok = render.render_obj_frame(fb, &scene.mesh, &scene.tex, &scene.renderer, scene.camera)
 		timings.draw_ms = time.duration_milliseconds(time.tick_since(start))
 	}
 	if !ok {

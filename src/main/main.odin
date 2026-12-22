@@ -11,7 +11,6 @@ import "src:memory/texture"
 import "src:presenter"
 import "src:render"
 import cam "src:render/camera"
-import "src:render/floor"
 import "src:render/tiled"
 import "src:vmath"
 import "vendor:sdl3"
@@ -28,8 +27,6 @@ App_Scene :: struct {
 	submeshes:     ^[dynamic]gltf.Submesh,
 	white:         ^texture.Texture2D,
 	tile_renderer: ^tiled.Tile_Renderer,
-	shadow:        ^floor.Shadow_Map,
-	prepared:      ^[dynamic]floor.Prepared_Triangle,
 	use_gltf:      bool,
 	anim_time:     f32,
 	anim_index:    int,
@@ -91,15 +88,7 @@ render_app_scene :: proc(
 		scene.anim_count = anim_count
 		return ok
 	}
-	return render.scene_diffuse(
-		fb,
-		scene.mesh,
-		scene.tex,
-		camera,
-		scene.shadow,
-		scene.prepared,
-		true,
-	)
+	return render.render_obj_frame(fb, scene.mesh, scene.tex, scene.tile_renderer, camera)
 }
 
 @(private)
@@ -377,6 +366,10 @@ main :: proc() {
 			return
 		}
 		tex = loaded_tex
+		if !render.obj_scene_prepare(&tile_renderer, &mesh) {
+			fmt.eprintln("raster-odin: shadow map setup failed")
+			return
+		}
 	}
 	defer if options.gltf_path != "" {
 		gltf.destroy_submeshes(&submeshes)
@@ -397,19 +390,12 @@ main :: proc() {
 	}
 
 	defer memory.framebuffer_destroy(&fb)
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-
-	prepared: [dynamic]floor.Prepared_Triangle
-	defer delete(prepared)
 	scene := App_Scene {
 		mesh          = &mesh,
 		tex           = &tex,
 		submeshes     = &submeshes,
 		white         = &white,
 		tile_renderer = &tile_renderer,
-		shadow        = &shadow,
-		prepared      = &prepared,
 		use_gltf      = options.gltf_path != "",
 		lights        = lights,
 		variant_index = variant_index,

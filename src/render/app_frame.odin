@@ -232,3 +232,38 @@ render_gltf_frame :: proc(
 	}
 	return anim_count, true
 }
+
+// Renders the OBJ scene's shadow map, which stays valid while the mesh and the
+// fixed sun do not change.
+obj_scene_prepare :: proc(renderer: ^tiled.Tile_Renderer, mesh: ^assets.Mesh) -> bool {
+	return tiled.shadow_map_tiled(
+		&renderer.state.shadow_map,
+		tiled.scene_light_view_projection(),
+		mesh,
+		&renderer.state,
+	)
+}
+
+// Draws the OBJ scene with the shadow map from obj_scene_prepare.
+render_obj_frame :: proc(
+	fb: ^memory.Framebuffer,
+	mesh: ^assets.Mesh,
+	tex: ^texture.Texture2D,
+	renderer: ^tiled.Tile_Renderer,
+	cam: camera.FREE_LOOK_CAMERA,
+) -> bool {
+	textures := tiled.Pbr_Scene_Textures {
+		base = tex,
+	}
+	return tiled.scene_tiled(
+		fb,
+		mesh,
+		&textures,
+		{},
+		cam,
+		&renderer.state,
+		true,
+		.Diffuse,
+		shadows_pre_rendered = true,
+	)
+}
