@@ -476,6 +476,18 @@ under the pre-set ≤8% gate. All eight HDR-off checksums still equal the
 pinned table with deferred on and off; HDR-on `full` remains
 `f1416264edd086c1` in both modes; `scene-cull` counters unchanged.
 
+Since the tiled pass batches all draws, Hi-Z is off by default
+(`use_hierarchical_z = false`; bench opts in with `RASTER_HIZ=1`): skipping
+it gave the lowest sum of `bench frame` medians (640x480, 8 workers) over
+Duck, DamagedHelmet, BrainStem, Lantern and VertexColorTest, ahead of
+enabling it for bins of at least 0, 8, 32 or 128 triangles (52.9 ms against
+55.6–60.4 ms).
+
+`depth_hierarchy_min_rect` skipped rows below narrower nodes and could cull
+visible triangles (BrainStem differed from a Hi-Z-off render). With that
+fixed, Hi-Z on and off match on every model measured above; the medians
+predate the fix, which only makes Hi-Z cull less.
+
 ## HDR pipeline (float buffer, ACES at present)
 
 Store kernels optionally write unclamped linear RGB into

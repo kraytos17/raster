@@ -12,8 +12,8 @@ import "src:render/tiled"
 
 @(private)
 bench_hierarchical_z_enabled :: proc() -> bool {
-	_, disabled := os.lookup_env_alloc("RASTER_NO_HIZ", context.temp_allocator)
-	return !disabled
+	_, enabled := os.lookup_env_alloc("RASTER_HIZ", context.temp_allocator)
+	return enabled
 }
 
 @(private)
