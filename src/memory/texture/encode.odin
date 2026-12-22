@@ -53,8 +53,6 @@ encode_srgb_byte :: #force_inline proc(linear: f32) -> u32 {
 	bits := transmute(u32)linear
 	bucket := int(bits >> SHIFT) - int(FIRST_BUCKET)
 	byte := u32(bucket_byte[bucket]) if bucket >= 0 else 0
-	for linear >= srgb_thresholds[byte + 1] {
-		byte += 1
-	}
-	return byte
+	// A bucket spans less than one output byte, so one step is enough.
+	return byte + u32(linear >= srgb_thresholds[byte + 1])
 }
