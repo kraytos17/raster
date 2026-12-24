@@ -67,12 +67,16 @@ bind_submesh_textures :: proc(
 	}
 }
 
+// Environment that lights glTF scenes, relative to the repository root.
+ENVIRONMENT_PATH :: "assets/textures/pbr_env.ibl"
+
 // Caller-owned state of one glTF frame.
 Gltf_Frame :: struct {
 	submeshes:     ^[dynamic]gltf.Submesh,
 	white:         ^texture.Texture2D,
 	lights:        []gltf.Light,
 	renderer:      ^tiled.Tile_Renderer,
+	environment:   ^assets.Ibl_Environment, // nil = flat ambient
 	variant_index: int,
 	anim_time:     f32,
 	anim_index:    int,
@@ -91,6 +95,25 @@ lap_ms :: proc(tick: ^time.Tick) -> f64 {
 	elapsed := time.duration_milliseconds(time.tick_diff(tick^, now))
 	tick^ = now
 	return elapsed
+}
+
+@(private = "file")
+submesh_draw :: proc(
+	frame: Gltf_Frame,
+	sub: ^gltf.Submesh,
+	material: ^assets.Loaded_Pbr_Material,
+) -> tiled.Frame_Draw {
+	draw := tiled.Frame_Draw {
+		mesh     = &sub.mesh,
+		material = material.factors,
+	}
+
+	bind_submesh_textures(material, &draw.textures, frame.white, frame.lights)
+	if frame.environment != nil {
+		draw.textures.environment = frame.environment
+		draw.material.env_specular_scale = 1
+	}
+	return draw
 }
 
 // Animates, shadows (only when animated; the static map is rendered at load)
@@ -162,13 +185,7 @@ render_gltf_frame :: proc(
 				continue
 			}
 
-			draw := tiled.Frame_Draw {
-				mesh     = &sub.mesh,
-				material = active_material.factors,
-			}
-
-			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
-			append(&draws, draw)
+			append(&draws, submesh_draw(frame, sub, active_material))
 		}
 	}
 	if !tiled.scene_tiled_draws(fb, draws[:], cam, &frame.renderer.state, true, .Pbr, true) {
@@ -191,12 +208,7 @@ render_gltf_frame :: proc(
 				continue
 			}
 
-			draw := tiled.Frame_Draw {
-				mesh     = &sub.mesh,
-				material = active_material.factors,
-			}
-
-			bind_submesh_textures(active_material, &draw.textures, frame.white, frame.lights)
+			draw := submesh_draw(frame, sub, active_material)
 			if trans_ok {
 				draw.textures.transmission = (^texture.Texture2D)(rawptr(&trans_tex))
 			}

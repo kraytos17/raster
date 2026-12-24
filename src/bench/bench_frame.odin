@@ -17,14 +17,15 @@ import "src:render/tiled"
 // The app's frame path (HDR framebuffer, PBR, tonemap), headless.
 @(private = "file")
 App_Bench_Scene :: struct {
-	use_gltf:  bool,
-	mesh:      assets.Mesh,
-	tex:       texture.Texture2D,
-	submeshes: [dynamic]gltf.Submesh,
-	white:     texture.Texture2D,
-	lights:    [dynamic]gltf.Light,
-	renderer:  tiled.Tile_Renderer,
-	camera:    cam.FREE_LOOK_CAMERA,
+	use_gltf:    bool,
+	mesh:        assets.Mesh,
+	tex:         texture.Texture2D,
+	submeshes:   [dynamic]gltf.Submesh,
+	white:       texture.Texture2D,
+	lights:      [dynamic]gltf.Light,
+	environment: assets.Ibl_Environment,
+	renderer:    tiled.Tile_Renderer,
+	camera:      cam.FREE_LOOK_CAMERA,
 }
 
 @(private = "file")
@@ -66,6 +67,12 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		bench_fail(fmt.tprintf("could not load %s: %v", path, load_err))
 	}
 
+	environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
+	if environment_err != .None {
+		bench_fail(fmt.tprintf("could not load %s: %v", render.ENVIRONMENT_PATH, environment_err))
+	}
+
+	scene.environment = environment
 	scene.submeshes, scene.white = submeshes, white
 	sun_toward, _, _ := tiled.authored_sun(scene.lights[:])
 	if !tiled.shadow_map_tiled_multi(
@@ -93,6 +100,7 @@ app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 	if scene.use_gltf {
 		gltf.destroy_submeshes(&scene.submeshes)
 		texture.destroy(&scene.white)
+		assets.ibl_environment_destroy(&scene.environment)
 	} else {
 		assets.mesh_destroy(&scene.mesh)
 		texture.destroy(&scene.tex)
@@ -118,6 +126,7 @@ app_scene_draw :: proc(
 				white = &scene.white,
 				lights = scene.lights[:],
 				renderer = &scene.renderer,
+				environment = &scene.environment,
 				variant_index = -1,
 				anim_time = anim_time,
 			},

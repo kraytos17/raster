@@ -27,6 +27,7 @@ App_Scene :: struct {
 	submeshes:     ^[dynamic]gltf.Submesh,
 	white:         ^texture.Texture2D,
 	tile_renderer: ^tiled.Tile_Renderer,
+	environment:   ^assets.Ibl_Environment, // nil = flat ambient
 	use_gltf:      bool,
 	anim_time:     f32,
 	anim_index:    int,
@@ -79,6 +80,7 @@ render_app_scene :: proc(
 				white = scene.white,
 				lights = scene.lights[:],
 				renderer = scene.tile_renderer,
+				environment = scene.environment,
 				variant_index = scene.variant_index,
 				anim_time = scene.anim_time,
 				anim_index = scene.anim_index,
@@ -310,6 +312,12 @@ main :: proc() {
 	tex: texture.Texture2D
 	white: texture.Texture2D
 	image_pixels: []u32
+	environment: assets.Ibl_Environment
+	has_environment := false
+	defer if has_environment {
+		assets.ibl_environment_destroy(&environment)
+	}
+
 	tile_renderer: tiled.Tile_Renderer
 	camera := cam.FREE_LOOK_CAMERA {
 		position = {0.1, -0.2, 3.5},
@@ -336,6 +344,16 @@ main :: proc() {
 			return
 		}
 		variant_index = loaded_variant_index
+		loaded_environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
+		if environment_err == .None {
+			environment, has_environment = loaded_environment, true
+		} else {
+			fmt.eprintfln(
+				"raster-odin: environment lighting off, could not load %s: %v",
+				render.ENVIRONMENT_PATH,
+				environment_err,
+			)
+		}
 	} else {
 		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		if mesh_err != .None {
@@ -396,6 +414,7 @@ main :: proc() {
 		submeshes     = &submeshes,
 		white         = &white,
 		tile_renderer = &tile_renderer,
+		environment   = &environment if has_environment else nil,
 		use_gltf      = options.gltf_path != "",
 		lights        = lights,
 		variant_index = variant_index,

@@ -289,6 +289,17 @@ load_ibl_environment_buffer :: proc(
 	return Ibl_Environment{irradiance = irradiance, specular = specular}, .None
 }
 
+// Loads an environment manifest; image paths resolve from its directory.
+load_ibl_environment :: proc(manifest_path: string) -> (env: Ibl_Environment, err: Asset_Error) {
+	contents, read_err := os.read_entire_file(manifest_path, context.allocator)
+	if read_err != nil {
+		return {}, .FileNotFound
+	}
+
+	defer delete(contents)
+	return load_ibl_environment_buffer(string(contents), filepath.dir(manifest_path))
+}
+
 @(private = "file")
 fail_ibl :: proc(irradiance: ^texture.Texture2D, err: Asset_Error) -> Asset_Error {
 	texture.destroy(irradiance)
@@ -391,14 +402,7 @@ load_pbr_material_buffer :: proc(
 
 			defer delete(path)
 			if key == "ibl_manifest" {
-				contents, read_err := os.read_entire_file(path, context.allocator)
-				if read_err != nil {
-					loaded_pbr_material_destroy(&material)
-					return {}, .FileNotFound
-				}
-
-				defer delete(contents)
-				env, env_err := load_ibl_environment_buffer(string(contents), filepath.dir(path))
+				env, env_err := load_ibl_environment(path)
 				if env_err != .None {
 					loaded_pbr_material_destroy(&material)
 					return {}, env_err
