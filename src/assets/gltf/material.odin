@@ -300,9 +300,9 @@ resolve_texture_sampler :: proc(
 		case 9984:
 			state.min_filter = .Nearest_Mipmap_Nearest
 		case 9985:
-			state.min_filter = .Nearest_Mipmap_Linear
-		case 9986:
 			state.min_filter = .Linear_Mipmap_Nearest
+		case 9986:
+			state.min_filter = .Nearest_Mipmap_Linear
 		case 9987:
 			state.min_filter = .Linear_Mipmap_Linear
 		case:

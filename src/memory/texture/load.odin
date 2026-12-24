@@ -51,8 +51,8 @@ Min_Filter :: enum u8 {
 	Nearest, // 9728
 	Linear, // 9729
 	Nearest_Mipmap_Nearest, // 9984
-	Nearest_Mipmap_Linear, // 9985
-	Linear_Mipmap_Nearest, // 9986
+	Linear_Mipmap_Nearest, // 9985
+	Nearest_Mipmap_Linear, // 9986
 }
 
 Texture2D :: struct {

@@ -268,6 +268,24 @@ test_gltf_sampler_filter_modes :: proc(t: ^testing.T) {
 		texture.Min_Filter.Nearest_Mipmap_Nearest,
 	)
 
+	// Names as in the glTF specification.
+	MIXED :: [?]struct {
+		value:    string,
+		expected: texture.Min_Filter,
+	}{{"9985", .Linear_Mipmap_Nearest}, {"9986", .Nearest_Mipmap_Linear}}
+	for mode in MIXED {
+		mode_glb := build_glb(strings_replace(plain, "9984", mode.value), bin)
+		defer delete(mode_glb)
+		mode_submeshes, mode_err := parse_bytes(mode_glb, ".")
+		testing.expect_value(t, mode_err, assets.Asset_Error.None)
+		defer destroy_submeshes(&mode_submeshes)
+		testing.expect_value(
+			t,
+			mode_submeshes[0].material.base_color_texture.min_filter,
+			mode.expected,
+		)
+	}
+
 	bad_mag := strings_replace(plain, `"magFilter":9728`, `"magFilter":9999`)
 	bad_glb := build_glb(bad_mag, bin)
 	defer delete(bad_glb)
