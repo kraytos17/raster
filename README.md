@@ -28,6 +28,9 @@ remaining C++ gaps: none.
 - **CPU:** x86-64-v3 (AVX2; Haswell or newer).
 - **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
   `--fps N` (default 60, `0` = uncapped).
+- **Render size:** `--size WIDTHxHEIGHT` sets the window size (default 640x480).
+  Slow frames render smaller, down to half size per axis, and return to full
+  size when the view is still; `--fixed-resolution` turns that off.
 - **Optional:** `just`, a C compiler for Odin's LLVM backend is bundled.
 
 ## Building & Running

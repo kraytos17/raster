@@ -220,6 +220,34 @@ test_presenter_render_size_fills_grid_and_caps_pixels :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_encode_frame_reduced_size_keeps_layout :: proc(t: ^testing.T) {
+	fb := make_test_fb(t, 400, 320)
+	defer memory.framebuffer_destroy(&fb)
+	for &pixel in fb.color {
+		pixel = 0xFF336699
+	}
+
+	view := memory.framebuffer_view(&fb, 200, 160)
+	for mode in Glyph_Mode {
+		full, reduced := presenter_init(), presenter_init()
+		defer presenter_destroy(&full)
+		defer presenter_destroy(&reduced)
+		full_builder, reduced_builder := strings.builder_make(), strings.builder_make()
+		defer strings.builder_destroy(&full_builder)
+		defer strings.builder_destroy(&reduced_builder)
+		encode_frame(&full, &fb, 100, 41, 2, mode, &full_builder)
+		encode_frame(&reduced, &view, 100, 41, 2, mode, &reduced_builder, nil, 400, 320)
+		testing.expect(t, strings.builder_len(full_builder) > 0, "frame encoded")
+		testing.expectf(
+			t,
+			strings.to_string(full_builder) == strings.to_string(reduced_builder),
+			"%v layout differs",
+			mode,
+		)
+	}
+}
+
+@(test)
 test_encode_frame_braille_full_block :: proc(t: ^testing.T) {
 	fb := make_test_fb(t, 2, 4)
 	defer memory.framebuffer_destroy(&fb)

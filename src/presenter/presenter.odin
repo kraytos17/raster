@@ -448,7 +448,8 @@ box_average_frac :: proc(fb: ^memory.Framebuffer, fx0, fy0, fx1, fy1: f32) -> u3
 // letterboxed with the framebuffer corner color, and downscaled by
 // linear-light box averaging. Only cells whose glyph/colors changed since
 // the previous encode are emitted (with explicit cursor moves); an
-// unchanged frame appends nothing.
+// unchanged frame appends nothing. A reduced-size `fb` passes the full size as
+// `fit_width` and `fit_height`, so rounding never shifts the image.
 encode_frame :: proc(
 	p: ^Presenter,
 	fb: ^memory.Framebuffer,
@@ -457,6 +458,8 @@ encode_frame :: proc(
 	mode: Glyph_Mode,
 	builder: ^strings.Builder,
 	executor: ^tiled.Tile_Executor = nil,
+	fit_width := 0,
+	fit_height := 0,
 ) {
 	if fb.width < 1 || fb.height < 1 || len(fb.color) == 0 {
 		return
@@ -489,8 +492,8 @@ encode_frame :: proc(
 	}
 
 	origin_x, origin_y, used_w, used_h := presenter_fit(
-		fb.width,
-		fb.height,
+		fit_width if fit_width > 0 else fb.width,
+		fit_height if fit_height > 0 else fb.height,
 		cols,
 		rows,
 		r,

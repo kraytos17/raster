@@ -265,6 +265,7 @@ run_terminal :: proc(
 	initial_camera: cam.FREE_LOOK_CAMERA,
 	frame_limit: int,
 	fps: int,
+	fixed_size: bool,
 	initial_glyphs: presenter.Glyph_Mode,
 	protocol_override: string,
 ) {
@@ -306,6 +307,11 @@ run_terminal :: proc(
 	sixel := presenter.sixel_state_init()
 	defer presenter.sixel_state_destroy(sixel)
 
+	// A sixel image is drawn pixel for pixel, so a smaller frame would shrink it.
+	scaler := render.resolution_scaler_init(fps, !fixed_size && protocol != .Sixel)
+	drawn_size: [2]int
+	lowest: [2]int
+
 	image_sent := false
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
@@ -322,6 +328,7 @@ run_terminal :: proc(
 	presented := 0
 	loop_start := time.tick_now()
 	rendered_at := loop_start
+	moved_at := loop_start
 	for input_state.running {
 		// Nothing in temp storage survives an iteration.
 		defer free_all(context.temp_allocator)
@@ -362,12 +369,18 @@ run_terminal :: proc(
 			}
 
 			input_state.dirty = true
+			scaler.sample_count = 0
 			if grid_changed {
 				presenter.presenter_reset(&pres)
 				write_all_string("\x1b[2J")
 			}
 		}
-		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 {
+		still :=
+			!input_state.dirty &&
+			scene.anim_count == 0 &&
+			time.tick_since(moved_at) >= render.RESOLUTION_STILL_DELAY
+		refine := still && drawn_size != {fb.width, fb.height}
+		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 && !refine {
 			// Poll floor keeps an uncapped idle loop from spinning.
 			idle_interval := max(frame_interval, 4 * time.Millisecond)
 			elapsed := time.since(frame_start)
@@ -381,12 +394,22 @@ run_terminal :: proc(
 		frame_dt := time.duration_seconds(time.tick_diff(rendered_at, now))
 		rendered_at = now
 		scene.anim_time += f32(min(frame_dt, MAX_FRAME_DT))
-		if !render_app_scene(scene, fb, input_state.camera) {
+		if input_state.dirty {
+			moved_at = now
+		}
+
+		width, height := render.resolution_scaler_extent(&scaler, fb.width, fb.height, still)
+		frame := memory.framebuffer_view(fb, width, height)
+		drawn_size = {width, height}
+		if presented == 0 || width * height < lowest.x * lowest.y {
+			lowest = drawn_size
+		}
+		if !render_app_scene(scene, &frame, input_state.camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
 		}
 
-		tiled.present_tonemap_tiled(fb, scene.tile_renderer)
+		tiled.present_tonemap_tiled(&frame, scene.tile_renderer)
 		strings.builder_reset(&builder)
 		if sync_output {
 			strings.write_string(&builder, "\x1b[?2026h")
@@ -396,13 +419,15 @@ run_terminal :: proc(
 		if protocol == .Unicode {
 			presenter.encode_frame(
 				&pres,
-				fb,
+				&frame,
 				cols,
 				rows,
 				cell_aspect,
 				input_state.glyphs,
 				&builder,
 				&scene.tile_renderer.state.executor,
+				fb.width,
+				fb.height,
 			)
 		} else {
 			origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
@@ -425,9 +450,9 @@ run_terminal :: proc(
 					encoded_image = presenter.kitty_shm_encode_frame(
 						&builder,
 						&shm,
-						fb.color,
-						fb.width,
-						fb.height,
+						frame.color,
+						frame.width,
+						frame.height,
 						used_c,
 						used_r,
 						origin_c,
@@ -439,7 +464,7 @@ run_terminal :: proc(
 				if encoded_image {
 					break
 				}
-				png_bytes, png_ok := presenter.encode_fb_png(fb, fb.width, fb.height)
+				png_bytes, png_ok := presenter.encode_fb_png(&frame, frame.width, frame.height)
 				if png_ok {
 					if image_sent {
 						presenter.kitty_delete_frame(&builder, 1)
@@ -449,8 +474,8 @@ run_terminal :: proc(
 						&builder,
 						png_bytes[:],
 						1,
-						fb.width,
-						fb.height,
+						frame.width,
+						frame.height,
 						used_c,
 						used_r,
 						origin_c,
@@ -462,7 +487,7 @@ run_terminal :: proc(
 					encoded_image = true
 				}
 			case .ITerm2:
-				png_bytes, png_ok := presenter.encode_fb_png(fb, fb.width, fb.height)
+				png_bytes, png_ok := presenter.encode_fb_png(&frame, frame.width, frame.height)
 				if png_ok {
 					presenter.iterm2_encode_frame(
 						&builder,
@@ -480,9 +505,9 @@ run_terminal :: proc(
 				fmt.sbprintf(&builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
 				encoded_image = presenter.sixel_encode_frame(
 					&builder,
-					fb,
-					fb.width,
-					fb.height,
+					&frame,
+					frame.width,
+					frame.height,
 					sixel,
 					&scene.tile_renderer.state.executor,
 				)
@@ -491,15 +516,22 @@ run_terminal :: proc(
 			if !encoded_image {
 				presenter.encode_frame(
 					&pres,
-					fb,
+					&frame,
 					cols,
 					rows,
 					cell_aspect,
 					input_state.glyphs,
 					&builder,
 					&scene.tile_renderer.state.executor,
+					fb.width,
+					fb.height,
 				)
 			}
+		}
+		// Writing is left out of the cost: a slow terminal is not a slow frame.
+		if !still {
+			cost_ms := time.duration_milliseconds(time.tick_since(now))
+			render.resolution_scaler_record(&scaler, cost_ms)
 		}
 		if wrap_tmux {
 			presenter.tmux_wrap(&builder, wrap_start)
@@ -520,8 +552,10 @@ run_terminal :: proc(
 	}
 	seconds := time.duration_seconds(time.tick_since(loop_start))
 	fmt.eprintfln(
-		"raster-odin: presented %d frames (%.1f fps)",
+		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
 		presented,
 		f64(presented) / max(seconds, 1e-9),
+		lowest.x,
+		lowest.y,
 	)
 }

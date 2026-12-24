@@ -474,6 +474,7 @@ main :: proc() {
 			camera,
 			options.frame_limit,
 			options.fps,
+			options.fixed_size,
 			options.glyphs,
 			options.term_protocol,
 		)
