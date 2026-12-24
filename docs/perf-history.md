@@ -715,3 +715,28 @@ alternating `bench frame` runs with 8 workers and soft shadows, in ms:
 
 Serial `pbr-profile` at 640x480: `full` 48.01 to 42.75, `clearcoat` 53.90 to
 46.85, `sheen` 59.75 to 51.76, `punctual` 52.17 to 44.98.
+
+## Environment lookups and soft shadows four lanes at a time
+
+Output-preserving. `sample_environment4` (`465f9c0`) and
+`soft_shadow_visibility4` (`0461961`) do the setup of a quad in lanes; the
+per-pixel forms are wrappers over them. Medians of 9 alternating `bench frame`
+runs with 8 workers and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 31.92 | 28.53 | 7.54 | 6.75 |
+| Duck | 8.89 | 8.07 | 2.53 | 2.28 |
+| Lantern | 11.60 | 10.89 | 2.67 | 2.56 |
+| Avocado | 25.95 | 23.91 | 5.42 | 5.18 |
+| BoomBox | 28.47 | 26.18 | 7.15 | 6.65 |
+| DamagedHelmet | 31.83 | 29.82 | 8.38 | 8.27 |
+| BrainStem | 29.11 | 27.46 | 13.56 | 12.45 |
+| VertexColorTest | 46.45 | 40.53 | 9.57 | 8.32 |
+
+Serial `pbr-profile` at 640x480: `full` 41.86 to 37.46, `clearcoat` 45.25 to
+39.15, `sheen` 50.69 to 47.15, `punctual` 43.40 to 39.88.
+
+Not kept: applying the horizontal shadow weights once after the rows, with or
+without an early exit for fully lit points. About 1% faster, within noise, and
+it changes one colour byte of `obj` at 1920x1080 by 1.
