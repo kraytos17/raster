@@ -469,26 +469,7 @@ shade_and_store_quad :: proc(
 			1 + (sampled_occlusion[lane].x - 1) * base.occlusion_strength,
 		)
 	}
-	wide_shaded := pbr_core_eligible(shader, base)
-	shaded4: [4]vmath.Vec3
-	material: pbr.Material
-	if wide_shaded {
-		shaded4 = shade_pbr4(
-			shader,
-			base,
-			&surfaces,
-			samples,
-			surf_normals,
-			sun_visibility,
-			irradiance,
-			env_specular,
-			dfg,
-			coat_light,
-			occlusion,
-		)
-	} else {
-		material = base^
-	}
+	material := base^
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
@@ -499,68 +480,91 @@ shade_and_store_quad :: proc(
 			continue
 		}
 
-		shaded := shaded4[lane]
-		if !wide_shaded {
-			apply_surface(&material, surface)
-			shaded = shade_pbr(
-				shader,
-				material,
-				samples[lane].position,
-				surf_normals[lane],
-				samples[lane].tangent,
-				sun_visibility[lane],
-				irradiance[lane],
-				env_specular[lane],
-				dfg[lane],
-				coat_light[lane],
-				occlusion[lane],
-			)
-		}
-		if hdr != nil {
-			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			if base.alpha_mode == .Blend {
-				a := surface.alpha
-				hdr[index] = shaded.x * a + hdr[index] * (1 - a)
-				hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
-				hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
-			} else {
-				hdr[index] = shaded.x
-				hdr[index + 1] = shaded.y
-				hdr[index + 2] = shaded.z
-			}
-			continue
-		}
-
-		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		if base.alpha_mode == .Blend {
-			// Blending needs the unquantized channels.
-			sr := texture.linear_to_srgb(shaded.x) * 255
-			sg := texture.linear_to_srgb(shaded.y) * 255
-			sb := texture.linear_to_srgb(shaded.z) * 255
-			a := surface.alpha
-			dst := color[pixel_index]
-			dr := f32((dst >> 16) & 0xFF)
-			dg := f32((dst >> 8) & 0xFF)
-			db := f32(dst & 0xFF)
-			color[pixel_index] = texture.pack_channels(
-				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
-			)
-		} else {
-			color[pixel_index] =
-				0xFF000000 |
-				texture.encode_srgb_byte(shaded.x) << 16 |
-				texture.encode_srgb_byte(shaded.y) << 8 |
-				texture.encode_srgb_byte(shaded.z)
-		}
+		apply_surface(&material, surface)
+		shaded := shade_pbr(
+			shader,
+			material,
+			samples[lane].position,
+			surf_normals[lane],
+			samples[lane].tangent,
+			sun_visibility[lane],
+			irradiance[lane],
+			env_specular[lane],
+			dfg[lane],
+			coat_light[lane],
+			occlusion[lane],
+		)
+		pixel := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
+		store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded, surface.alpha)
 	}
 }
 
-// Textured PBR store for one 2x2 quad. Lanes run the same scalar
-// arithmetic in the same order as the wide SIMD path in
-// detail::store_shaded_quad, so output is bit-identical: base/MR/normal
-// RGB gathers, tangent-space perturb, per-lane resolve and shadow test,
-// then IBL (irradiance, per-lane-LOD specular, coat lobe) and shade.
+// Writes one shaded pixel to the HDR plane, or encoded to `color` without one.
+@(private)
+store_pbr_pixel :: #force_inline proc(
+	color: []u32,
+	hdr: []f32,
+	pixel: int,
+	mode: pbr.Alpha_Mode,
+	shaded: vmath.Vec3,
+	a: f32,
+) {
+	if hdr != nil {
+		index := pixel * 3
+		if mode == .Blend {
+			hdr[index] = shaded.x * a + hdr[index] * (1 - a)
+			hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
+			hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
+		} else {
+			hdr[index] = shaded.x
+			hdr[index + 1] = shaded.y
+			hdr[index + 2] = shaded.z
+		}
+		return
+	}
+	if mode == .Blend {
+		// Blending needs the unquantized channels.
+		sr := texture.linear_to_srgb(shaded.x) * 255
+		sg := texture.linear_to_srgb(shaded.y) * 255
+		sb := texture.linear_to_srgb(shaded.z) * 255
+		dst := color[pixel]
+		dr := f32((dst >> 16) & 0xFF)
+		dg := f32((dst >> 8) & 0xFF)
+		db := f32(dst & 0xFF)
+		color[pixel] = texture.pack_channels(
+			{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
+		)
+	} else {
+		color[pixel] =
+			0xFF000000 |
+			texture.encode_srgb_byte(shaded.x) << 16 |
+			texture.encode_srgb_byte(shaded.y) << 8 |
+			texture.encode_srgb_byte(shaded.z)
+	}
+}
+
+// Textured PBR store for one 2x2 quad, in SIMD lanes where the material allows.
 store_pbr_quad :: proc(
+	color: []u32,
+	hdr: []f32,
+	width: int,
+	shader: ^Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+	derivatives: texture.Quad_Derivatives,
+	base: ^pbr.Material,
+) {
+	store := store_pbr_quad4 if pbr_core_eligible(shader, base) else store_pbr_quad_scalar
+	store(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives, base)
+}
+
+// Covers every material, one pixel at a time: base/MR/normal RGB gathers,
+// tangent-space perturb, per-lane resolve and shadow test, then IBL
+// (irradiance, per-lane-LOD specular, coat lobe) and shade. The reference for
+// store_pbr_quad4.
+@(private)
+store_pbr_quad_scalar :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,

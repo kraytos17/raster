@@ -2,19 +2,23 @@ package floor
 
 import "core:math"
 import simd "core:simd"
+import "src:memory/texture"
 import "src:pbr"
+import "src:raster"
 import "src:vmath"
 import "src:wide"
 
-// Four-lane transcription of shade_pbr for materials using only the isotropic
-// metallic-roughness model, optionally under sheen and clearcoat. Every
-// operation keeps the scalar order, so each lane is bit-identical to shade_pbr.
-// Unlit, anisotropic, iridescent and transmissive draws stay on shade_pbr.
+// Shades a quad of metallic-roughness pixels, optionally with sheen and
+// clearcoat, staying in SIMD lanes from the texture samples to the framebuffer.
+// Every operation keeps the order of the scalar path (store_pbr_quad_scalar),
+// so each lane is bit-identical to it. Unlit, anisotropic, iridescent and
+// transmissive draws stay on the scalar path.
 
 @(private = "file")
 Vec4x3 :: [3]simd.f32x4
 
-// Whether shade_pbr4 covers every term shade_pbr would evaluate for this draw.
+// Whether store_pbr_quad4 covers every term shade_pbr would evaluate for this
+// draw.
 pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
 	return(
 		!base.unlit &&
@@ -245,89 +249,327 @@ local_light4 :: proc(
 	return out
 }
 
-shade_pbr4 :: proc(
-	shader: ^Shader,
-	base: ^pbr.Material,
-	surfaces: ^[4]Surface,
-	samples: ^[4]Pbr_Sample,
-	surf_normals: [4]vmath.Vec3,
-	sun_visibility: [4]f32,
-	irradiance, env_specular: [4]vmath.Vec3,
-	dfg: [4]vmath.Vec2,
-	coat_light: [4]vmath.Vec3,
-	occlusion: [4]f32,
-) -> (
-	shaded: [4]vmath.Vec3,
-) {
-	one := simd.f32x4(1)
-	base_color, emissive, tint: Vec4x3
-	metallic, roughness, visibility: simd.f32x4
-	{
-		colors, emissions, tints: [4]vmath.Vec3
-		metals, roughs: [4]f32
-		for lane in 0 ..< 4 {
-			surface := &surfaces[lane]
-			colors[lane] = surface.base_color
-			emissions[lane] = surface.emissive
-			factor := surface.specular_factor if surface.specular_factor != 0 else f32(1)
-			cf := surface.specular_color
-			tints[lane] = {
-				factor * (cf.x if cf.x != 0 else f32(1)),
-				factor * (cf.y if cf.y != 0 else f32(1)),
-				factor * (cf.z if cf.z != 0 else f32(1)),
-			}
-			metals[lane] = surface.metallic
-			roughs[lane] = surface.roughness
-		}
-		base_color, emissive, tint = load3(colors), load3(emissions), load3(tints)
-		metallic = simd.from_array(metals)
-		roughness = simd.from_array(roughs)
-		visibility = simd.from_array(sun_visibility)
-	}
+// Texture lookups of one quad. Material textures usually share size and
+// coordinates, hence the cache.
+@(private = "file")
+Quad_Textures :: struct {
+	uvs:         [2][2][4]f32, // u and v of each texture coordinate set
+	derivatives: texture.Quad_Derivatives,
+	footprints:  texture.Footprint_Cache,
+}
 
-	positions, to_eye: [4]vmath.Vec3
+// White where the slot is empty. Inlined, so an empty slot costs one check.
+@(private = "file")
+sample_slot4 :: #force_inline proc(
+	quad: ^Quad_Textures,
+	tex: ^texture.Texture2D,
+	texcoord: int,
+	transform: ^pbr.Uv_Transform,
+) -> Vec4x3 {
+	if tex == nil {
+		return splat3({1, 1, 1})
+	}
+	return sample_bound4(quad, tex, 1 if texcoord == 1 else 0, transform)
+}
+
+@(private = "file")
+sample_bound4 :: #force_no_inline proc(
+	quad: ^Quad_Textures,
+	tex: ^texture.Texture2D,
+	set: int,
+	transform: ^pbr.Uv_Transform,
+) -> Vec4x3 {
+	uv := quad.uvs[set]
+	apply_uv_transform(&uv[0], &uv[1], transform^)
+	return texture.sample_trilinear_rgb4(tex, uv[0], uv[1], quad.derivatives, &quad.footprints)
+}
+
+@(private = "file")
+sample_alpha4 :: proc(
+	quad: ^Quad_Textures,
+	tex: ^texture.Texture2D,
+	texcoord: int,
+	transform: ^pbr.Uv_Transform,
+) -> simd.f32x4 {
+	uv := quad.uvs[1 if texcoord == 1 else 0]
+	apply_uv_transform(&uv[0], &uv[1], transform^)
+	packed := texture.sample_trilinear_quad4(
+		tex,
+		uv[0],
+		uv[1],
+		quad.derivatives,
+		&quad.footprints,
+	)
+	alpha: [4]f32
 	for lane in 0 ..< 4 {
-		positions[lane] = samples[lane].position
-		to_eye[lane] = shader.eye_position - samples[lane].position
+		alpha[lane] = f32(packed[lane] >> 24) / 255
 	}
-	lobe: Lobe4
-	lobe.normal = normalize3(load3(surf_normals))
-	lobe.view = normalize3(load3(to_eye))
-	lobe.no_v = sat4(dot4(lobe.normal, lobe.view))
+	return simd.from_array(alpha)
+}
 
-	metal := sat4(metallic)
+// The normal-mapped normal, not normalized.
+@(private = "file")
+mapped_normal4 :: proc(
+	samples: ^[4]Pbr_Sample,
+	normal, texel: Vec4x3,
+) -> (
+	mapped: Vec4x3,
+) {
+	tangents: [4]vmath.Vec3
+	signs: [4]f32
+	for lane in 0 ..< 4 {
+		tangent := samples[lane].tangent
+		tangents[lane], signs[lane] = {tangent.x, tangent.y, tangent.z}, tangent.w
+	}
+	axis := load3(tangents)
+	one, two := simd.f32x4(1), simd.f32x4(2)
+	mapped.x, mapped.y, mapped.z = wide.perturb_normals4(
+		normal.x,
+		normal.y,
+		normal.z,
+		axis.x,
+		axis.y,
+		axis.z,
+		simd.from_array(signs),
+		texel.x * two - one,
+		texel.y * two - one,
+		texel.z * two - one,
+	)
+	return mapped
+}
+
+// Sun visibility of the visible lanes whose shading normal faces the sun. The
+// others get no sunlight anyway, so their shadow lookup is skipped.
+@(private = "file")
+sun_visibility4 :: proc(
+	shader: ^Shader,
+	samples: ^[4]Pbr_Sample,
+	geometric, mapped, unit: Vec4x3,
+	visible_mask: u32,
+) -> (
+	visibility: [4]f32,
+	any_lit: bool,
+) {
+	no_l := simd.to_array(dot4(unit, splat3(shader.sun_direction)))
+	soft := shader.soft_shadow
+	normals := unload3(normalize3(geometric) if soft != nil else mapped)
+	for lane in 0 ..< 4 {
+		if !(no_l[lane] > 0) || visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+
+		light := samples[lane].light
+		if soft != nil {
+			visibility[lane] = soft_shadow_visibility(
+				soft,
+				light,
+				normals[lane],
+				shader.sun_direction,
+			)
+		} else if shadow_lit(shader, light, normals[lane]) {
+			visibility[lane] = 1
+		}
+		any_lit |= visibility[lane] > 0
+	}
+	return visibility, any_lit
+}
+
+@(private = "file")
+unload3 :: #force_inline proc(v: Vec4x3) -> (lanes: [4]vmath.Vec3) {
+	x, y, z := simd.to_array(v.x), simd.to_array(v.y), simd.to_array(v.z)
+	for lane in 0 ..< 4 {
+		lanes[lane] = {x[lane], y[lane], z[lane]}
+	}
+	return lanes
+}
+
+@(private = "file")
+sample_environment4 :: #force_inline proc(
+	environment: ^texture.Environment_Map,
+	u, v, lod: simd.f32x4,
+) -> Vec4x3 {
+	return load3(
+		texture.sample_environment_quad4(
+			environment,
+			simd.to_array(u),
+			simd.to_array(v),
+			simd.to_array(lod),
+		),
+	)
+}
+
+// Prefiltered environment light times the split-sum specular response.
+@(private = "file")
+split_sum4 :: #force_inline proc(
+	environment, f0: Vec4x3,
+	dfg_x, dfg_y, scale: simd.f32x4,
+) -> (
+	specular: Vec4x3,
+) {
+	for c in 0 ..< 3 {
+		specular[c] = environment[c] * (f0[c] * dfg_x + dfg_y) * scale
+	}
+	return specular
+}
+
+@(private)
+store_pbr_quad4 :: proc(
+	color: []u32,
+	hdr: []f32,
+	width: int,
+	shader: ^Shader,
+	quad: ^raster.Quad_Barycentrics,
+	quad_x, quad_y: int,
+	samples: ^[4]Pbr_Sample,
+	derivatives: texture.Quad_Derivatives,
+	base: ^pbr.Material,
+) {
+	zero, one := simd.f32x4(0), simd.f32x4(1)
+	factors := &shader.material
+	normals, positions, vertex_colors: [4]vmath.Vec3
+	textures: Quad_Textures
+	textures.derivatives = derivatives
+	for lane in 0 ..< 4 {
+		sample := &samples[lane]
+		normals[lane], positions[lane] = sample.normal, sample.position
+		vertex_colors[lane] = {sample.color.x, sample.color.y, sample.color.z}
+		textures.uvs[0][0][lane], textures.uvs[0][1][lane] = sample.uv.x, sample.uv.y
+		textures.uvs[1][0][lane], textures.uvs[1][1][lane] = sample.uv1.x, sample.uv1.y
+	}
+
+	geometric, position := load3(normals), load3(positions)
+	mapped := geometric
+	if shader.normal_map != nil {
+		texel := sample_slot4(
+			&textures,
+			shader.normal_map,
+			factors.normal_texcoord,
+			&factors.normal_transform,
+		)
+		mapped = mapped_normal4(samples, geometric, texel)
+	}
+	eye := splat3(shader.eye_position)
+	lobe: Lobe4
+	lobe.normal = normalize3(mapped)
+	lobe.view = normalize3({eye.x - position.x, eye.y - position.y, eye.z - position.z})
+	view_dot := dot4(lobe.normal, lobe.view)
+	lobe.no_v = sat4(view_dot)
+
+	albedo := sample_slot4(
+		&textures,
+		shader.texture,
+		factors.base_texcoord,
+		&factors.base_transform,
+	)
+	metal_rough := sample_slot4(
+		&textures,
+		shader.metallic_roughness_texture,
+		factors.mr_texcoord,
+		&factors.mr_transform,
+	)
+	emissive := sample_slot4(
+		&textures,
+		shader.emissive_texture,
+		factors.emissive_texcoord,
+		&factors.emissive_transform,
+	)
+	occlusion := sample_slot4(
+		&textures,
+		shader.occlusion_texture,
+		factors.occlusion_texcoord,
+		&factors.occlusion_transform,
+	)
+	specular_factor := sample_slot4(
+		&textures,
+		shader.specular_texture,
+		factors.specular_texcoord,
+		&factors.specular_transform,
+	)
+	specular_color := sample_slot4(
+		&textures,
+		shader.specular_color_texture,
+		factors.specular_color_texcoord,
+		&factors.specular_color_transform,
+	)
+	alpha := one
+	if base.alpha_mode != .Opaque {
+		alpha = sample_alpha4(
+			&textures,
+			shader.texture,
+			factors.base_texcoord,
+			&factors.base_transform,
+		)
+	}
+	alpha *= simd.f32x4(base.alpha)
+
+	metal := sat4(simd.f32x4(factors.metallic) * metal_rough.z)
+	roughness := sat4(simd.f32x4(factors.perceptual_roughness) * metal_rough.y)
 	dielectric := one - metal
 	d0 := simd.f32x4(pbr.dielectric_f0(base^))
+	// A zero specular factor or colour means unset.
+	strength := one_if_zero4(sat4(simd.f32x4(base.specular_factor) * specular_factor.z))
+	vertex_color := load3(vertex_colors)
+	base_color: Vec4x3
 	for c in 0 ..< 3 {
+		base_color[c] = sat4(simd.f32x4(factors.base_color[c]) * albedo[c]) * vertex_color[c]
+		emissive[c] *= simd.f32x4(base.emissive[c])
+		tint :=
+			strength *
+			one_if_zero4(simd.f32x4(base.specular_color_factor[c]) * specular_color[c])
 		lobe.diffuse[c] = base_color[c] * dielectric
-		lobe.f0[c] = d0 * dielectric * tint[c] + base_color[c] * metal
+		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
 	}
 	lobe.alpha2 = roughness_alpha2(roughness)
+
+	coat_roughness: simd.f32x4
 	lobe.has_coat = base.clearcoat != 0
 	if lobe.has_coat {
-		coats, coat_roughs: [4]f32
-		for lane in 0 ..< 4 {
-			coats[lane] = surfaces[lane].clearcoat
-			coat_roughs[lane] = surfaces[lane].clearcoat_roughness
-		}
-		lobe.coat = sat4(simd.from_array(coats))
-		lobe.coat_alpha2 = roughness_alpha2(simd.from_array(coat_roughs))
+		coat := sample_slot4(
+			&textures,
+			shader.clearcoat_texture,
+			factors.clearcoat_texcoord,
+			&factors.clearcoat_transform,
+		)
+		rough := sample_slot4(
+			&textures,
+			shader.clearcoat_roughness_texture,
+			factors.coat_rough_texcoord,
+			&factors.coat_rough_transform,
+		)
+		lobe.coat = sat4(simd.f32x4(base.clearcoat) * coat.z)
+		coat_roughness = sat4(simd.f32x4(base.clearcoat_roughness) * rough.y)
+		lobe.coat_alpha2 = roughness_alpha2(coat_roughness)
 	}
-	lobe.has_sheen = base.sheen_color_factor != {}
+
 	sheen: Vec4x3
 	ambient_scaling: simd.f32x4
+	lobe.has_sheen = base.sheen_color_factor != {}
 	if lobe.has_sheen {
-		sheens: [4]vmath.Vec3
-		for lane in 0 ..< 4 {
-			sheens[lane] = surfaces[lane].sheen_color
-			lobe.sheen_rough[lane] = surfaces[lane].sheen_roughness
+		sheen = sample_slot4(
+			&textures,
+			shader.sheen_color_texture,
+			factors.sheen_color_texcoord,
+			&factors.sheen_color_transform,
+		)
+		for c in 0 ..< 3 {
+			sheen[c] *= simd.f32x4(base.sheen_color_factor[c])
 		}
-		sheen = load3(sheens)
+		rough := one
+		if shader.sheen_roughness_texture != nil {
+			rough = sample_alpha4(
+				&textures,
+				shader.sheen_roughness_texture,
+				factors.sheen_roughness_texcoord,
+				&factors.sheen_roughness_transform,
+			)
+		}
+		rough = sat4(simd.f32x4(base.sheen_roughness_factor) * rough)
+		lobe.sheen_rough = simd.to_array(rough)
 		strongest := max3(sheen)
-		lobe.sheened = simd.lanes_gt(strongest, simd.f32x4(0))
+		lobe.sheened = simd.lanes_gt(strongest, zero)
 		lobe.sheen = {sat4(sheen.x), sat4(sheen.y), sat4(sheen.z)}
 		lobe.sheen_max = max3(lobe.sheen)
-		lobe.sheen_energy_v = sheen_energy4(lobe.no_v, simd.from_array(lobe.sheen_rough))
+		lobe.sheen_energy_v = sheen_energy4(lobe.no_v, rough)
 		ambient_scaling = simd.select(
 			lobe.sheened,
 			sat4(one - strongest * lobe.sheen_energy_v),
@@ -335,12 +577,23 @@ shade_pbr4 :: proc(
 		)
 	}
 
-	direct := direct4(
-		&lobe,
-		splat3(shader.sun_direction),
-		splat3(shader.sun_radiance),
-		visibility,
+	direct: Vec4x3
+	visibility, any_lit := sun_visibility4(
+		shader,
+		samples,
+		geometric,
+		mapped,
+		lobe.normal,
+		quad.visible_mask,
 	)
+	if any_lit {
+		direct = direct4(
+			&lobe,
+			splat3(shader.sun_direction),
+			splat3(shader.sun_radiance),
+			simd.from_array(visibility),
+		)
+	}
 	for i in 0 ..< shader.punctual_count {
 		light := &shader.punctual[i]
 		added: Vec4x3
@@ -348,39 +601,84 @@ shade_pbr4 :: proc(
 		case .Directional:
 			added = direct4(&lobe, splat3(-light.direction), splat3(light.radiance), one)
 		case .Point, .Spot:
-			added = local_light4(&lobe, load3(positions), light)
+			added = local_light4(&lobe, position, light)
 		}
 		for c in 0 ..< 3 {
 			direct[c] += added[c]
 		}
 	}
 
-	irradiance4 := load3(irradiance)
-	environment := load3(env_specular)
-	coat := load3(coat_light)
-	dfg_x := simd.f32x4{dfg[0].x, dfg[1].x, dfg[2].x, dfg[3].x}
-	dfg_y := simd.f32x4{dfg[0].y, dfg[1].y, dfg[2].y, dfg[3].y}
-	ao := simd.from_array(occlusion)
-	env_scale := simd.f32x4(base.env_specular_scale)
-	if lobe.has_sheen {
-		env_scale *= ambient_scaling
+	irradiance := splat3({shader.ambient, shader.ambient, shader.ambient})
+	specular, coat_light: Vec4x3
+	if ibl := shader.environment; ibl != nil {
+		n, v := lobe.normal, lobe.view
+		normal_u, normal_v := wide.octahedral_encode4(n.x, n.y, n.z)
+		irradiance = sample_environment4(&ibl.irradiance, normal_u, normal_v, zero)
+		if factors.env_specular_scale != 0 {
+			scale := simd.f32x4(factors.env_specular_scale)
+			top := simd.f32x4(f32(len(ibl.specular.levels) - 1))
+			x, y, z := wide.reflection4(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
+			mirror_u, mirror_v := wide.octahedral_encode4(x, y, z)
+			environment := sample_environment4(
+				&ibl.specular,
+				mirror_u,
+				mirror_v,
+				roughness * top,
+			)
+			dfg_x, dfg_y := wide.brdf_dfg4(view_dot, roughness)
+			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
+			specular = split_sum4(environment, lobe.f0, dfg_x, dfg_y, ambient_scale)
+			if lobe.has_coat {
+				environment = sample_environment4(
+					&ibl.specular,
+					mirror_u,
+					mirror_v,
+					coat_roughness * top,
+				)
+				dfg_x, dfg_y = wide.brdf_dfg4(view_dot, coat_roughness)
+				coat_f0 := splat3({0.04, 0.04, 0.04})
+				coat_light = split_sum4(environment, coat_f0, dfg_x, dfg_y, scale)
+				for c in 0 ..< 3 {
+					coat_light[c] *= lobe.coat
+				}
+			}
+		}
 	}
-	result: [3][4]f32
+
+	ambient_occlusion := sat4(
+		one + (occlusion.x - one) * simd.f32x4(base.occlusion_strength),
+	)
+	result: Vec4x3
 	for c in 0 ..< 3 {
-		diffuse := base_color[c] * (irradiance4[c] * dielectric) * ao
+		diffuse := base_color[c] * (irradiance[c] * dielectric) * ambient_occlusion
 		if lobe.has_sheen {
 			layered :=
 				(base_color[c] * dielectric * ambient_scaling + sheen[c] * lobe.sheen_energy_v) *
-				irradiance4[c] *
-				ao
+				irradiance[c] *
+				ambient_occlusion
 			diffuse = simd.select(lobe.sheened, layered, diffuse)
 		}
-		specular := environment[c] * (lobe.f0[c] * dfg_x + dfg_y) * env_scale
-		specular *= ao
-		result[c] = simd.to_array(direct[c] + diffuse + specular + coat[c] + emissive[c])
+		result[c] =
+			direct[c] +
+			diffuse +
+			specular[c] * ambient_occlusion +
+			coat_light[c] +
+			emissive[c]
 	}
+
+	shaded, alphas := unload3(result), simd.to_array(alpha)
 	for lane in 0 ..< 4 {
-		shaded[lane] = {result.x[lane], result.y[lane], result.z[lane]}
+		if quad.visible_mask & (1 << uint(lane)) == 0 ||
+		   base.alpha_mode == .Mask && alphas[lane] < base.alpha_cutoff {
+			continue
+		}
+
+		pixel := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
+		store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded[lane], alphas[lane])
 	}
-	return shaded
+}
+
+@(private = "file")
+one_if_zero4 :: #force_inline proc(x: simd.f32x4) -> simd.f32x4 {
+	return simd.select(simd.lanes_ne(x, simd.f32x4(0)), x, simd.f32x4(1))
 }
