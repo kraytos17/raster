@@ -43,3 +43,46 @@ test_footprint_cache_does_not_change_samples :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// The mip level is shared through the cache too; it must follow the size.
+@(test)
+test_footprint_cache_keeps_the_lod_of_each_size :: proc(t: ^testing.T) {
+	large := noise_texture(t, 32, 1)
+	small := noise_texture(t, 16, 2)
+	defer destroy(&large)
+	defer destroy(&small)
+	u, v := [4]f32{0.1, 0.2, 0.1, 0.2}, [4]f32{0.4, 0.4, 0.55, 0.55}
+	derivatives := Quad_Derivatives {
+		duv_dx = {0.1, 0},
+		duv_dy = {0, 0.15},
+	}
+	cache: Footprint_Cache
+	for tex in ([]^Texture2D{&large, &small, &large, &large}) {
+		testing.expect_value(
+			t,
+			sample_trilinear_rgb_quad4(tex, u, v, derivatives, &cache),
+			sample_trilinear_rgb_quad4(tex, u, v, derivatives),
+		)
+		testing.expect_value(
+			t,
+			sample_trilinear_quad4(tex, u, v, derivatives, &cache),
+			sample_trilinear_quad4(tex, u, v, derivatives),
+		)
+	}
+}
+
+@(test)
+test_single_texel_texture_is_its_colour_everywhere :: proc(t: ^testing.T) {
+	for space in ([2]Color_Space{.Srgb, .Encoded_Bytes}) {
+		for pixel in ([]u32{0xFFFFFFFF, 0x80336699}) {
+			tex, err := init(1, 1, []u32{pixel}, .Tiled_4x4, space)
+			testing.expect_value(t, err, Error.None)
+			defer destroy(&tex)
+			want := sample_trilinear_rgb(&tex, 0.5, 0.5, 0)
+			got := sample_trilinear_rgb_quad4(&tex, {0, 0.3, -2.7, 9}, {0.5, 1, 0.2, -4}, {})
+			for color in got {
+				testing.expect_value(t, color, want)
+			}
+		}
+	}
+}

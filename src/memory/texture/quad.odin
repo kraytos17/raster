@@ -287,10 +287,32 @@ Footprint :: struct {
 	offsets:        [4][4]int,
 }
 
-// Reuses footprints across textures of equal shape sampled at the same
-// coordinates. Two entries, so the two levels of a trilinear fetch do not
-// evict each other; a zero width marks an empty entry.
-Footprint_Cache :: [2]Footprint
+// Shares work between textures of equal shape sampled for the same quad: every
+// lookup through one cache must use the same derivatives. Zero widths mark
+// empty entries.
+Footprint_Cache :: struct {
+	footprints:            [2]Footprint, // two, so the levels of a trilinear fetch both stay
+	lod_width, lod_height: int, // base size `lod` belongs to
+	lod:                   f32,
+}
+
+// mip_lod for this texture, computed once per base size and cache.
+@(private = "file")
+cached_mip_lod :: proc(
+	tex: ^Texture2D,
+	derivatives: Quad_Derivatives,
+	cache: ^Footprint_Cache,
+) -> f32 {
+	width, height := tex.levels[0].width, tex.levels[0].height
+	if cache == nil {
+		return mip_lod(derivatives, width, height)
+	}
+	if cache.lod_width != width || cache.lod_height != height {
+		cache.lod_width, cache.lod_height = width, height
+		cache.lod = mip_lod(derivatives, width, height)
+	}
+	return cache.lod
+}
 
 @(private = "file")
 quad4_footprint :: proc(
@@ -426,7 +448,7 @@ quad4_gather :: proc(
 	footprint := &scratch
 	hit := false
 	if cache != nil {
-		footprint = &cache[intrinsics.count_trailing_zeros(mip.width) & 1]
+		footprint = &cache.footprints[intrinsics.count_trailing_zeros(mip.width) & 1]
 		hit =
 			footprint.width == mip.width &&
 			footprint.height == mip.height &&
@@ -540,6 +562,17 @@ sample_trilinear_rgb_quad4_lod :: proc(
 	return quad4_swizzle(mixed)
 }
 
+// One texel's colour in linear light, R,G,B order.
+@(private)
+texel_rgb :: proc(texel: u32, color_space: Color_Space) -> vmath.Vec3 {
+	bytes := [3]u32{(texel >> 16) & 0xFF, (texel >> 8) & 0xFF, texel & 0xFF}
+	color: vmath.Vec3
+	for byte, channel in bytes {
+		color[channel] = srgb_byte_to_linear(byte) if color_space == .Srgb else f32(byte) / 255
+	}
+	return color
+}
+
 // Four-lane RGB trilinear with anisotropic multi-tap sampling along the
 // footprint major axis. Ineligible textures take the plain entry at the
 // derivative LOD, bit-identical to the historical path.
@@ -549,13 +582,20 @@ sample_trilinear_rgb_quad4 :: proc(
 	derivatives: Quad_Derivatives,
 	cache: ^Footprint_Cache = nil,
 ) -> [4]vmath.Vec3 {
+	// Untextured materials bind a single white texel.
+	base := &tex.levels[0]
+	if base.width == 1 && base.height == 1 {
+		color := texel_rgb(base.texels[0], tex.color_space)
+		return {color, color, color, color}
+	}
+
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible {
 		return sample_trilinear_rgb_quad4_lod(
 			tex,
 			u,
 			v,
-			mip_lod(derivatives, tex.levels[0].width, tex.levels[0].height),
+			cached_mip_lod(tex, derivatives, cache),
 			cache,
 		)
 	}
@@ -598,7 +638,7 @@ sample_trilinear_quad4 :: proc(
 			tex,
 			u,
 			v,
-			mip_lod(derivatives, tex.levels[0].width, tex.levels[0].height),
+			cached_mip_lod(tex, derivatives, cache),
 			cache,
 		)
 	}

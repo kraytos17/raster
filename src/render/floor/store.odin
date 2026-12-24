@@ -8,8 +8,10 @@ import "src:raster"
 import "src:vmath"
 import "src:wide"
 
+// Samples one material texture, or returns `fallback` when the slot is empty.
+// Inlined, so an empty slot costs only the check: most materials bind few.
 @(private)
-sample_slot_rgb :: proc(
+sample_slot_rgb :: #force_inline proc(
 	tex: ^texture.Texture2D,
 	u, v, u1, v1: [4]f32,
 	use_uv1: bool,
@@ -22,17 +24,27 @@ sample_slot_rgb :: proc(
 		return fallback
 	}
 
-	su, sv := u, v
 	if use_uv1 {
-		su, sv = u1, v1
+		return sample_bound_rgb(tex, u1, v1, transform, derivatives, cache)
 	}
+	return sample_bound_rgb(tex, u, v, transform, derivatives, cache)
+}
 
+@(private = "file")
+sample_bound_rgb :: #force_no_inline proc(
+	tex: ^texture.Texture2D,
+	u, v: [4]f32,
+	transform: pbr.Uv_Transform,
+	derivatives: texture.Quad_Derivatives,
+	cache: ^texture.Footprint_Cache,
+) -> [4]vmath.Vec3 {
+	su, sv := u, v
 	apply_uv_transform(&su, &sv, transform)
 	return texture.sample_trilinear_rgb_quad4(tex, su, sv, derivatives, cache)
 }
 
 @(private)
-sample_slot_packed :: proc(
+sample_slot_packed :: #force_inline proc(
 	tex: ^texture.Texture2D,
 	u, v, u1, v1: [4]f32,
 	use_uv1: bool,

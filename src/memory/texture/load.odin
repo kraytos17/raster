@@ -476,7 +476,7 @@ filter_plan :: proc(
 // [0, top]. Within 1/32 of a level only that level is sampled.
 @(private)
 mip_blend :: proc(lod: f32, top: int) -> (low, high: int, fraction: f32) {
-	low = int(cm.floor(lod))
+	low = int(lod)
 	high = min(low + 1, top)
 	fraction = lod - f32(low)
 	if fraction < 1.0 / 32 {
@@ -502,5 +502,5 @@ mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: in
 	}
 
 	rho := max(length(dx_x, dx_y), length(dy_x, dy_y))
-	return max(cm.log2(max(rho, 1)), 0)
+	return cm.log2(rho) if rho > 1 else 0
 }
