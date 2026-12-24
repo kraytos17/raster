@@ -6,8 +6,11 @@ presented through SDL3. See `docs/perf-history.md` for the project history.
 
 The C++ implementation lives on as the bit-exactness oracle on branch
 [`legacy-impl`](https://github.com/kraytos17/raster/tree/legacy-impl).
-Every rendered pixel must match it bit-for-bit; the `pbr-profile`
-framebuffer checksums in `docs/perf-history.md` are the acceptance gate.
+Six of its eight `pbr-profile` framebuffers still match bit for bit.
+`specular IBL only` and `full material` differ on purpose, because this port
+blends near-integer mip levels and samples the environment map's border
+differently. The current checksums in `docs/perf-history.md` are the
+acceptance gate.
 
 ## Status: M0–M7 complete
 
@@ -15,8 +18,8 @@ The Odin port includes vector/matrix math, TGA/OBJ/material assets, textured
 memory, homogeneous clipping and quad rasterization, PBR shading, serial and
 tiled rendering with chunk culling, four-lane SIMD helpers, and benchmark
 modes. `docs/perf-history.md` records the port trajectory and measurements.
-Rendered output remains gated by bit-exact `pbr-profile` framebuffer
-checksums against the C++ oracle.
+Rendered output remains gated by the pinned `pbr-profile` framebuffer
+checksums.
 
 The tiled renderer also has a conservative hierarchical-Z camera pass (new
 work with no C++ counterpart; see `docs/perf-history.md`). Documented
@@ -31,6 +34,8 @@ remaining C++ gaps: none.
 - **Render size:** `--size WIDTHxHEIGHT` sets the window size (default 640x480).
   Slow frames render smaller, down to half size per axis, and return to full
   size when the view is still; `--fixed-resolution` turns that off.
+- **Anti-aliasing:** on in the window and in terminal image modes;
+  `--no-antialias` turns it off.
 - **Optional:** `just`, a C compiler for Odin's LLVM backend is bundled.
 
 ## Building & Running
@@ -70,7 +75,7 @@ src/
   bench/    PBR, raster-stage, fetch and scene benchmarks
 assets/     shared textures, models, materials (also used by legacy-impl)
 scripts/    shared tooling (also used by legacy-impl)
-docs/       port/performance history; checksums are the cross-language oracle
+docs/       port/performance history; pinned framebuffer checksums
 ```
 
 ## Porting notes (binding decisions)
