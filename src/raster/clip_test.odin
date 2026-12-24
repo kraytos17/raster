@@ -154,3 +154,19 @@ test_clipper_reports_errors :: proc(t: ^testing.T) {
 	_, origin_err := clip_triangle(origin, origin, origin)
 	testing.expect_value(t, origin_err, Clip_Error.Invalid_Survivor_W)
 }
+
+@(test)
+test_finite_check_rejects_nan_and_infinity_in_any_component :: proc(t: ^testing.T) {
+	for good in ([]f32{0, -1, max(f32), min(f32), 1e-45}) {
+		testing.expect(t, is_finite_f32(good), "finite value")
+		testing.expect(t, is_finite_vec4({good, 1, -2, good}), "finite vector")
+	}
+	for bad in ([]f32{math.nan_f32(), -math.nan_f32(), math.inf_f32(1), math.inf_f32(-1)}) {
+		testing.expect(t, !is_finite_f32(bad), "not a finite value")
+		for component in 0 ..< 4 {
+			point := vmath.Vec4{1, 2, 3, 4}
+			point[component] = bad
+			testing.expect(t, !is_finite_vec4(point), "not a finite vector")
+		}
+	}
+}

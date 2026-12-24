@@ -1,6 +1,7 @@
 package raster
 
 import cm "core:math"
+import "core:simd"
 import "src:vmath"
 
 CLIP_PLANE_COUNT :: 6
@@ -48,18 +49,15 @@ Clip_Polygon :: struct {
 
 F32_MIN_NORMAL :: 1.17549435e-38
 
+// False for infinities, and for NaN because it fails every comparison.
 @(private)
 is_finite_f32 :: proc(value: f32) -> bool {
-	return !cm.is_nan(value) && !cm.is_inf(value)
+	return abs(value) <= max(f32)
 }
 
 is_finite_vec4 :: proc(value: vmath.Vec4) -> bool {
-	return(
-		is_finite_f32(value.x) &&
-		is_finite_f32(value.y) &&
-		is_finite_f32(value.z) &&
-		is_finite_f32(value.w) \
-	)
+	lanes := simd.from_array(([4]f32)(value))
+	return simd.reduce_and(simd.lanes_le(simd.abs(lanes), simd.f32x4(max(f32)))) != 0
 }
 
 // Signed distance to a plane; >= 0 is inside. Guard band widens X/Y only.
