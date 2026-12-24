@@ -35,6 +35,8 @@ matches_variant :: proc(key: string, variant: Variant) -> bool {
 		return variant.name == "diffuse baseline"
 	case "diffuse-srgb":
 		return variant.name == "diffuse with sRGB base"
+	case "clearcoat", "sheen", "punctual":
+		return variant.slug == key
 	}
 	return false
 }
@@ -69,6 +71,11 @@ variant_textures :: proc(
 
 	material = loaded.factors
 	material.env_specular_scale = variant.env_specular_scale
+	material.clearcoat = variant.clearcoat
+	material.clearcoat_roughness = 0.1
+	material.sheen_color_factor = variant.sheen
+	material.sheen_roughness_factor = 0.5
+	textures.lights = variant.lights
 	return textures, material
 }
 
@@ -239,7 +246,7 @@ run_pbr_profile :: proc(args: []string) {
 	}
 	if !valid_key {
 		fmt.eprintf(
-			"pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, or diffuse-srgb\n",
+			"pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb, clearcoat, sheen, or punctual\n",
 		)
 		os.exit(1)
 	}

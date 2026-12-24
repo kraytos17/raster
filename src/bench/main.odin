@@ -3,12 +3,14 @@ package bench
 import "core:fmt"
 import "core:os"
 import "src:assets"
+import "src:assets/gltf"
 import "src:memory"
 import "src:pbr"
 import "src:render"
 import "src:render/camera"
 import "src:render/floor"
 import "src:render/tiled"
+import "src:vmath"
 
 @(private)
 bench_hierarchical_z_enabled :: proc() -> bool {
@@ -38,9 +40,29 @@ Variant :: struct {
 	use_env:            bool,
 	env_specular_scale: f32,
 	shading:            floor.Shading,
+	clearcoat:          f32,
+	sheen:              vmath.Vec3,
+	lights:             []gltf.Light,
 }
 
-VARIANTS := [8]Variant {
+// A non-empty list needs a directional light, or the sun is off.
+@(private = "file")
+PUNCTUAL_LIGHTS := [4]gltf.Light {
+	{kind = .Directional, color = {1, 1, 1}, intensity = 0.6, direction = {0, -0.6, -0.8}},
+	{kind = .Point, color = {1, 1, 1}, intensity = 4, range = 10, position = {2, 1, 2}},
+	{kind = .Point, color = {1, 1, 1}, intensity = 4, range = 10, position = {-2, 1, 2}},
+	{
+		kind = .Spot,
+		color = {1, 1, 1},
+		intensity = 8,
+		position = {0, 2, 3},
+		direction = {0, -0.5547002, -0.8320503},
+		inner_cone = 0.2,
+		outer_cone = 0.5,
+	},
+}
+
+VARIANTS := [11]Variant {
 	{name = "direct only", slug = "direct-only", shading = .Pbr},
 	{
 		name = "metallic-roughness only",
@@ -73,9 +95,39 @@ VARIANTS := [8]Variant {
 		shading = .Diffuse,
 	},
 	{name = "diffuse with sRGB base", slug = "diffuse-srgb", shading = .Diffuse},
+	{
+		name = "clearcoat",
+		slug = "clearcoat",
+		use_mr = true,
+		use_normal = true,
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+		clearcoat = 1,
+	},
+	{
+		name = "sheen",
+		slug = "sheen",
+		use_mr = true,
+		use_normal = true,
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+		sheen = {0.8, 0.6, 0.4},
+	},
+	{
+		name = "punctual lights",
+		slug = "punctual",
+		use_mr = true,
+		use_normal = true,
+		use_env = true,
+		env_specular_scale = 1,
+		shading = .Pbr,
+		lights = PUNCTUAL_LIGHTS[:],
+	},
 }
 
-VARIANT_KEYS := [9]string {
+VARIANT_KEYS := [12]string {
 	"all",
 	"direct",
 	"mr",
@@ -85,6 +137,9 @@ VARIANT_KEYS := [9]string {
 	"full",
 	"diffuse",
 	"diffuse-srgb",
+	"clearcoat",
+	"sheen",
+	"punctual",
 }
 
 parse_extent :: proc(args: []string, index: int, fallback: int) -> int {
@@ -155,7 +210,7 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 usage :: proc() {
 	fmt.eprint(
 		"usage: bench pbr-profile [width [height [reps [variant [workers [wait]]]]]\n" +
-		"  variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb\n" +
+		"  variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb, clearcoat, sheen, punctual\n" +
 		"  workers: 0 renders serial, N renders tiled with N workers\n" +
 		"usage: bench raster-stages [width [height [reps]]]\n" +
 		"usage: bench shade-only [columns [width [height [reps]]]]\n" +
