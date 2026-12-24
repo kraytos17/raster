@@ -249,10 +249,12 @@ test_pbr_flat_environment_reproduces_unmapped :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, specular_err, tx.Error.None)
 	defer tx.destroy(&specular)
-	environment := assets.Ibl_Environment {
-		irradiance = irradiance,
-		specular   = specular,
-	}
+	environment: assets.Ibl_Environment
+	map_errs: [2]tx.Error
+	environment.irradiance, map_errs[0] = tx.environment_map_init(&irradiance)
+	environment.specular, map_errs[1] = tx.environment_map_init(&specular)
+	testing.expect_value(t, map_errs, [2]tx.Error{})
+	defer assets.ibl_environment_destroy(&environment)
 	factors := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 1,

@@ -174,9 +174,7 @@ pbr_draw_state :: proc(
 		}
 		if textures.environment != nil &&
 		   (len(textures.environment.irradiance.levels) == 0 ||
-				   textures.environment.irradiance.color_space != .Encoded_Bytes ||
-				   len(textures.environment.specular.levels) == 0 ||
-				   textures.environment.specular.color_space != .Encoded_Bytes) {
+				   len(textures.environment.specular.levels) == 0) {
 			return {}, false
 		}
 	}

@@ -9,8 +9,8 @@ import "src:pbr"
 import "src:vmath"
 
 Ibl_Environment :: struct {
-	irradiance: texture.Texture2D, // cosine-convolved, divided by pi
-	specular:   texture.Texture2D, // GGX-prefiltered mip chain, roughness 0..1
+	irradiance: texture.Environment_Map, // cosine-convolved, divided by pi
+	specular:   texture.Environment_Map, // GGX-prefiltered mip chain, roughness 0..1
 }
 
 Loaded_Pbr_Material :: struct {
@@ -52,8 +52,8 @@ Loaded_Pbr_Material :: struct {
 }
 
 ibl_environment_destroy :: proc(env: ^Ibl_Environment) {
-	texture.destroy(&env.irradiance)
-	texture.destroy(&env.specular)
+	texture.environment_map_destroy(&env.irradiance)
+	texture.environment_map_destroy(&env.specular)
 }
 
 loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
@@ -286,9 +286,18 @@ load_ibl_environment_buffer :: proc(
 	if specular_err != .None {
 		return {}, fail_ibl(&irradiance, map_authored_error(specular_err))
 	}
-	irradiance.wrap_s, irradiance.wrap_t = .Octahedral, .Octahedral
-	specular.wrap_s, specular.wrap_t = .Octahedral, .Octahedral
-	return Ibl_Environment{irradiance = irradiance, specular = specular}, .None
+	defer texture.destroy(&irradiance)
+	defer texture.destroy(&specular)
+	map_err: texture.Error
+	env.irradiance, map_err = texture.environment_map_init(&irradiance)
+	if map_err == .None {
+		env.specular, map_err = texture.environment_map_init(&specular)
+	}
+	if map_err != .None {
+		ibl_environment_destroy(&env)
+		return {}, map_authored_error(map_err)
+	}
+	return env, .None
 }
 
 // Loads an environment manifest; image paths resolve from its directory.

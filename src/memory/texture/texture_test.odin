@@ -121,11 +121,7 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 	for i in 0 ..< 16 {
 		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
 	}
-	modes := [3][2]Wrap {
-		{.Mirrored_Repeat, .Clamp_To_Edge},
-		{.Repeat, .Clamp_To_Edge},
-		{.Octahedral, .Octahedral},
-	}
+	modes := [2][2]Wrap{{.Mirrored_Repeat, .Clamp_To_Edge}, {.Repeat, .Clamp_To_Edge}}
 	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
 	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
 	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
@@ -158,53 +154,6 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 			}
 		}
 	}
-}
-
-// On an octahedral map an edge point and its mirror along that edge are the
-// same direction, and no edge reads texels of the opposite one.
-@(test)
-test_octahedral_wrap_joins_mirrored_edges :: proc(t: ^testing.T) {
-	for size in ([]int{4, 2, 1}) {
-		pixels := make([]u32, size * size)
-		defer delete(pixels)
-		for &pixel, i in pixels {
-			pixel = 0xFF000000 | u32(i) * 0x00101113
-		}
-		tex, err := init(size, size, pixels, .Tiled_4x4)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-		tex.wrap_s, tex.wrap_t = .Octahedral, .Octahedral
-
-		for step in 0 ..= 16 {
-			along := f32(step) / 16
-			for edge in ([]f32{0, 1}) {
-				testing.expect_value(
-					t,
-					sample_trilinear_linear(&tex, edge, along, 0),
-					sample_trilinear_linear(&tex, edge, 1 - along, 0),
-				)
-				testing.expect_value(
-					t,
-					sample_trilinear_linear(&tex, along, edge, 0),
-					sample_trilinear_linear(&tex, 1 - along, edge, 0),
-				)
-			}
-		}
-		// All four corners are the same pole.
-		pole := sample_trilinear_linear(&tex, 0, 0, 0)
-		testing.expect_value(t, sample_trilinear_linear(&tex, 1, 0, 0), pole)
-		testing.expect_value(t, sample_trilinear_linear(&tex, 0, 1, 0), pole)
-		testing.expect_value(t, sample_trilinear_linear(&tex, 1, 1, 0), pole)
-	}
-
-	// Only the last column is set, so the left edge must stay black.
-	column := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
-	tex, err := init(2, 2, column)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-	tex.wrap_s, tex.wrap_t = .Octahedral, .Octahedral
-	testing.expect_value(t, sample_trilinear(&tex, 0, 0.5, 0), u32(0xFF000000))
-	testing.expect_value(t, sample_trilinear(&tex, 1, 0.5, 0), u32(0xFFFFFFFF))
 }
 
 @(test)
@@ -585,65 +534,6 @@ test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
 					ref,
 				)
 			}
-		}
-	}
-}
-
-@(test)
-test_rgb_quad4_per_lane_lod_matches_scalar :: proc(t: ^testing.T) {
-	pixels := []u32 {
-		0xFF808080,
-		0xFF102030,
-		0x80FFFFFF,
-		0xFF000000,
-		0xFF40C0A0,
-		0xFF0A0B0C,
-		0x00123456,
-		0xFFFFFFFF,
-		0xFF7F7F7F,
-		0xFF101010,
-		0xFFE0E0E0,
-		0xFF203040,
-		0xFF506070,
-		0xFF8090A0,
-		0xFFB0C0D0,
-		0xFFD0E0F0,
-	}
-	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, err := init(4, 4, pixels, .Tiled_4x4, space)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-
-		u := [4]f32{0.05, 0.31, 0.77, -0.6}
-		v := [4]f32{0.12, 0.5, 0.93, 1.4}
-
-		// Uniform LODs take the shared fast path.
-		for lod in ([3]f32{0, 0.4, 1.5}) {
-			fast := sample_trilinear_rgb_quad4_per_lane_lod(
-				&tex,
-				u,
-				v,
-				[4]f32{lod, lod, lod, lod},
-			)
-			ref := sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
-			testing.expect_value(t, fast, ref)
-		}
-
-		// Divergent LODs match one scalar sample per lane, including a
-		// top-mip clamp and an exact-level (single) lane.
-		lods := [4]f32{0, 0.75, 10, 1}
-		quad := sample_trilinear_rgb_quad4_per_lane_lod(&tex, u, v, lods)
-		for lane in 0 ..< 4 {
-			scalar := sample_trilinear_linear(&tex, u[lane], v[lane], lods[lane])
-			testing.expectf(
-				t,
-				quad[lane] == vmath.Vec3{scalar.x, scalar.y, scalar.z},
-				"lane %d space %v: got %v want %v",
-				lane,
-				space,
-				quad[lane],
-				scalar,
-			)
 		}
 	}
 }

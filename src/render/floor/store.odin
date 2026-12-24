@@ -337,11 +337,11 @@ gather_ibl_environment :: proc(
 			spec_v1[lane] = sv_arr[lane]
 		}
 
-		sampled_irradiance := texture.sample_trilinear_rgb_quad4_lod(
+		sampled_irradiance := texture.sample_environment_quad4(
 			&ibl.irradiance,
 			env_u,
 			env_v,
-			0,
+			{},
 		)
 
 		do_specular := shader.material.env_specular_scale != 0
@@ -360,7 +360,7 @@ gather_ibl_environment :: proc(
 			}
 		}
 		if do_specular {
-			env_specular = texture.sample_trilinear_rgb_quad4_per_lane_lod(
+			env_specular = texture.sample_environment_quad4(
 				&ibl.specular,
 				spec_u1,
 				spec_v1,
@@ -383,7 +383,7 @@ gather_ibl_environment :: proc(
 					)
 				}
 
-				sampled_coat_env := texture.sample_trilinear_rgb_quad4_per_lane_lod(
+				sampled_coat_env := texture.sample_environment_quad4(
 					&ibl.specular,
 					spec_u1,
 					spec_v1,
@@ -410,7 +410,7 @@ gather_ibl_environment :: proc(
 			} else {
 				coat_roughness := vmath.saturate(shader.material.clearcoat_roughness)
 				coat_lod := pbr.env_specular_lod(coat_roughness, len(ibl.specular.levels))
-				sampled_coat1 := texture.sample_trilinear_rgb_quad4_lod(
+				sampled_coat1 := texture.sample_environment_quad4(
 					&ibl.specular,
 					spec_u1,
 					spec_v1,

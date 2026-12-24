@@ -27,10 +27,10 @@ test_environment_is_continuous_across_the_map_border :: proc(t: ^testing.T) {
 		}
 		for pair in pairs {
 			a, b := pbr.octahedral_encode(pair[0]), pbr.octahedral_encode(pair[1])
-			for tex in ([]^texture.Texture2D{&environment.irradiance, &environment.specular}) {
-				for level in 0 ..< len(tex.levels) {
-					near := texture.sample_trilinear_rgb(tex, a.x, a.y, f32(level))
-					far := texture.sample_trilinear_rgb(tex, b.x, b.y, f32(level))
+			for light in ([]^texture.Environment_Map{&environment.irradiance, &environment.specular}) {
+				for level in 0 ..< len(light.levels) {
+					near := texture.sample_environment(light, a.x, a.y, f32(level))
+					far := texture.sample_environment(light, b.x, b.y, f32(level))
 					difference := near - far
 					testing.expectf(
 						t,
@@ -39,7 +39,7 @@ test_environment_is_continuous_across_the_map_border :: proc(t: ^testing.T) {
 						pair[0],
 						pair[1],
 						level,
-						len(tex.levels),
+						len(light.levels),
 						near,
 						far,
 					)

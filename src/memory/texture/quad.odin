@@ -248,35 +248,6 @@ init_authored :: proc(
 	return tex, .None
 }
 
-// RGB-only bilinear for one lane, linear light, in channel order (0 = blue,
-// matching the packed layout). Alpha is never decoded.
-@(private)
-sample_bilinear_rgb :: proc(tex: ^Texture2D, mip_index: int, u, v: f32) -> [3]f32 {
-	mip := tex.levels[mip_index]
-	corners, fx, fy := bilinear_corners(mip, u, v, tex.wrap_s, tex.wrap_t)
-	wx0 := 1 - fx
-	wy0 := 1 - fy
-	srgb := tex.color_space == .Srgb
-
-	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
-		shift := u32(channel * 8)
-		if srgb {
-			return srgb_byte_to_linear((texel >> shift) & 0xFF)
-		}
-		return f32((texel >> shift) & 0xFF) / 255
-	}
-
-	result: [3]f32
-	for channel in 0 ..< 3 {
-		v00 := decode(corners[0], channel, srgb)
-		v10 := decode(corners[1], channel, srgb)
-		v01 := decode(corners[2], channel, srgb)
-		v11 := decode(corners[3], channel, srgb)
-		result[channel] = (v00 * wx0 + v10 * fx) * wy0 + (v01 * wx0 + v11 * fx) * fy
-	}
-	return result
-}
-
 // Texel addresses and blend fractions of a quad on one mip level. Offsets per
 // lane are in corner order (x0,y0), (x1,y0), (x0,y1), (x1,y1).
 Footprint :: struct {
@@ -328,18 +299,10 @@ quad4_footprint :: proc(
 	tiled := mip.layout == .Tiled_4x4
 	tile_span := ((mip.width + 3) / 4) * 16
 	both_repeat := wrap_s == .Repeat && wrap_t == .Repeat
-	octahedral := wrap_s == .Octahedral
 	base_x, base_y: [4]i32
-	if both_repeat || octahedral {
-		uv := simd.from_array(u)
-		vv := simd.from_array(v)
-		if octahedral {
-			uv = simd.clamp(uv, 0, 1)
-			vv = simd.clamp(vv, 0, 1)
-		} else {
-			uv = wide.repeat4(uv)
-			vv = wide.repeat4(vv)
-		}
+	if both_repeat {
+		uv := wide.repeat4(simd.from_array(u))
+		vv := wide.repeat4(simd.from_array(v))
 		frac_x, frac_y: simd.f32x4
 		base_x, base_y, frac_x, frac_y = wide.bilinear_coordinates4(
 			uv,
@@ -395,25 +358,12 @@ quad4_footprint :: proc(
 			next_y := base_y[lane] + 1
 			x1 = int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
 			y1 = int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
-		} else if octahedral {
-			x0, y0 = int(base_x[lane]), int(base_y[lane])
-			x1, y1 = x0 + 1, y0 + 1
 		} else {
 			x0, x1, footprint.fx[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
 			y0, y1, footprint.fy[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
 		}
 		offsets := &footprint.offsets[lane]
-		if octahedral && (x0 < 0 || y0 < 0 || x1 >= mip.width || y1 >= mip.height) {
-			for corner in 0 ..< 4 {
-				x, y := octahedral_fold(
-					x0 if corner & 1 == 0 else x1,
-					y0 if corner & 2 == 0 else y1,
-					mip.width,
-					mip.height,
-				)
-				offsets[corner] = layout_index(mip.layout, mip.width, mip.height, y, x)
-			}
-		} else if tiled {
+		if tiled {
 			// Factored tiled offsets: per-axis tile math shared across
 			// the corners sharing that row or column. Identical sums to
 			// layout_index, without its per-texel tile multiply.
@@ -682,44 +632,6 @@ quad4_swizzle :: proc(levels: [3]simd.f32x4) -> [4]vmath.Vec3 {
 	out: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
 		out[lane] = {red[lane], green[lane], blue[lane]}
-	}
-	return out
-}
-// Four-lane RGB trilinear with independently selected LODs, for
-// roughness-prefiltered specular IBL where each fragment's roughness picks
-// its own mip pair. Uniform LODs share one gather via the uniform path.
-sample_trilinear_rgb_quad4_per_lane_lod :: proc(
-	tex: ^Texture2D,
-	u, v: [4]f32,
-	lods: [4]f32,
-) -> [4]vmath.Vec3 {
-	if lods[0] == lods[1] && lods[0] == lods[2] && lods[0] == lods[3] {
-		return sample_trilinear_rgb_quad4_lod(tex, u, v, lods[0])
-	}
-	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
-		out: [4]vmath.Vec3
-		for lane in 0 ..< 4 {
-			out[lane] = sample_trilinear_rgb(tex, u[lane], v[lane], lods[lane])
-		}
-		return out
-	}
-
-	out: [4]vmath.Vec3
-	for lane in 0 ..< 4 {
-		top := len(tex.levels) - 1
-		low_level, high_level, fraction := mip_blend(clamp(lods[lane], 0, f32(top)), top)
-		low := sample_bilinear_rgb(tex, low_level, u[lane], v[lane])
-		if low_level == high_level {
-			out[lane] = {low[2], low[1], low[0]}
-			continue
-		}
-
-		high := sample_bilinear_rgb(tex, high_level, u[lane], v[lane])
-		mixed: [3]f32
-		for channel in 0 ..< 3 {
-			mixed[channel] = low[channel] + (high[channel] - low[channel]) * fraction
-		}
-		out[lane] = {mixed[2], mixed[1], mixed[0]}
 	}
 	return out
 }
