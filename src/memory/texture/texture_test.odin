@@ -537,3 +537,72 @@ test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Every filter, wrap mode, layout and colour space samples a quad exactly like
+// the scalar path, inside a texture, across its edges and between its levels.
+@(test)
+test_quad_samplers_match_the_scalar_ones_in_every_mode :: proc(t: ^testing.T) {
+	SIZES :: [?][2]int{{16, 16}, {5, 3}, {8, 32}, {1, 4}}
+	pixels: [16 * 16]u32
+	state := u32(1)
+	for &pixel in pixels {
+		state = state * 1664525 + 1013904223
+		pixel = state
+	}
+	us := [?][4]f32{{0.4, 0.45, 0.4, 0.45}, {0.01, 0.99, -0.3, 1.7}, {-2.5, 1, 0, 3.2}}
+	vs := [?][4]f32{{0.5, 0.5, 0.55, 0.55}, {0.98, 0.02, 1.2, -0.7}, {1, 0, -1.01, 0.3}}
+	for size in SIZES {
+		for layout in Layout {
+			for space in Color_Space {
+				tex, err := init(size.x, size.y, pixels[:size.x * size.y], layout, space)
+				testing.expect_value(t, err, Error.None)
+				defer destroy(&tex)
+				for wrap in Wrap {
+					// A different mode on the other axis.
+					tex.wrap_s, tex.wrap_t = wrap, Wrap((int(wrap) + 1) % len(Wrap))
+					if wrap == .Mirrored_Repeat {
+						tex.wrap_s, tex.wrap_t = .Repeat, .Repeat
+					}
+					for min_filter in Min_Filter {
+						for mag_filter in Filter {
+							tex.min_filter, tex.mag_filter = min_filter, mag_filter
+							for lod in ([]f32{0, 0.6, 1.01, 9}) {
+								for u, i in us {
+									expect_quad_matches_scalar(t, &tex, u, vs[i], lod)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+expect_quad_matches_scalar :: proc(t: ^testing.T, tex: ^Texture2D, u, v: [4]f32, lod: f32) {
+	rgb := sample_trilinear_rgb_quad4_lod(tex, u, v, lod)
+	packed := sample_trilinear_quad4_lod(tex, u, v, lod)
+	for lane in 0 ..< 4 {
+		expected_rgb := sample_trilinear_rgb(tex, u[lane], v[lane], lod)
+		expected_packed := sample_trilinear(tex, u[lane], v[lane], lod)
+		testing.expectf(
+			t,
+			rgb[lane] == expected_rgb && packed[lane] == expected_packed,
+			"%v %v %v/%v %v/%v lod %v at (%v, %v): %v %08x, not %v %08x",
+			tex.levels[0].layout,
+			tex.color_space,
+			tex.wrap_s,
+			tex.wrap_t,
+			tex.mag_filter,
+			tex.min_filter,
+			lod,
+			u[lane],
+			v[lane],
+			rgb[lane],
+			packed[lane],
+			expected_rgb,
+			expected_packed,
+		)
+	}
+}

@@ -54,7 +54,8 @@ sample_trilinear_quad4_lod :: proc(
 	lod: f32,
 	cache: ^Footprint_Cache = nil,
 ) -> [4]u32 {
-	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
+	use_nearest, low_level, high_level, fraction := filter_plan(tex, lod)
+	if use_nearest {
 		out: [4]u32
 		for lane in 0 ..< 4 {
 			out[lane] = sample_trilinear(tex, u[lane], v[lane], lod)
@@ -62,15 +63,13 @@ sample_trilinear_quad4_lod :: proc(
 		return out
 	}
 
-	top := len(tex.levels) - 1
-	low_level, high_level, fraction := mip_blend(clamp(lod, 0, f32(top)), top)
 	srgb := tex.color_space == .Srgb
-	low := sample_bilinear_quad4(tex, low_level, u, v, cache)
+	low := sample_bilinear4(tex, low_level, u, v, cache, 4)
 	if low_level == high_level {
 		return quad4_pack(tex, low, srgb)
 	}
 
-	high := sample_bilinear_quad4(tex, high_level, u, v, cache)
+	high := sample_bilinear4(tex, high_level, u, v, cache, 4)
 	mixed: [4]simd.f32x4
 	for channel in 0 ..< 4 {
 		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], fraction)
@@ -78,79 +77,64 @@ sample_trilinear_quad4_lod :: proc(
 	return quad4_pack(tex, mixed, srgb)
 }
 
-// Four-lane RGBA bilinear at one mip level in the texture's filter domain:
-// raw bytes for EncodedBytes, linear light (RGB decoded, alpha linear) for
-// sRGB. Channel-major SoA, same order as the scalar lane loop.
-sample_bilinear_quad4 :: proc(
+@(private = "file")
+U32x8 :: #simd[8]u32
+@(private = "file")
+I32x8 :: #simd[8]i32
+@(private = "file")
+F32x8 :: #simd[8]f32
+
+// Four-lane bilinear at one mip level, one vector per channel in texel order
+// (B, G, R, A). Three channels are in linear light. Four, for packed results,
+// are in the texture's filter domain: raw bytes for Encoded_Bytes, linear light
+// with alpha 0 to 1 for sRGB. Operations keep the order of the scalar path.
+@(private = "file")
+sample_bilinear4 :: proc(
 	tex: ^Texture2D,
 	mip_index: int,
 	u, v: [4]f32,
-	cache: ^Footprint_Cache = nil,
-) -> [4]simd.f32x4 {
-	mip := tex.levels[mip_index]
-	corners, fx, fy := quad4_gather(mip, u, v, tex.wrap_s, tex.wrap_t, cache)
-	fxv := simd.from_array(fx)
-	fyv := simd.from_array(fy)
+	cache: ^Footprint_Cache,
+	$CHANNELS: int,
+) -> (
+	blended: [CHANNELS]simd.f32x4,
+) {
+	decode_srgb :: #force_inline proc(bytes: U32x8) -> F32x8 {
+		b := simd.to_array(bytes)
+		return {
+			srgb_byte_to_linear(b[0]),
+			srgb_byte_to_linear(b[1]),
+			srgb_byte_to_linear(b[2]),
+			srgb_byte_to_linear(b[3]),
+			srgb_byte_to_linear(b[4]),
+			srgb_byte_to_linear(b[5]),
+			srgb_byte_to_linear(b[6]),
+			srgb_byte_to_linear(b[7]),
+		}
+	}
 
-	// Color space hoisted out of the texel loop: the sRGB loop decodes
-	// RGB through the LUT (alpha stays linear), the byte loop blends raw
-	// texels. Identical values, no per-texel branch.
-	blended: [4]simd.f32x4
-	if tex.color_space == .Srgb {
-		for channel in 0 ..< 3 {
-			shift := u32(channel * 8)
-			d00, d10, d01, d11: [4]f32
-			for lane in 0 ..< 4 {
-				d00[lane] = srgb_byte_to_linear((corners[lane][0] >> shift) & 0xFF)
-				d10[lane] = srgb_byte_to_linear((corners[lane][1] >> shift) & 0xFF)
-				d01[lane] = srgb_byte_to_linear((corners[lane][2] >> shift) & 0xFF)
-				d11[lane] = srgb_byte_to_linear((corners[lane][3] >> shift) & 0xFF)
+	left, right, fx, fy := quad4_gather(&tex.levels[mip_index], u, v, tex.wrap_s, tex.wrap_t, cache)
+	right_weight := simd.shuffle(fx, fx, 0, 1, 2, 3, 0, 1, 2, 3)
+	left_weight := 1 - right_weight
+	upper_weight := 1 - fy
+	srgb := tex.color_space == .Srgb
+	#unroll for channel in 0 ..< CHANNELS {
+		shift := U32x8(u32(channel * 8))
+		left_bytes := simd.shr(left, shift) & U32x8(0xFF)
+		right_bytes := simd.shr(right, shift) & U32x8(0xFF)
+		left_value, right_value: F32x8
+		if srgb && channel < 3 {
+			left_value, right_value = decode_srgb(left_bytes), decode_srgb(right_bytes)
+		} else {
+			left_value, right_value = F32x8(I32x8(left_bytes)), F32x8(I32x8(right_bytes))
+			if srgb || CHANNELS == 3 {
+				left_value /= F32x8(255)
+				right_value /= F32x8(255)
 			}
-			blended[channel] = wide.bilinear_blend4(
-				simd.from_array(d00),
-				simd.from_array(d10),
-				simd.from_array(d01),
-				simd.from_array(d11),
-				fxv,
-				fyv,
-			)
 		}
-
-		shift := u32(3 * 8)
-		a00, a10, a01, a11: [4]f32
-		for lane in 0 ..< 4 {
-			a00[lane] = f32((corners[lane][0] >> shift) & 0xFF) / 255
-			a10[lane] = f32((corners[lane][1] >> shift) & 0xFF) / 255
-			a01[lane] = f32((corners[lane][2] >> shift) & 0xFF) / 255
-			a11[lane] = f32((corners[lane][3] >> shift) & 0xFF) / 255
-		}
-		blended[3] = wide.bilinear_blend4(
-			simd.from_array(a00),
-			simd.from_array(a10),
-			simd.from_array(a01),
-			simd.from_array(a11),
-			fxv,
-			fyv,
-		)
-	} else {
-		for channel in 0 ..< 4 {
-			shift := u32(channel * 8)
-			d00, d10, d01, d11: [4]f32
-			for lane in 0 ..< 4 {
-				d00[lane] = f32((corners[lane][0] >> shift) & 0xFF)
-				d10[lane] = f32((corners[lane][1] >> shift) & 0xFF)
-				d01[lane] = f32((corners[lane][2] >> shift) & 0xFF)
-				d11[lane] = f32((corners[lane][3] >> shift) & 0xFF)
-			}
-			blended[channel] = wide.bilinear_blend4(
-				simd.from_array(d00),
-				simd.from_array(d10),
-				simd.from_array(d01),
-				simd.from_array(d11),
-				fxv,
-				fyv,
-			)
-		}
+		rows := left_value * left_weight + right_value * right_weight
+		upper := simd.shuffle(rows, rows, 0, 1, 2, 3)
+		lower := simd.shuffle(rows, rows, 4, 5, 6, 7)
+		blended[channel] = upper * upper_weight + lower * fy
 	}
 	return blended
 }
@@ -248,14 +232,16 @@ init_authored :: proc(
 	return tex, .None
 }
 
-// Texel addresses and blend fractions of a quad on one mip level. Offsets per
-// lane are in corner order (x0,y0), (x1,y0), (x0,y1), (x1,y1).
+// Texel addresses and blend fractions of a quad on one mip level. `left` and
+// `right` hold the offsets of the corners at x0 and x1: four lanes at y0, then
+// four at y1.
 Footprint :: struct {
 	width, height:  int,
 	wrap_s, wrap_t: Wrap,
 	layout:         Layout,
-	u, v, fx, fy:   [4]f32,
-	offsets:        [4][4]int,
+	u, v:           [4]f32,
+	fx, fy:         simd.f32x4,
+	left, right:    #simd[8]i32,
 }
 
 // Shares work between textures of equal shape sampled for the same quad: every
@@ -298,16 +284,12 @@ quad4_footprint :: proc(footprint: ^Footprint, mip: Level, u, v: [4]f32, wrap_s,
 	if both_repeat {
 		uv := wide.repeat4(simd.from_array(u))
 		vv := wide.repeat4(simd.from_array(v))
-		frac_x, frac_y: simd.f32x4
-		base_x, base_y, frac_x, frac_y = wide.bilinear_coordinates4(
+		base_x, base_y, footprint.fx, footprint.fy = wide.bilinear_coordinates4(
 			uv,
 			vv,
 			mip.width_f,
 			mip.height_f,
 		)
-
-		footprint.fx = simd.to_array(frac_x)
-		footprint.fy = simd.to_array(frac_y)
 
 		x0 := simd.from_array(base_x)
 		y0 := simd.from_array(base_y)
@@ -329,20 +311,16 @@ quad4_footprint :: proc(footprint: ^Footprint, mip: Level, u, v: [4]f32, wrap_s,
 			span := simd.i32x4(i32(tile_span))
 			column0, column1 := column(x0), column(x1)
 			row0, row1 := row(y0, span), row(y1, span)
-			corners := [4][4]i32 {
-				simd.to_array(row0 + column0),
-				simd.to_array(row0 + column1),
-				simd.to_array(row1 + column0),
-				simd.to_array(row1 + column1),
-			}
-			for lane in 0 ..< 4 {
-				for corner in 0 ..< 4 {
-					footprint.offsets[lane][corner] = int(corners[corner][lane])
-				}
-			}
+			upper0, upper1 := row0 + column0, row0 + column1
+			lower0, lower1 := row1 + column0, row1 + column1
+			footprint.left = simd.shuffle(upper0, lower0, 0, 1, 2, 3, 4, 5, 6, 7)
+			footprint.right = simd.shuffle(upper1, lower1, 0, 1, 2, 3, 4, 5, 6, 7)
 			return
 		}
 	}
+
+	left, right: [8]i32
+	fx, fy := simd.to_array(footprint.fx), simd.to_array(footprint.fy)
 	for lane in 0 ..< 4 {
 		x0, x1, y0, y1: int
 		if both_repeat {
@@ -354,10 +332,10 @@ quad4_footprint :: proc(footprint: ^Footprint, mip: Level, u, v: [4]f32, wrap_s,
 			x1 = int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
 			y1 = int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
 		} else {
-			x0, x1, footprint.fx[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
-			y0, y1, footprint.fy[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
+			x0, x1, fx[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
+			y0, y1, fy[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
 		}
-		offsets := &footprint.offsets[lane]
+		offsets: [4]int // (x0,y0), (x1,y0), (x0,y1), (x1,y1)
 		if tiled {
 			// Factored tiled offsets: per-axis tile math shared across
 			// the corners sharing that row or column. Identical sums to
@@ -366,29 +344,48 @@ quad4_footprint :: proc(footprint: ^Footprint, mip: Level, u, v: [4]f32, wrap_s,
 			x_o1 := (x1 / 4) * 16 + x1 % 4
 			y_o0 := (y0 / 4) * tile_span + (y0 % 4) * 4
 			y_o1 := (y1 / 4) * tile_span + (y1 % 4) * 4
-			offsets^ = {y_o0 + x_o0, y_o0 + x_o1, y_o1 + x_o0, y_o1 + x_o1}
+			offsets = {y_o0 + x_o0, y_o0 + x_o1, y_o1 + x_o0, y_o1 + x_o1}
 		} else {
-			offsets^ = {
+			offsets = {
 				layout_index(mip.layout, mip.width, mip.height, y0, x0),
 				layout_index(mip.layout, mip.width, mip.height, y0, x1),
 				layout_index(mip.layout, mip.width, mip.height, y1, x0),
 				layout_index(mip.layout, mip.width, mip.height, y1, x1),
 			}
 		}
+		left[lane], right[lane] = i32(offsets[0]), i32(offsets[1])
+		left[lane + 4], right[lane + 4] = i32(offsets[2]), i32(offsets[3])
 	}
+	footprint.fx, footprint.fy = simd.from_array(fx), simd.from_array(fy)
+	footprint.left, footprint.right = simd.from_array(left), simd.from_array(right)
 }
 
-// Per-lane bilinear corners and fractions for one mip level of a quad.
-// Corner order per lane: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
-quad4_gather :: proc(
-	mip: Level,
+// Corner texels and blend fractions of a quad on one mip level, ordered as in
+// Footprint.
+@(private = "file")
+quad4_gather :: #force_inline proc(
+	mip: ^Level,
 	u, v: [4]f32,
 	wrap_s, wrap_t: Wrap,
-	cache: ^Footprint_Cache = nil,
+	cache: ^Footprint_Cache,
 ) -> (
-	corners: [4][4]u32,
-	fx, fy: [4]f32,
+	left, right: U32x8,
+	fx, fy: simd.f32x4,
 ) {
+	load :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
+		o := simd.to_array(offsets)
+		return {
+			texels[o[0]],
+			texels[o[1]],
+			texels[o[2]],
+			texels[o[3]],
+			texels[o[4]],
+			texels[o[5]],
+			texels[o[6]],
+			texels[o[7]],
+		}
+	}
+
 	scratch: Footprint = ---
 	footprint := &scratch
 	hit := false
@@ -404,73 +401,14 @@ quad4_gather :: proc(
 			footprint.v == v
 	}
 	if !hit {
-		quad4_footprint(footprint, mip, u, v, wrap_s, wrap_t)
+		quad4_footprint(footprint, mip^, u, v, wrap_s, wrap_t)
 	}
-	for lane in 0 ..< 4 {
-		for corner in 0 ..< 4 {
-			corners[lane][corner] = mip.texels[footprint.offsets[lane][corner]]
-		}
-	}
-	return corners, footprint.fx, footprint.fy
-}
 
-// Four-lane RGB bilinear, linear light, one mip level. Channel-major SoA
-// output blends the four lanes with the same order as the scalar lane loop.
-
-sample_bilinear_rgb_quad4 :: proc(
-	tex: ^Texture2D,
-	mip_index: int,
-	u, v: [4]f32,
-	cache: ^Footprint_Cache = nil,
-) -> [3]simd.f32x4 {
-	mip := tex.levels[mip_index]
-	corners, fx, fy := quad4_gather(mip, u, v, tex.wrap_s, tex.wrap_t, cache)
-	fxv := simd.from_array(fx)
-	fyv := simd.from_array(fy)
-
-	// Color space hoisted out of the texel loop, mirroring the C++
-	// if-constexpr decode_and_blend: identical values, no per-texel branch.
-	blended: [3]simd.f32x4
-	if tex.color_space == .Srgb {
-		for channel in 0 ..< 3 {
-			shift := u32(channel * 8)
-			d00, d10, d01, d11: [4]f32
-			for lane in 0 ..< 4 {
-				d00[lane] = srgb_byte_to_linear((corners[lane][0] >> shift) & 0xFF)
-				d10[lane] = srgb_byte_to_linear((corners[lane][1] >> shift) & 0xFF)
-				d01[lane] = srgb_byte_to_linear((corners[lane][2] >> shift) & 0xFF)
-				d11[lane] = srgb_byte_to_linear((corners[lane][3] >> shift) & 0xFF)
-			}
-			blended[channel] = wide.bilinear_blend4(
-				simd.from_array(d00),
-				simd.from_array(d10),
-				simd.from_array(d01),
-				simd.from_array(d11),
-				fxv,
-				fyv,
-			)
-		}
-	} else {
-		for channel in 0 ..< 3 {
-			shift := u32(channel * 8)
-			d00, d10, d01, d11: [4]f32
-			for lane in 0 ..< 4 {
-				d00[lane] = f32((corners[lane][0] >> shift) & 0xFF) / 255
-				d10[lane] = f32((corners[lane][1] >> shift) & 0xFF) / 255
-				d01[lane] = f32((corners[lane][2] >> shift) & 0xFF) / 255
-				d11[lane] = f32((corners[lane][3] >> shift) & 0xFF) / 255
-			}
-			blended[channel] = wide.bilinear_blend4(
-				simd.from_array(d00),
-				simd.from_array(d10),
-				simd.from_array(d01),
-				simd.from_array(d11),
-				fxv,
-				fyv,
-			)
-		}
-	}
-	return blended
+	// One bounds check for all corners; a negative offset turns into a huge one.
+	last := simd.reduce_max(simd.max(U32x8(footprint.left), U32x8(footprint.right)))
+	texels := raw_data(mip.texels[:int(last) + 1])
+	left, right = load(texels, footprint.left), load(texels, footprint.right)
+	return left, right, footprint.fx, footprint.fy
 }
 
 // One colour per lane of a quad: R, G and B vectors in linear light.
@@ -485,7 +423,8 @@ sample_trilinear_rgb4_lod :: proc(
 	lod: f32,
 	cache: ^Footprint_Cache = nil,
 ) -> Rgb4 {
-	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
+	use_nearest, low_level, high_level, fraction := filter_plan(tex, lod)
+	if use_nearest {
 		out: [3][4]f32
 		for lane in 0 ..< 4 {
 			color := sample_trilinear_rgb(tex, u[lane], v[lane], lod)
@@ -494,14 +433,12 @@ sample_trilinear_rgb4_lod :: proc(
 		return {simd.from_array(out.r), simd.from_array(out.g), simd.from_array(out.b)}
 	}
 
-	top := len(tex.levels) - 1
-	low_level, high_level, fraction := mip_blend(clamp(lod, 0, f32(top)), top)
-	low := sample_bilinear_rgb_quad4(tex, low_level, u, v, cache)
+	low := sample_bilinear4(tex, low_level, u, v, cache, 3)
 	if low_level == high_level {
 		return {low[2], low[1], low[0]}
 	}
 
-	high := sample_bilinear_rgb_quad4(tex, high_level, u, v, cache)
+	high := sample_bilinear4(tex, high_level, u, v, cache, 3)
 	return {
 		wide.trilinear_mix4(low[2], high[2], fraction),
 		wide.trilinear_mix4(low[1], high[1], fraction),
