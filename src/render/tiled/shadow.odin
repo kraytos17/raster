@@ -21,9 +21,6 @@ depth_vertex :: proc(
 	return raster.Clip_Vertex{pos = vmath.mul(shader.model_view_projection, world)}
 }
 
-@(private)
-record_nothing :: proc(user: ^int, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {  }
-
 // Rasterizes one prepared triangle's depth into the plane, restricted to
 // `region`.
 rasterize_shadow_setup :: proc(
@@ -40,7 +37,7 @@ rasterize_shadow_setup :: proc(
 		size,
 		depth,
 		nil,
-		record_nothing,
+		nil,
 		region,
 		hiz,
 	)

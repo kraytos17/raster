@@ -2,7 +2,6 @@ package raster
 
 import "base:intrinsics"
 import simd "core:simd"
-import "src:wide"
 
 // Half-open pixel region restricting the quad walk. Tiles partition the
 // framebuffer into disjoint regions so workers never share a pixel; the
@@ -26,220 +25,92 @@ Pixel_Sink :: struct {
 	user: rawptr,
 }
 
-@(private)
+// One edge function at the four pixels of a quad, in Quad_Barycentrics order.
+@(private = "file")
+Edge4 :: #simd[4]i64
+
+// Depth-tests one covered quad and emits it if any pixel stays visible. `e1`
+// and `e2` are the unbiased values of the last two edges.
+@(private = "file")
 shade_covered_quad :: proc(
 	$Ctx: typeid,
 	tri: Screen_Triangle,
 	depth: []f32,
 	viewport_width: int,
 	quad_x, quad_y: int,
-	weights: ^[4][3]f32,
+	e1, e2: Edge4,
 	coverage: u32,
 	user: ^Ctx,
 	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
-	hiz: ^HiZ_Pyramid = nil,
+	hiz: ^HiZ_Pyramid,
 ) {
+	F32x4 :: simd.f32x4
+	// Unbiased barycentrics: l0 = E12 / area, l1 = E20 / area, l2 = 1 - l0 - l1.
+	l0 := F32x4(e1) * F32x4(tri.inv_area)
+	l1 := F32x4(e2) * F32x4(tri.inv_area)
+	l2 := 1 - (l0 + l1)
 	visible := coverage
-	depth_write_mask: u32
-	depth_write_values: [4]f32
 	if depth != nil {
 		// Reverse-Z early depth: nearer (larger) wins; losing corners are hidden.
+		z := simd.to_array(
+			l0 * F32x4(tri.z_ndc[0]) + l1 * F32x4(tri.z_ndc[1]) + l2 * F32x4(tri.z_ndc[2]),
+		)
 		for corner in 0 ..< 4 {
 			if coverage & (1 << uint(corner)) == 0 {
 				continue
 			}
 
-			corner_x := quad_x + (corner & 1)
-			corner_y := quad_y + (corner >> 1)
-			z_pixel :=
-				weights[corner][0] * tri.z_ndc[0] +
-				weights[corner][1] * tri.z_ndc[1] +
-				weights[corner][2] * tri.z_ndc[2]
-			index := corner_y * viewport_width + corner_x
-			if z_pixel > depth[index] {
-				depth[index] = z_pixel
-				depth_write_mask |= 1 << uint(corner)
-				depth_write_values[corner] = z_pixel
+			x, y := quad_x + (corner & 1), quad_y + (corner >> 1)
+			stored := &depth[y * viewport_width + x]
+			if z[corner] > stored^ {
+				stored^ = z[corner]
+				if hiz != nil {
+					depth_hierarchy_update_pixel(hiz, x, y, z[corner])
+				}
 			} else {
 				visible &= ~(1 << uint(corner))
-			}
-		}
-		if hiz != nil {
-			for corner in 0 ..< 4 {
-				if depth_write_mask & (1 << uint(corner)) == 0 {
-					continue
-				}
-				depth_hierarchy_update_pixel(
-					hiz,
-					quad_x + (corner & 1),
-					quad_y + (corner >> 1),
-					depth_write_values[corner],
-				)
 			}
 		}
 		if visible == 0 {
 			return
 		}
 	}
-
-	quad: Quad_Barycentrics
-	quad.coverage_mask = coverage
-	quad.visible_mask = visible
-	fallback := intrinsics.count_trailing_zeros(visible)
-	valid_lane: [4]bool
-	for corner in 0 ..< 4 {
-		l0 := weights[corner][0]
-		l1 := weights[corner][1]
-		l2 := weights[corner][2]
-		w_recip := l0 * tri.inv_w[0] + l1 * tri.inv_w[1] + l2 * tri.inv_w[2]
-		if is_finite_f32(w_recip) && w_recip > F32_MIN_NORMAL {
-			w_pixel := 1 / w_recip
-			quad.lanes[corner] = Pixel_Barycentrics {
-				l0 = l0,
-				l1 = l1,
-				l2 = l2,
-				a0 = l0 * tri.inv_w[0] * w_pixel,
-				a1 = l1 * tri.inv_w[1] * w_pixel,
-				a2 = l2 * tri.inv_w[2] * w_pixel,
-			}
-			valid_lane[corner] = is_finite_f32(w_pixel)
-		}
+	if emit == nil {
+		return
 	}
-	for corner in 0 ..< 4 {
-		if !valid_lane[corner] {
-			quad.lanes[corner] = quad.lanes[fallback]
+
+	quad := Quad_Barycentrics {
+		l             = {l0, l1, l2},
+		coverage_mask = coverage,
+		visible_mask  = visible,
+	}
+	weighted := [3]F32x4 {
+		l0 * F32x4(tri.inv_w[0]),
+		l1 * F32x4(tri.inv_w[1]),
+		l2 * F32x4(tri.inv_w[2]),
+	}
+	w_recip := weighted[0] + weighted[1] + weighted[2]
+	w := 1 / w_recip
+	quad.a = {weighted[0] * w, weighted[1] * w, weighted[2] * w}
+
+	// Corners outside the triangle can lie behind the eye. They repeat the first
+	// visible corner, or zero if that one is unusable too.
+	valid := simd.lanes_gt(w_recip, F32x4(F32_MIN_NORMAL)) & simd.lanes_le(w_recip, F32x4(max(f32)))
+	if simd.reduce_and(valid) == 0 {
+		fallback := intrinsics.count_trailing_zeros(visible)
+		for weights in ([2]^[3]F32x4{&quad.l, &quad.a}) {
+			for &weight in weights {
+				usable := simd.select(valid, weight, F32x4(0))
+				weight = simd.select(valid, usable, F32x4(simd.to_array(usable)[fallback]))
+			}
 		}
 	}
 	emit(user, quad_x, quad_y, &quad)
 }
 
-@(private)
-rasterize_wide_pair :: proc(
-	$Ctx: typeid,
-	tri: Screen_Triangle,
-	depth: []f32,
-	viewport_width: int,
-	corner_edges: ^[4][3]i64,
-	quad_accumulator: ^[3]i64,
-	quad_x, quad_y: int,
-	user: ^Ctx,
-	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
-	hiz: ^HiZ_Pyramid = nil,
-) -> bool {
-	b_edges: [4][3]i64
-	for edge in 0 ..< 3 {
-		base := quad_accumulator^[edge] + 2 * tri.step_x[edge]
-		b_edges[0][edge] = base
-		b_edges[1][edge] = base + tri.step_x[edge]
-		b_edges[2][edge] = base + tri.step_y[edge]
-		b_edges[3][edge] = b_edges[1][edge] + tri.step_y[edge]
-	}
-
-	coverage_b: u32
-	if region_is_trivially_covered(
-		tri,
-		i32(quad_x + 2),
-		i32(quad_y),
-		i32(quad_x + 4),
-		i32(quad_y + 2),
-	) {
-		coverage_b = 0xF
-	} else {
-		if covers_pixel(b_edges[0], tri.bias) {
-			coverage_b |= 0x1
-		}
-		if covers_pixel(b_edges[1], tri.bias) {
-			coverage_b |= 0x2
-		}
-		if covers_pixel(b_edges[2], tri.bias) {
-			coverage_b |= 0x4
-		}
-		if covers_pixel(b_edges[3], tri.bias) {
-			coverage_b |= 0x8
-		}
-	}
-
-	e1, e2: [8]f32
-	for corner in 0 ..< 4 {
-		e1[corner] = f32(corner_edges^[corner][1])
-		e2[corner] = f32(corner_edges^[corner][2])
-		e1[corner + 4] = f32(b_edges[corner][1])
-		e2[corner + 4] = f32(b_edges[corner][2])
-	}
-
-	l0, l1, l2 := wide.barycentric_weights8(
-		transmute(simd.f32x8)e1,
-		transmute(simd.f32x8)e2,
-		tri.inv_area,
-	)
-
-	a0 := transmute([8]f32)l0
-	a1 := transmute([8]f32)l1
-	a2 := transmute([8]f32)l2
-	weights_a, weights_b: [4][3]f32
-	for corner in 0 ..< 4 {
-		weights_a[corner] = {a0[corner], a1[corner], a2[corner]}
-		weights_b[corner] = {a0[corner + 4], a1[corner + 4], a2[corner + 4]}
-	}
-
-	coverage_a: u32
-	if covers_pixel(corner_edges^[0], tri.bias) {
-		coverage_a |= 0x1
-	}
-	if covers_pixel(corner_edges^[1], tri.bias) {
-		coverage_a |= 0x2
-	}
-	if covers_pixel(corner_edges^[2], tri.bias) {
-		coverage_a |= 0x4
-	}
-	if covers_pixel(corner_edges^[3], tri.bias) {
-		coverage_a |= 0x8
-	}
-	if coverage_a == 0 && coverage_b == 0 {
-		for edge in 0 ..< 3 {
-			quad_accumulator^[edge] += 4 * tri.step_x[edge]
-		}
-		return true
-	}
-	if coverage_a != 0 {
-		shade_covered_quad(
-			Ctx,
-			tri,
-			depth,
-			viewport_width,
-			quad_x,
-			quad_y,
-			&weights_a,
-			coverage_a,
-			user,
-			emit,
-			hiz,
-		)
-	}
-	if coverage_b != 0 {
-		shade_covered_quad(
-			Ctx,
-			tri,
-			depth,
-			viewport_width,
-			quad_x + 2,
-			quad_y,
-			&weights_b,
-			coverage_b,
-			user,
-			emit,
-			hiz,
-		)
-	}
-	for edge in 0 ..< 3 {
-		quad_accumulator^[edge] += 4 * tri.step_x[edge]
-	}
-	return true
-}
-
 // Walks every quad overlapping the triangle's box clamped to the viewport
 // and `region`. depth, when non-nil, is a row-major reverse-Z plane of
-// viewport_width.
+// viewport_width. With a nil emit only depth is written.
 rasterize_triangle_quads :: proc(
 	$Ctx: typeid,
 	tri: Screen_Triangle,
@@ -258,105 +129,48 @@ rasterize_triangle_quads :: proc(
 		return
 	}
 
-	quad_x_begin := x_begin &~ 1
-	quad_y_begin := y_begin &~ 1
-	use_wide_pairs := wide.cpu_has_avx2()
-	// Advance the row accumulators from the box origin to the first aligned
-	// quad, so edges never need re-evaluation.
+	quad_x_begin, quad_y_begin := x_begin &~ 1, y_begin &~ 1
 	column_offset := i64(quad_x_begin - int(tri.min_x))
 	row_offset := i64(quad_y_begin - int(tri.min_y))
-	row_accumulator: [3]i64
-	for edge in 0 ..< 3 {
-		row_accumulator[edge] =
-			tri.row_start[edge] + tri.step_x[edge] * column_offset + tri.step_y[edge] * row_offset
+	// A pixel is covered when every biased edge value is <= 0. One less is
+	// stored, so that covered pixels are the negative ones.
+	offsets, row, step_x, step_y: [3]Edge4
+	#unroll for edge in 0 ..< 3 {
+		dx, dy := tri.step_x[edge], tri.step_y[edge]
+		offsets[edge] = Edge4(tri.bias[edge] - 1)
+		first := tri.row_start[edge] + dx * column_offset + dy * row_offset
+		row[edge] = Edge4{first, first + dx, first + dy, first + dx + dy} + offsets[edge]
+		step_x[edge], step_y[edge] = Edge4(2 * dx), Edge4(2 * dy)
 	}
 	for quad_y := quad_y_begin; quad_y < y_end; quad_y += 2 {
-		quad_height := min(2, y_end - quad_y)
-		quad_accumulator := row_accumulator
+		inside_y: u32 = 0b1111 if quad_y + 1 < y_end else 0b0011
+		edges := row
 		for quad_x := quad_x_begin; quad_x < x_end; quad_x += 2 {
-			quad_width := min(2, x_end - quad_x)
-			// Corner order: 0 = (x, y), 1 = (x+1, y), 2 = (x, y+1), 3 = (x+1, y+1).
-			corner_edges: [4][3]i64
-			corner_edges[0] = quad_accumulator
-			for edge in 0 ..< 3 {
-				corner_edges[1][edge] = quad_accumulator[edge] + tri.step_x[edge]
-				corner_edges[2][edge] = quad_accumulator[edge] + tri.step_y[edge]
-				corner_edges[3][edge] = corner_edges[1][edge] + tri.step_y[edge]
-			}
-			// AVX2 wide pair: two adjacent full quads share one 8-wide
-			// barycentric derivation, then re-enter the same per-quad
-			// shader.
-			if use_wide_pairs &&
-			   quad_width == 2 &&
-			   quad_height == 2 &&
-			   x_end - quad_x >= 4 &&
-			   quad_x >= x_begin &&
-			   quad_y >= y_begin {
-				if rasterize_wide_pair(
+			inside_x: u32 = 0b1111 if quad_x + 1 < x_end else 0b0101
+			signs := simd.extract_msbs(edges[0] & edges[1] & edges[2])
+			coverage := u32(transmute(u8)signs) & inside_x & inside_y
+			if coverage != 0 {
+				shade_covered_quad(
 					Ctx,
 					tri,
 					depth,
 					viewport_width,
-					&corner_edges,
-					&quad_accumulator,
 					quad_x,
 					quad_y,
+					edges[1] - offsets[1],
+					edges[2] - offsets[2],
+					coverage,
 					user,
 					emit,
 					hiz,
-				) {
-					quad_x += 2
-					continue
-				}
+				)
 			}
-
-			coverage: u32
-			if covers_pixel(corner_edges[0], tri.bias) {
-				coverage |= 0x1
-			}
-			if quad_width == 2 && covers_pixel(corner_edges[1], tri.bias) {
-				coverage |= 0x2
-			}
-			if quad_height == 2 && covers_pixel(corner_edges[2], tri.bias) {
-				coverage |= 0x4
-			}
-			if quad_width == 2 && quad_height == 2 && covers_pixel(corner_edges[3], tri.bias) {
-				coverage |= 0x8
-			}
-			if coverage == 0 {
-				for edge in 0 ..< 3 {
-					quad_accumulator[edge] += 2 * tri.step_x[edge]
-				}
-				continue
-			}
-
-			// Unbiased barycentrics: l0 = E12 / area, l1 = E20 / area, l2 = 1 - l0 - l1.
-			weights: [4][3]f32
-			for corner in 0 ..< 4 {
-				l0 := f32(corner_edges[corner][1]) * tri.inv_area
-				l1 := f32(corner_edges[corner][2]) * tri.inv_area
-				weights[corner] = {l0, l1, 1 - (l0 + l1)}
-			}
-
-			shade_covered_quad(
-				Ctx,
-				tri,
-				depth,
-				viewport_width,
-				quad_x,
-				quad_y,
-				&weights,
-				coverage,
-				user,
-				emit,
-				hiz,
-			)
-			for edge in 0 ..< 3 {
-				quad_accumulator[edge] += 2 * tri.step_x[edge]
+			#unroll for edge in 0 ..< 3 {
+				edges[edge] += step_x[edge]
 			}
 		}
-		for edge in 0 ..< 3 {
-			row_accumulator[edge] += 2 * tri.step_y[edge]
+		#unroll for edge in 0 ..< 3 {
+			row[edge] += step_y[edge]
 		}
 	}
 }
@@ -364,11 +178,20 @@ rasterize_triangle_quads :: proc(
 @(private)
 pixel_adapter :: proc(user: ^Pixel_Sink, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
 	sink := user
+	l, a := transmute([3][4]f32)quad.l, transmute([3][4]f32)quad.a
 	for lane in 0 ..< 4 {
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
 		}
-		sink.fn(sink.user, quad_x + (lane & 1), quad_y + (lane >> 1), quad.lanes[lane])
+		weights := Pixel_Barycentrics {
+			l0 = l[0][lane],
+			l1 = l[1][lane],
+			l2 = l[2][lane],
+			a0 = a[0][lane],
+			a1 = a[1][lane],
+			a2 = a[2][lane],
+		}
+		sink.fn(sink.user, quad_x + (lane & 1), quad_y + (lane >> 1), weights)
 	}
 }
 

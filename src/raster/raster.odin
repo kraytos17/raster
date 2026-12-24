@@ -1,5 +1,6 @@
 package raster
 
+import "core:simd"
 import "src:vmath"
 
 Setup_Error :: enum {
@@ -20,8 +21,10 @@ Pixel_Barycentrics :: struct {
 	a0, a1, a2: f32,
 }
 
+// The weights of Pixel_Barycentrics for a 2x2 quad, one vector per weight.
+// Lanes: 0 = (x, y), 1 = (x+1, y), 2 = (x, y+1), 3 = (x+1, y+1).
 Quad_Barycentrics :: struct {
-	lanes:         [4]Pixel_Barycentrics,
+	l, a:          [3]simd.f32x4,
 	coverage_mask: u32,
 	visible_mask:  u32,
 }
@@ -146,49 +149,4 @@ viewport_to_screen :: proc(
 	width := f32(viewport_width)
 	height := f32(viewport_height)
 	return {(ndc_x + 1) * 0.5 * width, (1 - ndc_y) * 0.5 * height}
-}
-
-// A pixel center is covered when all biased edge values are on the
-// interior side. Interior edge values are <= 0 for front-facing triangles
-// (negative twice-signed area), so the test is <= 0.
-covers_pixel :: proc(edge, bias: [3]i64) -> bool {
-	return (edge[0] + bias[0]) <= 0 && (edge[1] + bias[1]) <= 0 && (edge[2] + bias[2]) <= 0
-}
-
-// Conservative trivial-coverage test for a half-open pixel region
-// [x_begin, x_end) x [y_begin, y_end): true only if every pixel center in
-// the region passes the biased edge tests. Linearity of the edge functions
-// means the four extreme centers decide it.
-region_is_trivially_covered :: proc(
-	tri: Screen_Triangle,
-	x_begin, y_begin, x_end, y_end: i32,
-) -> bool {
-	if x_begin >= x_end || y_begin >= y_end {
-		return false
-	}
-
-	corner_dx := [4]i64 {
-		i64(x_begin - tri.min_x),
-		i64(x_end - 1 - tri.min_x),
-		i64(x_begin - tri.min_x),
-		i64(x_end - 1 - tri.min_x),
-	}
-	corner_dy := [4]i64 {
-		i64(y_begin - tri.min_y),
-		i64(y_begin - tri.min_y),
-		i64(y_end - 1 - tri.min_y),
-		i64(y_end - 1 - tri.min_y),
-	}
-	for corner in 0 ..< 4 {
-		for edge_index in 0 ..< 3 {
-			value :=
-				tri.row_start[edge_index] +
-				tri.step_x[edge_index] * corner_dx[corner] +
-				tri.step_y[edge_index] * corner_dy[corner]
-			if value + tri.bias[edge_index] > 0 {
-				return false
-			}
-		}
-	}
-	return true
 }

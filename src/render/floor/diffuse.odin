@@ -19,9 +19,9 @@ Diffuse_Sample :: struct {
 
 interpolate_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
-	lanes: [4]raster.Pixel_Barycentrics,
+	weights: [3]simd.f32x4,
 ) -> [4]Diffuse_Sample {
-	common := interpolate_quad(a, b, c, lanes)
+	common := interpolate_quad(a, b, c, weights)
 	out: [4]Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -187,11 +187,11 @@ store_diffuse_quad :: proc(
 // Rasterizer user context for one triangle's quads.
 @(private = "file")
 Draw_Context :: struct {
-	color:   []u32,
-	hdr:     []f32,
-	width:   int,
-	shader:  ^Shader,
-	a, b, c: raster.Clip_Vertex,
+	color:    []u32,
+	hdr:      []f32,
+	width:    int,
+	shader:   ^Shader,
+	vertices: ^[3]raster.Clip_Vertex,
 }
 
 diffuse_quad_lod :: proc(shader: ^Shader, u: [4]vmath.Vec2) -> f32 {
@@ -232,7 +232,12 @@ store_diffuse_samples :: proc(
 @(private = "file")
 draw_quad_emit :: proc(user: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := user
-	samples := interpolate_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := interpolate_diffuse_quad(
+		ctx.vertices[0],
+		ctx.vertices[1],
+		ctx.vertices[2],
+		quad.a,
+	)
 	store_diffuse_samples(
 		ctx.color,
 		ctx.hdr,
@@ -255,13 +260,11 @@ rasterize_prepared_diffuse :: proc(
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
 	ctx := Draw_Context {
-		color  = fb.color,
-		hdr    = fb.hdr,
-		width  = fb.width,
-		shader = shader,
-		a      = tri.vertices[0],
-		b      = tri.vertices[1],
-		c      = tri.vertices[2],
+		color    = fb.color,
+		hdr      = fb.hdr,
+		width    = fb.width,
+		shader   = shader,
+		vertices = &tri.vertices,
 	}
 	raster.rasterize_triangle_quads(
 		Draw_Context,

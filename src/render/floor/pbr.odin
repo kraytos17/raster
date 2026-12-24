@@ -1,6 +1,7 @@
 package floor
 
 import "core:math"
+import "core:simd"
 import "src:assets"
 import "src:memory"
 import "src:memory/texture"
@@ -23,9 +24,9 @@ Pbr_Sample :: struct {
 
 interpolate_pbr_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
-	lanes: [4]raster.Pixel_Barycentrics,
+	weights: [3]simd.f32x4,
 ) -> [4]Pbr_Sample {
-	common := interpolate_quad(a, b, c, lanes)
+	common := interpolate_quad(a, b, c, weights)
 	out: [4]Pbr_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -326,12 +327,12 @@ shade_pbr :: proc(
 // Rasterizer user context for one PBR triangle's quads.
 @(private = "file")
 Pbr_Draw_Context :: struct {
-	color:   []u32,
-	hdr:     []f32,
-	width:   int,
-	shader:  ^Shader,
-	base:    pbr.Material,
-	a, b, c: raster.Clip_Vertex,
+	color:    []u32,
+	hdr:      []f32,
+	width:    int,
+	shader:   ^Shader,
+	base:     pbr.Material,
+	vertices: ^[3]raster.Clip_Vertex,
 }
 
 store_pbr_samples :: proc(
@@ -360,7 +361,12 @@ draw_pbr_quad_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := interpolate_pbr_quad(
+		ctx.vertices[0],
+		ctx.vertices[1],
+		ctx.vertices[2],
+		quad.a,
+	)
 	store_pbr_samples(
 		ctx.color,
 		ctx.hdr,
@@ -384,14 +390,12 @@ rasterize_prepared_pbr :: proc(
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
 	ctx := Pbr_Draw_Context {
-		color  = fb.color,
-		hdr    = fb.hdr,
-		width  = fb.width,
-		shader = shader,
-		base   = pbr_draw_material(shader),
-		a      = tri.vertices[0],
-		b      = tri.vertices[1],
-		c      = tri.vertices[2],
+		color    = fb.color,
+		hdr      = fb.hdr,
+		width    = fb.width,
+		shader   = shader,
+		base     = pbr_draw_material(shader),
+		vertices = &tri.vertices,
 	}
 	raster.rasterize_triangle_quads(
 		Pbr_Draw_Context,

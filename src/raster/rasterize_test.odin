@@ -1,6 +1,8 @@
 package raster
 
 import "core:math"
+import "core:math/rand"
+import "core:slice"
 import "core:testing"
 
 // Per-pixel hit counter, the Odin stand-in for the C++ CoverageCounters.
@@ -408,4 +410,168 @@ test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect_value(t, mismatched, 0)
+}
+
+@(private = "file")
+Emitted_Quad :: struct {
+	x, y:              int,
+	coverage, visible: u32,
+	weights:           [6][4]f32, // l0, l1, l2, a0, a1, a2
+}
+
+@(private = "file")
+record_quad :: proc(user: ^[dynamic]Emitted_Quad, x, y: int, quad: ^Quad_Barycentrics) {
+	append(
+		user,
+		Emitted_Quad {
+			x,
+			y,
+			quad.coverage_mask,
+			quad.visible_mask,
+			transmute([6][4]f32)[2][3]#simd[4]f32{quad.l, quad.a},
+		},
+	)
+}
+
+// The same walk written out pixel by pixel. `limit` is the exclusive end of the
+// region; it starts at the origin.
+@(private = "file")
+reference_walk :: proc(
+	tri: Screen_Triangle,
+	width: int,
+	limit: [2]int,
+	depth: []f32,
+	quads: ^[dynamic]Emitted_Quad,
+) {
+	x_end, y_end := min(int(tri.max_x), limit.x), min(int(tri.max_y), limit.y)
+	for quad_y := max(int(tri.min_y), 0) &~ 1; quad_y < y_end; quad_y += 2 {
+		for quad_x := max(int(tri.min_x), 0) &~ 1; quad_x < x_end; quad_x += 2 {
+			quad := Emitted_Quad {
+				x = quad_x,
+				y = quad_y,
+			}
+			usable: [4]bool
+			for corner in 0 ..< 4 {
+				x, y := quad_x + corner % 2, quad_y + corner / 2
+				edges: [3]i64
+				covered := x < x_end && y < y_end
+				for &edge, i in edges {
+					edge =
+						tri.row_start[i] +
+						tri.step_x[i] * i64(x - int(tri.min_x)) +
+						tri.step_y[i] * i64(y - int(tri.min_y))
+					covered &&= edge + tri.bias[i] <= 0
+				}
+				l0, l1 := f32(edges[1]) * tri.inv_area, f32(edges[2]) * tri.inv_area
+				l := [3]f32{l0, l1, 1 - (l0 + l1)}
+				if covered {
+					quad.coverage |= 1 << uint(corner)
+					z := l[0] * tri.z_ndc[0] + l[1] * tri.z_ndc[1] + l[2] * tri.z_ndc[2]
+					if z > depth[y * width + x] {
+						depth[y * width + x] = z
+						quad.visible |= 1 << uint(corner)
+					}
+				}
+				sum := l[0] * tri.inv_w[0] + l[1] * tri.inv_w[1] + l[2] * tri.inv_w[2]
+				usable[corner] = sum > F32_MIN_NORMAL && sum <= max(f32)
+				if usable[corner] {
+					w := 1 / sum
+					for i in 0 ..< 3 {
+						quad.weights[i][corner] = l[i]
+						quad.weights[i + 3][corner] = l[i] * tri.inv_w[i] * w
+					}
+				}
+			}
+			if quad.visible == 0 {
+				continue
+			}
+			first := 0
+			for quad.visible & (1 << uint(first)) == 0 {
+				first += 1
+			}
+			for corner in 0 ..< 4 {
+				if !usable[corner] {
+					for &weight in quad.weights {
+						weight[corner] = weight[first]
+					}
+				}
+			}
+			append(quads, quad)
+		}
+	}
+}
+
+// Random triangles of every size, some with corners behind the eye, on an odd
+// viewport and cut by odd regions.
+@(test)
+test_quad_walk_matches_a_pixel_by_pixel_walk :: proc(t: ^testing.T) {
+	WIDTH :: 61
+	HEIGHT :: 47
+	state := rand.create(11)
+	context.random_generator = rand.default_random_generator(&state)
+	depth, expected_depth, depth_only: [WIDTH * HEIGHT]f32
+	quads, expected: [dynamic]Emitted_Quad
+	defer delete(quads)
+	defer delete(expected)
+	sizes := [?]f32{3, 12, 60, 4000}
+	drawn, unusable := 0, 0
+	for draw in 0 ..< 4000 {
+		if draw % 16 == 0 {
+			depth, expected_depth, depth_only = {}, {}, {}
+		}
+		size := sizes[draw % len(sizes)]
+		center := [2]f32{rand.float32_range(-5, WIDTH + 5), rand.float32_range(-5, HEIGHT + 5)}
+		points: [3]Screen_Point
+		inv_w, z: [3]f32
+		for i in 0 ..< 3 {
+			points[i] = {
+				center.x + rand.float32_range(-size, size),
+				center.y + rand.float32_range(-size, size),
+			}
+			// Whole coordinates put pixel centers on edges.
+			if draw % 3 == 0 {
+				points[i] = {math.floor(points[i].x) + 0.5, math.floor(points[i].y) + 0.5}
+			}
+			inv_w[i] = rand.float32_range(-0.5, 1) if draw % 5 == 0 else rand.float32_range(0.1, 1)
+			z[i] = rand.float32()
+		}
+		tri, err := make_screen_triangle(points, inv_w, z)
+		if err == .Backfacing {
+			points[1], points[2] = points[2], points[1]
+			tri, err = make_screen_triangle(points, inv_w, z)
+		}
+		if err != .None {
+			continue
+		}
+		limit := [2]int{WIDTH, HEIGHT}
+		if draw % 2 == 0 {
+			limit = {rand.int_max(WIDTH) + 1, rand.int_max(HEIGHT) + 1}
+		}
+		region := Raster_Region{0, 0, limit.x, limit.y}
+
+		clear(&quads)
+		clear(&expected)
+		rasterize_triangle_quads(
+			[dynamic]Emitted_Quad,
+			tri,
+			WIDTH,
+			HEIGHT,
+			depth[:],
+			&quads,
+			record_quad,
+			region,
+		)
+		reference_walk(tri, WIDTH, limit, expected_depth[:], &expected)
+		rasterize_triangle_quads(int, tri, WIDTH, HEIGHT, depth_only[:], nil, nil, region)
+		if !slice.equal(quads[:], expected[:]) || depth != expected_depth || depth_only != depth {
+			testing.expectf(t, false, "draw %d differs: %v to %v", draw, points, limit)
+			return
+		}
+		drawn += len(quads)
+		for quad in quads {
+			unusable += 1 if quad.weights[0] == {} else 0
+		}
+	}
+	testing.expect(t, drawn > 50000, "most triangles are visible")
+	testing.expect(t, unusable > 0, "some quads have no usable corner")
 }

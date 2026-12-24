@@ -135,14 +135,6 @@ Quad_Sample :: struct {
 // Shared quad interpolation pieces for the diffuse/PBR/deferred stores.
 // Op order matches the historical per-proc copies exactly.
 @(private)
-quad_weights :: proc(lanes: [4]raster.Pixel_Barycentrics) -> (w0, w1, w2: simd.f32x4) {
-	w0 = {lanes[0].a0, lanes[1].a0, lanes[2].a0, lanes[3].a0}
-	w1 = {lanes[0].a1, lanes[1].a1, lanes[2].a1, lanes[3].a1}
-	w2 = {lanes[0].a2, lanes[1].a2, lanes[2].a2, lanes[3].a2}
-	return
-}
-
-@(private)
 quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
 	return simd.to_array((simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2))
 }
@@ -198,10 +190,10 @@ quad_color :: proc(
 
 interpolate_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
-	lanes: [4]raster.Pixel_Barycentrics,
+	weights: [3]simd.f32x4,
 	include_tangent := true,
 ) -> [4]Quad_Sample {
-	w0, w1, w2 := quad_weights(lanes)
+	w0, w1, w2 := weights[0], weights[1], weights[2]
 	uvx := quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
 	uvy := quad_lerp4(
 		a.attrs[ATTR_UV + 1],

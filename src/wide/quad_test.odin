@@ -93,44 +93,6 @@ test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_weights8_match_scalar :: proc(t: ^testing.T) {
-	if !cpu_has_avx2() {
-		return // mirrors the C++ SUCCEED-and-return gate
-	}
-
-	// Mirrors test_simd.cpp: LCG state, E1/E2 in [-1e7, 1e7],
-	// inv_area = (k%1000+1)*1e-6, exact == per lane.
-	state: u32 = 0x12345678
-	next_unit :: proc(state: ^u32) -> f32 {
-		state^ = state^ * 1664525 + 1013904223
-		return f32(state^ >> 8) / 16777216
-	}
-	for k in 0 ..< 256 {
-		e1, e2: [8]f32
-		for lane in 0 ..< 8 {
-			e1[lane] = next_unit(&state) * 20000000 - 10000000
-			e2[lane] = next_unit(&state) * 20000000 - 10000000
-		}
-		inv_area := f32(k % 1000 + 1) * 1e-6
-		w0, w1, w2 := barycentric_weights8(
-			transmute(simd.f32x8)e1,
-			transmute(simd.f32x8)e2,
-			inv_area,
-		)
-		a0 := transmute([8]f32)w0
-		a1 := transmute([8]f32)w1
-		a2 := transmute([8]f32)w2
-		for lane in 0 ..< 8 {
-			l0 := e1[lane] * inv_area
-			l1 := e2[lane] * inv_area
-			testing.expect_value(t, a0[lane], l0)
-			testing.expect_value(t, a1[lane], l1)
-			testing.expect_value(t, a2[lane], 1 - (l0 + l1))
-		}
-	}
-}
-
-@(test)
 test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0, 0, 0}}
 	axis := [4]vmath.Vec3{{1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}

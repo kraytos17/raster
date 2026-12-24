@@ -1,6 +1,7 @@
 package tiled
 
 import "core:slice"
+import "core:simd"
 import "src:memory"
 import "src:memory/texture"
 import "src:raster"
@@ -27,9 +28,9 @@ Deferred_Diffuse_Sample :: struct {
 @(private = "file")
 floor_interpolate_deferred_diffuse_quad :: proc(
 	a, b, c: raster.Clip_Vertex,
-	lanes: [4]raster.Pixel_Barycentrics,
+	weights: [3]simd.f32x4,
 ) -> [4]Deferred_Diffuse_Sample {
-	common := floor.interpolate_quad(a, b, c, lanes, false)
+	common := floor.interpolate_quad(a, b, c, weights, false)
 	out: [4]Deferred_Diffuse_Sample
 	for lane in 0 ..< 4 {
 		out[lane] = {
@@ -73,14 +74,14 @@ deferred_pbr_reset :: proc(buffer: ^Deferred_Pbr_Buffer) {
 
 @(private = "file")
 Deferred_Diffuse_Geometry_Ctx :: struct {
-	a, b, c:            raster.Clip_Vertex,
+	vertices:           ^[3]raster.Clip_Vertex,
 	origin_x, origin_y: int,
 	buffer:             ^Deferred_Diffuse_Buffer,
 }
 
 @(private = "file")
 Deferred_Pbr_Geometry_Ctx :: struct {
-	a, b, c:            raster.Clip_Vertex,
+	vertices:           ^[3]raster.Clip_Vertex,
 	origin_x, origin_y: int,
 	buffer:             ^Deferred_Pbr_Buffer,
 }
@@ -92,7 +93,12 @@ gbuffer_diffuse_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := floor_interpolate_deferred_diffuse_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := floor_interpolate_deferred_diffuse_quad(
+		ctx.vertices[0],
+		ctx.vertices[1],
+		ctx.vertices[2],
+		quad.a,
+	)
 	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -122,7 +128,12 @@ gbuffer_pbr_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := floor.interpolate_pbr_quad(ctx.a, ctx.b, ctx.c, quad.lanes)
+	samples := floor.interpolate_pbr_quad(
+		ctx.vertices[0],
+		ctx.vertices[1],
+		ctx.vertices[2],
+		quad.a,
+	)
 	u: [4]vmath.Vec2
 	for lane in 0 ..< 4 {
 		u[lane] = samples[lane].uv
@@ -157,9 +168,7 @@ rasterize_prepared_deferred_diffuse :: proc(
 	buffer: ^Deferred_Diffuse_Buffer,
 ) {
 	ctx := Deferred_Diffuse_Geometry_Ctx {
-		a        = tri.vertices[0],
-		b        = tri.vertices[1],
-		c        = tri.vertices[2],
+		vertices = &tri.vertices,
 		origin_x = region.min_x,
 		origin_y = region.min_y,
 		buffer   = buffer,
@@ -185,9 +194,7 @@ rasterize_prepared_deferred_pbr :: proc(
 	buffer: ^Deferred_Pbr_Buffer,
 ) {
 	ctx := Deferred_Pbr_Geometry_Ctx {
-		a        = tri.vertices[0],
-		b        = tri.vertices[1],
-		c        = tri.vertices[2],
+		vertices = &tri.vertices,
 		origin_x = region.min_x,
 		origin_y = region.min_y,
 		buffer   = buffer,
