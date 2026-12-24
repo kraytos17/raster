@@ -3,6 +3,27 @@ package main
 import "core:testing"
 
 @(test)
+test_size_option :: proc(t: ^testing.T) {
+	options, ok := parse_cli_args({"--size", "1920x1080", "--fixed-resolution"})
+	testing.expect(t, ok, "valid size")
+	testing.expect_value(t, [2]int{options.width, options.height}, [2]int{1920, 1080})
+	testing.expect(t, options.fixed_size, "fixed resolution set")
+
+	defaults, defaults_ok := parse_cli_args({})
+	testing.expect(t, defaults_ok, "defaults parse")
+	testing.expect_value(t, [2]int{defaults.width, defaults.height}, [2]int{WIDTH, HEIGHT})
+	testing.expect(t, !defaults.fixed_size, "scaling on by default")
+
+	malformed := []string{"", "640", "640x", "x480", "640x480x2", "31x480", "640x8193", "-640x480"}
+	for arg in malformed {
+		_, malformed_ok := parse_cli_args({"--size", arg})
+		testing.expectf(t, !malformed_ok, "%q must be rejected", arg)
+	}
+	_, missing_ok := parse_cli_args({"--size"})
+	testing.expect(t, !missing_ok, "missing value")
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 

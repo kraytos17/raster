@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
@@ -17,6 +18,8 @@ import "vendor:sdl3"
 
 WIDTH :: 640
 HEIGHT :: 480
+MIN_EXTENT :: 32
+MAX_EXTENT :: 8192
 MOUSE_SENSITIVITY :: 0.0025
 MAX_FRAME_DT :: 0.25
 DEFAULT_FPS :: 60
@@ -102,6 +105,22 @@ Cli_Options :: struct {
 	term_protocol: string,
 	frame_limit:   int,
 	fps:           int, // terminal frame cap, 0 = uncapped
+	width, height: int, // window size
+	fixed_size:    bool, // never render below the output size
+}
+
+// Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
+@(private)
+parse_size_arg :: proc(arg: string) -> (width, height: int, ok: bool) {
+	separator := strings.index_byte(arg, 'x')
+	if separator < 0 {
+		return 0, 0, false
+	}
+
+	width = strconv.parse_int(arg[:separator], 10) or_return
+	height = strconv.parse_int(arg[separator + 1:], 10) or_return
+	ok = min(width, height) >= MIN_EXTENT && max(width, height) <= MAX_EXTENT
+	return width, height, ok
 }
 
 @(private)
@@ -118,6 +137,9 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	term_protocol_missing := false
 	fps := DEFAULT_FPS
 	fps_invalid := false
+	width, height := WIDTH, HEIGHT
+	size_invalid := false
+	fixed_size := false
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -130,6 +152,18 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			} else {
 				fps_invalid = true
 			}
+		}
+		if args[index] == "--size" {
+			size_invalid = true
+			if index + 1 < len(args) {
+				if w, h, ok := parse_size_arg(args[index + 1]); ok {
+					width, height, size_invalid = w, h, false
+				}
+				index += 1
+			}
+		}
+		if args[index] == "--fixed-resolution" {
+			fixed_size = true
 		}
 		if args[index] == "--terminal" {
 			term_mode = true
@@ -199,8 +233,19 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		fmt.eprintln("raster-odin: --fps requires a frame rate (0 = uncapped)")
 		return {}, false
 	}
+	if size_invalid {
+		fmt.eprintfln(
+			"raster-odin: --size requires WIDTHxHEIGHT, each %d to %d",
+			MIN_EXTENT,
+			MAX_EXTENT,
+		)
+		return {}, false
+	}
 	return Cli_Options {
 			fps = fps,
+			width = width,
+			height = height,
+			fixed_size = fixed_size,
 			term_mode = term_mode,
 			gltf_path = gltf_path,
 			variant_arg = variant_arg,
@@ -283,7 +328,10 @@ load_gltf_scene :: proc(
 			authored_cam.far,
 		)
 	} else {
-		camera^ = render.gltf_scene_framed_camera(submeshes, f32(WIDTH) / f32(HEIGHT))
+		camera^ = render.gltf_scene_framed_camera(
+			submeshes,
+			f32(options.width) / f32(options.height),
+		)
 	}
 	return variant_index, true
 }
@@ -401,7 +449,7 @@ main :: proc() {
 	}
 
 	defer delete(image_pixels)
-	fb, fb_err := memory.framebuffer_init_ex(WIDTH, HEIGHT, true)
+	fb, fb_err := memory.framebuffer_init_ex(options.width, options.height, true)
 	if fb_err != .None {
 		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
 		return
@@ -439,19 +487,22 @@ main :: proc() {
 	defer sdl3.Quit()
 	window: ^sdl3.Window
 	renderer: ^sdl3.Renderer
-	if !sdl3.CreateWindowAndRenderer("raster-odin", WIDTH, HEIGHT, {}, &window, &renderer) {
+	if !sdl3.CreateWindowAndRenderer(
+		"raster-odin",
+		i32(options.width),
+		i32(options.height),
+		{.RESIZABLE},
+		&window,
+		&renderer,
+	) {
 		fmt.eprintln("window/renderer creation failed:", sdl3.GetError())
 		return
 	}
 
 	defer sdl3.DestroyWindow(window)
 	defer sdl3.DestroyRenderer(renderer)
-	target := sdl3.CreateTexture(renderer, .ARGB8888, .STREAMING, WIDTH, HEIGHT)
-	if target == nil {
-		fmt.eprintln("texture creation failed:", sdl3.GetError())
-		return
-	}
-
+	target: ^sdl3.Texture // sized to the rendered frame
+	target_size: [2]int
 	defer sdl3.DestroyTexture(target)
 	if !sdl3.SetWindowRelativeMouseMode(window, true) {
 		fmt.eprintln("relative mouse mode unavailable:", sdl3.GetError())
@@ -463,6 +514,9 @@ main :: proc() {
 	running := true
 	loop_start := sdl3.GetTicksNS()
 	title_ns, title_frames := loop_start, 0
+	scaler := render.resolution_scaler_init(render.RESOLUTION_MAX_FPS, !options.fixed_size)
+	moved_ns, drawn_camera := loop_start, camera
+	lowest := [2]int{fb.width, fb.height}
 	for running {
 		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
@@ -521,13 +575,52 @@ main :: proc() {
 
 		prev_tab = tab_now
 		scene.anim_time += frame_dt
-		if !render_app_scene(&scene, &fb, camera) {
+		window_width, window_height: i32
+		if sdl3.GetWindowSizeInPixels(window, &window_width, &window_height) &&
+		   min(window_width, window_height) > 0 &&
+		   (int(window_width) != fb.width || int(window_height) != fb.height) {
+			resize_err := memory.framebuffer_resize(&fb, int(window_width), int(window_height))
+			if resize_err != .None {
+				fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
+				return
+			}
+			scaler.sample_count = 0
+		}
+		if camera != drawn_camera {
+			moved_ns, drawn_camera = now, camera
+		}
+
+		still :=
+			scene.anim_count == 0 && now - moved_ns >= u64(render.RESOLUTION_STILL_DELAY)
+		width, height := render.resolution_scaler_extent(&scaler, fb.width, fb.height, still)
+		frame := memory.framebuffer_view(&fb, width, height)
+		if width * height < lowest.x * lowest.y {
+			lowest = {width, height}
+		}
+		if target_size != {width, height} {
+			sdl3.DestroyTexture(target)
+			target = sdl3.CreateTexture(renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
+			if target == nil {
+				fmt.eprintln("texture creation failed:", sdl3.GetError())
+				return
+			}
+			sdl3.SetTextureScaleMode(target, .LINEAR)
+			target_size = {width, height}
+		}
+
+		// Presenting is left out of the cost: it can block on the display.
+		draw_start := sdl3.GetTicksNS()
+		if !render_app_scene(&scene, &frame, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			return
 		}
 
-		tiled.present_tonemap_tiled(&fb, &tile_renderer)
-		sdl3.UpdateTexture(target, nil, raw_data(fb.color), WIDTH * 4)
+		tiled.present_tonemap_tiled(&frame, &tile_renderer)
+		sdl3.UpdateTexture(target, nil, raw_data(frame.color), i32(width * 4))
+		if !still {
+			cost_ms := f64(sdl3.GetTicksNS() - draw_start) * 1e-6
+			render.resolution_scaler_record(&scaler, cost_ms)
+		}
 		sdl3.SetRenderDrawColor(renderer, 0x10, 0x10, 0x18, 0xFF)
 		sdl3.RenderClear(renderer)
 		sdl3.RenderTexture(renderer, target, nil, nil)
@@ -535,14 +628,19 @@ main :: proc() {
 		presented += 1
 		if now - title_ns >= 1_000_000_000 {
 			rate := f64(presented - title_frames) * 1e9 / f64(now - title_ns)
-			sdl3.SetWindowTitle(window, fmt.ctprintf("raster-odin — %.0f FPS", rate))
+			sdl3.SetWindowTitle(
+				window,
+				fmt.ctprintf("raster-odin — %.0f FPS, %dx%d", rate, width, height),
+			)
 			title_ns, title_frames = now, presented
 		}
 		free_all(context.temp_allocator)
 	}
 	fmt.printfln(
-		"raster-odin: presented %d frames (%.1f fps)",
+		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
 		presented,
 		f64(presented) * 1e9 / f64(max(1, sdl3.GetTicksNS() - loop_start)),
+		lowest.x,
+		lowest.y,
 	)
 }
