@@ -523,3 +523,73 @@ Trilinear blends within 1/32 of a mip level now sample only that level
 bit-identical (worst case over the bundled models at 640x480 and 1920x1080:
 PSNR 77 dB, max channel difference 8), so the `full` anchor moved from
 `9beff7c1d4f42477` to `e7c5ee0dd55c50e1`.
+
+## Triangle setup, shadow preparation and PBR shading
+
+Output-preserving changes, with the figures measured at each commit:
+
+- `c41d18f`, `1798122`: fixed-point rounding is inlined and the clip fan is no
+  longer zeroed for every source triangle.
+- `849e73d`: the tiled shadow pass prepares positions only (BrainStem shadow
+  about 5 ms to 2.3 ms).
+- `a44a660`: the draw-constant material is built once per tile or triangle
+  (12–16% on PBR-heavy frames).
+- `7cac314`: the core metallic-roughness model shades four lanes at a time
+  (10–15% on PBR-heavy frames).
+
+## Normal maps and shared texel footprints
+
+`41be052` loads glTF normal maps, which were looked up in the wrong object and
+never applied; frames that use them cost 13–27% more. `5fa7003` shares texel
+offsets and fractions between material textures of equal shape (5–9% on
+textured PBR frames, output unchanged).
+
+## Tonemap and tile clearing
+
+`6892fbe` makes the sRGB threshold step branch-free and `fcce102` reuses the
+previous block when eight pixels repeat: tonemap is 2–5x faster on the bench
+scenes, which are mostly background. `3f52499` leaves empty tiles that are
+already clear alone, and `ae5e84b` stops filling the colour plane of HDR
+framebuffers (about 4% of draw time on mostly-background scenes). Output is
+unchanged. With an HDR plane, colour is defined only after the tonemap.
+
+## Environment lighting for glTF scenes
+
+glTF scenes are lit by `assets/textures/pbr_env.ibl` instead of the flat
+ambient term, so metals have something to reflect. Medians of 7 alternating
+`bench frame` runs with 8 workers, in ms, and the new checksums:
+
+| Scene | 640x480 before | after | checksum | 1920x1080 before | after | checksum |
+|---|---|---|---|---|---|---|
+| Duck | 1.96 | 2.88 | `dd964c8742ccd27e` | 9.23 | 12.81 | `9e2183e2699fa258` |
+| Lantern | 2.35 | 3.35 | `d6be5a3667e5a669` | 12.21 | 17.19 | `2a96efd12c40fd4f` |
+| Avocado | 5.13 | 7.42 | `b9127ac08f689909` | 25.36 | 39.96 | `0930e63062fc8882` |
+| BoomBox | 6.83 | 9.26 | `bcdb72ee1ebfef17` | 27.73 | 41.56 | `89536cb4cd3dfc61` |
+| DamagedHelmet | 7.93 | 10.65 | `500d5c22705299f6` | 32.18 | 45.23 | `207a65863afe20ea` |
+| BrainStem | 9.72 | 11.28 | `f72c8b87459c93e8` | 26.80 | 34.85 | `a974f60ed9de4b2d` |
+| VertexColorTest | 7.58 | 11.74 | `8ba948dae5acc290` | 41.48 | 62.50 | `808f01abe79674e1` |
+
+Known artifact: the octahedral map is sampled with wrap-around addressing, so
+filtering at its border mixes in the opposite edge. Reflections pointing
+straight away from +Z show a thin streak (top of the DamagedHelmet dome).
+
+## Four-lane point and spot lights, clearcoat and sheen
+
+`shade_pbr4` now covers these too, bit-identical to `shade_pbr`. Unlit,
+anisotropic, iridescent and transmissive draws stay scalar. New `pbr-profile`
+variants, 640x480, medians of 7 alternating runs in ms:
+
+| Variant | serial before | after | 8 workers before | after | HDR-off checksum | HDR-on checksum |
+|---|---|---|---|---|---|---|
+| `punctual` | 86.56 | 75.55 | 24.19 | 21.72 | `965507800a0b3078` | `ea8b492c59b9f448` |
+| `clearcoat` | 80.96 | 75.75 | 25.04 | 23.33 | `8ddca80676b03379` | `2b82349135d66f0f` |
+| `sheen` | 87.18 | 79.71 | 24.97 | 23.06 | `fc84ff526a353d47` | `1694141aaeac56e3` |
+
+## Dynamic resolution
+
+The window and the terminal render below the output size when the median of
+eight frames exceeds 90% of the frame budget (60 fps, or a lower `--fps`), down
+to half size per axis, and return to full size once the view is still. Sixel
+output and `--fixed-resolution` always use the full size. BrainStem in a
+1920x1080 window over 240 frames, with SDL's dummy video driver: 32.5 fps
+fixed, 49.4 fps scaled (lowest size 960x540, start-up included).
