@@ -24,6 +24,17 @@ test_size_option :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_antialias_option :: proc(t: ^testing.T) {
+	options, ok := parse_cli_args({"--no-antialias"})
+	testing.expect(t, ok, "flag parses")
+	testing.expect(t, options.no_antialias, "flag turns smoothing off")
+
+	defaults, defaults_ok := parse_cli_args({})
+	testing.expect(t, defaults_ok, "defaults parse")
+	testing.expect(t, !defaults.no_antialias, "smoothing on by default")
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 

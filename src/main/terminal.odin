@@ -266,6 +266,7 @@ run_terminal :: proc(
 	frame_limit: int,
 	fps: int,
 	fixed_size: bool,
+	antialias: bool,
 	initial_glyphs: presenter.Glyph_Mode,
 	protocol_override: string,
 ) {
@@ -410,6 +411,15 @@ run_terminal :: proc(
 		}
 
 		tiled.present_tonemap_tiled(&frame, scene.tile_renderer)
+		// Cells average several pixels each, which already smooths edges.
+		if antialias && protocol != .Unicode {
+			pixels, antialias_ok := tiled.antialias_tiled(&frame, scene.tile_renderer)
+			if !antialias_ok {
+				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
+				break
+			}
+			frame.color = pixels
+		}
 		strings.builder_reset(&builder)
 		if sync_output {
 			strings.write_string(&builder, "\x1b[?2026h")

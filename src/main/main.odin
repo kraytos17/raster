@@ -107,6 +107,7 @@ Cli_Options :: struct {
 	fps:           int, // terminal frame cap, 0 = uncapped
 	width, height: int, // window size
 	fixed_size:    bool, // never render below the output size
+	no_antialias:  bool, // leave edges jagged
 }
 
 // Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
@@ -140,6 +141,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	width, height := WIDTH, HEIGHT
 	size_invalid := false
 	fixed_size := false
+	no_antialias := false
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -164,6 +166,9 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--fixed-resolution" {
 			fixed_size = true
+		}
+		if args[index] == "--no-antialias" {
+			no_antialias = true
 		}
 		if args[index] == "--terminal" {
 			term_mode = true
@@ -246,6 +251,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			width = width,
 			height = height,
 			fixed_size = fixed_size,
+			no_antialias = no_antialias,
 			term_mode = term_mode,
 			gltf_path = gltf_path,
 			variant_arg = variant_arg,
@@ -475,6 +481,7 @@ main :: proc() {
 			options.frame_limit,
 			options.fps,
 			options.fixed_size,
+			!options.no_antialias,
 			options.glyphs,
 			options.term_protocol,
 		)
@@ -617,6 +624,14 @@ main :: proc() {
 		}
 
 		tiled.present_tonemap_tiled(&frame, &tile_renderer)
+		if !options.no_antialias {
+			pixels, antialias_ok := tiled.antialias_tiled(&frame, &tile_renderer)
+			if !antialias_ok {
+				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
+				return
+			}
+			frame.color = pixels
+		}
 		sdl3.UpdateTexture(target, nil, raw_data(frame.color), i32(width * 4))
 		if !still {
 			cost_ms := f64(sdl3.GetTicksNS() - draw_start) * 1e-6
