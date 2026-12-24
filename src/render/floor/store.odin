@@ -467,6 +467,7 @@ shade_and_store_quad :: proc(
 			irradiance,
 			env_specular,
 			dfg,
+			coat_light,
 			occlusion,
 		)
 	} else {

@@ -85,10 +85,13 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 		base := pbr.material_default()
 		base.ior = 1.5 if quad % 3 == 0 else 0
 		base.env_specular_scale = factor(r)
+		if quad % 4 == 1 {
+			base.clearcoat = 1
+		}
 
 		surfaces: [4]Surface
 		samples: [4]Pbr_Sample
-		normals, irradiance, environment: [4]vmath.Vec3
+		normals, irradiance, environment, coat_light: [4]vmath.Vec3
 		dfg: [4]vmath.Vec2
 		occlusion: [4]f32
 		lit: [4]bool
@@ -101,6 +104,11 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 				roughness       = factor(r),
 				specular_factor = factor(r),
 				alpha           = factor(r),
+			}
+			if base.clearcoat != 0 {
+				surfaces[lane].clearcoat = factor(r)
+				surfaces[lane].clearcoat_roughness = factor(r)
+				coat_light[lane] = color(r)
 			}
 			samples[lane].position = direction(r)
 			normals[lane] = direction(r)
@@ -130,6 +138,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 			irradiance,
 			environment,
 			dfg,
+			coat_light,
 			occlusion,
 		)
 		for lane in 0 ..< 4 {
@@ -145,7 +154,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 				irradiance[lane],
 				environment[lane],
 				dfg[lane],
-				{},
+				coat_light[lane],
 				occlusion[lane],
 			)
 			if scalar != wide_shaded[lane] {

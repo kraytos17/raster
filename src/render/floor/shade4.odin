@@ -7,8 +7,8 @@ import "src:vmath"
 import "src:wide"
 
 // Four-lane transcription of shade_pbr for materials using only the isotropic
-// metallic-roughness model. Every operation keeps the scalar order, so each
-// lane is bit-identical to shade_pbr.
+// metallic-roughness model, optionally under clearcoat. Every operation keeps
+// the scalar order, so each lane is bit-identical to shade_pbr.
 
 @(private = "file")
 Vec4x3 :: [3]simd.f32x4
@@ -20,7 +20,6 @@ pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
 		base.sheen_color_factor == {} &&
 		base.anisotropy == 0 &&
 		base.iridescence == 0 &&
-		base.clearcoat == 0 &&
 		(base.transmission == 0 || shader.transmission_texture == nil) \
 	)
 }
@@ -62,6 +61,39 @@ normalize3 :: #force_inline proc(v: Vec4x3) -> Vec4x3 {
 Lobe4 :: struct {
 	normal, view, diffuse, f0: Vec4x3,
 	no_v, alpha2:              simd.f32x4,
+	has_coat:                  bool,
+	coat, coat_alpha2:         simd.f32x4,
+}
+
+// perceptual_roughness_to_alpha with the clamp the lobes apply, squared.
+@(private = "file")
+roughness_alpha2 :: #force_inline proc(roughness: simd.f32x4) -> simd.f32x4 {
+	rough := sat4(roughness)
+	squared := rough * rough
+	minimum := simd.f32x4(pbr.MINIMUM_ALPHA)
+	alpha := simd.select(simd.lanes_gt(squared, minimum), squared, minimum)
+	return alpha * alpha
+}
+
+@(private = "file")
+ggx4 :: #force_inline proc(no_h, alpha2: simd.f32x4) -> simd.f32x4 {
+	one := simd.f32x4(1)
+	denominator_base := no_h * no_h * (alpha2 - one) + one
+	return alpha2 / (simd.f32x4(f32(math.PI)) * denominator_base * denominator_base)
+}
+
+// smith_ggx_correlated_visibility for positive cosines.
+@(private = "file")
+smith4 :: #force_inline proc(no_v, no_l, alpha2: simd.f32x4) -> simd.f32x4 {
+	zero, one := simd.f32x4(0), simd.f32x4(1)
+	lambda_v := no_l * simd.sqrt(no_v * no_v * (one - alpha2) + alpha2)
+	lambda_l := no_v * simd.sqrt(no_l * no_l * (one - alpha2) + alpha2)
+	denominator := lambda_v + lambda_l
+	return simd.select(
+		simd.lanes_gt(denominator, zero),
+		simd.f32x4(0.5) / denominator,
+		zero,
+	)
 }
 
 // evaluate_direct for one directional light.
@@ -81,26 +113,25 @@ direct4 :: proc(
 	no_h := sat4(dot4(lobe.normal, half))
 	vo_h := sat4(dot4(lobe.view, half))
 
-	alpha2 := lobe.alpha2
-	denominator_base := no_h * no_h * (alpha2 - one) + one
-	distribution :=
-		alpha2 / (simd.f32x4(f32(math.PI)) * denominator_base * denominator_base)
-	no_v := lobe.no_v
-	lambda_v := no_l * simd.sqrt(no_v * no_v * (one - alpha2) + alpha2)
-	lambda_l := no_v * simd.sqrt(no_l * no_l * (one - alpha2) + alpha2)
-	denominator := lambda_v + lambda_l
-	smith := simd.select(
-		simd.lanes_gt(denominator, zero),
-		simd.f32x4(0.5) / denominator,
-		zero,
-	)
-
 	one_minus_cosine := one - vo_h
 	x2 := one_minus_cosine * one_minus_cosine
 	x4 := x2 * x2
 	x5 := x4 * one_minus_cosine
-	specular_scale := distribution * smith
+	specular_scale := ggx4(no_h, lobe.alpha2) * smith4(lobe.no_v, no_l, lobe.alpha2)
 	diffuse_scale := simd.f32x4(1 / f32(math.PI))
+
+	coated: #simd[4]u32
+	coat_attenuation, coat_scale: simd.f32x4
+	if lobe.has_coat {
+		coated = simd.lanes_ne(lobe.coat, zero)
+		coat_fresnel := simd.f32x4(0.04) + (one - simd.f32x4(0.04)) * x5
+		coat_attenuation = one - coat_fresnel * lobe.coat
+		coat_scale =
+			lobe.coat *
+			ggx4(no_h, lobe.coat_alpha2) *
+			smith4(lobe.no_v, no_l, lobe.coat_alpha2) *
+			coat_fresnel
+	}
 
 	valid :=
 		simd.lanes_gt(no_l, zero) &
@@ -111,11 +142,11 @@ direct4 :: proc(
 	scale := no_l * visibility
 	for c in 0 ..< 3 {
 		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
-		brdf := simd.select(
-			valid,
-			lobe.diffuse[c] * (one - fresnel) * diffuse_scale + fresnel * specular_scale,
-			zero,
-		)
+		brdf := lobe.diffuse[c] * (one - fresnel) * diffuse_scale + fresnel * specular_scale
+		if lobe.has_coat {
+			brdf = simd.select(coated, brdf * coat_attenuation + coat_scale, brdf)
+		}
+		brdf = simd.select(valid, brdf, zero)
 		out[c] = simd.select(lit, brdf * radiance[c] * scale, zero)
 	}
 	return out
@@ -180,11 +211,12 @@ shade_pbr4 :: proc(
 	lit: [4]bool,
 	irradiance, env_specular: [4]vmath.Vec3,
 	dfg: [4]vmath.Vec2,
+	coat_light: [4]vmath.Vec3,
 	occlusion: [4]f32,
 ) -> (
 	shaded: [4]vmath.Vec3,
 ) {
-	zero, one := simd.f32x4(0), simd.f32x4(1)
+	one := simd.f32x4(1)
 	base_color, emissive, tint: Vec4x3
 	metallic, roughness, visibility: simd.f32x4
 	{
@@ -228,12 +260,17 @@ shade_pbr4 :: proc(
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint[c] + base_color[c] * metal
 	}
-	rough := sat4(roughness)
-	squared := rough * rough
-	minimum := simd.f32x4(pbr.MINIMUM_ALPHA)
-	// perceptual_roughness_to_alpha, then the same clamp the lobes apply.
-	alpha := simd.select(simd.lanes_gt(squared, minimum), squared, minimum)
-	lobe.alpha2 = alpha * alpha
+	lobe.alpha2 = roughness_alpha2(roughness)
+	lobe.has_coat = base.clearcoat != 0
+	if lobe.has_coat {
+		coats, coat_roughs: [4]f32
+		for lane in 0 ..< 4 {
+			coats[lane] = surfaces[lane].clearcoat
+			coat_roughs[lane] = surfaces[lane].clearcoat_roughness
+		}
+		lobe.coat = sat4(simd.from_array(coats))
+		lobe.coat_alpha2 = roughness_alpha2(simd.from_array(coat_roughs))
+	}
 
 	direct := direct4(
 		&lobe,
@@ -257,6 +294,7 @@ shade_pbr4 :: proc(
 
 	irradiance4 := load3(irradiance)
 	environment := load3(env_specular)
+	coat := load3(coat_light)
 	dfg_x := simd.f32x4{dfg[0].x, dfg[1].x, dfg[2].x, dfg[3].x}
 	dfg_y := simd.f32x4{dfg[0].y, dfg[1].y, dfg[2].y, dfg[3].y}
 	ao := simd.from_array(occlusion)
@@ -266,7 +304,7 @@ shade_pbr4 :: proc(
 		diffuse := base_color[c] * (irradiance4[c] * dielectric) * ao
 		specular := environment[c] * (lobe.f0[c] * dfg_x + dfg_y) * env_scale
 		specular *= ao
-		result[c] = simd.to_array(direct[c] + diffuse + specular + zero + emissive[c])
+		result[c] = simd.to_array(direct[c] + diffuse + specular + coat[c] + emissive[c])
 	}
 	for lane in 0 ..< 4 {
 		shaded[lane] = {result.x[lane], result.y[lane], result.z[lane]}
