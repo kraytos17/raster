@@ -88,6 +88,9 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 		if quad % 4 == 1 {
 			base.clearcoat = 1
 		}
+		if quad % 5 < 2 {
+			base.sheen_color_factor = {1, 1, 1}
+		}
 
 		surfaces: [4]Surface
 		samples: [4]Pbr_Sample
@@ -104,6 +107,10 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 				roughness       = factor(r),
 				specular_factor = factor(r),
 				alpha           = factor(r),
+			}
+			if base.sheen_color_factor != {} {
+				surfaces[lane].sheen_color = color(r) if unit(r) < 0.8 else {}
+				surfaces[lane].sheen_roughness = factor(r)
 			}
 			if base.clearcoat != 0 {
 				surfaces[lane].clearcoat = factor(r)

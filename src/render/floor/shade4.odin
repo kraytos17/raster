@@ -7,8 +7,9 @@ import "src:vmath"
 import "src:wide"
 
 // Four-lane transcription of shade_pbr for materials using only the isotropic
-// metallic-roughness model, optionally under clearcoat. Every operation keeps
-// the scalar order, so each lane is bit-identical to shade_pbr.
+// metallic-roughness model, optionally under sheen and clearcoat. Every
+// operation keeps the scalar order, so each lane is bit-identical to shade_pbr.
+// Unlit, anisotropic, iridescent and transmissive draws stay on shade_pbr.
 
 @(private = "file")
 Vec4x3 :: [3]simd.f32x4
@@ -17,7 +18,6 @@ Vec4x3 :: [3]simd.f32x4
 pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
 	return(
 		!base.unlit &&
-		base.sheen_color_factor == {} &&
 		base.anisotropy == 0 &&
 		base.iridescence == 0 &&
 		(base.transmission == 0 || shader.transmission_texture == nil) \
@@ -63,6 +63,24 @@ Lobe4 :: struct {
 	no_v, alpha2:              simd.f32x4,
 	has_coat:                  bool,
 	coat, coat_alpha2:         simd.f32x4,
+	has_sheen:                 bool,
+	sheened:                   #simd[4]u32, // lanes with a nonzero sheen colour
+	sheen:                     Vec4x3, // saturated
+	sheen_max, sheen_energy_v: simd.f32x4,
+	sheen_rough:               [4]f32,
+}
+
+@(private = "file")
+max3 :: #force_inline proc(v: Vec4x3) -> simd.f32x4 {
+	yz := simd.select(simd.lanes_gt(v.y, v.z), v.y, v.z)
+	return simd.select(simd.lanes_gt(v.x, yz), v.x, yz)
+}
+
+// pbr.sheen_energy.
+@(private = "file")
+sheen_energy4 :: proc(cosine, roughness: simd.f32x4) -> simd.f32x4 {
+	x, y := wide.brdf_dfg4(cosine, roughness)
+	return sat4(x + y)
 }
 
 // perceptual_roughness_to_alpha with the clamp the lobes apply, squared.
@@ -120,6 +138,31 @@ direct4 :: proc(
 	specular_scale := ggx4(no_h, lobe.alpha2) * smith4(lobe.no_v, no_l, lobe.alpha2)
 	diffuse_scale := simd.f32x4(1 / f32(math.PI))
 
+	valid :=
+		simd.lanes_gt(no_l, zero) &
+		simd.lanes_gt(lobe.no_v, zero) &
+		simd.lanes_gt(half_length_squared, zero) &
+		simd.lanes_le(half_length_squared, simd.f32x4(max(f32)))
+	lit := simd.lanes_gt(no_l, zero) & simd.lanes_gt(visibility, zero)
+	sheen_scaling, sheen_lobe: simd.f32x4
+	if lobe.has_sheen {
+		by_view := one - lobe.sheen_max * lobe.sheen_energy_v
+		by_light := one - lobe.sheen_max * sheen_energy4(no_l, simd.from_array(lobe.sheen_rough))
+		sheen_scaling = sat4(simd.select(simd.lanes_lt(by_view, by_light), by_view, by_light))
+		// pow and exp have no bit-identical vector form here.
+		active := simd.to_array(valid & lit & lobe.sheened)
+		h, v, l := simd.to_array(no_h), simd.to_array(lobe.no_v), simd.to_array(no_l)
+		lobes: [4]f32
+		for lane in 0 ..< 4 {
+			if active[lane] != 0 {
+				lobes[lane] =
+					pbr.charlie_distribution(h[lane], lobe.sheen_rough[lane]) *
+					pbr.sheen_visibility(v[lane], l[lane], lobe.sheen_rough[lane])
+			}
+		}
+		sheen_lobe = simd.from_array(lobes)
+	}
+
 	coated: #simd[4]u32
 	coat_attenuation, coat_scale: simd.f32x4
 	if lobe.has_coat {
@@ -132,17 +175,17 @@ direct4 :: proc(
 			smith4(lobe.no_v, no_l, lobe.coat_alpha2) *
 			coat_fresnel
 	}
-
-	valid :=
-		simd.lanes_gt(no_l, zero) &
-		simd.lanes_gt(lobe.no_v, zero) &
-		simd.lanes_gt(half_length_squared, zero) &
-		simd.lanes_le(half_length_squared, simd.f32x4(max(f32)))
-	lit := simd.lanes_gt(no_l, zero) & simd.lanes_gt(visibility, zero)
 	scale := no_l * visibility
 	for c in 0 ..< 3 {
 		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
 		brdf := lobe.diffuse[c] * (one - fresnel) * diffuse_scale + fresnel * specular_scale
+		if lobe.has_sheen {
+			brdf = simd.select(
+				lobe.sheened,
+				brdf * sheen_scaling + lobe.sheen[c] * sheen_lobe,
+				brdf,
+			)
+		}
 		if lobe.has_coat {
 			brdf = simd.select(coated, brdf * coat_attenuation + coat_scale, brdf)
 		}
@@ -271,6 +314,27 @@ shade_pbr4 :: proc(
 		lobe.coat = sat4(simd.from_array(coats))
 		lobe.coat_alpha2 = roughness_alpha2(simd.from_array(coat_roughs))
 	}
+	lobe.has_sheen = base.sheen_color_factor != {}
+	sheen: Vec4x3
+	ambient_scaling: simd.f32x4
+	if lobe.has_sheen {
+		sheens: [4]vmath.Vec3
+		for lane in 0 ..< 4 {
+			sheens[lane] = surfaces[lane].sheen_color
+			lobe.sheen_rough[lane] = surfaces[lane].sheen_roughness
+		}
+		sheen = load3(sheens)
+		strongest := max3(sheen)
+		lobe.sheened = simd.lanes_gt(strongest, simd.f32x4(0))
+		lobe.sheen = {sat4(sheen.x), sat4(sheen.y), sat4(sheen.z)}
+		lobe.sheen_max = max3(lobe.sheen)
+		lobe.sheen_energy_v = sheen_energy4(lobe.no_v, simd.from_array(lobe.sheen_rough))
+		ambient_scaling = simd.select(
+			lobe.sheened,
+			sat4(one - strongest * lobe.sheen_energy_v),
+			one,
+		)
+	}
 
 	direct := direct4(
 		&lobe,
@@ -299,9 +363,19 @@ shade_pbr4 :: proc(
 	dfg_y := simd.f32x4{dfg[0].y, dfg[1].y, dfg[2].y, dfg[3].y}
 	ao := simd.from_array(occlusion)
 	env_scale := simd.f32x4(base.env_specular_scale)
+	if lobe.has_sheen {
+		env_scale *= ambient_scaling
+	}
 	result: [3][4]f32
 	for c in 0 ..< 3 {
 		diffuse := base_color[c] * (irradiance4[c] * dielectric) * ao
+		if lobe.has_sheen {
+			layered :=
+				(base_color[c] * dielectric * ambient_scaling + sheen[c] * lobe.sheen_energy_v) *
+				irradiance4[c] *
+				ao
+			diffuse = simd.select(lobe.sheened, layered, diffuse)
+		}
 		specular := environment[c] * (lobe.f0[c] * dfg_x + dfg_y) * env_scale
 		specular *= ao
 		result[c] = simd.to_array(direct[c] + diffuse + specular + coat[c] + emissive[c])
