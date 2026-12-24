@@ -770,3 +770,32 @@ Duck checksums from here on, `bench frame` with 2 frames, hard and soft shadows:
 
 No consistent gain from hardware gather instructions, for the sRGB table or for
 the texels.
+
+## Quads rasterized in SIMD lanes
+
+Output-preserving. `6708187` keeps each edge function as one vector per quad, so
+an empty quad costs a single test, and the shadow pass stops after the depth
+write. It replaces the AVX2 wide-pair walk. `ff68077` checks clip positions for
+NaN and infinity with one comparison. Medians of 9 alternating `bench frame`
+runs over both commits, with 8 workers and soft shadows, in ms. Avocado and
+DamagedHelmet at 1920x1080 are medians of 21, because the first 9 were noisy
+(16.90 to 16.53 and 23.47 to 22.96):
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 26.84 | 23.18 | 5.99 | 5.16 |
+| Duck | 7.12 | 6.61 | 1.76 | 1.56 |
+| Lantern | 8.98 | 8.30 | 2.13 | 1.99 |
+| Avocado | 19.66 | 18.07 | 4.05 | 3.68 |
+| BoomBox | 22.61 | 19.37 | 5.35 | 4.89 |
+| DamagedHelmet | 23.05 | 21.52 | 6.58 | 5.79 |
+| BrainStem | 23.78 | 17.69 | 11.55 | 8.48 |
+| VertexColorTest | 35.63 | 30.82 | 7.19 | 6.36 |
+
+BrainStem's shadow stage: 4.05 to 2.33 at 1920x1080. Serial `pbr-profile` at
+640x480: `full` 33.29 to 30.03, `clearcoat` 32.81 to 30.22, `sheen` 42.03 to
+38.76, `punctual` 37.02 to 33.44.
+
+No gain from rejecting triangles that miss a tile before walking it, writing the
+depth of fully covered quads as a block, or converting vertices to fixed point
+in lanes.
