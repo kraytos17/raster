@@ -49,6 +49,8 @@ Tile_Render_State :: struct {
 	draw_shaders:           [dynamic]floor.Shader,
 	work_ranges:            [dynamic]Work_Range,
 	shadow_map:             floor.Shadow_Map,
+	soft_shadow:            floor.Soft_Shadow,
+	use_soft_shadow:        bool, // the soft map was rendered last
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
 	allocator:              runtime.Allocator,
@@ -68,6 +70,11 @@ tile_render_state_init :: proc(
 	}
 
 	state.shadow_map = floor.shadow_map_init(allocator)
+	state.soft_shadow.depth = make(
+		[]f32,
+		floor.SOFT_SHADOW_SIZE * floor.SOFT_SHADOW_SIZE,
+		allocator,
+	)
 	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
 	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Shadow_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
@@ -94,6 +101,7 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 	delete(state.draw_shaders)
 	delete(state.work_ranges)
 	floor.shadow_map_destroy(&state.shadow_map, allocator)
+	delete(state.soft_shadow.depth, allocator)
 	state^ = Tile_Render_State {
 		allocator = allocator,
 	}
@@ -176,6 +184,7 @@ Tiled_Depth_Prepare_Ctx :: struct {
 	ranges:       []Work_Range,
 	total:        int, // triangles across all ranges
 	mvp:          vmath.Mat4,
+	size:         int, // of the square map
 	worker_count: int,
 	out:          ^[dynamic][dynamic]floor.Shadow_Triangle,
 	failed:       ^int, // atomic flag
@@ -196,8 +205,8 @@ tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, worker: int) {
 			if !meshprep.prepare_depth_range(
 				c.mvp,
 				range.mesh,
-				floor.SHADOW_MAP_SIZE,
-				floor.SHADOW_MAP_SIZE,
+				c.size,
+				c.size,
 				first,
 				first + high - low,
 				&c.out[worker],
@@ -389,9 +398,10 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 // Depth-only shadow pass over tiles: parallel prepare into per-worker
 // scratch, CSR binning, then one worker per shadow-map tile rasterizing
 // depth with a no-op fragment.
-@(private = "file")
+@(private)
 shadow_pass :: proc(
-	shadow: ^floor.Shadow_Map,
+	depth: []f32,
+	size: int,
 	light_view_projection: vmath.Mat4,
 	casters: []Shadow_Caster,
 	state: ^Tile_Render_State,
@@ -421,6 +431,7 @@ shadow_pass :: proc(
 		ranges       = state.work_ranges[:],
 		total        = total,
 		mvp          = light_view_projection,
+		size         = size,
 		worker_count = worker_count,
 		out          = &state.thread_shadow_prepared,
 		failed       = &failed,
@@ -439,13 +450,13 @@ shadow_pass :: proc(
 	bin_triangles(
 		&state.bins,
 		&state.thread_shadow_prepared,
-		floor.SHADOW_MAP_SIZE,
-		floor.SHADOW_MAP_SIZE,
+		size,
+		size,
 		&state.executor,
 	)
 	shadow_ctx := Tiled_Shadow_Ctx {
-		depth = shadow.depth,
-		size  = floor.SHADOW_MAP_SIZE,
+		depth = depth,
+		size  = size,
 		clear = clear_map,
 		state = state,
 	}
@@ -470,7 +481,15 @@ shadow_map_tiled :: proc(
 	double_sided: bool = false,
 ) -> bool {
 	casters := [1]Shadow_Caster{{mesh, double_sided, chunks}}
-	return shadow_pass(shadow, light_view_projection, casters[:], state, clear_map)
+	state.use_soft_shadow = false
+	return shadow_pass(
+		shadow.depth,
+		floor.SHADOW_MAP_SIZE,
+		light_view_projection,
+		casters[:],
+		state,
+		clear_map,
+	)
 }
 
 // Renders every caster's depth into the state's shadow map in one pass.
@@ -479,7 +498,15 @@ shadow_map_tiled_draws :: proc(
 	light_view_projection: vmath.Mat4,
 	casters: []Shadow_Caster,
 ) -> bool {
-	return shadow_pass(&state.shadow_map, light_view_projection, casters, state, true)
+	state.use_soft_shadow = false
+	return shadow_pass(
+		state.shadow_map.depth,
+		floor.SHADOW_MAP_SIZE,
+		light_view_projection,
+		casters,
+		state,
+		true,
+	)
 }
 
 // Renders every submesh's depth into the shared shadow map, so parts shadow
@@ -489,6 +516,11 @@ shadow_map_tiled_multi :: proc(
 	light_view_projection: vmath.Mat4,
 	submeshes: ^[dynamic]gltf.Submesh,
 ) -> bool {
+	return shadow_map_tiled_draws(state, light_view_projection, submesh_casters(submeshes))
+}
+
+// One caster per submesh, in temporary storage.
+submesh_casters :: proc(submeshes: ^[dynamic]gltf.Submesh) -> []Shadow_Caster {
 	casters := make([]Shadow_Caster, len(submeshes^), context.temp_allocator)
 	for &caster, i in casters {
 		caster = {
@@ -496,7 +528,7 @@ shadow_map_tiled_multi :: proc(
 			double_sided = submeshes^[i].material.factors.double_sided,
 		}
 	}
-	return shadow_map_tiled_draws(state, light_view_projection, casters)
+	return casters
 }
 
 Tiled_Shadow_Ctx :: struct {
@@ -551,6 +583,10 @@ scene_tiled_draws :: proc(
 		}
 		if shadows_enabled {
 			draw_state.shader.shadow_map = &state.shadow_map
+			if state.use_soft_shadow {
+				draw_state.shader.soft_shadow = &state.soft_shadow
+				draw_state.shader.light_view_projection = state.soft_shadow.view
+			}
 		}
 		append(&state.draw_shaders, draw_state.shader)
 	}
