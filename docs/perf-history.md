@@ -77,7 +77,9 @@ Note: `RASTER_PROFILE=1` phase timings distort absolute raster time
 
 ## Expected checksums (all resolutions share per-resolution values)
 
-Reference values at 640x480, stable across every optimization so far:
+Reference values at 640x480. `specular IBL only` and `full material` no longer
+match the C++ renderer, on purpose: see "Near-integer mip blends sample one
+level" and "Environment maps fold at their border".
 
 | Variant | Checksum |
 |---|---|
@@ -85,8 +87,8 @@ Reference values at 640x480, stable across every optimization so far:
 | metallic-roughness only | `edc7cc941a2b1a3a` |
 | normal map only | `e236de371151c24c` |
 | diffuse IBL only | `06d88ad8d4a9f40a` |
-| specular IBL only | `94a34111999c22ce` |
-| full material | `9beff7c1d4f42477` |
+| specular IBL only | `d13085f3304027ae` |
+| full material | `33d387c69a034404` |
 | diffuse baseline | `a67d2cd1c07d52a4` |
 | diffuse with sRGB base | `7cd70c3b974807f5` |
 
@@ -178,7 +180,8 @@ worker count from the command line instead.
 
 ### C++-vs-Odin checksum table (640x480)
 
-Every cell is the same framebuffer:
+Every cell is the same framebuffer (as of the port; the reference values above
+are the current ones):
 
 | Variant | C++ | Odin serial | Odin tiled/4 |
 |---|---|---|---|
@@ -569,9 +572,7 @@ ambient term, so metals have something to reflect. Medians of 7 alternating
 | BrainStem | 9.72 | 11.28 | `f72c8b87459c93e8` | 26.80 | 34.85 | `a974f60ed9de4b2d` |
 | VertexColorTest | 7.58 | 11.74 | `8ba948dae5acc290` | 41.48 | 62.50 | `808f01abe79674e1` |
 
-Known artifact: the octahedral map is sampled with wrap-around addressing, so
-filtering at its border mixes in the opposite edge. Reflections pointing
-straight away from +Z show a thin streak (top of the DamagedHelmet dome).
+The checksums are superseded by "Environment maps fold at their border".
 
 ## Four-lane point and spot lights, clearcoat and sheen
 
@@ -593,3 +594,41 @@ to half size per axis, and return to full size once the view is still. Sixel
 output and `--fixed-resolution` always use the full size. BrainStem in a
 1920x1080 window over 240 frames, with SDL's dummy video driver: 32.5 fps
 fixed, 49.4 fps scaled (lowest size 960x540, start-up included).
+
+## Environment maps fold at their border
+
+The octahedral environment maps were filtered with `Repeat`, which blends the
+opposite edge of the map into directions facing away from +Z: a streak on the
+DamagedHelmet dome and light bands on the Duck. They now use
+`texture.Wrap.Octahedral`, where an edge continues at itself, mirrored. Only
+lookups that cross the border change (0.02-0.55% of pixels at 1920x1080 differ
+by more than 2; none in VertexColorTest). Quads whose texels all lie inside a
+level take a branch-free offset path for both wrap modes, so frame times stay
+within about 2.5% of the previous ones.
+
+Current glTF checksums (VertexColorTest is unchanged):
+
+| Scene | 640x480 | 1920x1080 |
+|---|---|---|
+| Duck | `b1b8d1502456ce89` | `f4c0e2e87b4d16e2` |
+| Lantern | `a7468e0ec9935bb7` | `4397106c7ee2eb98` |
+| Avocado | `3c68501a184196a8` | `8ca6b36f47511829` |
+| BoomBox | `4c8f41adfef82e5d` | `6400078623962c6b` |
+| DamagedHelmet | `89f6af92aebccd0d` | `8aa6072b90644d2c` |
+| BrainStem | `00f9233f8c87730f` | `4cc0a7f9965c4115` |
+
+Current `pbr-profile` checksums at 640x480:
+
+| Variant | HDR-off | HDR-on |
+|---|---|---|
+| direct only | `fe23087f57cbf7ea` | `dbd25a59e88e212f` |
+| metallic-roughness only | `edc7cc941a2b1a3a` | `4eb8f77337fb8c69` |
+| normal map only | `e236de371151c24c` | `bff59b0f10ba15f8` |
+| diffuse IBL only | `06d88ad8d4a9f40a` | `1cce67f1f2ce1f16` |
+| specular IBL only | `d13085f3304027ae` | `451f119152a97d69` |
+| full material | `33d387c69a034404` | `8a6520ba8c2f2844` |
+| diffuse baseline | `a67d2cd1c07d52a4` | `2e9a0858b3a41600` |
+| diffuse with sRGB base | `7cd70c3b974807f5` | `8942c5a86faea6d4` |
+| clearcoat | `acf82faebfc93d75` | `53a525cb2a328712` |
+| sheen | `23a7596468c4aabb` | `88a1e18402fae172` |
+| punctual lights | `6a48b5e40787881f` | `dc73515a9cdc7b27` |

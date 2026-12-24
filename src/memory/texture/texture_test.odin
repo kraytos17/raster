@@ -121,7 +121,11 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 	for i in 0 ..< 16 {
 		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
 	}
-	modes := [2][2]Wrap{{.Mirrored_Repeat, .Clamp_To_Edge}, {.Repeat, .Clamp_To_Edge}}
+	modes := [3][2]Wrap {
+		{.Mirrored_Repeat, .Clamp_To_Edge},
+		{.Repeat, .Clamp_To_Edge},
+		{.Octahedral, .Octahedral},
+	}
 	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
 	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
 	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
@@ -154,6 +158,53 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+// On an octahedral map an edge point and its mirror along that edge are the
+// same direction, and no edge reads texels of the opposite one.
+@(test)
+test_octahedral_wrap_joins_mirrored_edges :: proc(t: ^testing.T) {
+	for size in ([]int{4, 2, 1}) {
+		pixels := make([]u32, size * size)
+		defer delete(pixels)
+		for &pixel, i in pixels {
+			pixel = 0xFF000000 | u32(i) * 0x00101113
+		}
+		tex, err := init(size, size, pixels, .Tiled_4x4)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&tex)
+		tex.wrap_s, tex.wrap_t = .Octahedral, .Octahedral
+
+		for step in 0 ..= 16 {
+			along := f32(step) / 16
+			for edge in ([]f32{0, 1}) {
+				testing.expect_value(
+					t,
+					sample_trilinear_linear(&tex, edge, along, 0),
+					sample_trilinear_linear(&tex, edge, 1 - along, 0),
+				)
+				testing.expect_value(
+					t,
+					sample_trilinear_linear(&tex, along, edge, 0),
+					sample_trilinear_linear(&tex, 1 - along, edge, 0),
+				)
+			}
+		}
+		// All four corners are the same pole.
+		pole := sample_trilinear_linear(&tex, 0, 0, 0)
+		testing.expect_value(t, sample_trilinear_linear(&tex, 1, 0, 0), pole)
+		testing.expect_value(t, sample_trilinear_linear(&tex, 0, 1, 0), pole)
+		testing.expect_value(t, sample_trilinear_linear(&tex, 1, 1, 0), pole)
+	}
+
+	// Only the last column is set, so the left edge must stay black.
+	column := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := init(2, 2, column)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(&tex)
+	tex.wrap_s, tex.wrap_t = .Octahedral, .Octahedral
+	testing.expect_value(t, sample_trilinear(&tex, 0, 0.5, 0), u32(0xFF000000))
+	testing.expect_value(t, sample_trilinear(&tex, 1, 0.5, 0), u32(0xFFFFFFFF))
 }
 
 @(test)

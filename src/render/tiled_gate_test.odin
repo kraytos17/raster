@@ -37,7 +37,7 @@ PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
 		use_env = true,
 		env_specular_scale = 1,
 		shading = .Pbr,
-		checksum = 0x94a34111999c22ce,
+		checksum = 0xd13085f3304027ae,
 	},
 	{
 		name = "full material",
@@ -46,7 +46,7 @@ PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
 		use_env = true,
 		env_specular_scale = 1,
 		shading = .Pbr,
-		checksum = 0xe7c5ee0dd55c50e1,
+		checksum = 0x33d387c69a034404,
 	},
 	{
 		name = "diffuse baseline",

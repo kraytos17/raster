@@ -303,11 +303,21 @@ quad4_footprint :: proc(
 	footprint.wrap_s, footprint.wrap_t = wrap_s, wrap_t
 	footprint.layout = mip.layout
 	footprint.u, footprint.v = u, v
+	tiled := mip.layout == .Tiled_4x4
+	tile_span := ((mip.width + 3) / 4) * 16
 	both_repeat := wrap_s == .Repeat && wrap_t == .Repeat
+	octahedral := wrap_s == .Octahedral
 	base_x, base_y: [4]i32
-	if both_repeat {
+	if both_repeat || octahedral {
 		uv := simd.from_array(u)
 		vv := simd.from_array(v)
+		if octahedral {
+			uv = simd.clamp(uv, 0, 1)
+			vv = simd.clamp(vv, 0, 1)
+		} else {
+			uv = wide.repeat4(uv)
+			vv = wide.repeat4(vv)
+		}
 		frac_x, frac_y: simd.f32x4
 		base_x, base_y, frac_x, frac_y = wide.bilinear_coordinates4(
 			uv,
@@ -318,10 +328,41 @@ quad4_footprint :: proc(
 
 		footprint.fx = simd.to_array(frac_x)
 		footprint.fy = simd.to_array(frac_y)
-	}
 
-	tiled := mip.layout == .Tiled_4x4
-	tile_span := ((mip.width + 3) / 4) * 16
+		x0 := simd.from_array(base_x)
+		y0 := simd.from_array(base_y)
+		x1, y1 := x0 + 1, y0 + 1
+		outside :=
+			simd.lanes_lt(x0, 0) |
+			simd.lanes_lt(y0, 0) |
+			simd.lanes_ge(x1, simd.i32x4(i32(mip.width))) |
+			simd.lanes_ge(y1, simd.i32x4(i32(mip.height)))
+		if tiled && simd.reduce_or(outside) == 0 {
+			// No corner leaves the level, so nothing wraps: the tiled offsets
+			// of layout_index, four lanes at a time.
+			column :: #force_inline proc(x: simd.i32x4) -> simd.i32x4 {
+				return simd.shl(simd.shr(x, 2), 4) + (x & 3)
+			}
+			row :: #force_inline proc(y, tile_span: simd.i32x4) -> simd.i32x4 {
+				return simd.shr(y, 2) * tile_span + simd.shl(y & 3, 2)
+			}
+			span := simd.i32x4(i32(tile_span))
+			column0, column1 := column(x0), column(x1)
+			row0, row1 := row(y0, span), row(y1, span)
+			corners := [4][4]i32 {
+				simd.to_array(row0 + column0),
+				simd.to_array(row0 + column1),
+				simd.to_array(row1 + column0),
+				simd.to_array(row1 + column1),
+			}
+			for lane in 0 ..< 4 {
+				for corner in 0 ..< 4 {
+					footprint.offsets[lane][corner] = int(corners[corner][lane])
+				}
+			}
+			return
+		}
+	}
 	for lane in 0 ..< 4 {
 		x0, x1, y0, y1: int
 		if both_repeat {
@@ -332,12 +373,25 @@ quad4_footprint :: proc(
 			next_y := base_y[lane] + 1
 			x1 = int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
 			y1 = int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
+		} else if octahedral {
+			x0, y0 = int(base_x[lane]), int(base_y[lane])
+			x1, y1 = x0 + 1, y0 + 1
 		} else {
 			x0, x1, footprint.fx[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
 			y0, y1, footprint.fy[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
 		}
 		offsets := &footprint.offsets[lane]
-		if tiled {
+		if octahedral && (x0 < 0 || y0 < 0 || x1 >= mip.width || y1 >= mip.height) {
+			for corner in 0 ..< 4 {
+				x, y := octahedral_fold(
+					x0 if corner & 1 == 0 else x1,
+					y0 if corner & 2 == 0 else y1,
+					mip.width,
+					mip.height,
+				)
+				offsets[corner] = layout_index(mip.layout, mip.width, mip.height, y, x)
+			}
+		} else if tiled {
 			// Factored tiled offsets: per-axis tile math shared across
 			// the corners sharing that row or column. Identical sums to
 			// layout_index, without its per-texel tile multiply.

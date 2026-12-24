@@ -73,7 +73,7 @@ test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
 test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
 	u := vec4(0.05, 1.31, -0.6, 2.75)
 	v := vec4(0.12, -0.3, 0.93, 1.4)
-	base_x, base_y, frac_x, frac_y := bilinear_coordinates4(u, v, 64, 32)
+	base_x, base_y, frac_x, frac_y := bilinear_coordinates4(repeat4(u), repeat4(v), 64, 32)
 	au := simd.to_array(u)
 	av := simd.to_array(v)
 	afx := simd.to_array(frac_x)

@@ -48,18 +48,21 @@ trilinear_mix4 :: proc(low, high: simd.f32x4, fraction: f32) -> simd.f32x4 {
 	return low + (high - low) * fraction
 }
 
-// Four-lane bilinear coordinate setup matching the scalar order exactly:
-// wrap = x - floor(x); texel = wrap*extent - .5; base = floor(texel);
-// fraction = texel - base.
+// Repeat wrap: x - floor(x).
+repeat4 :: proc(x: simd.f32x4) -> simd.f32x4 {
+	return x - simd.floor(x)
+}
+
+// Four-lane bilinear setup of wrapped coordinates, matching the scalar order
+// exactly: texel = wrap*extent - .5; base = floor(texel); fraction = texel -
+// base.
 bilinear_coordinates4 :: proc(
-	u, v: simd.f32x4,
+	wrap_u, wrap_v: simd.f32x4,
 	width, height: f32,
 ) -> (
 	base_x, base_y: [4]i32,
 	fraction_x, fraction_y: simd.f32x4,
 ) {
-	wrap_u := u - simd.floor(u)
-	wrap_v := v - simd.floor(v)
 	texel_x := wrap_u * width - 0.5
 	texel_y := wrap_v * height - 0.5
 	floor_x := simd.floor(texel_x)

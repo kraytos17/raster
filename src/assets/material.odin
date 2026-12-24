@@ -286,6 +286,8 @@ load_ibl_environment_buffer :: proc(
 	if specular_err != .None {
 		return {}, fail_ibl(&irradiance, map_authored_error(specular_err))
 	}
+	irradiance.wrap_s, irradiance.wrap_t = .Octahedral, .Octahedral
+	specular.wrap_s, specular.wrap_t = .Octahedral, .Octahedral
 	return Ibl_Environment{irradiance = irradiance, specular = specular}, .None
 }
 

@@ -6,7 +6,48 @@ import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
 import "src:memory/texture"
+import "src:pbr"
 import "src:render/tiled"
+import "src:vmath"
+
+// Directions either side of x = 0 or y = 0 behind the map (z < 0) encode to
+// opposite halves of one border edge. Their light must still agree.
+@(test)
+test_environment_is_continuous_across_the_map_border :: proc(t: ^testing.T) {
+	environment, err := assets.load_ibl_environment(ENVIRONMENT_PATH)
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	defer assets.ibl_environment_destroy(&environment)
+
+	step :: 1e-5
+	for i in 0 ..= 40 {
+		across := f32(i) / 20 - 1
+		pairs := [2][2]vmath.Vec3 {
+			{{-step, across, -0.5}, {step, across, -0.5}},
+			{{across, -step, -0.5}, {across, step, -0.5}},
+		}
+		for pair in pairs {
+			a, b := pbr.octahedral_encode(pair[0]), pbr.octahedral_encode(pair[1])
+			for tex in ([]^texture.Texture2D{&environment.irradiance, &environment.specular}) {
+				for level in 0 ..< len(tex.levels) {
+					near := texture.sample_trilinear_rgb(tex, a.x, a.y, f32(level))
+					far := texture.sample_trilinear_rgb(tex, b.x, b.y, f32(level))
+					difference := near - far
+					testing.expectf(
+						t,
+						max(abs(difference.x), abs(difference.y), abs(difference.z)) < 0.002,
+						"%v vs %v, level %d of %d: %v vs %v",
+						pair[0],
+						pair[1],
+						level,
+						len(tex.levels),
+						near,
+						far,
+					)
+				}
+			}
+		}
+	}
+}
 
 @(test)
 test_gltf_frame_environment_lights_metal :: proc(t: ^testing.T) {

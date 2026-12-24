@@ -39,6 +39,9 @@ Wrap :: enum u8 {
 	Repeat, // zero value: every existing texture
 	Clamp_To_Edge,
 	Mirrored_Repeat,
+	// Octahedral direction maps; set it on both axes. Past an edge the map
+	// continues at the same edge, mirrored along it.
+	Octahedral,
 }
 
 Filter :: enum u8 {
@@ -320,7 +323,7 @@ wrap_unit :: proc(coordinate: f32, mode: Wrap) -> f32 {
 	switch mode {
 	case .Repeat:
 		folded = coordinate - cm.floor(coordinate)
-	case .Clamp_To_Edge:
+	case .Clamp_To_Edge, .Octahedral:
 		folded = coordinate
 	case .Mirrored_Repeat:
 		period := coordinate - 2 * cm.floor(coordinate * 0.5) // [0, 2)
@@ -331,6 +334,8 @@ wrap_unit :: proc(coordinate: f32, mode: Wrap) -> f32 {
 
 // Two texel indices and the blend fraction along one axis for bilinear
 // filtering under a wrap mode. Repeat is exactly the legacy arithmetic.
+// Octahedral indices may be one texel outside the map: the fold depends on
+// both axes, so the caller applies octahedral_fold per corner.
 @(private)
 wrap_axis :: proc(
 	coordinate: f32,
@@ -369,6 +374,28 @@ wrap_axis :: proc(
 		last := i32(extent) - 1
 		index0 = int(max(base, 0))
 		index1 = int(min(base + 1, last))
+	case .Octahedral:
+		// Clamped, not wrapped: 1 is a valid coordinate of the last texel.
+		texel := clamp(coordinate, 0, 1) * extent_f - 0.5
+		floored := cm.floor(texel)
+		fraction = texel - floored
+		index0 = int(floored)
+		index1 = index0 + 1
+	}
+	return
+}
+
+// Texel holding (x, y), which may be one texel outside an octahedral map.
+@(private)
+octahedral_fold :: proc(x, y, width, height: int) -> (folded_x, folded_y: int) {
+	folded_x, folded_y = x, y
+	if folded_x < 0 || folded_x >= width {
+		folded_x = clamp(folded_x, 0, width - 1)
+		folded_y = height - 1 - folded_y
+	}
+	if folded_y < 0 || folded_y >= height {
+		folded_y = clamp(folded_y, 0, height - 1)
+		folded_x = width - 1 - folded_x
 	}
 	return
 }
@@ -388,6 +415,18 @@ bilinear_corners :: proc(
 	y0, y1: int
 	x0, x1, fraction_x = wrap_axis(u, wrap_s, mip.width, mip.width_f)
 	y0, y1, fraction_y = wrap_axis(v, wrap_t, mip.height, mip.height_f)
+	if wrap_s == .Octahedral && (x0 < 0 || y0 < 0 || x1 >= mip.width || y1 >= mip.height) {
+		for corner in 0 ..< 4 {
+			x, y := octahedral_fold(
+				x0 if corner & 1 == 0 else x1,
+				y0 if corner & 2 == 0 else y1,
+				mip.width,
+				mip.height,
+			)
+			corners[corner] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+		}
+		return
+	}
 	corners[0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
 	corners[1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
 	corners[2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
