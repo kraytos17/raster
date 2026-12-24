@@ -1,5 +1,8 @@
 package floor
 
+import cm "core:math"
+import "core:math/rand"
+import "core:simd"
 import "core:slice"
 import "core:testing"
 import "src:vmath"
@@ -72,4 +75,104 @@ test_soft_shadow_plane_does_not_shadow_itself :: proc(t: ^testing.T) {
 			testing.expectf(t, visibility > 0.999, "tilt %v at (%v, %v): %v", tilt, x, y, visibility)
 		}
 	}
+}
+
+// The filter written out texel by texel for one point.
+@(private = "file")
+reference_visibility :: proc(shadow: ^Soft_Shadow, clip: vmath.Vec4, normal: vmath.Vec3) -> f32 {
+	if normal.z <= 0 {
+		return 0
+	}
+	// Texel position and depth in the axis-aligned view of test_shadow, moved
+	// two texels along the normal.
+	size := f32(SOFT_SHADOW_SIZE)
+	x := (clip.x + 1) * size / 2 + 2 * normal.x
+	y := (1 - clip.y) * size / 2 - 2 * normal.y
+	z := clip.z + normal.z / size * 2
+	if x < 4 || y < 4 || x >= size - 4 || y >= size - 4 {
+		return 1
+	}
+	slope := vmath.Vec2 {
+		clamp(-normal.x / normal.z, -4, 4) / size,
+		clamp(normal.y / normal.z, -4, 4) / size,
+	}
+	sum: f32
+	for row in int(y) - 5 ..= int(y) + 5 {
+		for column in int(x) - 5 ..= int(x) + 5 {
+			offset := vmath.Vec2{f32(column) + 0.5 - x, f32(row) + 0.5 - y}
+			weight := max(4 - abs(offset.x), 0) * max(4 - abs(offset.y), 0)
+			if weight == 0 {
+				continue
+			}
+			receiver := z + 1.5 / size + slope.x * offset.x + slope.y * offset.y
+			if receiver >= shadow.depth[row * SOFT_SHADOW_SIZE + column] {
+				sum += weight / 256
+			}
+		}
+	}
+	return sum
+}
+
+// Unrelated points in one quad each get the visibility they would get alone.
+@(test)
+test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
+	state := rand.create(7)
+	context.random_generator = rand.default_random_generator(&state)
+	depth := make([]f32, SOFT_SHADOW_SIZE * SOFT_SHADOW_SIZE)
+	defer delete(depth)
+	for &value in depth {
+		value = rand.float32()
+	}
+	shadow := test_shadow(depth)
+	partial := 0
+	for _ in 0 ..< 3000 {
+		clips: [4]vmath.Vec4
+		normals: [4]vmath.Vec3
+		lanes: [3][4]f32
+		wanted := u32(rand.int_max(16))
+		for lane in 0 ..< 4 {
+			clips[lane] = {
+				rand.float32_range(-1.05, 1.05),
+				rand.float32_range(-1.05, 1.05),
+				rand.float32_range(-0.1, 1.1),
+				1,
+			}
+			// Some face away, some are nearly edge-on.
+			normal := vmath.normalize(
+				vmath.Vec3 {
+					rand.float32_range(-1, 1),
+					rand.float32_range(-1, 1),
+					rand.float32_range(-0.2, 1),
+				},
+			)
+			normals[lane] = normal
+			lanes.x[lane], lanes.y[lane], lanes.z[lane] = normal.x, normal.y, normal.z
+		}
+		got := soft_shadow_visibility4(
+			&shadow,
+			clips,
+			{simd.from_array(lanes.x), simd.from_array(lanes.y), simd.from_array(lanes.z)},
+			TOWARD,
+			wanted,
+		)
+		for lane in 0 ..< 4 {
+			expected: f32
+			if wanted & (1 << uint(lane)) != 0 {
+				expected = reference_visibility(&shadow, clips[lane], normals[lane])
+			}
+			partial += 1 if expected > 0 && expected < 1 else 0
+			testing.expectf(
+				t,
+				cm.abs(got[lane] - expected) < 0.002,
+				"lane %d of %v at %v facing %v: %v, not %v",
+				lane,
+				wanted,
+				clips[lane],
+				normals[lane],
+				got[lane],
+				expected,
+			)
+		}
+	}
+	testing.expect(t, partial > 2000, "most lookups are partly shadowed")
 }

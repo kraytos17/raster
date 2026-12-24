@@ -70,6 +70,8 @@ store_diffuse_quad :: proc(
 	lane_sun: [4]f32
 	discarded: [4]bool
 	lane_alpha: [4]f32
+	normals: [3][4]f32
+	lights: [4]vmath.Vec4
 	for lane in 0 ..< 4 {
 		red[lane] = f32((packed[lane] >> 16) & 0xFF) / 255
 		green[lane] = f32((packed[lane] >> 8) & 0xFF) / 255
@@ -78,22 +80,30 @@ store_diffuse_quad :: proc(
 		discarded[lane] =
 			shader.material.alpha_mode == .Mask && lane_alpha[lane] < shader.material.alpha_cutoff
 		normal := vmath.normalize(samples[lane].normal)
+		normals.x[lane], normals.y[lane], normals.z[lane] = normal.x, normal.y, normal.z
+		lights[lane] = samples[lane].light
 		ndotl[lane] = vmath.dot(normal, shader.sun_direction)
 		if quad.visible_mask & (1 << uint(lane)) == 0 {
 			continue
 		}
-		if shader.soft_shadow != nil {
-			lane_sun[lane] =
-				shader.sun_scale *
-				soft_shadow_visibility(
-					shader.soft_shadow,
-					samples[lane].light,
-					normal,
-					shader.sun_direction,
-				)
-		} else if shadow_lit_dot(shader, samples[lane].light, ndotl[lane]) {
+		if shader.soft_shadow == nil && shadow_lit_dot(shader, samples[lane].light, ndotl[lane]) {
 			lane_sun[lane] = shader.sun_scale
 		}
+	}
+
+	if shader.soft_shadow != nil {
+		visibility := soft_shadow_visibility4(
+			shader.soft_shadow,
+			lights,
+			{
+				simd.from_array(normals.x),
+				simd.from_array(normals.y),
+				simd.from_array(normals.z),
+			},
+			shader.sun_direction,
+			quad.visible_mask,
+		)
+		lane_sun = shader.sun_scale * visibility
 	}
 
 	// One normalize + dot per lane shared by the shadow slope and the

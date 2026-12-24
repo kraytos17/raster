@@ -31,50 +31,118 @@ Soft_Shadow :: struct {
 	texel: f32, // width of one texel in world units
 }
 
-// Fraction of the sun reaching a point, 0 to 1: the light depth of the
-// surrounding texels is compared with the plane of the receiver and averaged
-// with a tent filter. `normal` is the unit surface normal without normal
-// mapping. Points outside the map are lit; surfaces facing away are not.
+// Fraction of the sun reaching the point of each `wanted` lane, 0 to 1: the
+// light depth of the surrounding texels is compared with the plane of the
+// receiver and averaged with a tent filter. `normal` is the unit surface normal
+// without normal mapping. Points outside the map are lit; surfaces facing away
+// and lanes not wanted are not.
+soft_shadow_visibility4 :: proc(
+	shadow: ^Soft_Shadow,
+	light_clip: [4]vmath.Vec4,
+	normal: [3]simd.f32x4,
+	sun_direction: vmath.Vec3,
+	wanted: u32,
+) -> (
+	visibility: [4]f32,
+) {
+	Lane4 :: simd.f32x4
+	Index4 :: #simd[4]i32
+	SIZE :: f32(SOFT_SHADOW_SIZE)
+	RADIUS :: f32(SOFT_SHADOW_RADIUS)
+	half := Lane4(0.5)
+	view := &shadow.view
+	offset := Lane4(SOFT_SHADOW_NORMAL_OFFSET * shadow.texel)
+	across, point: [3]Lane4
+	#unroll for c in 0 ..< 3 {
+		across[c] =
+			Lane4(view[0][c]) * normal.x +
+			Lane4(view[1][c]) * normal.y +
+			Lane4(view[2][c]) * normal.z
+		point[c] =
+			Lane4{light_clip[0][c], light_clip[1][c], light_clip[2][c], light_clip[3][c]} +
+			across[c] * offset
+	}
+	x := (point.x + 1) * half * Lane4(SIZE)
+	y := (1 - point.y) * half * Lane4(SIZE)
+	low, high := Lane4(RADIUS), Lane4(SIZE - RADIUS)
+	inside := simd.to_array(
+		simd.lanes_ge(x, low) &
+		simd.lanes_lt(x, high) &
+		simd.lanes_ge(y, low) &
+		simd.lanes_lt(y, high),
+	)
+	toward_sun := simd.to_array(
+		normal.x * Lane4(sun_direction.x) +
+		normal.y * Lane4(sun_direction.y) +
+		normal.z * Lane4(sun_direction.z),
+	)
+
+	// Depth change per texel across the receiver. The view halves depth
+	// relative to x and y, hence the factor one half.
+	limit := Lane4(SOFT_SHADOW_MAX_SLOPE)
+	slope_x := simd.clamp(-half * across.x / across.z, -limit, limit) / Lane4(SIZE)
+	slope_y := simd.clamp(half * across.y / across.z, -limit, limit) / Lane4(SIZE)
+
+	first_x := Index4(x + half) - Index4(SOFT_SHADOW_RADIUS)
+	first_y := Index4(y + half) - Index4(SOFT_SHADOW_RADIUS)
+	columns, rows := simd.to_array(first_x), simd.to_array(first_y)
+	offsets_x := simd.to_array(Lane4(first_x) + half - x)
+	offsets_y := simd.to_array(Lane4(first_y) + half - y)
+	depths := simd.to_array(point.z + Lane4(SOFT_SHADOW_BIAS / SIZE))
+	slopes_x, slopes_y := simd.to_array(slope_x), simd.to_array(slope_y)
+	for lane in 0 ..< 4 {
+		if wanted & (1 << uint(lane)) == 0 || toward_sun[lane] <= 0 {
+			continue
+		}
+		if inside[lane] == 0 {
+			visibility[lane] = 1
+			continue
+		}
+
+		visibility[lane] = filter_depths(
+			shadow.depth[int(rows[lane]) * SOFT_SHADOW_SIZE + int(columns[lane]):],
+			{offsets_x[lane], offsets_y[lane]},
+			{slopes_x[lane], slopes_y[lane]},
+			depths[lane],
+		)
+	}
+	return visibility
+}
+
+// Tent-weighted share of the 8x8 texels at the start of `depth` that do not
+// block the receiver. `offset` leads from the receiver to the first texel.
+@(private = "file")
+filter_depths :: #force_inline proc(
+	depth: []f32,
+	offset, slope: vmath.Vec2,
+	receiver: f32,
+) -> f32 {
+	Lanes :: #simd[8]f32
+	RADIUS :: f32(SOFT_SHADOW_RADIUS)
+	WIDTH :: 2 * SOFT_SHADOW_RADIUS
+	steps := Lanes{0, 1, 2, 3, 4, 5, 6, 7}
+	offset_x, offset_y := steps + Lanes(offset.x), steps + Lanes(offset.y)
+	weight_x := simd.max(Lanes(RADIUS) - simd.abs(offset_x), Lanes(0))
+	weight_y := simd.to_array(simd.max(Lanes(RADIUS) - simd.abs(offset_y), Lanes(0)))
+	plane := Lanes(receiver) + Lanes(slope.x) * offset_x
+	rise := simd.to_array(Lanes(slope.y) * offset_y)
+	texels := raw_data(depth[:(WIDTH - 1) * SOFT_SHADOW_SIZE + WIDTH])
+	sum: Lanes
+	#unroll for row in 0 ..< WIDTH {
+		occluder := intrinsics.unaligned_load((^Lanes)(texels[row * SOFT_SHADOW_SIZE:]))
+		lit := simd.lanes_ge(plane + Lanes(rise[row]), occluder)
+		sum += simd.select(lit, weight_x * Lanes(weight_y[row]), Lanes(0))
+	}
+	// The tent weights add up to RADIUS squared along each axis.
+	return min(simd.reduce_add_pairs(sum) / (RADIUS * RADIUS * RADIUS * RADIUS), 1)
+}
+
+// One lookup of soft_shadow_visibility4.
 soft_shadow_visibility :: proc(
 	shadow: ^Soft_Shadow,
 	light_clip: vmath.Vec4,
 	normal, sun_direction: vmath.Vec3,
 ) -> f32 {
-	if vmath.dot(normal, sun_direction) <= 0 {
-		return 0
-	}
-
-	SIZE :: f32(SOFT_SHADOW_SIZE)
-	RADIUS :: f32(SOFT_SHADOW_RADIUS)
-	across := vmath.mul(shadow.view, vmath.Vec4{normal.x, normal.y, normal.z, 0})
-	point := light_clip + across * (SOFT_SHADOW_NORMAL_OFFSET * shadow.texel)
-	x := (point.x + 1) * 0.5 * SIZE
-	y := (1 - point.y) * 0.5 * SIZE
-	if !(x >= RADIUS && x < SIZE - RADIUS && y >= RADIUS && y < SIZE - RADIUS) {
-		return 1
-	}
-
-	// Depth change per texel across the receiver. The view halves depth
-	// relative to x and y, hence the factor one half.
-	LIMIT :: f32(SOFT_SHADOW_MAX_SLOPE)
-	slope_x := clamp(-0.5 * across.x / across.z, -LIMIT, LIMIT) / SIZE
-	slope_y := clamp(0.5 * across.y / across.z, -LIMIT, LIMIT) / SIZE
-
-	Lanes :: #simd[8]f32
-	first_x := int(x + 0.5) - SOFT_SHADOW_RADIUS
-	first_y := int(y + 0.5) - SOFT_SHADOW_RADIUS
-	offset_x := Lanes{0, 1, 2, 3, 4, 5, 6, 7} + Lanes(f32(first_x) + 0.5 - x)
-	weight_x := simd.max(Lanes(RADIUS) - simd.abs(offset_x), Lanes(0))
-	plane := Lanes(point.z + SOFT_SHADOW_BIAS / SIZE) + Lanes(slope_x) * offset_x
-	sum: Lanes
-	for row in 0 ..< 2 * SOFT_SHADOW_RADIUS {
-		offset_y := f32(first_y + row) + 0.5 - y
-		weight := weight_x * Lanes(max(RADIUS - abs(offset_y), 0))
-		texels := shadow.depth[(first_y + row) * SOFT_SHADOW_SIZE + first_x:][:8]
-		occluder := intrinsics.unaligned_load((^Lanes)(raw_data(texels)))
-		lit := simd.lanes_ge(plane + Lanes(slope_y * offset_y), occluder)
-		sum += simd.select(lit, weight, Lanes(0))
-	}
-	// The tent weights add up to RADIUS squared along each axis.
-	return min(simd.reduce_add_pairs(sum) / (RADIUS * RADIUS * RADIUS * RADIUS), 1)
+	lanes := [3]simd.f32x4{simd.f32x4(normal.x), simd.f32x4(normal.y), simd.f32x4(normal.z)}
+	return soft_shadow_visibility4(shadow, light_clip, lanes, sun_direction, 1)[0]
 }

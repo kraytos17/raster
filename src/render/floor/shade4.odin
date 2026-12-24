@@ -350,28 +350,34 @@ sun_visibility4 :: proc(
 	visibility: [4]f32,
 	any_lit: bool,
 ) {
-	no_l := simd.to_array(dot4(unit, splat3(shader.sun_direction)))
-	soft := shader.soft_shadow
-	normals := unload3(normalize3(geometric) if soft != nil else mapped)
-	for lane in 0 ..< 4 {
-		if !(no_l[lane] > 0) || visible_mask & (1 << uint(lane)) == 0 {
-			continue
+	wanted: u32
+	lights: [4]vmath.Vec4
+	for no_l, lane in simd.to_array(dot4(unit, splat3(shader.sun_direction))) {
+		lights[lane] = samples[lane].light
+		if no_l > 0 {
+			wanted |= visible_mask & (1 << uint(lane))
 		}
-
-		light := samples[lane].light
-		if soft != nil {
-			visibility[lane] = soft_shadow_visibility(
-				soft,
-				light,
-				normals[lane],
-				shader.sun_direction,
-			)
-		} else if shadow_lit(shader, light, normals[lane]) {
-			visibility[lane] = 1
-		}
-		any_lit |= visibility[lane] > 0
 	}
-	return visibility, any_lit
+	if wanted == 0 {
+		return {}, false
+	}
+
+	if shader.soft_shadow != nil {
+		visibility = soft_shadow_visibility4(
+			shader.soft_shadow,
+			lights,
+			normalize3(geometric),
+			shader.sun_direction,
+			wanted,
+		)
+	} else {
+		for normal, lane in unload3(mapped) {
+			if wanted & (1 << uint(lane)) != 0 && shadow_lit(shader, lights[lane], normal) {
+				visibility[lane] = 1
+			}
+		}
+	}
+	return visibility, visibility != {}
 }
 
 @(private = "file")
