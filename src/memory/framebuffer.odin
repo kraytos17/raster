@@ -184,6 +184,22 @@ framebuffer_resize :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Fram
 	return .None
 }
 
+// A smaller framebuffer over the first width * height pixels of `fb`'s planes,
+// for rendering at reduced size without reallocating. The planes stay owned by
+// `fb`: never destroy or resize a view, and drop it once `fb` is resized.
+framebuffer_view :: proc(fb: ^Framebuffer, width, height: int) -> Framebuffer {
+	pixel_count := width * height
+	assert(width > 0 && height > 0 && pixel_count <= len(fb.color))
+	view := fb^
+	view.width, view.height = width, height
+	view.color = fb.color[:pixel_count]
+	view.depth = fb.depth[:pixel_count]
+	if fb.hdr != nil {
+		view.hdr = fb.hdr[:pixel_count * 3]
+	}
+	return view
+}
+
 // True when an HDR tile already holds what clear_tile would write at depth 0:
 // every depth +0 and every HDR triple the linear clear colour, bit for bit.
 // Reading is cheaper than rewriting. False without HDR and for partial tiles.

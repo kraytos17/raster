@@ -14,6 +14,27 @@ test_storage_is_cache_line_aligned :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_framebuffer_view_writes_only_its_pixels :: proc(t: ^testing.T) {
+	fb, err := framebuffer_init_ex(48, 40, true)
+	testing.expect_value(t, err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&fb)
+	view := framebuffer_view(&fb, 40, 24)
+	testing.expect_value(t, [2]int{view.width, view.height}, [2]int{40, 24})
+	for tile_y in 0 ..< 2 {
+		for tile_x in 0 ..< 3 {
+			clear_tile(&view, tile_x, tile_y, 0xFFFFFFFF, 0.5)
+		}
+	}
+	present_tonemap(&view)
+	for i in 0 ..< len(fb.color) {
+		inside := i < 40 * 24
+		testing.expect_value(t, fb.depth[i], f32(0.5) if inside else 0)
+		testing.expect_value(t, fb.hdr[i * 3 + 2], f32(1) if inside else 0)
+		testing.expect_value(t, fb.color[i] != 0xFF000000, inside)
+	}
+}
+
+@(test)
 test_views_are_row_major :: proc(t: ^testing.T) {
 	fb, err := framebuffer_init(3, 2)
 	testing.expect_value(t, err, Framebuffer_Error.None)
