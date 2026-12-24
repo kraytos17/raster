@@ -2,18 +2,21 @@ package texture
 
 // Table-driven sRGB encode, bit-identical to
 // `quantize_channel(linear_to_srgb(x) * 255)` for every f32.
-
 // Bucket = float bit pattern >> SHIFT, covering [2^-13, 1].
+
 @(private = "file")
 SHIFT :: 15
+
 @(private = "file")
 FIRST_BUCKET :: u32(0x39000000) >> SHIFT
+
 @(private = "file")
 LAST_BUCKET :: u32(0x3F800000) >> SHIFT
 
 // Encoded byte at the lower edge of each bucket.
 @(private = "file")
 bucket_byte: [LAST_BUCKET - FIRST_BUCKET + 1]u8
+
 // Smallest input that encodes to at least `b`; [256] is unreachable.
 @(private)
 srgb_thresholds: [257]f32
@@ -38,6 +41,7 @@ init_srgb_encode_tables :: proc "contextless" () {
 		}
 		srgb_thresholds[b] = transmute(f32)low
 	}
+
 	srgb_thresholds[256] = 2
 	for i in 0 ..< len(bucket_byte) {
 		edge := transmute(f32)((FIRST_BUCKET + u32(i)) << SHIFT)
@@ -50,6 +54,7 @@ encode_srgb_byte :: #force_inline proc(linear: f32) -> u32 {
 	if !(linear > 0 && linear <= 1) {
 		return encode_srgb_reference(linear)
 	}
+
 	bits := transmute(u32)linear
 	bucket := int(bits >> SHIFT) - int(FIRST_BUCKET)
 	byte := u32(bucket_byte[bucket]) if bucket >= 0 else 0

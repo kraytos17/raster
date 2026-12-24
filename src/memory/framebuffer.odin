@@ -324,6 +324,7 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 	if fb.hdr == nil {
 		return
 	}
+
 	i := y_begin * fb.width
 	end := y_end * fb.width
 	// Flat areas, the background above all, repeat the same 8 pixels: a block
@@ -337,14 +338,14 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 		for k in 0 ..< 3 {
 			input[k] = intrinsics.unaligned_load((^#simd[8]u32)(&source[k * 8]))
 		}
-		changed :=
-			(input[0] ~ previous[0]) | (input[1] ~ previous[1]) | (input[2] ~ previous[2])
+
+		changed := (input[0] ~ previous[0]) | (input[1] ~ previous[1]) | (input[2] ~ previous[2])
 		if repeatable && simd.reduce_or(changed) == 0 {
 			copy(fb.color[i:i + 8], fb.color[i - 8:i])
 			continue
 		}
-		previous, repeatable = input, true
 
+		previous, repeatable = input, true
 		mapped: [24]f32 = ---
 		for k in 0 ..< 3 {
 			lanes := intrinsics.unaligned_load((^F32x8)(&source[k * 8]))
@@ -356,7 +357,9 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 	}
 	for ; i < end; i += 1 {
 		mapped := simd.to_array(
-			tonemap_lanes(F32x8{fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2], 0, 0, 0, 0, 0}),
+			tonemap_lanes(
+				F32x8{fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2], 0, 0, 0, 0, 0},
+			),
 		)
 		fb.color[i] = pack_display(mapped[0], mapped[1], mapped[2])
 	}
