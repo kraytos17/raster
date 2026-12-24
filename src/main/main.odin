@@ -31,6 +31,7 @@ App_Scene :: struct {
 	white:         ^texture.Texture2D,
 	tile_renderer: ^tiled.Tile_Renderer,
 	environment:   ^assets.Ibl_Environment, // nil = flat ambient
+	soft_shadows:  bool,
 	use_gltf:      bool,
 	anim_time:     f32,
 	anim_index:    int,
@@ -84,6 +85,7 @@ render_app_scene :: proc(
 				lights = scene.lights[:],
 				renderer = scene.tile_renderer,
 				environment = scene.environment,
+				soft_shadows = scene.soft_shadows,
 				variant_index = scene.variant_index,
 				anim_time = scene.anim_time,
 				anim_index = scene.anim_index,
@@ -108,6 +110,7 @@ Cli_Options :: struct {
 	width, height: int, // window size
 	fixed_size:    bool, // never render below the output size
 	no_antialias:  bool, // leave edges jagged
+	hard_shadows:  bool, // single-sample shadows on a fixed-size map
 }
 
 // Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
@@ -142,6 +145,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	size_invalid := false
 	fixed_size := false
 	no_antialias := false
+	hard_shadows := false
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -169,6 +173,9 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--no-antialias" {
 			no_antialias = true
+		}
+		if args[index] == "--hard-shadows" {
+			hard_shadows = true
 		}
 		if args[index] == "--terminal" {
 			term_mode = true
@@ -252,6 +259,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			height = height,
 			fixed_size = fixed_size,
 			no_antialias = no_antialias,
+			hard_shadows = hard_shadows,
 			term_mode = term_mode,
 			gltf_path = gltf_path,
 			variant_arg = variant_arg,
@@ -316,12 +324,7 @@ load_gltf_scene :: proc(
 	}
 
 	white^ = white_tex
-	initial_sun_toward, _, _ := tiled.authored_sun(lights[:])
-	if !tiled.shadow_map_tiled_multi(
-		&tile_renderer.state,
-		tiled.scene_light_view_projection(initial_sun_toward),
-		submeshes,
-	) {
+	if !render.gltf_scene_shadows(tile_renderer, submeshes, lights[:], !options.hard_shadows) {
 		fmt.eprintln("raster-odin: shadow map setup failed")
 		return -1, false
 	}
@@ -438,7 +441,7 @@ main :: proc() {
 			return
 		}
 		tex = loaded_tex
-		if !render.obj_scene_prepare(&tile_renderer, &mesh) {
+		if !render.obj_scene_prepare(&tile_renderer, &mesh, !options.hard_shadows) {
 			fmt.eprintln("raster-odin: shadow map setup failed")
 			return
 		}
@@ -469,6 +472,7 @@ main :: proc() {
 		white         = &white,
 		tile_renderer = &tile_renderer,
 		environment   = &environment if has_environment else nil,
+		soft_shadows  = !options.hard_shadows,
 		use_gltf      = options.gltf_path != "",
 		lights        = lights,
 		variant_index = variant_index,

@@ -17,20 +17,22 @@ import "src:render/tiled"
 // The app's frame path (HDR framebuffer, PBR, tonemap), headless.
 @(private = "file")
 App_Bench_Scene :: struct {
-	use_gltf:    bool,
-	mesh:        assets.Mesh,
-	tex:         texture.Texture2D,
-	submeshes:   [dynamic]gltf.Submesh,
-	white:       texture.Texture2D,
-	lights:      [dynamic]gltf.Light,
-	environment: assets.Ibl_Environment,
-	renderer:    tiled.Tile_Renderer,
-	camera:      cam.FREE_LOOK_CAMERA,
+	use_gltf:     bool,
+	mesh:         assets.Mesh,
+	tex:          texture.Texture2D,
+	submeshes:    [dynamic]gltf.Submesh,
+	white:        texture.Texture2D,
+	lights:       [dynamic]gltf.Light,
+	environment:  assets.Ibl_Environment,
+	soft_shadows: bool,
+	renderer:     tiled.Tile_Renderer,
+	camera:       cam.FREE_LOOK_CAMERA,
 }
 
 @(private = "file")
 app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, workers: int) {
 	scene.use_gltf = path != "obj"
+	scene.soft_shadows = bench_soft_shadows_enabled()
 	if !tiled.tile_renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
@@ -49,7 +51,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		}
 
 		scene.mesh, scene.tex = mesh, tex
-		if !render.obj_scene_prepare(&scene.renderer, &scene.mesh) {
+		if !render.obj_scene_prepare(&scene.renderer, &scene.mesh, scene.soft_shadows) {
 			bench_fail("shadow map setup failed")
 		}
 		scene.camera = {
@@ -74,11 +76,11 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 
 	scene.environment = environment
 	scene.submeshes, scene.white = submeshes, white
-	sun_toward, _, _ := tiled.authored_sun(scene.lights[:])
-	if !tiled.shadow_map_tiled_multi(
-		&scene.renderer.state,
-		tiled.scene_light_view_projection(sun_toward),
+	if !render.gltf_scene_shadows(
+		&scene.renderer,
 		&scene.submeshes,
+		scene.lights[:],
+		scene.soft_shadows,
 	) {
 		bench_fail("shadow map setup failed")
 	}
@@ -127,6 +129,7 @@ app_scene_draw :: proc(
 				lights = scene.lights[:],
 				renderer = &scene.renderer,
 				environment = &scene.environment,
+				soft_shadows = scene.soft_shadows,
 				variant_index = -1,
 				anim_time = anim_time,
 			},

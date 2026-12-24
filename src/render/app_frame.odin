@@ -77,6 +77,7 @@ Gltf_Frame :: struct {
 	lights:        []gltf.Light,
 	renderer:      ^tiled.Tile_Renderer,
 	environment:   ^assets.Ibl_Environment, // nil = flat ambient
+	soft_shadows:  bool, // filtered shadows fitted to the scene
 	variant_index: int,
 	anim_time:     f32,
 	anim_index:    int,
@@ -116,6 +117,26 @@ submesh_draw :: proc(
 	return draw
 }
 
+// Renders the shadow map of a glTF scene, which stays valid until a submesh
+// moves.
+gltf_scene_shadows :: proc(
+	renderer: ^tiled.Tile_Renderer,
+	submeshes: ^[dynamic]gltf.Submesh,
+	lights: []gltf.Light,
+	soft: bool,
+) -> bool {
+	sun_toward, _, _ := tiled.authored_sun(lights)
+	if soft {
+		casters := tiled.submesh_casters(submeshes)
+		return tiled.soft_shadow_map_tiled(&renderer.state, sun_toward, casters)
+	}
+	return tiled.shadow_map_tiled_multi(
+		&renderer.state,
+		tiled.scene_light_view_projection(sun_toward),
+		submeshes,
+	)
+}
+
 // Animates, shadows (only when animated; the static map is rendered at load)
 // and draws every submesh: opaque, then blended, then transmissive against a
 // copy of the frame. `anim_count` is the largest animation count of any rig.
@@ -144,12 +165,12 @@ render_gltf_frame :: proc(
 		timings.anim_ms = lap_ms(&tick)
 	}
 
-	sun_toward, _, _ := tiled.authored_sun(frame.lights)
 	if animated &&
-	   !tiled.shadow_map_tiled_multi(
-			   &frame.renderer.state,
-			   tiled.scene_light_view_projection(sun_toward),
+	   !gltf_scene_shadows(
+			   frame.renderer,
 			   frame.submeshes,
+			   frame.lights,
+			   frame.soft_shadows,
 		   ) {
 		return anim_count, false
 	}
@@ -233,7 +254,15 @@ render_gltf_frame :: proc(
 
 // Renders the OBJ scene's shadow map, which stays valid while the mesh and the
 // fixed sun do not change.
-obj_scene_prepare :: proc(renderer: ^tiled.Tile_Renderer, mesh: ^assets.Mesh) -> bool {
+obj_scene_prepare :: proc(
+	renderer: ^tiled.Tile_Renderer,
+	mesh: ^assets.Mesh,
+	soft: bool,
+) -> bool {
+	if soft {
+		casters := [1]tiled.Shadow_Caster{{mesh = mesh}}
+		return tiled.soft_shadow_map_tiled(&renderer.state, {}, casters[:])
+	}
 	return tiled.shadow_map_tiled(
 		&renderer.state.shadow_map,
 		tiled.scene_light_view_projection(),

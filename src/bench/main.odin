@@ -36,6 +36,12 @@ bench_antialias_enabled :: proc() -> bool {
 	return enabled
 }
 
+@(private)
+bench_soft_shadows_enabled :: proc() -> bool {
+	_, enabled := os.lookup_env_alloc("RASTER_SOFT_SHADOWS", context.temp_allocator)
+	return enabled
+}
+
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant :: struct {
 	name:               string,

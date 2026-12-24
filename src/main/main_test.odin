@@ -24,14 +24,20 @@ test_size_option :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_antialias_option :: proc(t: ^testing.T) {
+test_quality_options :: proc(t: ^testing.T) {
 	options, ok := parse_cli_args({"--no-antialias"})
 	testing.expect(t, ok, "flag parses")
 	testing.expect(t, options.no_antialias, "flag turns smoothing off")
+	testing.expect(t, !options.hard_shadows, "flags are independent")
+
+	options, ok = parse_cli_args({"--hard-shadows"})
+	testing.expect(t, ok, "flag parses")
+	testing.expect(t, options.hard_shadows, "flag turns filtering off")
 
 	defaults, defaults_ok := parse_cli_args({})
 	testing.expect(t, defaults_ok, "defaults parse")
 	testing.expect(t, !defaults.no_antialias, "smoothing on by default")
+	testing.expect(t, !defaults.hard_shadows, "filtering on by default")
 }
 
 @(test)
