@@ -7,28 +7,22 @@ import "src:vmath"
 import "src:wide"
 
 // Four-lane transcription of shade_pbr for materials using only the isotropic
-// metallic-roughness model under directional lights. Every operation keeps the
-// scalar order, so each lane is bit-identical to shade_pbr.
+// metallic-roughness model. Every operation keeps the scalar order, so each
+// lane is bit-identical to shade_pbr.
 
 @(private = "file")
 Vec4x3 :: [3]simd.f32x4
 
 // Whether shade_pbr4 covers every term shade_pbr would evaluate for this draw.
 pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
-	if base.unlit ||
-	   base.sheen_color_factor != {} ||
-	   base.anisotropy != 0 ||
-	   base.iridescence != 0 ||
-	   base.clearcoat != 0 ||
-	   (base.transmission != 0 && shader.transmission_texture != nil) {
-		return false
-	}
-	for i in 0 ..< shader.punctual_count {
-		if shader.punctual[i].kind != .Directional {
-			return false
-		}
-	}
-	return true
+	return(
+		!base.unlit &&
+		base.sheen_color_factor == {} &&
+		base.anisotropy == 0 &&
+		base.iridescence == 0 &&
+		base.clearcoat == 0 &&
+		(base.transmission == 0 || shader.transmission_texture == nil) \
+	)
 }
 
 // clamp(x, 0, 1) as the scalar code compiles it: NaN maps to 0.
@@ -127,6 +121,56 @@ direct4 :: proc(
 	return out
 }
 
+// One point or spot light: punctual_attenuation, spot_cone_falloff, then
+// evaluate_direct.
+@(private = "file")
+local_light4 :: proc(
+	lobe: ^Lobe4,
+	position: Vec4x3,
+	light: ^Punctual_Light,
+) -> (
+	out: Vec4x3,
+) {
+	zero, one := simd.f32x4(0), simd.f32x4(1)
+	to_light := splat3(light.position)
+	for c in 0 ..< 3 {
+		to_light[c] -= position[c]
+	}
+	dist := simd.sqrt(dot4(to_light, to_light))
+	direction := Vec4x3{to_light.x / dist, to_light.y / dist, to_light.z / dist}
+	valid := simd.lanes_gt(dist, zero)
+	attenuation := one / (dist * dist)
+	if light.range > 0 {
+		x := dist / simd.f32x4(light.range)
+		cutoff := sat4(one - x * x * x * x)
+		attenuation = cutoff * cutoff * attenuation
+	}
+	if light.kind == .Spot {
+		away := Vec4x3{-direction.x, -direction.y, -direction.z}
+		cos_view := dot4(away, splat3(light.direction))
+		inner, outer := simd.f32x4(light.inner_cosine), simd.f32x4(light.outer_cosine)
+		cone: simd.f32x4
+		if light.inner_cosine == light.outer_cosine {
+			cone = simd.select(simd.lanes_ge(cos_view, inner), one, zero)
+		} else {
+			t := sat4((cos_view - outer) / (inner - outer))
+			cone = t * t * (simd.f32x4(3) - simd.f32x4(2) * t)
+		}
+		valid &= simd.lanes_gt(cone, zero)
+		attenuation *= cone
+	}
+
+	radiance := splat3(light.radiance)
+	for c in 0 ..< 3 {
+		radiance[c] *= attenuation
+	}
+	out = direct4(lobe, direction, radiance, one)
+	for c in 0 ..< 3 {
+		out[c] = simd.select(valid, out[c], zero)
+	}
+	return out
+}
+
 shade_pbr4 :: proc(
 	shader: ^Shader,
 	base: ^pbr.Material,
@@ -167,14 +211,14 @@ shade_pbr4 :: proc(
 		visibility = simd.from_array(visible)
 	}
 
-	positions, normals: [4]vmath.Vec3
+	positions, to_eye: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
-		positions[lane] = shader.eye_position - samples[lane].position
-		normals[lane] = surf_normals[lane]
+		positions[lane] = samples[lane].position
+		to_eye[lane] = shader.eye_position - samples[lane].position
 	}
 	lobe: Lobe4
-	lobe.normal = normalize3(load3(normals))
-	lobe.view = normalize3(load3(positions))
+	lobe.normal = normalize3(load3(surf_normals))
+	lobe.view = normalize3(load3(to_eye))
 	lobe.no_v = sat4(dot4(lobe.normal, lobe.view))
 
 	metal := sat4(metallic)
@@ -199,7 +243,13 @@ shade_pbr4 :: proc(
 	)
 	for i in 0 ..< shader.punctual_count {
 		light := &shader.punctual[i]
-		added := direct4(&lobe, splat3(-light.direction), splat3(light.radiance), one)
+		added: Vec4x3
+		switch light.kind {
+		case .Directional:
+			added = direct4(&lobe, splat3(-light.direction), splat3(light.radiance), one)
+		case .Point, .Spot:
+			added = local_light4(&lobe, load3(positions), light)
+		}
 		for c in 0 ..< 3 {
 			direct[c] += added[c]
 		}

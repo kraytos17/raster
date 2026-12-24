@@ -66,6 +66,22 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 				}
 			}
 		}
+		// Random kinds; the first light may sit exactly on a sample below.
+		if quad % 3 == 1 {
+			shader.punctual_count = 2
+			for i in 0 ..< 2 {
+				outer := unit(r)
+				shader.punctual[i] = {
+					kind         = Punctual_Kind(int(unit(r) * 3)),
+					position     = direction(r) * 2,
+					direction    = vmath.normalize(direction(r)),
+					radiance     = color(r) * 4,
+					range        = 0 if unit(r) < 0.25 else unit(r) * 5,
+					inner_cosine = outer if unit(r) < 0.25 else outer + (1 - outer) * unit(r),
+					outer_cosine = outer,
+				}
+			}
+		}
 		base := pbr.material_default()
 		base.ior = 1.5 if quad % 3 == 0 else 0
 		base.env_specular_scale = factor(r)
@@ -92,6 +108,9 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 			if quad % 7 == 0 {
 				normals[lane] = shader.sun_direction
 				samples[lane].position = shader.eye_position - shader.sun_direction
+			}
+			if quad % 5 == 0 && lane == 0 && shader.punctual_count > 0 {
+				samples[lane].position = shader.punctual[0].position
 			}
 			irradiance[lane] = color(r)
 			environment[lane] = color(r)
