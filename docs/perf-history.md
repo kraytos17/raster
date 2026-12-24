@@ -740,3 +740,33 @@ Serial `pbr-profile` at 640x480: `full` 41.86 to 37.46, `clearcoat` 45.25 to
 Not kept: applying the horizontal shadow weights once after the rows, with or
 without an early exit for fully lit points. About 1% faster, within noise, and
 it changes one colour byte of `obj` at 1920x1080 by 1.
+
+## Texture quads fetched and filtered in SIMD lanes
+
+`sample_bilinear4` (`877fc44`) replaces the two per-channel bilinear bodies,
+checks bounds once per fetch and also serves the `Linear` and
+`Linear_Mipmap_Nearest` filters. Output-preserving. `952c6d6` then reads glTF
+filters 9985 and 9986 the right way round, which changes Duck only: it now uses
+nearest filtering, still sampled one pixel at a time. Medians of 9 alternating
+`bench frame` runs over both commits, with 8 workers and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 30.51 | 29.74 | 7.16 | 7.08 |
+| Duck | 8.83 | 7.55 | 2.43 | 2.08 |
+| Lantern | 11.52 | 10.44 | 2.76 | 2.48 |
+| Avocado | 25.48 | 22.02 | 5.18 | 4.76 |
+| BoomBox | 26.79 | 23.59 | 7.08 | 6.17 |
+| DamagedHelmet | 32.34 | 28.05 | 8.42 | 7.50 |
+| BrainStem | 32.22 | 31.67 | 13.39 | 13.33 |
+| VertexColorTest | 41.78 | 41.98 | 8.67 | 8.55 |
+
+Serial `pbr-profile` at 640x480: `full` 40.41 to 37.74, `clearcoat` 43.69 to
+41.65, `sheen` 50.22 to 48.02, `punctual` 42.63 to 39.90.
+
+Duck checksums from here on, `bench frame` with 2 frames, hard and soft shadows:
+640x480 `52a5000c6beac61f`, `5f5912144f0d9626`; 1920x1080 `32b46bd19b336f51`,
+`2476656fc8f80c22`.
+
+No consistent gain from hardware gather instructions, for the sRGB table or for
+the texels.
