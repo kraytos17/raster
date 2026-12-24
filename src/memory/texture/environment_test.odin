@@ -30,7 +30,7 @@ test_environment_map_matches_its_texture_inside :: proc(t: ^testing.T) {
 			// Inside by half a texel of the coarser level, 4x4.
 			u := 0.125 + 0.75 * f32(i % 20) / 19
 			v := 0.125 + 0.75 * f32(i / 20) / 19
-			for lod in ([]f32{0, 0.4, 1, 1.7}) {
+			for lod in ([]f32{0, 0.02, 0.4, 0.98, 1, 1.7}) {
 				got := sample_environment(&environment, u, v, lod)
 				testing.expect_value(t, got, sample_trilinear_rgb(&tex, u, v, lod))
 			}

@@ -642,7 +642,7 @@ sample_trilinear_quad4 :: proc(
 	return out
 }
 
-@(private = "file")
+@(private)
 rgb4_lanes :: proc(colors: Rgb4) -> [4]vmath.Vec3 {
 	red, green, blue := simd.to_array(colors.r), simd.to_array(colors.g), simd.to_array(colors.b)
 	out: [4]vmath.Vec3

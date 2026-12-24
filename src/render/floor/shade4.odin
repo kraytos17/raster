@@ -383,21 +383,6 @@ unload3 :: #force_inline proc(v: Vec4x3) -> (lanes: [4]vmath.Vec3) {
 	return lanes
 }
 
-@(private = "file")
-sample_environment4 :: #force_inline proc(
-	environment: ^texture.Environment_Map,
-	u, v, lod: simd.f32x4,
-) -> Vec4x3 {
-	return load3(
-		texture.sample_environment_quad4(
-			environment,
-			simd.to_array(u),
-			simd.to_array(v),
-			simd.to_array(lod),
-		),
-	)
-}
-
 // Prefiltered environment light times the split-sum specular response.
 @(private = "file")
 split_sum4 :: #force_inline proc(
@@ -613,13 +598,13 @@ store_pbr_quad4 :: proc(
 	if ibl := shader.environment; ibl != nil {
 		n, v := lobe.normal, lobe.view
 		normal_u, normal_v := wide.octahedral_encode4(n.x, n.y, n.z)
-		irradiance = sample_environment4(&ibl.irradiance, normal_u, normal_v, zero)
+		irradiance = texture.sample_environment4(&ibl.irradiance, normal_u, normal_v, zero)
 		if factors.env_specular_scale != 0 {
 			scale := simd.f32x4(factors.env_specular_scale)
 			top := simd.f32x4(f32(len(ibl.specular.levels) - 1))
 			x, y, z := wide.reflection4(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
 			mirror_u, mirror_v := wide.octahedral_encode4(x, y, z)
-			environment := sample_environment4(
+			environment := texture.sample_environment4(
 				&ibl.specular,
 				mirror_u,
 				mirror_v,
@@ -629,7 +614,7 @@ store_pbr_quad4 :: proc(
 			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
 			specular = split_sum4(environment, lobe.f0, dfg_x, dfg_y, ambient_scale)
 			if lobe.has_coat {
-				environment = sample_environment4(
+				environment = texture.sample_environment4(
 					&ibl.specular,
 					mirror_u,
 					mirror_v,
