@@ -693,3 +693,25 @@ workers and soft shadows, in ms:
 | DamagedHelmet | 42.93 | 40.86 | 34.49 | 11.08 | 10.21 | 8.62 |
 | BrainStem | 42.35 | 41.08 | 36.75 | 14.90 | 14.05 | 13.25 |
 | VertexColorTest | 69.73 | 66.75 | 56.55 | 13.75 | 13.01 | 11.22 |
+
+## PBR quads shaded in SIMD lanes end to end
+
+Output-preserving. `store_pbr_quad4` (`763f51b`, prepared by `83625a9`) keeps a
+quad in lanes from the texture filter to the framebuffer and replaces
+`shade_pbr4`. Unlit, anisotropic, iridescent and transmissive draws stay on
+`store_pbr_quad_scalar`, which is also its reference in tests. Medians of 7
+alternating `bench frame` runs with 8 workers and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 33.50 | 33.18 | 7.77 | 7.69 |
+| Duck | 11.20 | 9.48 | 3.27 | 2.68 |
+| Lantern | 13.79 | 12.09 | 3.50 | 2.93 |
+| Avocado | 30.74 | 26.07 | 6.84 | 6.39 |
+| BoomBox | 32.17 | 27.99 | 7.97 | 7.14 |
+| DamagedHelmet | 36.15 | 32.42 | 9.07 | 8.44 |
+| BrainStem | 33.48 | 31.13 | 14.30 | 13.23 |
+| VertexColorTest | 62.11 | 48.37 | 11.70 | 9.60 |
+
+Serial `pbr-profile` at 640x480: `full` 48.01 to 42.75, `clearcoat` 53.90 to
+46.85, `sheen` 59.75 to 51.76, `punctual` 52.17 to 44.98.
