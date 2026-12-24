@@ -632,3 +632,22 @@ Current `pbr-profile` checksums at 640x480:
 | clearcoat | `acf82faebfc93d75` | `53a525cb2a328712` |
 | sheen | `23a7596468c4aabb` | `88a1e18402fae172` |
 | punctual lights | `6a48b5e40787881f` | `dc73515a9cdc7b27` |
+
+## Edge anti-aliasing
+
+`memory.antialias_rows` smooths edges in the tonemapped image (FXAA-style,
+blending in linear light), on by default in the window and in terminal image
+modes. `RASTER_AA=1` turns it on in `bench frame`, which otherwise leaves it
+off so its checksums stay comparable. Medians of 9 alternating runs with 8
+workers, in ms:
+
+| Scene | 640x480 frame off | on | filter | 1920x1080 frame off | on | filter |
+|---|---|---|---|---|---|---|
+| DamagedHelmet | 9.21 | 9.25 | 0.46 | 40.60 | 41.90 | 1.94 |
+| BrainStem | 10.69 | 11.40 | 0.32 | 34.43 | 35.83 | 1.25 |
+| VertexColorTest | 11.54 | 12.09 | 0.59 | 61.93 | 66.16 | 2.03 |
+
+Against a 16x supersampled render at 640x480, outline PSNR rises from 16.7 to
+19.3 dB (DamagedHelmet), 19.1 to 23.1 (BrainStem), 20.7 to 22.6 (Lantern) and
+18.5 to 26.1 (Duck). Bright specks along mesh seams, such as the DamagedHelmet
+visor, stay partly visible.
