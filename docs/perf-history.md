@@ -651,3 +651,25 @@ Against a 16x supersampled render at 640x480, outline PSNR rises from 16.7 to
 19.3 dB (DamagedHelmet), 19.1 to 23.1 (BrainStem), 20.7 to 22.6 (Lantern) and
 18.5 to 26.1 (Duck). Bright specks along mesh seams, such as the DamagedHelmet
 visor, stay partly visible.
+
+## Soft shadows
+
+The window and terminal draw sun shadows from a 512x512 map fitted around the
+scene, filtered over 8x8 texels (`floor.soft_shadow_visibility`).
+`--hard-shadows` restores the 1024x1024 single-sample map that always spans 32
+units; that path is unchanged, so the current checksums above still apply.
+`RASTER_SOFT_SHADOWS=1` turns soft shadows on in `bench frame`. Medians of 7
+alternating runs with 8 workers, in ms, and the soft checksums (2 frames,
+640x480):
+
+| Scene | 640x480 hard | soft | 1920x1080 hard | soft | soft checksum |
+|---|---|---|---|---|---|
+| obj | 4.64 | 5.70 | 27.26 | 32.33 | `50a2401ad2adf2d4` |
+| Duck | 2.87 | 2.77 | 12.89 | 12.93 | `315fdcb4a466a6d6` |
+| Lantern | 3.14 | 3.31 | 16.56 | 17.56 | `a7071b7a73940ad6` |
+| DamagedHelmet | 9.57 | 9.63 | 43.17 | 44.57 | `cf56f8fcf3af7798` |
+| BrainStem | 10.82 | 12.87 | 36.02 | 41.26 | `cfc8c3510eecdc70` |
+
+BrainStem is animated, so it redraws its map every frame: 1.8 to 3.6 ms at
+640x480. A 1024x1024 fitted map took about 8 ms there. The softness is the same
+everywhere, about 1.5% of the scene's size.
