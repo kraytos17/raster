@@ -144,7 +144,7 @@ run_gltf :: proc(args: []string) {
 			}
 		}
 	}
-	camera := camera.FREE_LOOK_CAMERA {
+	view := camera.FREE_LOOK_CAMERA {
 		position = {center.x, center.y, center.z + dist},
 	}
 
@@ -214,13 +214,13 @@ run_gltf :: proc(args: []string) {
 		return true
 	}
 	for _ in 0 ..< 2 {
-		if !render_all(&fb, &submeshes, &white, camera, &renderer) {
+		if !render_all(&fb, &submeshes, &white, view, &renderer) {
 			bench_fail("gltf render failed")
 		}
 	}
 
 	start := time.now()
-	if !render_all(&fb, &submeshes, &white, camera, &renderer) {
+	if !render_all(&fb, &submeshes, &white, view, &renderer) {
 		bench_fail("gltf render failed")
 	}
 	fmt.printf(
