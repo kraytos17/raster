@@ -30,6 +30,12 @@ bench_hdr_enabled :: proc() -> bool {
 	return enabled
 }
 
+@(private)
+bench_antialias_enabled :: proc() -> bool {
+	_, enabled := os.lookup_env_alloc("RASTER_AA", context.temp_allocator)
+	return enabled
+}
+
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant :: struct {
 	name:               string,

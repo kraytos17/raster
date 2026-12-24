@@ -180,6 +180,7 @@ run_frame :: proc(args: []string) {
 		Draw,
 		Transmissive,
 		Tonemap,
+		Antialias,
 	}
 
 	samples: [Stage][]f64
@@ -189,12 +190,23 @@ run_frame :: proc(args: []string) {
 	defer for stage in samples {
 		delete(stage)
 	}
+	antialias := bench_antialias_enabled()
+	image_pixels := fb.color
 	for index in 0 ..< frames + FRAME_WARMUPS {
 		timings: render.Frame_Timings
 		start := time.tick_now()
 		app_scene_draw(&scene, &fb, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
 		tiled.present_tonemap_tiled(&fb, &scene.renderer)
+		tonemap_ms := time.duration_milliseconds(time.tick_since(tonemap_start))
+		antialias_start := time.tick_now()
+		if antialias {
+			pixels, ok := tiled.antialias_tiled(&fb, &scene.renderer)
+			if !ok {
+				bench_fail("anti-aliasing failed")
+			}
+			image_pixels = pixels
+		}
 		if index >= FRAME_WARMUPS {
 			i := index - FRAME_WARMUPS
 			samples[.Total][i] = time.duration_milliseconds(time.tick_since(start))
@@ -202,14 +214,15 @@ run_frame :: proc(args: []string) {
 			samples[.Shadow][i] = timings.shadow_ms
 			samples[.Draw][i] = timings.draw_ms
 			samples[.Transmissive][i] = timings.transmissive_ms
-			samples[.Tonemap][i] = time.duration_milliseconds(time.tick_since(tonemap_start))
+			samples[.Tonemap][i] = tonemap_ms
+			samples[.Antialias][i] = time.duration_milliseconds(time.tick_since(antialias_start))
 		}
 		free_all(context.temp_allocator)
 	}
 
 	total := median(samples[.Total])
 	fmt.printf(
-		"frame %s %dx%d workers=%d median=%.2f anim=%.2f shadow=%.2f draw=%.2f transmissive=%.2f tonemap=%.2f fps=%.1f checksum=%016x\n",
+		"frame %s %dx%d workers=%d median=%.2f anim=%.2f shadow=%.2f draw=%.2f transmissive=%.2f tonemap=%.2f antialias=%.2f fps=%.1f checksum=%016x\n",
 		path,
 		width,
 		height,
@@ -220,14 +233,15 @@ run_frame :: proc(args: []string) {
 		median(samples[.Draw]),
 		median(samples[.Transmissive]),
 		median(samples[.Tonemap]),
+		median(samples[.Antialias]),
 		1000 / total,
-		checksum_framebuffer(fb.color),
+		checksum_framebuffer(image_pixels),
 	)
 	if len(args) > 7 {
 		image := assets.Tga_Image {
 			width  = width,
 			height = height,
-			pixels = fb.color,
+			pixels = image_pixels,
 		}
 		if assets.write_tga(args[7], image) != .None {
 			bench_fail("could not write frame dump")
