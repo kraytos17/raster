@@ -56,6 +56,16 @@ def alive(pid):
     return done == 0
 
 
+def wait_exit(pid, seconds):
+    """The pty closes slightly before the child can be reaped."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if not alive(pid):
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def run_scenario(label, protocol, model, results):
     def check(name, ok):
         results.append((f"{label}: {name}", bool(ok)))
@@ -126,12 +136,13 @@ def run_scenario(label, protocol, model, results):
 
         os.write(fd, b"\x1b")
         tail = drain(fd, 1.5)
-        check("lone ESC exits", not alive(pid))
+        exited = wait_exit(pid, 2.0)
+        check("lone ESC exits", exited)
         restored = b"\x1b[?1049l" in tail and b"\x1b[?25h" in tail and b"\x1b[?1006l" in tail
         if protocol == "kitty":
             restored = restored and b"\x1b_Ga=d" in tail
         check("terminal state restored on exit", restored)
-        if alive(pid):
+        if not exited:
             os.kill(pid, 9)
             os.waitpid(pid, 0)
     finally:
