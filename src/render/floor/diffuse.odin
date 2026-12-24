@@ -79,10 +79,21 @@ store_diffuse_quad :: proc(
 			shader.material.alpha_mode == .Mask && lane_alpha[lane] < shader.material.alpha_cutoff
 		normal := vmath.normalize(samples[lane].normal)
 		ndotl[lane] = vmath.dot(normal, shader.sun_direction)
-		lit :=
-			(quad.visible_mask & (1 << uint(lane))) == 0 ||
-			shadow_lit_dot(shader, samples[lane].light, ndotl[lane])
-		lane_sun[lane] = lit ? shader.sun_scale : 0
+		if quad.visible_mask & (1 << uint(lane)) == 0 {
+			continue
+		}
+		if shader.soft_shadow != nil {
+			lane_sun[lane] =
+				shader.sun_scale *
+				soft_shadow_visibility(
+					shader.soft_shadow,
+					samples[lane].light,
+					normal,
+					shader.sun_direction,
+				)
+		} else if shadow_lit_dot(shader, samples[lane].light, ndotl[lane]) {
+			lane_sun[lane] = shader.sun_scale
+		}
 	}
 
 	// One normalize + dot per lane shared by the shadow slope and the

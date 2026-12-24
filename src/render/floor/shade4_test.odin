@@ -97,7 +97,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 		normals, irradiance, environment, coat_light: [4]vmath.Vec3
 		dfg: [4]vmath.Vec2
 		occlusion: [4]f32
-		lit: [4]bool
+		visibility: [4]f32
 		for lane in 0 ..< 4 {
 			surfaces[lane] = {
 				base_color      = color(r),
@@ -131,7 +131,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 			environment[lane] = color(r)
 			dfg[lane] = {factor(r), factor(r)}
 			occlusion[lane] = factor(r)
-			lit[lane] = unit(r) < 0.8
+			visibility[lane] = factor(r)
 		}
 
 		testing.expect(t, pbr_core_eligible(&shader, &base), "material is eligible")
@@ -141,7 +141,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 			&surfaces,
 			&samples,
 			normals,
-			lit,
+			visibility,
 			irradiance,
 			environment,
 			dfg,
@@ -157,7 +157,7 @@ test_shade_pbr4_matches_scalar_shading :: proc(t: ^testing.T) {
 				samples[lane].position,
 				normals[lane],
 				samples[lane].tangent,
-				lit[lane],
+				visibility[lane],
 				irradiance[lane],
 				environment[lane],
 				dfg[lane],

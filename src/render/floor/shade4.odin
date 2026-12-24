@@ -251,7 +251,7 @@ shade_pbr4 :: proc(
 	surfaces: ^[4]Surface,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
-	lit: [4]bool,
+	sun_visibility: [4]f32,
 	irradiance, env_specular: [4]vmath.Vec3,
 	dfg: [4]vmath.Vec2,
 	coat_light: [4]vmath.Vec3,
@@ -264,7 +264,7 @@ shade_pbr4 :: proc(
 	metallic, roughness, visibility: simd.f32x4
 	{
 		colors, emissions, tints: [4]vmath.Vec3
-		metals, roughs, visible: [4]f32
+		metals, roughs: [4]f32
 		for lane in 0 ..< 4 {
 			surface := &surfaces[lane]
 			colors[lane] = surface.base_color
@@ -278,12 +278,11 @@ shade_pbr4 :: proc(
 			}
 			metals[lane] = surface.metallic
 			roughs[lane] = surface.roughness
-			visible[lane] = 1 if lit[lane] else 0
 		}
 		base_color, emissive, tint = load3(colors), load3(emissions), load3(tints)
 		metallic = simd.from_array(metals)
 		roughness = simd.from_array(roughs)
-		visibility = simd.from_array(visible)
+		visibility = simd.from_array(sun_visibility)
 	}
 
 	positions, to_eye: [4]vmath.Vec3

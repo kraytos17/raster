@@ -166,7 +166,7 @@ resolve_quad_materials :: proc(
 	ctx: ^Pbr_Resolve_Ctx,
 ) -> (
 	surfaces: [4]Surface,
-	lit_quads: [4]bool,
+	sun_visibility: [4]f32,
 ) {
 	shader := ctx.shader
 	aniso_cos := math.cos(shader.material.anisotropy_rotation)
@@ -243,9 +243,13 @@ resolve_quad_materials :: proc(
 				}
 			}
 		}
-		lit_quads[lane] = shadow_lit(shader, ctx.samples[lane].light, ctx.surf_normals[lane])
+		sun_visibility[lane] = shadow_visibility(
+			shader,
+			&ctx.samples[lane],
+			ctx.surf_normals[lane],
+		)
 	}
-	return surfaces, lit_quads
+	return surfaces, sun_visibility
 }
 
 @(private)
@@ -435,7 +439,7 @@ shade_and_store_quad :: proc(
 	surf_normals: [4]vmath.Vec3,
 	base: ^pbr.Material,
 	surfaces: [4]Surface,
-	lit_quads: [4]bool,
+	sun_visibility: [4]f32,
 	sampled_occlusion: [4]vmath.Vec3,
 ) {
 	irradiance, env_specular, dfg, coat_light := gather_ibl_environment(
@@ -463,7 +467,7 @@ shade_and_store_quad :: proc(
 			&surfaces,
 			samples,
 			surf_normals,
-			lit_quads,
+			sun_visibility,
 			irradiance,
 			env_specular,
 			dfg,
@@ -492,7 +496,7 @@ shade_and_store_quad :: proc(
 				samples[lane].position,
 				surf_normals[lane],
 				samples[lane].tangent,
-				lit_quads[lane],
+				sun_visibility[lane],
 				irradiance[lane],
 				env_specular[lane],
 				dfg[lane],
@@ -803,7 +807,7 @@ store_pbr_quad :: proc(
 		sampled_aniso         = sampled_aniso,
 	}
 
-	surfaces, lit_quads := resolve_quad_materials(&resolve_ctx)
+	surfaces, sun_visibility := resolve_quad_materials(&resolve_ctx)
 	shade_and_store_quad(
 		color,
 		hdr,
@@ -816,7 +820,7 @@ store_pbr_quad :: proc(
 		surf_normals,
 		base,
 		surfaces,
-		lit_quads,
+		sun_visibility,
 		sampled_occlusion,
 	)
 }

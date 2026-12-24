@@ -75,6 +75,23 @@ shadow_lit :: proc(shader: ^Shader, light_clip: vmath.Vec4, normal: vmath.Vec3) 
 	return ndc_z + bias >= texel
 }
 
+// Sun visibility of one PBR pixel: 0 or 1 from the single-sample test, or the
+// filtered fraction when a soft shadow is bound.
+shadow_visibility :: proc(
+	shader: ^Shader,
+	sample: ^Pbr_Sample,
+	shading_normal: vmath.Vec3,
+) -> f32 {
+	if shader.soft_shadow != nil {
+		return soft_shadow_visibility(
+			shader.soft_shadow,
+			sample.light,
+			vmath.normalize(sample.normal),
+			shader.sun_direction,
+		)
+	}
+	return 1 if shadow_lit(shader, sample.light, shading_normal) else 0
+}
 
 // Ambient plus one sun-lit Cook-Torrance lobe with split-sum IBL. The
 // irradiance fill replaces the flat ambient when an environment is bound;
@@ -109,7 +126,7 @@ shade_pbr :: proc(
 	resolved: pbr.Material,
 	position, normal: vmath.Vec3,
 	tangent: vmath.Vec4,
-	lit: bool,
+	visibility: f32,
 	irradiance, env_specular: vmath.Vec3,
 	dfg: vmath.Vec2,
 	coat_light: vmath.Vec3,
@@ -122,7 +139,6 @@ shade_pbr :: proc(
 	n := vmath.normalize(normal)
 	view := vmath.normalize(shader.eye_position - position)
 	sun_radiance := shader.sun_radiance
-	visibility := f32(1) if lit else f32(0)
 	direct := pbr.evaluate_direct(
 		resolved,
 		n,

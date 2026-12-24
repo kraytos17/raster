@@ -26,6 +26,7 @@ Shader :: struct {
 	punctual_count:                int,
 	shadow_bias:                   f32,
 	shadow_slope:                  f32,
+	soft_shadow:                   ^Soft_Shadow, // replaces the shadow_map test when set
 	// PBR uniforms below; ignored on the diffuse path.
 	shading:                       Shading,
 	material:                      pbr.Material,
