@@ -686,7 +686,8 @@ scene_tiled :: proc(
 
 // Owns a Tile_Render_State with resolved worker concurrency.
 Tile_Renderer :: struct {
-	state: Tile_Render_State,
+	state:       Tile_Render_State,
+	antialiased: [dynamic]u32, // antialias_tiled output, reused between frames
 }
 
 tile_renderer_init :: proc(
@@ -695,9 +696,11 @@ tile_renderer_init :: proc(
 	allocator := context.allocator,
 ) -> bool {
 	workers := resolve_tile_workers(hardware_concurrency(), concurrency)
+	renderer.antialiased = make([dynamic]u32, allocator)
 	return tile_render_state_init(&renderer.state, workers, allocator)
 }
 
 tile_renderer_destroy :: proc(renderer: ^Tile_Renderer) {
+	delete(renderer.antialiased)
 	tile_render_state_destroy(&renderer.state)
 }
