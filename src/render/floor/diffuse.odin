@@ -95,11 +95,7 @@ store_diffuse_quad :: proc(
 		visibility := soft_shadow_visibility4(
 			shader.soft_shadow,
 			lights,
-			{
-				simd.from_array(normals.x),
-				simd.from_array(normals.y),
-				simd.from_array(normals.z),
-			},
+			{simd.from_array(normals.x), simd.from_array(normals.y), simd.from_array(normals.z)},
 			shader.sun_direction,
 			quad.visible_mask,
 		)

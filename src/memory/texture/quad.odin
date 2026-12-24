@@ -286,12 +286,7 @@ cached_mip_lod :: proc(
 }
 
 @(private = "file")
-quad4_footprint :: proc(
-	footprint: ^Footprint,
-	mip: Level,
-	u, v: [4]f32,
-	wrap_s, wrap_t: Wrap,
-) {
+quad4_footprint :: proc(footprint: ^Footprint, mip: Level, u, v: [4]f32, wrap_s, wrap_t: Wrap) {
 	footprint.width, footprint.height = mip.width, mip.height
 	footprint.wrap_s, footprint.wrap_t = wrap_s, wrap_t
 	footprint.layout = mip.layout
@@ -553,13 +548,7 @@ sample_trilinear_rgb4 :: proc(
 
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible {
-		return sample_trilinear_rgb4_lod(
-			tex,
-			u,
-			v,
-			cached_mip_lod(tex, derivatives, cache),
-			cache,
-		)
+		return sample_trilinear_rgb4_lod(tex, u, v, cached_mip_lod(tex, derivatives, cache), cache)
 	}
 
 	sum: Rgb4
