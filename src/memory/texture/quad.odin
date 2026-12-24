@@ -478,38 +478,50 @@ sample_bilinear_rgb_quad4 :: proc(
 	return blended
 }
 
+// One colour per lane of a quad: R, G and B vectors in linear light.
+Rgb4 :: [3]simd.f32x4
+
 // Four-lane RGB trilinear, linear light, uniform LOD. Lanes are independent,
-// so the per-lane arithmetic is the SIMD arithmetic in the same order. Output
-// is R,G,B per lane. Alpha is never sampled.
-// Explicit-LOD form of the RGB quad entry (legacy lod callers: env/IBL
-// sampling where LOD is chosen, not derived from derivatives).
-sample_trilinear_rgb_quad4_lod :: proc(
+// so the per-lane arithmetic is the SIMD arithmetic in the same order. Alpha
+// is never sampled.
+sample_trilinear_rgb4_lod :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	lod: f32,
 	cache: ^Footprint_Cache = nil,
-) -> [4]vmath.Vec3 {
+) -> Rgb4 {
 	if tex.mag_filter == .Nearest || tex.min_filter != .Linear_Mipmap_Linear {
-		out: [4]vmath.Vec3
+		out: [3][4]f32
 		for lane in 0 ..< 4 {
-			out[lane] = sample_trilinear_rgb(tex, u[lane], v[lane], lod)
+			color := sample_trilinear_rgb(tex, u[lane], v[lane], lod)
+			out.r[lane], out.g[lane], out.b[lane] = color.x, color.y, color.z
 		}
-		return out
+		return {simd.from_array(out.r), simd.from_array(out.g), simd.from_array(out.b)}
 	}
 
 	top := len(tex.levels) - 1
 	low_level, high_level, fraction := mip_blend(clamp(lod, 0, f32(top)), top)
 	low := sample_bilinear_rgb_quad4(tex, low_level, u, v, cache)
 	if low_level == high_level {
-		return quad4_swizzle(low)
+		return {low[2], low[1], low[0]}
 	}
 
 	high := sample_bilinear_rgb_quad4(tex, high_level, u, v, cache)
-	mixed: [3]simd.f32x4
-	for channel in 0 ..< 3 {
-		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], fraction)
+	return {
+		wide.trilinear_mix4(low[2], high[2], fraction),
+		wide.trilinear_mix4(low[1], high[1], fraction),
+		wide.trilinear_mix4(low[0], high[0], fraction),
 	}
-	return quad4_swizzle(mixed)
+}
+
+// sample_trilinear_rgb4_lod with one R,G,B vector per lane.
+sample_trilinear_rgb_quad4_lod :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	lod: f32,
+	cache: ^Footprint_Cache = nil,
+) -> [4]vmath.Vec3 {
+	return rgb4_lanes(sample_trilinear_rgb4_lod(tex, u, v, lod, cache))
 }
 
 // One texel's colour in linear light, R,G,B order.
@@ -526,22 +538,22 @@ texel_rgb :: proc(texel: u32, color_space: Color_Space) -> vmath.Vec3 {
 // Four-lane RGB trilinear with anisotropic multi-tap sampling along the
 // footprint major axis. Ineligible textures take the plain entry at the
 // derivative LOD, bit-identical to the historical path.
-sample_trilinear_rgb_quad4 :: proc(
+sample_trilinear_rgb4 :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	derivatives: Quad_Derivatives,
 	cache: ^Footprint_Cache = nil,
-) -> [4]vmath.Vec3 {
+) -> Rgb4 {
 	// Untextured materials bind a single white texel.
 	base := &tex.levels[0]
 	if base.width == 1 && base.height == 1 {
 		color := texel_rgb(base.texels[0], tex.color_space)
-		return {color, color, color, color}
+		return {simd.f32x4(color.x), simd.f32x4(color.y), simd.f32x4(color.z)}
 	}
 
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible {
-		return sample_trilinear_rgb_quad4_lod(
+		return sample_trilinear_rgb4_lod(
 			tex,
 			u,
 			v,
@@ -550,7 +562,7 @@ sample_trilinear_rgb_quad4 :: proc(
 		)
 	}
 
-	acc: [4]vmath.Vec3
+	sum: Rgb4
 	for i in 0 ..< taps {
 		t := (f32(i) + 0.5) / f32(taps) - 0.5
 		off := major_duv * t
@@ -561,17 +573,24 @@ sample_trilinear_rgb_quad4 :: proc(
 			v_off[lane] = v[lane] + off.y
 		}
 
-		s := sample_trilinear_rgb_quad4_lod(tex, u_off, v_off, lod_tap, cache)
-		for lane in 0 ..< 4 {
-			acc[lane] += s[lane]
+		tap := sample_trilinear_rgb4_lod(tex, u_off, v_off, lod_tap, cache)
+		for channel in 0 ..< 3 {
+			sum[channel] += tap[channel]
 		}
 	}
 
-	scale := 1 / f32(taps)
-	for lane in 0 ..< 4 {
-		acc[lane] *= scale
-	}
-	return acc
+	scale := simd.f32x4(1 / f32(taps))
+	return {sum.r * scale, sum.g * scale, sum.b * scale}
+}
+
+// sample_trilinear_rgb4 with one R,G,B vector per lane.
+sample_trilinear_rgb_quad4 :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	derivatives: Quad_Derivatives,
+	cache: ^Footprint_Cache = nil,
+) -> [4]vmath.Vec3 {
+	return rgb4_lanes(sample_trilinear_rgb4(tex, u, v, derivatives, cache))
 }
 
 // Packed four-lane anisotropic variant. Byte-domain averaging is exact only
@@ -623,12 +642,9 @@ sample_trilinear_quad4 :: proc(
 	return out
 }
 
-// SoA channels (B, G, R) to per-lane R,G,B vectors.
 @(private = "file")
-quad4_swizzle :: proc(levels: [3]simd.f32x4) -> [4]vmath.Vec3 {
-	red := simd.to_array(levels[2])
-	green := simd.to_array(levels[1])
-	blue := simd.to_array(levels[0])
+rgb4_lanes :: proc(colors: Rgb4) -> [4]vmath.Vec3 {
+	red, green, blue := simd.to_array(colors.r), simd.to_array(colors.g), simd.to_array(colors.b)
 	out: [4]vmath.Vec3
 	for lane in 0 ..< 4 {
 		out[lane] = {red[lane], green[lane], blue[lane]}
