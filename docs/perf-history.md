@@ -673,3 +673,23 @@ alternating runs with 8 workers, in ms, and the soft checksums (2 frames,
 BrainStem is animated, so it redraws its map every frame: 1.8 to 3.6 ms at
 640x480. A 1024x1024 fitted map took about 8 ms there. The softness is the same
 everywhere, about 1.5% of the scene's size.
+
+## Shared mip levels and decoded environment maps
+
+Output-preserving. `4de9892` computes the mip level once per texture size and
+quad, and returns the colour of 1x1 textures directly. `726b2fb` looks up
+environment light in `texture.Environment_Map`: levels decoded to floats, with
+a one-texel border holding the mirrored edge. It replaces
+`texture.Wrap.Octahedral`. Medians of 7 alternating `bench frame` runs with 8
+workers and soft shadows, in ms:
+
+| Scene | 1920x1080 before | `4de9892` | `726b2fb` | 640x480 before | `4de9892` | `726b2fb` |
+|---|---|---|---|---|---|---|
+| obj | 29.16 | 28.99 | 29.02 | 7.21 | 7.44 | 7.42 |
+| Duck | 12.04 | 11.67 | 9.98 | 3.60 | 3.37 | 3.06 |
+| Lantern | 17.92 | 16.05 | 12.58 | 4.01 | 3.64 | 2.94 |
+| Avocado | 39.48 | 36.72 | 28.82 | 8.21 | 7.78 | 6.20 |
+| BoomBox | 39.39 | 36.68 | 30.80 | 9.69 | 8.99 | 7.62 |
+| DamagedHelmet | 42.93 | 40.86 | 34.49 | 11.08 | 10.21 | 8.62 |
+| BrainStem | 42.35 | 41.08 | 36.75 | 14.90 | 14.05 | 13.25 |
+| VertexColorTest | 69.73 | 66.75 | 56.55 | 13.75 | 13.01 | 11.22 |
