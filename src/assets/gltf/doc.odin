@@ -57,10 +57,12 @@ view_source :: proc(
 	if decoded, found := doc.decoded_views[view_index]; found {
 		return decoded, 0, .None
 	}
+
 	buffer_index = int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
 		return 0, 0, .MalformedGltf
 	}
+
 	byte_offset, _ = int_field(view, "byteOffset", 0)
 	return buffer_index, byte_offset, .None
 }
@@ -153,4 +155,3 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> assets.Asset_Error {
 	}
 	return .None
 }
-

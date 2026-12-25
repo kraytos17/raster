@@ -151,6 +151,7 @@ normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f
 	a20 := vmath.at(world, 2, 0)
 	a21 := vmath.at(world, 2, 1)
 	a22 := vmath.at(world, 2, 2)
+
 	// Cofactor matrix scaled by 1/determinant is the inverse-transpose.
 	c00 := a11 * a22 - a12 * a21
 	c01 := -(a10 * a22 - a12 * a20)

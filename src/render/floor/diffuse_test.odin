@@ -160,7 +160,8 @@ test_store_diffuse_quads_matches_one_pixel_at_a_time :: proc(t: ^testing.T) {
 			uv := quad.samples.uv1 if material.base_texcoord == 1 else quad.samples.uv
 			u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 			apply_uv_transform(&u, &v, material.base_transform)
-			lod := texture.mip_lod(quad.derivatives, 16, 16)
+			derivatives := transform_derivatives(quad.derivatives, material.base_transform)
+			lod := texture.mip_lod(derivatives, 16, 16)
 			for &sample, lane in pixels[i] {
 				if quad.visible & (1 << uint(lane)) == 0 {
 					continue

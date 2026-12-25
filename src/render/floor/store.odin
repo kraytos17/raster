@@ -39,7 +39,13 @@ sample_bound_rgb :: #force_no_inline proc(
 ) -> [4]vmath.Vec3 {
 	su, sv := u, v
 	apply_uv_transform(&su, &sv, transform)
-	return texture.sample_trilinear_rgb_quad4(tex, su, sv, derivatives, cache)
+	return texture.sample_trilinear_rgb_quad4(
+		tex,
+		su,
+		sv,
+		transform_derivatives(derivatives, transform),
+		cache,
+	)
 }
 
 @(private)
@@ -62,7 +68,13 @@ sample_slot_packed :: #force_inline proc(
 	}
 
 	apply_uv_transform(&su, &sv, transform)
-	return texture.sample_trilinear_quad4(tex, su, sv, derivatives, cache)
+	return texture.sample_trilinear_quad4(
+		tex,
+		su,
+		sv,
+		transform_derivatives(derivatives, transform),
+		cache,
+	)
 }
 
 @(private)
@@ -652,7 +664,7 @@ store_pbr_quad_scalar :: proc(
 			shader.texture,
 			base_u,
 			base_v,
-			derivatives,
+			transform_derivatives(derivatives, shader.material.base_transform),
 			&footprints,
 		)
 		for lane in 0 ..< 4 {

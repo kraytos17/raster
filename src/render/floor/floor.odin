@@ -235,6 +235,29 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 	}
 }
 
+// The derivatives of coordinates after apply_uv_transform; the offset drops out.
+@(private)
+transform_derivatives :: proc(
+	d: tex.Quad_Derivatives,
+	t: pbr.Uv_Transform,
+) -> tex.Quad_Derivatives {
+	// Zero scale means unset, as in apply_uv_transform.
+	scale := t.scale
+	if scale.x == 0 && scale.y == 0 {
+		scale = {1, 1}
+	}
+	if t.rotation == 0 && scale.x == 1 && scale.y == 1 {
+		return d
+	}
+
+	c, s := math.cos(t.rotation), math.sin(t.rotation)
+	turn :: proc(v, scale: vmath.Vec2, c, s: f32) -> vmath.Vec2 {
+		x, y := v.x * scale.x, v.y * scale.y
+		return {x * c - y * s, x * s + y * c}
+	}
+	return {duv_dx = turn(d.duv_dx, scale, c, s), duv_dy = turn(d.duv_dy, scale, c, s)}
+}
+
 // Perturbs an interpolated normal by a tangent-space normal-map sample
 // (linear 0..1 channels). With a flat (0.5, 0.5, 1.0) sample the result is
 // the input normal.

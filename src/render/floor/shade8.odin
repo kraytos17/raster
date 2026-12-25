@@ -275,7 +275,7 @@ sample_bound8 :: #force_no_inline proc(
 			tex,
 			uv[0],
 			uv[1],
-			quad.derivatives,
+			transform_derivatives(quad.derivatives, transform^),
 			&quad.footprints,
 		)
 	}
@@ -297,7 +297,7 @@ sample_alpha8 :: proc(
 			tex,
 			uv[0],
 			uv[1],
-			quad.derivatives,
+			transform_derivatives(quad.derivatives, transform^),
 			&quad.footprints,
 		)
 		for lane in 0 ..< 4 {

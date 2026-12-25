@@ -8,7 +8,6 @@ import "src:assets"
 import "src:pbr"
 import "src:vmath"
 
-
 @(test)
 test_gltf_error_cases :: proc(t: ^testing.T) {
 	png := test_png_bytes(t)

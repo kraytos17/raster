@@ -5,8 +5,8 @@ import json "core:encoding/json"
 import "core:image"
 import "core:image/jpeg"
 import "core:image/png"
-import "core:simd"
 import "core:os"
+import "core:simd"
 import "core:strings"
 import "src:assets"
 import "src:memory/texture"
@@ -53,6 +53,7 @@ image_bytes :: proc(
 		if source_err != .None {
 			return nil, false, source_err
 		}
+
 		length, length_err := int_field(view, "byteLength", -1)
 		if length_err != .None || length < 0 {
 			return nil, false, .MalformedGltf
@@ -204,7 +205,6 @@ image_pixels_to_u32 :: proc(
 	}
 
 	result = make([]u32, width * height, allocator)
-
 	// Four pixels at a time for 8-bit RGB(A): shuffle decoded bytes into
 	// 0xAARRGGBB lanes. The scalar loop below finishes the remainder.
 	packed := 0
@@ -213,8 +213,24 @@ image_pixels_to_u32 :: proc(
 			src := raw_data(pixels[packed * 4:][:16])
 			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
 			shuffled := simd.shuffle(
-				bytes, bytes,
-				2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+				bytes,
+				bytes,
+				2,
+				1,
+				0,
+				3,
+				6,
+				5,
+				4,
+				7,
+				10,
+				9,
+				8,
+				11,
+				14,
+				13,
+				12,
+				15,
 			)
 			intrinsics.unaligned_store(
 				(^#simd[4]u32)(raw_data(result[packed:][:4])),
@@ -227,10 +243,28 @@ image_pixels_to_u32 :: proc(
 		for ; packed + 4 <= width * height && packed * 3 + 16 <= len(pixels); packed += 4 {
 			src := raw_data(pixels[packed * 3:][:16])
 			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
-			ones := simd.from_array([16]u8{0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF})
+			ones := simd.from_array(
+				[16]u8{0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF},
+			)
 			shuffled := simd.shuffle(
-				bytes, ones,
-				2, 1, 0, 19, 5, 4, 3, 23, 8, 7, 6, 27, 11, 10, 9, 31,
+				bytes,
+				ones,
+				2,
+				1,
+				0,
+				19,
+				5,
+				4,
+				3,
+				23,
+				8,
+				7,
+				6,
+				27,
+				11,
+				10,
+				9,
+				31,
 			)
 			intrinsics.unaligned_store(
 				(^#simd[4]u32)(raw_data(result[packed:][:4])),
@@ -278,12 +312,13 @@ resolve_texture_sampler :: proc(
 	err: assets.Asset_Error,
 ) {
 	state = {
-		wrap_s = .Repeat,
-		wrap_t = .Repeat,
+		wrap_s     = .Repeat,
+		wrap_t     = .Repeat,
 		mag_filter = .Linear,
 		min_filter = .Linear_Mipmap_Linear,
 		anisotropy = 1,
 	}
+
 	sampler_index, sampler_err := int_field(texture_obj, "sampler", -1)
 	if sampler_err != .None {
 		return {}, sampler_err
@@ -391,17 +426,17 @@ load_texture :: proc(
 	if bytes_err != .None {
 		return {}, bytes_err
 	}
-	defer if owned { delete(data, doc.allocator) }
-
+	defer if owned {
+		delete(data, doc.allocator)
+	}
 	if is_webp(data) {
 		pixels, width, height, webp_err := decode_webp(data, doc.allocator)
 		if webp_err != .None {
 			return {}, webp_err
 		}
+
 		defer delete(pixels, doc.allocator)
-		return texture_from_pixels(
-			doc, pixels, width, height, 4, 8, color_space, sampler_state,
-		)
+		return texture_from_pixels(doc, pixels, width, height, 4, 8, color_space, sampler_state)
 	}
 
 	is_png :=
@@ -464,9 +499,15 @@ load_texture :: proc(
 			}
 		}
 	}
-
 	return texture_from_pixels(
-		doc, img.pixels[:], width, height, img.channels, img.depth, color_space, sampler_state,
+		doc,
+		img.pixels[:],
+		width,
+		height,
+		img.channels,
+		img.depth,
+		color_space,
+		sampler_state,
 	)
 }
 
@@ -487,6 +528,7 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, assets.Asset_Err
 			source_obj = webp
 		}
 	}
+
 	index, err := int_field(source_obj, "source", -1)
 	if err != .None || index < 0 {
 		return 0, .MalformedGltf

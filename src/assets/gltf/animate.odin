@@ -478,6 +478,7 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 				if w == 0 {
 					continue
 				}
+
 				d := sub.morph_uvs[ti * vertex_count + vertex]
 				uv = {uv.x + w * d.x, uv.y + w * d.y}
 			}

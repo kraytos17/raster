@@ -27,7 +27,8 @@ store_diffuse_quads :: proc(
 		uv := quad.samples.uv1 if material.base_texcoord == 1 else quad.samples.uv
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 		apply_uv_transform(&u, &v, material.base_transform)
-		lod := texture.mip_lod(quad.derivatives, base.width, base.height)
+		derivatives := transform_derivatives(quad.derivatives, material.base_transform)
+		lod := texture.mip_lod(derivatives, base.width, base.height)
 		bytes[i] = texture.sample_trilinear_bytes4_lod(shader.texture, u, v, lod)
 		visible |= quad.visible << uint(4 * i)
 	}

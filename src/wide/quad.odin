@@ -77,11 +77,7 @@ normalize :: proc(vx, vy, vz: $T/#simd[$N]f32) -> (ox, oy, oz: T) {
 }
 
 // IBL reflection: r = n * (2 * view_dot) - view.
-reflection :: proc(
-	nx, ny, nz, vdx, vdy, vdz, view_dot: $T/#simd[$N]f32,
-) -> (
-	rnx, rny, rnz: T,
-) {
+reflection :: proc(nx, ny, nz, vdx, vdy, vdz, view_dot: $T/#simd[$N]f32) -> (rnx, rny, rnz: T) {
 	twice := 2 * view_dot
 	rnx = nx * twice - vdx
 	rny = ny * twice - vdy

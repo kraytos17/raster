@@ -297,12 +297,13 @@ Lookup :: struct {
 	footprints:            [2]Footprint,
 }
 
-// Shares work between textures of equal shape sampled for the same quad: every
-// lookup through one cache must use the same derivatives. Zero widths mark
-// empty entries.
+// Shares work between textures of equal shape sampled for the same quad.
+// Lookups through one cache may use different derivatives; the mip level is
+// recomputed when they change. Zero widths mark empty entries.
 Footprint_Cache :: struct {
 	lookups:               [2]Lookup, // by width, so sizes a factor of two apart both stay
 	lod_width, lod_height: int, // base size `lod` belongs to
+	lod_derivatives:       Quad_Derivatives, // what `lod` was computed from
 	lod:                   f32,
 }
 
@@ -317,8 +318,11 @@ cached_mip_lod :: proc(
 	if cache == nil {
 		return mip_lod(derivatives, width, height)
 	}
-	if cache.lod_width != width || cache.lod_height != height {
+	if cache.lod_width != width ||
+	   cache.lod_height != height ||
+	   cache.lod_derivatives != derivatives {
 		cache.lod_width, cache.lod_height = width, height
+		cache.lod_derivatives = derivatives
 		cache.lod = mip_lod(derivatives, width, height)
 	}
 	return cache.lod

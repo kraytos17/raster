@@ -81,13 +81,14 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 	if !has_views {
 		return .None
 	}
+
 	views, is_array := as_array(views_value)
 	if !is_array {
 		return .MalformedGltf
 	}
+
 	scratch := doc_scratch_allocator(doc)
 	doc.decoded_views = make(map[int]int, scratch)
-
 	for index in 0 ..< len(views) {
 		view := object_at(views, index) or_return
 		extensions_value := field(view, "extensions") or_continue
@@ -95,6 +96,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 		if !extensions_ok {
 			return .MalformedGltf
 		}
+
 		compression_value := field(extensions, "EXT_meshopt_compression") or_continue
 		compression, compression_ok := as_object(compression_value)
 		if !compression_ok {
@@ -109,6 +111,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 		if buffer_index < 0 || buffer_index >= len(doc.buffers) || offset < 0 || length < 0 {
 			return .MalformedGltf
 		}
+
 		source := doc.buffers[buffer_index].data
 		if offset > len(source) || length > len(source) - offset || stride < 1 || count < 1 {
 			return .MalformedGltf
@@ -127,6 +130,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 		case:
 			return .MalformedGltf
 		}
+
 		filter := Meshopt_Filter.None
 		if filter_value, has_filter := field(compression, "filter"); has_filter {
 			filter_name, _ := filter_value.(json.String)
@@ -147,6 +151,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 		if stride > MAX_DECODED || count > MAX_DECODED / stride {
 			return .UnsupportedGltf
 		}
+
 		size := count * stride
 		view_length := int_field(view, "byteLength", -1) or_return
 		view_stride := int_field(view, "byteStride", stride) or_return
@@ -159,6 +164,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
 		if !meshopt_decode(decoded, packed, count, stride, mode, filter) {
 			return .MalformedGltf
 		}
+
 		doc.decoded_views[index] = len(doc.buffers)
 		append(&doc.buffers, Buffer_Data{data = decoded, owned = true})
 	}
@@ -173,12 +179,13 @@ decode_attributes :: proc(dst, src: []byte, count, stride: int) -> bool {
 	if stride > 256 || stride % 4 != 0 {
 		return false
 	}
+
 	tail := max(32, stride)
 	if len(src) < 1 + tail || src[0] != 0xa0 {
 		return false
 	}
-	data := src[1:len(src) - tail]
 
+	data := src[1:len(src) - tail]
 	// The previous element, starting from the baseline in the tail block.
 	last: [256]byte
 	copy(last[:stride], src[len(src) - stride:])
@@ -194,6 +201,7 @@ decode_attributes :: proc(dst, src: []byte, count, stride: int) -> bool {
 			if pos + header_size > len(data) {
 				return false
 			}
+
 			header := data[pos:pos + header_size]
 			pos += header_size
 			for group in 0 ..< groups {
@@ -202,6 +210,7 @@ decode_attributes :: proc(dst, src: []byte, count, stride: int) -> bool {
 					return false
 				}
 			}
+
 			value := last[k]
 			for i in 0 ..< elements {
 				delta := deltas[i]
@@ -230,6 +239,7 @@ decode_group :: proc(out, data: []byte, pos: ^int, mode: byte) -> bool {
 		if pos^ + packed_size > len(data) {
 			return false
 		}
+
 		packed := data[pos^:pos^ + packed_size]
 		pos^ += packed_size
 		sentinel := byte((1 << uint(width)) - 1)
@@ -248,6 +258,7 @@ decode_group :: proc(out, data: []byte, pos: ^int, mode: byte) -> bool {
 		if pos^ + 16 > len(data) {
 			return false
 		}
+
 		copy(out, data[pos^:pos^ + 16])
 		pos^ += 16
 	}
@@ -260,6 +271,7 @@ read_varint :: proc(data: []byte, pos: ^int) -> (value: u32, ok: bool) {
 		if pos^ >= len(data) {
 			return 0, false
 		}
+
 		b := data[pos^]
 		pos^ += 1
 		value |= u32(b & 0x7f) << uint(i * 7)
@@ -317,10 +329,12 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 	if (stride != 2 && stride != 4) || count % 3 != 0 {
 		return false
 	}
+
 	triangles := count / 3
 	if len(src) < 1 + triangles + 16 || src[0] != 0xe1 {
 		return false
 	}
+
 	codes := src[1:1 + triangles]
 	data := src[1 + triangles:len(src) - 16]
 	codeaux := src[len(src) - 16:]
@@ -332,6 +346,7 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 	for &vertex in fifo.vertices {
 		vertex = max(u32)
 	}
+
 	next, last: u32
 	pos := 0
 
@@ -367,6 +382,7 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 				c = recent_vertex(&fifo, y)
 				push = false
 			}
+
 			push_edge(&fifo, c, b)
 			push_edge(&fifo, a, c)
 			if push {
@@ -396,11 +412,13 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 				if pos >= len(data) {
 					return false
 				}
+
 				aux := data[pos]
 				pos += 1
 				if aux == 0 {
 					next = 0
 				}
+
 				z, w := int(aux >> 4), int(aux & 15)
 				if y == 14 {
 					a = next
@@ -418,6 +436,7 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 				} else if w < 15 {
 					c = recent_vertex(&fifo, w - 1)
 				}
+
 				ok_a, ok_b, ok_c := true, true, true
 				if y == 15 {
 					a, ok_a = explicit(data, &pos, &last)
@@ -428,9 +447,11 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 				if w == 15 {
 					c, ok_c = explicit(data, &pos, &last)
 				}
+
 				ok = ok_a && ok_b && ok_c
 				push_b, push_c = z == 0 || z == 15, w == 0 || w == 15
 			}
+
 			push_edge(&fifo, b, a)
 			push_edge(&fifo, c, b)
 			push_edge(&fifo, a, c)
@@ -445,6 +466,7 @@ decode_triangles :: proc(dst, src: []byte, count, stride: int) -> bool {
 		if !ok {
 			return false
 		}
+
 		write_index(dst, t * 3, stride, a)
 		write_index(dst, t * 3 + 1, stride, b)
 		write_index(dst, t * 3 + 2, stride, c)
@@ -460,6 +482,7 @@ decode_indices :: proc(dst, src: []byte, count, stride: int) -> bool {
 	if len(src) < 1 + 4 || src[0] != 0xd1 {
 		return false
 	}
+
 	data := src[1:len(src) - 4]
 	last: [2]u32
 	pos := 0
@@ -468,6 +491,7 @@ decode_indices :: proc(dst, src: []byte, count, stride: int) -> bool {
 		if !ok {
 			return false
 		}
+
 		baseline := v & 1
 		last[baseline] += unzigzag(v >> 1)
 		write_index(dst, i, stride, last[baseline])
@@ -497,6 +521,7 @@ filter_octahedral :: proc(data: []byte, stride: int) {
 		for &value, k in input {
 			value = f32(load_i16(data, at + k * 2)) if wide else f32(i8(data[at + k]))
 		}
+
 		one := max(input[2], 1)
 		x := input[0] / one
 		y := input[1] / one
@@ -544,6 +569,7 @@ filter_exponential :: proc(data: []byte) {
 			u32(data[at + 2]) << 16 |
 			u32(data[at + 3]) << 24,
 		)
+
 		exponent := clamp(bits >> 24, -126, 127)
 		mantissa := (bits << 8) >> 8
 		power := transmute(f32)(u32(exponent + 127) << 23)

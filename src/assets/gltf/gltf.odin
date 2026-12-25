@@ -471,7 +471,6 @@ parse_bytes :: proc(
 	if views_err := decode_meshopt_views(doc); views_err != .None {
 		return {}, views_err
 	}
-
 	state := Build_State {
 		doc = doc,
 	}
