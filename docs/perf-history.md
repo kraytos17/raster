@@ -1030,3 +1030,69 @@ frame with anti-aliasing:
 | DamagedHelmet | 5.68 | 16.84 | 17.87 | 49.96 | 22.12 | 64.49 |
 | BrainStem | 9.52 | 15.74 | 15.87 | 35.58 | 18.38 | 45.02 |
 | VertexColorTest | 4.68 | 14.66 | 16.46 | 57.66 | 20.92 | 76.29 |
+
+## Optional x86-64-v4 build
+
+`3ee2432` gives `build` and `bench` a microarch parameter defaulting to
+x86-64-v3: `just build x86-64-v4`. Passing it as `microarch=x86-64-v4` silently
+builds v3 (positional parameter), which cost one bogus A/B round. Medians of
+11 alternating runs, 1920x1080, in ms; checksums unchanged:
+
+| Scene | v3 | v4 | 640x480 v3 | v4 |
+|---|---|---|---|---|
+| obj | 11.67 | 10.61 | 2.77 | 2.65 |
+| Duck | 4.41 | 4.68 | 1.09 | 1.07 |
+| Lantern | 6.33 | 6.02 | 1.38 | 1.36 |
+| Avocado | 11.29 | 11.32 | 2.50 | 2.44 |
+| BoomBox | 13.58 | 13.73 | 3.43 | 3.35 |
+| DamagedHelmet | 15.97 | 15.81 | 4.08 | 3.96 |
+| BrainStem | 13.12 | 12.31 | 6.55 | 6.38 |
+| VertexColorTest | 17.93 | 17.63 | 3.78 | 3.37 |
+
+## Terminal cell encode
+
+`8ee6fe9`, `b68dcfa` and `d74a6ca`: whole-pixel box averages when the fit
+divides evenly, cell glyphs picked from subset sums, and digit-table color
+and cursor writing. Emitted bytes are unchanged (`bench present` checksums
+and byte counts identical). Duck at 200x50, medians of 11 after a warmup
+invocation (first-invocation numbers are frequency ramp-up and read several
+times higher): Quadrant 1.34 to 0.55 ms, Half 0.90 to 0.31, Braille 1.44 to
+0.41. The PNG path (Kitty/iTerm2, ~4 ms) is untouched: a lower deflate level
+would change the byte stream, which needs a decode-and-compare gate.
+
+## Texture creation and mip building
+
+`1a06f17` hoists texel layout math out of the per-texel loops, `9377101`
+encodes mip averages with the sRGB table instead of `powf`, `2f1d454` packs
+decoded images four pixels at a time, and `bf695b0` copies texels tile by
+tile. Mip levels are byte-identical to the old algorithm (new reference test
+on odd sizes in every layout and color space). Load wall time
+(`bench gltf`, taskset one core, medians of 7):
+
+| Model | before | after |
+|---|---|---|
+| DamagedHelmet | 442 ms | 232 ms |
+| BoomBox | 485 ms | 281 ms |
+| Lantern | 441 ms | 280 ms |
+| Avocado | 295 ms | 168 ms |
+
+Parallel texture creation was not done: JPEG decode is about a third of the
+remaining load, but the sixteen texture call sites are interleaved with
+material error handling and share one arena allocator, so it needs a
+restructure of the glTF material build rather than an executor call.
+
+## Skinned animation in lanes (negative)
+
+Skinning eight vertices at a time in SIMD lanes doubled the `anim` stage on
+BrainStem (0.34 to 0.68 ms at 1920x1080, 0.35 to 0.73 at 1280x720, medians
+of 11): the joint-matrix gather and transposes cost more than they save,
+and the scalar loop was already being vectorized. Output was unchanged.
+Dropped and reverted; the ceiling was only ~3% of frame anyway.
+
+## Texture prefetch (negative)
+
+Prefetching the paired second quad's texel lines while shading the first
+(draw stage, DamagedHelmet/Avocado/BoomBox, medians of 15 alternating runs)
+made draw 8-21% slower at 1 and 8 workers: the latency window is one slot
+sample, and the hardware prefetcher already covers the tiled texel runs.
+Dropped; it lived only in scratch.
