@@ -88,13 +88,24 @@ draw_view :: proc(
 	if !render_app_scene(scene, samples if supersample else frame, camera) {
 		return {what = "render failed"}
 	}
+	return present_view(scene.tile_renderer, frame, samples, supersample, antialias)
+}
+
+// Turns a rendered HDR frame into display pixels in frame.color: resolved from
+// `samples` when supersampled, else tonemapped and optionally anti-aliased.
+@(private)
+present_view :: proc(
+	renderer: ^tiled.Tile_Renderer,
+	frame, samples: ^memory.Framebuffer,
+	supersample, antialias: bool,
+) -> View_Failure {
 	if supersample {
-		tiled.present_supersampled_tiled(samples, frame.color, scene.tile_renderer)
+		tiled.present_supersampled_tiled(samples, frame.color, renderer)
 	} else {
-		tiled.present_tonemap_tiled(frame, scene.tile_renderer)
+		tiled.present_tonemap_tiled(frame, renderer)
 	}
 	if antialias && !supersample {
-		pixels, ok := tiled.antialias_tiled(frame, scene.tile_renderer)
+		pixels, ok := tiled.antialias_tiled(frame, renderer)
 		if !ok {
 			return {what = "anti-aliasing failed: out of memory"}
 		}

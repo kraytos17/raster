@@ -5,6 +5,7 @@ import "src:assets"
 import "src:assets/gltf"
 import "src:memory"
 import "src:memory/texture"
+import "src:pbr"
 import "src:render/camera"
 import "src:render/tiled"
 
@@ -81,6 +82,10 @@ Gltf_Frame :: struct {
 	variant_index: int,
 	anim_time:     f32,
 	anim_index:    int,
+	// The caller has drawn a backdrop and cleared depth, so keep the frame.
+	keep_backdrop: bool,
+	clay:          bool, // plain white surfaces, to show lighting on its own
+	debug_view:    tiled.Debug_View, // .None shades normally
 }
 
 Frame_Timings :: struct {
@@ -110,6 +115,19 @@ submesh_draw :: proc(
 	}
 
 	bind_submesh_textures(material, &draw.textures, frame.white, frame.lights)
+	if frame.clay {
+		clay := pbr.material_default()
+		clay.perceptual_roughness = 0.55
+		clay.base_color = {0.72, 0.72, 0.74}
+		clay.double_sided = material.factors.double_sided
+		draw.material = clay
+		draw.textures = {
+			base       = frame.white,
+			normal_map = draw.textures.normal_map,
+			occlusion  = draw.textures.occlusion,
+			lights     = frame.lights,
+		}
+	}
 	if frame.environment != nil {
 		draw.textures.environment = frame.environment
 		draw.material.env_specular_scale = 1
@@ -200,7 +218,23 @@ render_gltf_frame :: proc(
 			append(&draws, submesh_draw(frame, sub, active_material))
 		}
 	}
-	if !tiled.scene_tiled_draws(fb, draws[:], cam, &frame.renderer.state, true, .Pbr, true) {
+
+	state := &frame.renderer.state
+	clear_frame := !frame.keep_backdrop
+	if frame.debug_view != .None {
+		// Every surface, blended and transmissive ones included, as opaque.
+		clear(&draws)
+		for i in 0 ..< len(frame.submeshes^) {
+			sub := &frame.submeshes^[i]
+			if material, found := gltf.submesh_variant_material(sub, frame.variant_index); found {
+				append(&draws, submesh_draw(frame, sub, material))
+			}
+		}
+
+		ok = tiled.debug_view_draws(fb, draws[:], cam, state, frame.debug_view)
+		return anim_count, ok
+	}
+	if !tiled.scene_tiled_draws(fb, draws[:], cam, state, true, .Pbr, clear_frame) {
 		return anim_count, false
 	}
 	if timings != nil {
@@ -228,7 +262,6 @@ render_gltf_frame :: proc(
 		}
 
 		// Transmissive surfaces composite forward, without shadows.
-		state := &frame.renderer.state
 		deferred := state.use_deferred_shading
 		state.use_deferred_shading = false
 		drawn := tiled.scene_tiled_draws(fb, draws[:], cam, state, false, .Pbr, false)

@@ -220,6 +220,40 @@ scene_tiled_draws :: proc(
 	clear_framebuffer: bool,
 	diagnostics: ^floor.Stats = nil,
 ) -> bool {
+	prepare_draws(fb, draws, cam, state, shadows_enabled, shading, diagnostics) or_return
+	hiz_culled := 0
+	raster_ctx := Tiled_Raster_Ctx {
+		fb         = fb,
+		state      = state,
+		pbr        = shading == .Pbr,
+		clear      = clear_framebuffer,
+		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
+	}
+	executor_execute(
+		Tiled_Raster_Ctx,
+		&state.executor,
+		tile_bin_count(&state.bins),
+		&raster_ctx,
+		tiled_raster_worker,
+	)
+	if raster_ctx.hiz_culled != nil {
+		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
+	}
+	return true
+}
+
+// Builds every draw's shader, then prepares and bins its triangles into the
+// state, ready for a per-tile pass.
+@(private)
+prepare_draws :: proc(
+	fb: ^memory.Framebuffer,
+	draws: []Frame_Draw,
+	cam: camera.FREE_LOOK_CAMERA,
+	state: ^Tile_Render_State,
+	shadows_enabled: bool,
+	shading: floor.Shading,
+	diagnostics: ^floor.Stats,
+) -> bool {
 	if diagnostics != nil {
 		floor.diagnostics_reset(diagnostics)
 	}
@@ -301,24 +335,6 @@ scene_tiled_draws :: proc(
 	}
 
 	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
-	hiz_culled := 0
-	raster_ctx := Tiled_Raster_Ctx {
-		fb         = fb,
-		state      = state,
-		pbr        = shading == .Pbr,
-		clear      = clear_framebuffer,
-		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
-	}
-	executor_execute(
-		Tiled_Raster_Ctx,
-		&state.executor,
-		tile_bin_count(&state.bins),
-		&raster_ctx,
-		tiled_raster_worker,
-	)
-	if raster_ctx.hiz_culled != nil {
-		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
-	}
 	return true
 }
 

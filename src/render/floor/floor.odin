@@ -212,7 +212,6 @@ is_inf_f32 :: proc(value: f32) -> bool {
 }
 
 // Applies a KHR_texture_transform to the coordinates of a quad.
-@(private)
 apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 	// Zero scale means unset (raw zero-value materials); resolved
 	// materials already normalized it, this covers raw shader.material.
@@ -235,7 +234,6 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 }
 
 // The derivatives of coordinates after apply_uv_transform; the offset drops out.
-@(private)
 transform_derivatives :: #force_inline proc(
 	d: tex.Quad_Derivatives,
 	t: pbr.Uv_Transform,

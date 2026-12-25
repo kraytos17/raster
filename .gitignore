@@ -26,5 +26,8 @@ plan/
 # Odin build outputs
 /bin/
 
+# Saved from the demo
+/screenshots/
+
 # Downloaded sample models (see docs/sample-models.md)
 /assets/models/*.glb

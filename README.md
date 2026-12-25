@@ -25,6 +25,30 @@ The tiled renderer also has a conservative hierarchical-Z camera pass (new
 work with no C++ counterpart; see `docs/perf-history.md`). Documented
 remaining C++ gaps: none.
 
+## Demo
+
+```sh
+just demo
+```
+
+Downloads the sample models on first run and opens an orbit viewer over them,
+rendered entirely on the CPU. Drag to orbit, right drag to pan, wheel to zoom,
+left and right arrows to change model, or drop a `.glb` onto the window.
+
+| Keys | Effect |
+|---|---|
+| `1` - `7` | final, clay, albedo, normals, roughness/metal, wireframe, depth |
+| `B`, `G` | studio / sky / night backdrop, floor |
+| `[`, `]` | turn the sun |
+| `K`, `E` | soft shadows, environment lighting |
+| `A`, `X` | anti-aliasing, 4x supersampling when the view rests |
+| `space`, `Tab` | pause, next animation |
+| `T`, `R` | turntable, reset view |
+| `P` | save a screenshot to `screenshots/` |
+| `H`, `U`, `F`, `Esc` | help, hide overlay, fullscreen, quit |
+
+`just demo --gltf path/to/model.glb` starts on your own model.
+
 ## Requirements
 
 - **Build:** `odin` on `PATH` (developed against the bundled nightly).

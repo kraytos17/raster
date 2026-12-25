@@ -19,6 +19,7 @@ Cli_Options :: struct {
 	no_antialias:  bool, // leave edges jagged
 	hard_shadows:  bool, // single-sample shadows on a fixed-size map
 	supersample:   bool, // four samples per pixel while the view is still
+	demo:          bool, // the interactive showcase
 }
 
 @(private = "file")
@@ -72,6 +73,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 
 	gltf_missing, variant_missing, glyphs_invalid: bool
 	term_protocol_invalid, fps_invalid, size_invalid, frames_invalid: bool
+	size_given: bool
 	unknown: string
 	for index := 0; index < len(args); index += 1 {
 		// The argument after this one, which the flags that take a value consume.
@@ -93,6 +95,8 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			options.supersample = true
 		case "--terminal":
 			options.term_mode = true
+		case "--demo":
+			options.demo = true
 		case "--fps":
 			parsed, ok := strconv.parse_int(value)
 			if ok && parsed >= 0 {
@@ -112,6 +116,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		case "--size":
 			if w, h, ok := parse_size_arg(value); ok {
 				options.width, options.height = w, h
+				size_given = true
 			} else {
 				size_invalid = true
 			}
@@ -184,6 +189,15 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	if frames_invalid {
 		fmt.eprintln("raster-odin: --frames requires a frame count (0 = unlimited)")
 		return {}, false
+	}
+	if options.demo {
+		if options.term_mode {
+			fmt.eprintln("raster-odin: --demo needs the window, not --terminal")
+			return {}, false
+		}
+		if !size_given {
+			options.width, options.height = DEMO_WIDTH, DEMO_HEIGHT
+		}
 	}
 	return options, true
 }

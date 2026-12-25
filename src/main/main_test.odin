@@ -93,6 +93,20 @@ test_term_protocol_env_is_checked_where_used :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_demo_flag :: proc(t: ^testing.T) {
+	options, ok := parse_cli_args({"--demo"})
+	testing.expect(t, ok && options.demo, "flag parses")
+	testing.expect_value(t, options.width, DEMO_WIDTH)
+
+	sized, sized_ok := parse_cli_args({"--demo", "--size", "800x600"})
+	testing.expect(t, sized_ok, "size parses")
+	testing.expect_value(t, sized.width, 800)
+
+	_, terminal_ok := parse_cli_args({"--demo", "--terminal"})
+	testing.expect(t, !terminal_ok, "the demo needs a window")
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 

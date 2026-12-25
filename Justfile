@@ -74,6 +74,11 @@ bench microarch="x86-64-v3":
 run *args: build
 	./bin/raster {{ args }}
 
+# The interactive showcase: orbit viewer over every model in assets/models
+# (fetched first). `just demo --gltf path.glb --supersample`.
+demo *args: build fetch-models
+	./bin/raster --demo {{ args }}
+
 # Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
 # `--fps N` caps the frame rate (default 60, 0 = uncapped).
 run-terminal *args: build

@@ -83,6 +83,19 @@ scene_light_view_projection :: proc(sun_toward: vmath.Vec3 = {}) -> vmath.Mat4 {
 	return vmath.mul(light_projection, light_view)
 }
 
+// Free-look view: forward from yaw/pitch, camera up flips near vertical.
+camera_direction :: proc(cam: camera.FREE_LOOK_CAMERA) -> (direction, up: vmath.Vec3) {
+	cosine_pitch := math.cos(cam.pitch)
+	direction = {
+		math.sin(cam.yaw) * cosine_pitch,
+		math.sin(cam.pitch),
+		-math.cos(cam.yaw) * cosine_pitch,
+	}
+
+	up = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	return direction, up
+}
+
 pbr_draw_state :: proc(
 	fb: ^memory.Framebuffer,
 	textures: ^Pbr_Scene_Textures,
@@ -184,15 +197,7 @@ pbr_draw_state :: proc(
 		slice.fill(fb.depth, 0)
 	}
 
-	// Free-look view: forward from yaw/pitch, camera up flips near vertical.
-	cosine_pitch := math.cos(cam.pitch)
-	direction := vmath.Vec3 {
-		math.sin(cam.yaw) * cosine_pitch,
-		math.sin(cam.pitch),
-		-math.cos(cam.yaw) * cosine_pitch,
-	}
-
-	camera_up: vmath.Vec3 = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	direction, camera_up := camera_direction(cam)
 	view := vmath.look_at(cam.position, cam.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
 	fov_y := cam.fov_y if cam.fov_y > 0 else SCENE_FOV_Y
