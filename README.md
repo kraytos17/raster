@@ -102,16 +102,30 @@ toolchain binary with `ODIN_BIN`.
 
 ```text
 src/
-  main/     SDL3 application entry point
-  vmath/    fixed-point, vectors, matrices
-  assets/   TGA/OBJ/material loading and procedural grids
-  memory/   framebuffers and tiled/packed textures
-  raster/   homogeneous clipping, triangle setup and quad traversal
-  render/   serial/tiled scene rendering, shadows, chunks and executor
-  pbr/      PBR material and shading math
-  wide/     SIMD lane helpers
-  bench/    PBR, raster-stage, fetch and scene benchmarks
-  tools/    asset generators, ANSI-to-PNG decoder, terminal pty check
+  main/        entry point
+  app/         cli, scene loading, window, tty (terminal mode), demo
+  term/        cell, kitty, sixel and iTerm2 encoders, input, capability detection
+  gltf/        glTF loader (webp/ decodes its WebP textures)
+  mesh/ material/ targa/ manifest/ asset/
+               OBJ meshes and grids, materials, TGA, text formats, load errors
+  render/      scene rendering: glTF and OBJ frames, serial paths, framing
+  tiled/       tiled multi-threaded renderer and debug views
+  shade/       per-pixel shading
+  shadow/      shadow maps
+  executor/    worker threads
+  meshprep/ raster/
+               vertex preparation, clipping, triangle setup and traversal
+  framebuffer/ frame planes, tonemapping, anti-aliasing, PNG
+  texture/ environment/ color/
+               tiled textures, lighting environments, sRGB
+  camera/ backdrop/ resolution/
+  pbr/         PBR material and shading math
+  vmath/ wide/ vectors, matrices, fixed point, SIMD lanes
+  bench/       PBR, raster-stage, fetch and scene benchmarks
+  tools/       asset generators, ANSI-to-PNG decoder, terminal pty check
+
+Each directory is one package. Names do not repeat their package:
+`camera.Camera`, `framebuffer.init`, `tiled.draw`.
 assets/     shared textures, models, materials (also used by legacy-impl)
 scripts/    sample model download and git hook setup
 docs/       port/performance history; pinned framebuffer checksums

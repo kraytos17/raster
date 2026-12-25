@@ -2,19 +2,19 @@ package render
 
 import "core:math"
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import tx "src:memory/texture"
+import "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import tex "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 @(test)
 test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 	mesh := make_test_shadow_scene()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	// Occluder becomes back-facing only (reversed winding pair).
 	resize(&mesh.indices, 12)
 	mesh.indices[6] = 3
@@ -25,7 +25,7 @@ test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 	mesh.indices[11] = 5
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -36,12 +36,12 @@ test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 	double_sided := plain
 	double_sided.double_sided = true
 
-	face_cam := camera.FREE_LOOK_CAMERA {
+	face_cam := camera.Camera {
 		position = {0, 3, 4},
 	}
 	face_cam.pitch = -math.atan2(f32(3), f32(4))
 
-	count_darkened :: proc(with_s, without_s: ^memory.Framebuffer) -> (int, bool) {
+	count_darkened :: proc(with_s, without_s: ^framebuffer.Framebuffer) -> (int, bool) {
 		changed := 0
 		all_darker := true
 		for y in 0 ..< 64 {
@@ -59,13 +59,13 @@ test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 	}
 
 	plain_shadow := render_pbr_anchor(t, &mesh, &textures, plain, 64, 64, face_cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&plain_shadow)
+	defer framebuffer.destroy(&plain_shadow)
 	plain_lit := render_pbr_anchor(t, &mesh, &textures, plain, 64, 64, face_cam, false, .Pbr)
-	defer memory.framebuffer_destroy(&plain_lit)
+	defer framebuffer.destroy(&plain_lit)
 	ds_shadow := render_pbr_anchor(t, &mesh, &textures, double_sided, 64, 64, face_cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&ds_shadow)
+	defer framebuffer.destroy(&ds_shadow)
 	ds_lit := render_pbr_anchor(t, &mesh, &textures, double_sided, 64, 64, face_cam, false, .Pbr)
-	defer memory.framebuffer_destroy(&ds_lit)
+	defer framebuffer.destroy(&ds_lit)
 
 	plain_changed, _ := count_darkened(&plain_shadow, &plain_lit)
 	testing.expect_value(t, plain_changed, 0)
@@ -75,8 +75,8 @@ test_double_sided_shadow_serial :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-make_color_tint_triangle :: proc(tint: vmath.Vec4) -> assets.Mesh {
-	mesh := assets.Mesh{}
+make_color_tint_triangle :: proc(tint: vmath.Vec4) -> meshes.Mesh {
+	mesh := meshes.Mesh{}
 	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
 	append(&mesh.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
 	append(&mesh.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
@@ -88,12 +88,12 @@ make_color_tint_triangle :: proc(tint: vmath.Vec4) -> assets.Mesh {
 @(test)
 test_vertex_color_tints_diffuse :: proc(t: ^testing.T) {
 	red_mesh := make_color_tint_triangle({1, 0, 0, 1})
-	defer assets.mesh_destroy(&red_mesh)
+	defer meshes.destroy(&red_mesh)
 	white_mesh := make_color_tint_triangle({1, 1, 1, 1})
-	defer assets.mesh_destroy(&white_mesh)
+	defer meshes.destroy(&white_mesh)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -109,7 +109,7 @@ test_vertex_color_tints_diffuse :: proc(t: ^testing.T) {
 		false,
 		.Diffuse,
 	)
-	defer memory.framebuffer_destroy(&red)
+	defer framebuffer.destroy(&red)
 	white := render_pbr_anchor(
 		t,
 		&white_mesh,
@@ -121,7 +121,7 @@ test_vertex_color_tints_diffuse :: proc(t: ^testing.T) {
 		false,
 		.Diffuse,
 	)
-	defer memory.framebuffer_destroy(&white)
+	defer framebuffer.destroy(&white)
 
 	red_pixel := red.color[32 * 64 + 32]
 	white_pixel := white.color[32 * 64 + 32]
@@ -135,12 +135,12 @@ test_vertex_color_tints_diffuse :: proc(t: ^testing.T) {
 @(test)
 test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
 	red_mesh := make_color_tint_triangle({1, 0, 0, 1})
-	defer assets.mesh_destroy(&red_mesh)
+	defer meshes.destroy(&red_mesh)
 	white_mesh := make_color_tint_triangle({1, 1, 1, 1})
-	defer assets.mesh_destroy(&white_mesh)
+	defer meshes.destroy(&white_mesh)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -160,7 +160,7 @@ test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&red)
+	defer framebuffer.destroy(&red)
 	white := render_pbr_anchor(
 		t,
 		&white_mesh,
@@ -172,7 +172,7 @@ test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&white)
+	defer framebuffer.destroy(&white)
 
 	red_pixel := red.color[32 * 64 + 32]
 	white_pixel := white.color[32 * 64 + 32]
@@ -188,16 +188,16 @@ test_vertex_color_tints_pbr :: proc(t: ^testing.T) {
 @(test)
 test_double_sided_renders_backface :: proc(t: ^testing.T) {
 	front_mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&front_mesh)
+	defer meshes.destroy(&front_mesh)
 	back_mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&back_mesh)
+	defer meshes.destroy(&back_mesh)
 	resize(&back_mesh.indices, 3)
 	back_mesh.indices[0] = 0
 	back_mesh.indices[1] = 2
 	back_mesh.indices[2] = 1
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -219,7 +219,7 @@ test_double_sided_renders_backface :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&single)
+	defer framebuffer.destroy(&single)
 	double_frame := render_pbr_anchor(
 		t,
 		&back_mesh,
@@ -231,7 +231,7 @@ test_double_sided_renders_backface :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&double_frame)
+	defer framebuffer.destroy(&double_frame)
 	front := render_pbr_anchor(
 		t,
 		&front_mesh,
@@ -243,7 +243,7 @@ test_double_sided_renders_backface :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&front)
+	defer framebuffer.destroy(&front)
 
 	single_pixel := single.color[32 * 64 + 32]
 	double_pixel := double_frame.color[32 * 64 + 32]
@@ -256,12 +256,12 @@ test_double_sided_renders_backface :: proc(t: ^testing.T) {
 @(test)
 test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 
 	transparent := make_pbr_test_texture(t, 0x00FFFFFF, .Srgb)
-	defer tx.destroy(&transparent)
+	defer tex.destroy(&transparent)
 	opaque := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&opaque)
+	defer tex.destroy(&opaque)
 
 	mask_material := pbr.Material {
 		base_color           = {1, 1, 1},
@@ -282,7 +282,7 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&pbr_clear)
+	defer framebuffer.destroy(&pbr_clear)
 	testing.expect_value(t, pbr_clear.color[32 * 64 + 32], tiled.SCENE_CLEAR_COLOR)
 
 	pbr_opaque := render_pbr_anchor(
@@ -296,7 +296,7 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&pbr_opaque)
+	defer framebuffer.destroy(&pbr_opaque)
 	testing.expect(
 		t,
 		pbr_opaque.color[32 * 64 + 32] != tiled.SCENE_CLEAR_COLOR,
@@ -314,21 +314,21 @@ test_alpha_cutoff_discards_in_pbr_and_diffuse :: proc(t: ^testing.T) {
 		false,
 		.Diffuse,
 	)
-	defer memory.framebuffer_destroy(&diffuse_clear)
+	defer framebuffer.destroy(&diffuse_clear)
 	testing.expect_value(t, diffuse_clear.color[32 * 64 + 32], tiled.SCENE_CLEAR_COLOR)
 }
 
 @(test)
 test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
-	single := assets.Mesh{}
-	defer assets.mesh_destroy(&single)
+	single := meshes.Mesh{}
+	defer meshes.destroy(&single)
 	append(&single.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
 	append(&single.normals, {0, 0, 1}, {0, 0, 1}, {0, 0, 1})
 	append(&single.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
 	append(&single.indices, 0, 1, 2)
 
-	double := assets.Mesh{}
-	defer assets.mesh_destroy(&double)
+	double := meshes.Mesh{}
+	defer meshes.destroy(&double)
 	append(
 		&double.positions,
 		{-1, -1, 0},
@@ -343,7 +343,7 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 	append(&double.indices, 0, 1, 2, 3, 4, 5)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -358,12 +358,12 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 	blend_zero := blend_half
 	blend_zero.alpha = 0
 
-	center_red :: proc(fb: ^memory.Framebuffer) -> int {
+	center_red :: proc(fb: ^framebuffer.Framebuffer) -> int {
 		return int((fb.color[32 * 64 + 32] >> 16) & 0xFF)
 	}
 
 	clear_red := int((tiled.SCENE_CLEAR_COLOR >> 16) & 0xFF)
-	shadings := [2]floor.Shading{floor.Shading.Pbr, floor.Shading.Diffuse}
+	shadings := [2]shade.Shading{shade.Shading.Pbr, shade.Shading.Diffuse}
 	for shading in shadings {
 		single_frame := render_pbr_anchor(
 			t,
@@ -376,7 +376,7 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 			false,
 			shading,
 		)
-		defer memory.framebuffer_destroy(&single_frame)
+		defer framebuffer.destroy(&single_frame)
 		double_frame := render_pbr_anchor(
 			t,
 			&double,
@@ -388,7 +388,7 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 			false,
 			shading,
 		)
-		defer memory.framebuffer_destroy(&double_frame)
+		defer framebuffer.destroy(&double_frame)
 		testing.expect(
 			t,
 			center_red(&double_frame) > center_red(&single_frame),
@@ -412,21 +412,21 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&zero_frame)
+	defer framebuffer.destroy(&zero_frame)
 	testing.expect_value(t, zero_frame.color[32 * 64 + 32], tiled.SCENE_CLEAR_COLOR)
 
 	// HDR plane: same stacking in linear space via the tiled path.
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_deferred_shading = false
 
-	hdr_single, hdr_single_err := memory.framebuffer_init_ex(64, 64, true)
-	testing.expect_value(t, hdr_single_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&hdr_single)
+	hdr_single, hdr_single_err := framebuffer.init_ex(64, 64, true)
+	testing.expect_value(t, hdr_single_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&hdr_single)
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&hdr_single,
 			&single,
 			&textures,
@@ -440,12 +440,12 @@ test_alpha_blend_stacks_over_clear :: proc(t: ^testing.T) {
 	)
 	single_hdr := hdr_single.hdr[(32 * 64 + 32) * 3]
 
-	hdr_double, hdr_double_err := memory.framebuffer_init_ex(64, 64, true)
-	testing.expect_value(t, hdr_double_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&hdr_double)
+	hdr_double, hdr_double_err := framebuffer.init_ex(64, 64, true)
+	testing.expect_value(t, hdr_double_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&hdr_double)
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&hdr_double,
 			&double,
 			&textures,

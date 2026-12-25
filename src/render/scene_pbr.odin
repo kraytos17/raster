@@ -1,12 +1,13 @@
 package render
 
-import "src:assets"
-import "src:memory"
-import "src:memory/texture"
+import "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
@@ -16,10 +17,10 @@ import "src:vmath"
 // screen-space transmission sampling. HDR values are clamped to [0, 1].
 // The caller owns the result and must texture_destroy it.
 make_transmission_texture :: proc(
-	fb: ^memory.Framebuffer,
+	fb: ^framebuffer.Framebuffer,
 	allocator := context.allocator,
 ) -> (
-	texture.Texture2D,
+	texture.Texture,
 	bool,
 ) {
 	pixels := make([]u32, fb.width * fb.height, allocator)
@@ -48,24 +49,24 @@ make_transmission_texture :: proc(
 // uniforms and the mesh draw differ. Returns false on a clip error or when
 // a bound PBR texture has the wrong shape or color space.
 scene_pbr :: proc(
-	fb: ^memory.Framebuffer,
-	mesh: ^assets.Mesh,
+	fb: ^framebuffer.Framebuffer,
+	mesh: ^meshes.Mesh,
 	textures: ^tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
-	cam: camera.FREE_LOOK_CAMERA,
-	shadow: ^floor.Shadow_Map,
-	prepared: ^[dynamic]floor.Prepared_Triangle,
+	cam: camera.Camera,
+	shadow: ^shadows.Map,
+	prepared: ^[dynamic]shade.Prepared_Triangle,
 	shadows_enabled: bool,
-	shading: floor.Shading,
-	diagnostics: ^floor.Stats = nil,
-	chunks: []assets.SceneChunk = nil,
+	shading: shade.Shading,
+	diagnostics: ^shade.Stats = nil,
+	chunks: []meshes.Chunk = nil,
 	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
-		floor.diagnostics_reset(diagnostics)
+		shade.diagnostics_reset(diagnostics)
 	}
-	if !assets.valid_scene_chunks(chunks, len(mesh.indices) / 3) {
+	if !meshes.valid_chunks(chunks, len(mesh.indices) / 3) {
 		return false
 	}
 
@@ -79,7 +80,7 @@ scene_pbr :: proc(
 		return false
 	}
 	if shadows_enabled {
-		if !tiled.shadow_map(
+		if !tiled.render_shadow_map(
 			shadow,
 			draw_state.light_view_projection,
 			mesh,
@@ -93,7 +94,7 @@ scene_pbr :: proc(
 		draw_state.shader.shadow_map = shadow
 	}
 	if shading == .Pbr {
-		return floor.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+		return shade.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 	}
-	return floor.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+	return shade.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
 }

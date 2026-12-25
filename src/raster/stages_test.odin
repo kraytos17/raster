@@ -5,6 +5,7 @@ import "core:testing"
 
 // Fixed dims keep the run instant; the bench itself covers large viewports.
 STAGE_TEST_WIDTH :: 64
+
 STAGE_TEST_HEIGHT :: 48
 
 @(test)

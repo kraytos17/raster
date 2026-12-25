@@ -2,27 +2,30 @@ package render
 
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import tx "src:memory/texture"
+import "src:asset"
+import "src:camera"
+import environments "src:environment"
+import "src:framebuffer"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import tex "src:texture"
+import "src:tiled"
 
 @(test)
 test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer tx.destroy(&base)
+	defer tex.destroy(&base)
 	// G = roughness, B = metallic; R/A ignored.
 	rough_dielectric := make_pbr_test_texture(t, 0xFF00FF00, .Encoded_Bytes)
-	defer tx.destroy(&rough_dielectric)
+	defer tex.destroy(&rough_dielectric)
 	smooth_metal := make_pbr_test_texture(t, 0xFF0000FF, .Encoded_Bytes)
-	defer tx.destroy(&smooth_metal)
+	defer tex.destroy(&smooth_metal)
 	factors := pbr.Material {
 		base_color           = {1, 1, 1},
 		metallic             = 1,
@@ -48,7 +51,7 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&serial_rough)
+	defer framebuffer.destroy(&serial_rough)
 	serial_metal := render_pbr_anchor(
 		t,
 		&mesh,
@@ -60,7 +63,7 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&serial_metal)
+	defer framebuffer.destroy(&serial_metal)
 	testing.expect(t, !slice.equal(serial_rough.color, serial_metal.color), "mr must modulate")
 
 	// G=0 selects zero roughness: factors with roughness 0 and no map agree.
@@ -80,7 +83,7 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&reference)
+	defer framebuffer.destroy(&reference)
 	testing.expect(
 		t,
 		slice.equal(reference.color, serial_metal.color),
@@ -106,17 +109,17 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 	)
 	// Data textures must stay linear: an sRGB or empty mr map is rejected.
 	srgb_mr := make_pbr_test_texture(t, 0xFF0000FF, .Srgb)
-	defer tx.destroy(&srgb_mr)
+	defer tex.destroy(&srgb_mr)
 	srgb_textures := tiled.Pbr_Scene_Textures {
 		base               = &base,
 		metallic_roughness = &srgb_mr,
 	}
-	fb, fb_err := memory.framebuffer_init(96, 80)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	fb, fb_err := framebuffer.init(96, 80)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,
@@ -133,7 +136,7 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 		),
 		"sRGB mr must be rejected",
 	)
-	empty := tx.Texture2D{}
+	empty := tex.Texture{}
 	empty_textures := tiled.Pbr_Scene_Textures {
 		base               = &base,
 		metallic_roughness = &empty,
@@ -158,16 +161,16 @@ test_pbr_mr_texture_modulates_per_texel :: proc(t: ^testing.T) {
 @(test)
 test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 	base := make_pbr_test_texture(t, 0xFF336699, .Srgb)
-	defer tx.destroy(&base)
+	defer tex.destroy(&base)
 	normal_map := make_pbr_test_texture(t, 0xFFFF8080, .Encoded_Bytes)
-	defer tx.destroy(&normal_map)
+	defer tex.destroy(&normal_map)
 	factors := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 1,
 	}
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
-	cam := camera.FREE_LOOK_CAMERA {
+	defer meshes.destroy(&mesh)
+	cam := camera.Camera {
 		position = {0, 0, 3},
 	}
 
@@ -175,13 +178,13 @@ test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 		base = &base,
 	}
 	plain := render_pbr_anchor(t, &mesh, &plain_textures, factors, 64, 64, cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	mapped_textures := tiled.Pbr_Scene_Textures {
 		base       = &base,
 		normal_map = &normal_map,
 	}
 	mapped := render_pbr_anchor(t, &mesh, &mapped_textures, factors, 64, 64, cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&mapped)
+	defer framebuffer.destroy(&mapped)
 	testing.expect(t, !slice.equal(mapped.color, plain.color), "tilted map must steer light")
 	expect_tiled_matches_serial(
 		t,
@@ -198,24 +201,24 @@ test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 
 	// An sRGB or empty normal map is rejected, mirroring the mr contract.
 	srgb_normal := make_pbr_test_texture(t, 0xFFFF8080, .Srgb)
-	defer tx.destroy(&srgb_normal)
+	defer tex.destroy(&srgb_normal)
 	srgb_textures := tiled.Pbr_Scene_Textures {
 		base       = &base,
 		normal_map = &srgb_normal,
 	}
-	fb, fb_err := memory.framebuffer_init(64, 64)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	fb, fb_err := framebuffer.init(64, 64)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 	testing.expect(
 		t,
 		!scene_pbr(&fb, &mesh, &srgb_textures, factors, cam, &shadow, &prepared, true, .Pbr),
 		"sRGB normal map must be rejected",
 	)
-	empty := tx.Texture2D{}
+	empty := tex.Texture{}
 	empty_textures := tiled.Pbr_Scene_Textures {
 		base       = &base,
 		normal_map = &empty,
@@ -233,35 +236,35 @@ test_pbr_flat_environment_reproduces_unmapped :: proc(t: ^testing.T) {
 	// disabled the diffuse irradiance term matches the legacy ambient fill
 	// bit-for-bit.
 	base := make_pbr_test_texture(t, 0xFF336699, .Srgb)
-	defer tx.destroy(&base)
+	defer tex.destroy(&base)
 	irradiance := make_pbr_test_texture(t, 0xFF666666, .Encoded_Bytes)
-	defer tx.destroy(&irradiance)
+	defer tex.destroy(&irradiance)
 	spec_storage := [1]u32{0xFF000000}
-	specular_image := tx.Authored_Image {
+	specular_image := tex.Authored_Image {
 		width  = 1,
 		height = 1,
 		pixels = spec_storage[:],
 	}
-	specular, specular_err := tx.init_authored(
-		[]tx.Authored_Image{specular_image},
+	specular, specular_err := tex.init_authored(
+		[]tex.Authored_Image{specular_image},
 		.Tiled_4x4,
 		.Encoded_Bytes,
 	)
-	testing.expect_value(t, specular_err, tx.Error.None)
-	defer tx.destroy(&specular)
-	environment: assets.Ibl_Environment
-	map_errs: [2]tx.Error
-	environment.irradiance, map_errs[0] = tx.environment_map_init(&irradiance)
-	environment.specular, map_errs[1] = tx.environment_map_init(&specular)
-	testing.expect_value(t, map_errs, [2]tx.Error{})
-	defer assets.ibl_environment_destroy(&environment)
+	testing.expect_value(t, specular_err, tex.Error.None)
+	defer tex.destroy(&specular)
+	environment: environments.Ibl
+	map_errs: [2]tex.Error
+	environment.irradiance, map_errs[0] = environments.init(&irradiance)
+	environment.specular, map_errs[1] = environments.init(&specular)
+	testing.expect_value(t, map_errs, [2]tex.Error{})
+	defer environments.destroy_ibl(&environment)
 	factors := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 1,
 	}
 	mesh := make_test_triangle({0, 0.6, 0.8})
-	defer assets.mesh_destroy(&mesh)
-	cam := camera.FREE_LOOK_CAMERA {
+	defer meshes.destroy(&mesh)
+	cam := camera.Camera {
 		position = {0, 0, 3},
 	}
 
@@ -269,13 +272,13 @@ test_pbr_flat_environment_reproduces_unmapped :: proc(t: ^testing.T) {
 		base = &base,
 	}
 	plain := render_pbr_anchor(t, &mesh, &plain_textures, factors, 64, 64, cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	mapped_textures := tiled.Pbr_Scene_Textures {
 		base        = &base,
 		environment = &environment,
 	}
 	mapped := render_pbr_anchor(t, &mesh, &mapped_textures, factors, 64, 64, cam, true, .Pbr)
-	defer memory.framebuffer_destroy(&mapped)
+	defer framebuffer.destroy(&mapped)
 	testing.expect(t, slice.equal(mapped.color, plain.color), "flat env matches ambient fill")
 	testing.expect(t, slice.equal(mapped.depth, plain.depth), "flat env matches ambient fill")
 	expect_tiled_matches_serial(
@@ -297,12 +300,12 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 	// A (128, 128, 255) map decodes to (0.0039, 0.0039, 1.0), so the
 	// perturbed normal rounds exactly as without the map: bit-for-bit.
 	texture := make_pbr_test_texture(t, 0xFF336699, .Encoded_Bytes)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	normal_map := make_pbr_test_texture(t, 0xFF8080FF, .Encoded_Bytes)
-	defer tx.destroy(&normal_map)
+	defer tex.destroy(&normal_map)
 	mesh := make_test_triangle({0, 0.6, 0.8})
-	defer assets.mesh_destroy(&mesh)
-	cam := camera.FREE_LOOK_CAMERA {
+	defer meshes.destroy(&mesh)
+	cam := camera.Camera {
 		position = {0, 0, 3},
 	}
 
@@ -317,7 +320,7 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 		true,
 		.Diffuse,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	mapped := render_pbr_anchor(
 		t,
 		&mesh,
@@ -329,7 +332,7 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 		true,
 		.Diffuse,
 	)
-	defer memory.framebuffer_destroy(&mapped)
+	defer framebuffer.destroy(&mapped)
 	testing.expect(t, slice.equal(mapped.color, plain.color), "flat map matches unmapped")
 	testing.expect(t, slice.equal(mapped.depth, plain.depth), "flat map matches unmapped")
 	expect_tiled_matches_serial(
@@ -349,15 +352,15 @@ test_flat_normal_map_reproduces_unmapped :: proc(t: ^testing.T) {
 @(test)
 test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	for &uv in mesh.uvs {
 		uv = {0.25, 0}
 	}
 
 	append(&mesh.uv1s, {0.75, 0}, {0.75, 0}, {0.75, 0})
-	texture, texture_err := tx.init(2, 1, []u32{0xFFFFFFFF, 0xFF000000}, .Row_Major, .Srgb)
-	testing.expect_value(t, texture_err, tx.Error.None)
-	defer tx.destroy(&texture)
+	texture, texture_err := tex.init(2, 1, []u32{0xFFFFFFFF, 0xFF000000}, .Row_Major, .Srgb)
+	testing.expect_value(t, texture_err, tex.Error.None)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -380,7 +383,7 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&uv0_frame)
+	defer framebuffer.destroy(&uv0_frame)
 	uv1_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -392,7 +395,7 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&uv1_frame)
+	defer framebuffer.destroy(&uv1_frame)
 
 	uv0_red := int((uv0_frame.color[32 * 64 + 32] >> 16) & 0xFF)
 	uv1_red := int((uv1_frame.color[32 * 64 + 32] >> 16) & 0xFF)
@@ -402,14 +405,14 @@ test_texcoord_selects_uv1_for_base :: proc(t: ^testing.T) {
 @(test)
 test_uv_transform_offsets_base_sampling :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	for &uv in mesh.uvs {
 		uv = {0.25, 0}
 	}
 
-	texture, texture_err := tx.init(2, 1, []u32{0xFFFFFFFF, 0xFF000000}, .Row_Major, .Srgb)
-	testing.expect_value(t, texture_err, tx.Error.None)
-	defer tx.destroy(&texture)
+	texture, texture_err := tex.init(2, 1, []u32{0xFFFFFFFF, 0xFF000000}, .Row_Major, .Srgb)
+	testing.expect_value(t, texture_err, tex.Error.None)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -436,7 +439,7 @@ test_uv_transform_offsets_base_sampling :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&identity_frame)
+	defer framebuffer.destroy(&identity_frame)
 	offset_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -448,7 +451,7 @@ test_uv_transform_offsets_base_sampling :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&offset_frame)
+	defer framebuffer.destroy(&offset_frame)
 
 	identity_red := int((identity_frame.color[32 * 64 + 32] >> 16) & 0xFF)
 	offset_red := int((offset_frame.color[32 * 64 + 32] >> 16) & 0xFF)
@@ -458,14 +461,14 @@ test_uv_transform_offsets_base_sampling :: proc(t: ^testing.T) {
 @(test)
 test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer tex.destroy(&base)
 	coat_black := make_pbr_test_texture(t, 0xFF000000, .Encoded_Bytes)
-	defer tx.destroy(&coat_black)
+	defer tex.destroy(&coat_black)
 	coat_blue := make_pbr_test_texture(t, 0xFF0000FF, .Encoded_Bytes)
-	defer tx.destroy(&coat_blue)
+	defer tex.destroy(&coat_blue)
 
 	coat_material := pbr.Material {
 		base_color           = {1, 1, 1},
@@ -487,7 +490,7 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&control)
+	defer framebuffer.destroy(&control)
 	black_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -499,7 +502,7 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&black_frame)
+	defer framebuffer.destroy(&black_frame)
 	blue_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -511,7 +514,7 @@ test_clearcoat_texture_modulates_direct :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&blue_frame)
+	defer framebuffer.destroy(&blue_frame)
 
 	testing.expect_value(t, black_frame.color[32 * 64 + 32], control.color[32 * 64 + 32])
 	differs := false

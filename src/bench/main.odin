@@ -1,15 +1,16 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:os"
-import "src:assets"
-import "src:assets/gltf"
-import "src:memory"
+import cameras "src:camera"
+import "src:framebuffer"
+import "src:gltf"
+import meshes "src:mesh"
 import "src:pbr"
 import "src:render"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import "src:tiled"
 import "src:vmath"
 
 @(private)
@@ -57,7 +58,7 @@ Variant :: struct {
 	use_normal:         bool,
 	use_env:            bool,
 	env_specular_scale: f32,
-	shading:            floor.Shading,
+	shading:            shade.Shading,
 	clearcoat:          f32,
 	sheen:              vmath.Vec3,
 	lights:             []gltf.Light,
@@ -186,17 +187,17 @@ checksum_framebuffer :: proc(pixels: []u32) -> u64 {
 // One render through either path. All scratch is caller-owned; the task
 // only borrows it for the duration of the benchmark.
 Render_Task :: struct {
-	fb:              ^memory.Framebuffer,
-	mesh:            ^assets.Mesh,
+	fb:              ^framebuffer.Framebuffer,
+	mesh:            ^meshes.Mesh,
 	textures:        ^tiled.Pbr_Scene_Textures,
 	material:        pbr.Material,
-	camera:          camera.FREE_LOOK_CAMERA,
-	shadow:          ^floor.Shadow_Map,
-	prepared:        ^[dynamic]floor.Prepared_Triangle,
-	renderer:        ^tiled.Tile_Renderer,
+	camera:          cameras.Camera,
+	shadow:          ^shadows.Map,
+	prepared:        ^[dynamic]shade.Prepared_Triangle,
+	renderer:        ^tiled.Renderer,
 	shadows_enabled: bool,
 	workers:         int,
-	shading:         floor.Shading,
+	shading:         shade.Shading,
 }
 
 render_task_once :: proc(task: ^Render_Task) -> bool {
@@ -213,7 +214,7 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 			task.shading,
 		)
 	}
-	return tiled.scene_tiled(
+	return tiled.draw_mesh(
 		task.fb,
 		task.mesh,
 		task.textures,
@@ -266,8 +267,11 @@ Quad_Origin :: struct {
 }
 
 FETCH_WIDTH :: 4096
+
 FETCH_HEIGHT :: 4096
+
 FETCH_GRID :: 2048
+
 FETCH_QUADS :: FETCH_GRID * FETCH_GRID
 
 main :: proc() {

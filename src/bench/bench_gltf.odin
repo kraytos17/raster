@@ -1,4 +1,4 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:math"
@@ -6,14 +6,17 @@ import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:time"
-import "src:assets"
-import "src:assets/gltf"
-import "src:memory"
-import "src:memory/texture"
+import cameras "src:camera"
+import "src:framebuffer"
+import "src:gltf"
+import materials "src:material"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import "src:targa"
+import "src:texture"
+import "src:tiled"
 
 matches_variant :: proc(key: string, variant: Variant) -> bool {
 	switch key {
@@ -44,8 +47,8 @@ matches_variant :: proc(key: string, variant: Variant) -> bool {
 // Positive decimal digits, else fallback; zero falls back like the C++
 // parse_extent.
 variant_textures :: proc(
-	loaded: ^assets.Loaded_Pbr_Material,
-	encoded_base: ^texture.Texture2D,
+	loaded: ^materials.Loaded,
+	encoded_base: ^texture.Texture,
 	variant: Variant,
 ) -> (
 	textures: tiled.Pbr_Scene_Textures,
@@ -90,7 +93,7 @@ run_gltf :: proc(args: []string) {
 		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
 	}
 
-	defer gltf.destroy_submeshes(&submeshes)
+	defer gltf.destroy(&submeshes)
 	total_vertices := 0
 	total_triangles := 0
 	for i in 0 ..< len(submeshes) {
@@ -127,7 +130,7 @@ run_gltf :: proc(args: []string) {
 	}
 
 	center := (mins + maxs) * 0.5
-	tan_half_y := f32(math.tan(tiled.SCENE_FOV_Y / 2))
+	tan_half_y := f32(math.tan(cameras.DEFAULT_FOV_Y / 2))
 	tan_half_x := tan_half_y * (f32(640) / f32(480))
 	xs := [2]f32{mins.x, maxs.x}
 	ys := [2]f32{mins.y, maxs.y}
@@ -144,25 +147,25 @@ run_gltf :: proc(args: []string) {
 			}
 		}
 	}
-	view := camera.FREE_LOOK_CAMERA {
+	view := cameras.Camera {
 		position = {center.x, center.y, center.z + dist},
 	}
 
-	fb, fb_err := memory.framebuffer_init(640, 480)
+	fb, fb_err := framebuffer.init(640, 480)
 	if fb_err != .None {
 		bench_fail("gltf framebuffer build failed")
 	}
 
-	defer memory.framebuffer_destroy(&fb)
-	renderer: tiled.Tile_Renderer
-	if !tiled.tile_renderer_init(&renderer, 4) {
+	defer framebuffer.destroy(&fb)
+	renderer: tiled.Renderer
+	if !tiled.renderer_init(&renderer, 4) {
 		bench_fail("gltf render failed")
 	}
 
-	defer tiled.tile_renderer_destroy(&renderer)
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
-	if !tiled.shadow_map_tiled_multi(
+	if !tiled.shadow_map_submeshes(
 		&renderer.state,
 		tiled.scene_light_view_projection(),
 		&submeshes,
@@ -179,11 +182,11 @@ run_gltf :: proc(args: []string) {
 	defer texture.destroy(&white)
 
 	render_all := proc(
-		fb: ^memory.Framebuffer,
+		fb: ^framebuffer.Framebuffer,
 		submeshes: ^[dynamic]gltf.Submesh,
-		white: ^texture.Texture2D,
-		cam: camera.FREE_LOOK_CAMERA,
-		renderer: ^tiled.Tile_Renderer,
+		white: ^texture.Texture,
+		cam: cameras.Camera,
+		renderer: ^tiled.Renderer,
 	) -> bool {
 		for i in 0 ..< len(submeshes^) {
 			sub := &submeshes^[i]
@@ -193,7 +196,7 @@ run_gltf :: proc(args: []string) {
 			} else {
 				textures.base = white
 			}
-			if !tiled.scene_tiled(
+			if !tiled.draw_mesh(
 				fb,
 				&sub.mesh,
 				&textures,
@@ -251,20 +254,20 @@ run_pbr_profile :: proc(args: []string) {
 		os.exit(1)
 	}
 
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
 	if mesh_err != .None {
 		fmt.eprintln("could not load bundled clipping sphere OBJ")
 		os.exit(1)
 	}
 
-	defer assets.mesh_destroy(&mesh)
-	loaded, load_err := assets.load_pbr_material("assets/materials/pbr_demo.rmat")
+	defer meshes.destroy(&mesh)
+	loaded, load_err := materials.load("assets/materials/pbr_demo.rmat")
 	if load_err != .None {
 		fmt.eprintln("could not load bundled PBR demo material")
 		os.exit(1)
 	}
 
-	defer assets.loaded_pbr_material_destroy(&loaded)
+	defer materials.destroy(&loaded)
 	if !loaded.has_base_color_texture {
 		fmt.eprintln("pbr-profile requires a base-color texture")
 		os.exit(1)
@@ -304,19 +307,19 @@ run_pbr_profile :: proc(args: []string) {
 		}
 	}
 
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
 	}
 
-	fb, fb_err := memory.framebuffer_init_ex(width, height, bench_hdr_enabled())
+	fb, fb_err := framebuffer.init_ex(width, height, bench_hdr_enabled())
 	if fb_err != .None {
 		fmt.eprintln("could not allocate framebuffer")
 		os.exit(1)
 	}
 
-	defer memory.framebuffer_destroy(&fb)
+	defer framebuffer.destroy(&fb)
 	execution := "serial" if workers == 0 else fmt.tprintf("tiled/%d workers", workers)
 	fmt.printf(
 		"pbr-profile: %d triangles at %dx%d, 2 warmups + %d measured, %s; variants isolate optional PBR maps and include diffuse controls\n",
@@ -327,10 +330,10 @@ run_pbr_profile :: proc(args: []string) {
 		execution,
 	)
 
-	renderer: tiled.Tile_Renderer
+	renderer: tiled.Renderer
 	renderer_active := false
 	if workers > 0 {
-		if !tiled.tile_renderer_init(&renderer, workers) {
+		if !tiled.renderer_init(&renderer, workers) {
 			fmt.eprintln("could not start tile renderer")
 			os.exit(1)
 		}
@@ -340,7 +343,7 @@ run_pbr_profile :: proc(args: []string) {
 		renderer_active = true
 	}
 	defer if renderer_active {
-		tiled.tile_renderer_destroy(&renderer)
+		tiled.renderer_destroy(&renderer)
 	}
 	if renderer_active {
 		// Warm the shared pool once up front so early variants don't
@@ -372,9 +375,9 @@ run_pbr_profile :: proc(args: []string) {
 		}
 	}
 
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 	for variant in VARIANTS {
 		if !matches_variant(key, variant) {
@@ -429,7 +432,7 @@ run_pbr_profile :: proc(args: []string) {
 		}
 
 		slice.sort(times)
-		memory.present_tonemap(&fb)
+		framebuffer.tonemap(&fb)
 		checksum := checksum_framebuffer(fb.color)
 		fmt.printf(
 			"pbr-profile %s: median %.3f ms/frame, checksum=%016x\n",
@@ -447,12 +450,12 @@ run_pbr_profile :: proc(args: []string) {
 				continue
 			}
 
-			frame := assets.Tga_Image {
+			frame := targa.Image {
 				width  = width,
 				height = height,
 				pixels = fb.color,
 			}
-			if err := assets.write_tga(path, frame); err != .None {
+			if err := targa.write(path, frame); err != .None {
 				fmt.eprintf("pbr-profile: failed to dump '{}'\n", path)
 			} else {
 				fmt.eprintf("pbr-profile: dumped '{}'\n", path)

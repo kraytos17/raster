@@ -5,7 +5,9 @@ import "core:simd"
 import "src:vmath"
 
 CLIP_PLANE_COUNT :: 6
+
 CLIP_POLYGON_CAPACITY :: 12
+
 CLIPPED_TRIANGLE_CAPACITY :: CLIP_POLYGON_CAPACITY - 2
 
 // Floats of per-vertex shader attributes carried through clipping. Unused

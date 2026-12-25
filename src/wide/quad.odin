@@ -1,7 +1,7 @@
 package wide
 
 import "core:math/linalg"
-import simd "core:simd"
+import "core:simd"
 
 // Quad math in SIMD lanes with the exact scalar operation order per lane, so
 // output is bit-identical to the scalar lane loops. x86-64 baseline has no

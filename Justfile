@@ -18,46 +18,21 @@ build microarch="x86-64-v3":
 
 # Parse, type-check, and vet every package (examples-repo CI flags).
 check:
-	{{ odin }} check src/main {{ collection }} -strict-style -vet -warnings-as-errors
-	{{ odin }} check src/bench {{ collection }} -strict-style -vet -warnings-as-errors
-	{{ odin }} check src/vmath {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/assets {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/assets/gltf {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/memory {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/memory/texture {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/raster {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/render {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/render/floor {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/render/meshprep {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/render/camera {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/render/tiled {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/pbr {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/wide {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/presenter {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
-	{{ odin }} check src/tools {{ collection }} -strict-style -vet -warnings-as-errors
+	#!/usr/bin/env sh
+	for dir in $(find src -name '*.odin' -exec dirname {} + | sort -u); do
+		# Library packages have no entry point to check for.
+		entry=$(grep -qs '^main :: proc' "$dir"/*.odin || echo -no-entry-point)
+		{{ odin }} check "$dir" {{ collection }} -strict-style -vet -warnings-as-errors $entry || exit 1
+	done
 
-# Run all package tests.
-# Build and test one package at a time; lib packages are verified through
-# `odin test` (the runner supplies the entry point, so plain `odin check`
-# on them is not meaningful).
+# Run the tests of every package that has them, one package at a time.
 test:
-	{{ odin }} test src/vmath {{ collection }}
-	{{ odin }} test src/assets {{ collection }}
-	{{ odin }} test src/assets/gltf {{ collection }}
-	{{ odin }} test src/memory {{ collection }}
-	{{ odin }} test src/memory/texture {{ collection }}
-	{{ odin }} test src/raster {{ collection }}
-	{{ odin }} test src/render {{ collection }}
-	{{ odin }} test src/render/floor {{ collection }}
-	{{ odin }} test src/render/camera {{ collection }}
-	{{ odin }} test src/render/tiled {{ collection }}
-	{{ odin }} test src/pbr {{ collection }}
-	{{ odin }} test src/wide {{ collection }}
-	{{ odin }} test src/presenter {{ collection }}
-	{{ odin }} test src/main {{ collection }}
-	{{ odin }} test src/tools {{ collection }}
+	#!/usr/bin/env sh
+	for dir in $(find src -name '*_test.odin' -exec dirname {} + | sort -u); do
+		{{ odin }} test "$dir" {{ collection }} || exit 1
+	done
 
-# Run one package's tests: `just test-one render`, `just test-one assets`.
+# Run one package's tests: `just test-one render`, `just test-one term/cells`.
 test-one pkg:
 	{{ odin }} test src/{{ pkg }} {{ collection }}
 

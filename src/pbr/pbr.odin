@@ -6,6 +6,7 @@ import "core:slice"
 import "src:vmath"
 
 MINIMUM_ALPHA :: f32(0.045)
+
 MINIMUM_COSINE :: f32(1.0e-6)
 
 Alpha_Mode :: enum {

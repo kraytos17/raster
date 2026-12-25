@@ -3,23 +3,24 @@ package render
 import "core:math"
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:assets/gltf"
-import "src:memory"
-import tx "src:memory/texture"
+import "src:asset"
+import "src:framebuffer"
+import "src:gltf"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 @(test)
 test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -45,7 +46,7 @@ test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	coated_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -57,11 +58,11 @@ test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&coated_frame)
+	defer framebuffer.destroy(&coated_frame)
 	testing.expect(t, !slice.equal(coated_frame.color, plain.color), "coat must add a lobe")
 
 	again := render_pbr_anchor(t, &mesh, &textures, coated, 96, 80, PBR_ANCHOR_CAMERA, true, .Pbr)
-	defer memory.framebuffer_destroy(&again)
+	defer framebuffer.destroy(&again)
 	testing.expect(t, slice.equal(again.color, coated_frame.color), "coat must be deterministic")
 	expect_tiled_matches_serial(
 		t,
@@ -79,12 +80,12 @@ test_pbr_clearcoat_adds_specular_lobe :: proc(t: ^testing.T) {
 
 @(test)
 test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -107,7 +108,7 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&full)
+	defer framebuffer.destroy(&full)
 	quarter := render_pbr_anchor(
 		t,
 		&mesh,
@@ -119,7 +120,7 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&quarter)
+	defer framebuffer.destroy(&quarter)
 
 	differs := false
 	peak_index := 0
@@ -148,12 +149,12 @@ test_specular_factor_scales_dielectric :: proc(t: ^testing.T) {
 
 @(test)
 test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -175,7 +176,7 @@ test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&lit)
+	defer framebuffer.destroy(&lit)
 	dark := render_pbr_anchor(
 		t,
 		&mesh,
@@ -187,7 +188,7 @@ test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&dark)
+	defer framebuffer.destroy(&dark)
 
 	differs := false
 	peak_index := 0
@@ -215,12 +216,12 @@ test_ior_one_removes_dielectric_specular :: proc(t: ^testing.T) {
 
 @(test)
 test_sheen_adds_lobe :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -243,7 +244,7 @@ test_sheen_adds_lobe :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	sheen := render_pbr_anchor(
 		t,
 		&mesh,
@@ -255,7 +256,7 @@ test_sheen_adds_lobe :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&sheen)
+	defer framebuffer.destroy(&sheen)
 
 	differs := false
 	for i in 0 ..< len(plain.color) {
@@ -269,12 +270,12 @@ test_sheen_adds_lobe :: proc(t: ^testing.T) {
 
 @(test)
 test_unlit_ignores_lighting :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -303,7 +304,7 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&a_frame)
+	defer framebuffer.destroy(&a_frame)
 	b_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -315,7 +316,7 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&b_frame)
+	defer framebuffer.destroy(&b_frame)
 	c_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -327,7 +328,7 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&c_frame)
+	defer framebuffer.destroy(&c_frame)
 
 	same_ab := true
 	differs_ac := false
@@ -345,25 +346,25 @@ test_unlit_ignores_lighting :: proc(t: ^testing.T) {
 
 @(test)
 test_punctual_lights :: proc(t: ^testing.T) {
-	testing.expect_value(t, floor.punctual_attenuation(2, 0), f32(0.25))
-	testing.expect_value(t, floor.punctual_attenuation(7, 7), f32(0))
+	testing.expect_value(t, shade.punctual_attenuation(2, 0), f32(0.25))
+	testing.expect_value(t, shade.punctual_attenuation(7, 7), f32(0))
 	testing.expect_value(
 		t,
-		floor.spot_cone_falloff(1, f32(math.cos(0.25)), f32(math.cos(1.0))),
+		shade.spot_cone_falloff(1, f32(math.cos(0.25)), f32(math.cos(1.0))),
 		f32(1),
 	)
 	testing.expect_value(
 		t,
-		floor.spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
+		shade.spot_cone_falloff(f32(math.cos(1.0)), f32(math.cos(0.25)), f32(math.cos(1.0))),
 		f32(0),
 	)
 
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	plain_mat := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
@@ -382,7 +383,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 
 	dir_light := gltf.Light {
 		kind      = .Directional,
@@ -406,7 +407,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&dir_frame)
+	defer framebuffer.destroy(&dir_frame)
 
 	point_lights := [2]gltf.Light {
 		dir_light,
@@ -427,7 +428,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&point_frame)
+	defer framebuffer.destroy(&point_frame)
 
 	same_as_plain := true
 	differs_point := false
@@ -445,12 +446,12 @@ test_punctual_lights :: proc(t: ^testing.T) {
 
 @(test)
 test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	plain_mat := pbr.Material {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 0.25,
@@ -469,11 +470,11 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 
 	trans_tex, tex_ok := make_transmission_texture(&plain)
 	testing.expect(t, tex_ok, "transmission texture built")
-	defer tx.destroy(&trans_tex)
+	defer texture.destroy(&trans_tex)
 
 	trans_mat := plain_mat
 	trans_mat.transmission = 1
@@ -492,7 +493,7 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&trans)
+	defer framebuffer.destroy(&trans)
 
 	nil_textures := tiled.Pbr_Scene_Textures {
 		base = &base,
@@ -508,7 +509,7 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&guarded)
+	defer framebuffer.destroy(&guarded)
 
 	differs := false
 	same_as_plain := true
@@ -526,12 +527,12 @@ test_transmission_samples_opaque_pass :: proc(t: ^testing.T) {
 
 @(test)
 test_iridescence_changes_highlight :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -555,7 +556,7 @@ test_iridescence_changes_highlight :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	irid := render_pbr_anchor(
 		t,
 		&mesh,
@@ -567,7 +568,7 @@ test_iridescence_changes_highlight :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&irid)
+	defer framebuffer.destroy(&irid)
 
 	differs := false
 	for i in 0 ..< len(plain.color) {
@@ -581,12 +582,12 @@ test_iridescence_changes_highlight :: proc(t: ^testing.T) {
 
 @(test)
 test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
 	base := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&base)
+	defer texture.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &base,
 	}
@@ -598,7 +599,7 @@ test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
 	aniso_mat.anisotropy = 1
 
 	iso := render_pbr_anchor(t, &mesh, &textures, iso_mat, 64, 64, PBR_ANCHOR_CAMERA, false, .Pbr)
-	defer memory.framebuffer_destroy(&iso)
+	defer framebuffer.destroy(&iso)
 	aniso := render_pbr_anchor(
 		t,
 		&mesh,
@@ -610,7 +611,7 @@ test_anisotropy_changes_highlight :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&aniso)
+	defer framebuffer.destroy(&aniso)
 
 	differs := false
 	for i in 0 ..< len(iso.color) {

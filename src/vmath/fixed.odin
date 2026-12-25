@@ -3,7 +3,9 @@ package vmath
 import "core:simd"
 
 SUBPIXEL_BITS :: 4
+
 SUBPIXEL_SCALE :: i32(1) << SUBPIXEL_BITS
+
 SUBPIXEL_CENTER_OFFSET :: SUBPIXEL_SCALE / 2
 
 // Edge values and areas live two bits deeper than inputs: (2^4) * (2^4)

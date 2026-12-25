@@ -2,19 +2,20 @@ package render
 
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:assets/gltf"
-import "src:memory"
-import tex "src:memory/texture"
+import cameras "src:camera"
+import "src:framebuffer"
+import "src:gltf"
+import "src:material"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import tex "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 @(private = "file")
-make_deferred_test_mesh :: proc(allocator := context.allocator) -> assets.Mesh {
-	mesh := assets.Mesh {
+make_deferred_test_mesh :: proc(allocator := context.allocator) -> meshes.Mesh {
+	mesh := meshes.Mesh {
 		positions = make([dynamic]vmath.Vec3, 0, allocator),
 		normals   = make([dynamic]vmath.Vec3, 0, allocator),
 		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
@@ -55,36 +56,36 @@ make_deferred_test_mesh :: proc(allocator := context.allocator) -> assets.Mesh {
 render_deferred_case :: proc(
 	t: ^testing.T,
 	width, height: int,
-	mesh: ^assets.Mesh,
+	mesh: ^meshes.Mesh,
 	textures: ^tiled.Pbr_Scene_Textures,
-	shading: floor.Shading,
+	shading: shade.Shading,
 	deferred, hiz, hdr: bool,
-) -> memory.Framebuffer {
-	fb, fb_err := memory.framebuffer_init_ex(width, height, hdr)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
+) -> framebuffer.Framebuffer {
+	fb, fb_err := framebuffer.init_ex(width, height, hdr)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
 
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_deferred_shading = deferred
 	renderer.state.use_hierarchical_z = hiz
 
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0, 0, 3.5},
 	}
 	testing.expect(
 		t,
-		tiled.scene_tiled(&fb, mesh, textures, {}, camera, &renderer.state, true, shading),
+		tiled.draw_mesh(&fb, mesh, textures, {}, camera, &renderer.state, true, shading),
 		"tiled render succeeds",
 	)
 	if hdr {
-		memory.present_tonemap(&fb)
+		framebuffer.tonemap(&fb)
 	}
 	return fb
 }
 
 @(private = "file")
-expect_frames_identical :: proc(t: ^testing.T, a, b: ^memory.Framebuffer) {
+expect_frames_identical :: proc(t: ^testing.T, a, b: ^framebuffer.Framebuffer) {
 	testing.expect(t, slice.equal(a.color, b.color), "color is exact")
 	testing.expect(t, slice.equal(a.depth, b.depth), "depth is exact")
 }
@@ -92,7 +93,7 @@ expect_frames_identical :: proc(t: ^testing.T, a, b: ^memory.Framebuffer) {
 @(test)
 test_tiled_deferred_diffuse_matches_forward :: proc(t: ^testing.T) {
 	mesh := make_deferred_test_mesh()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	texture, texture_err := tex.init(
 		4,
 		4,
@@ -124,16 +125,16 @@ test_tiled_deferred_diffuse_matches_forward :: proc(t: ^testing.T) {
 	}
 
 	forward := render_deferred_case(t, 32, 32, &mesh, &textures, .Diffuse, false, false, false)
-	defer memory.framebuffer_destroy(&forward)
+	defer framebuffer.destroy(&forward)
 	deferred := render_deferred_case(t, 32, 32, &mesh, &textures, .Diffuse, true, false, false)
-	defer memory.framebuffer_destroy(&deferred)
+	defer framebuffer.destroy(&deferred)
 	expect_frames_identical(t, &forward, &deferred)
 }
 
 @(test)
 test_tiled_deferred_pbr_matches_forward :: proc(t: ^testing.T) {
 	mesh := make_deferred_test_mesh()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	base, base_err := tex.init(
 		4,
 		4,
@@ -196,16 +197,16 @@ test_tiled_deferred_pbr_matches_forward :: proc(t: ^testing.T) {
 	}
 
 	forward := render_deferred_case(t, 32, 32, &mesh, &textures, .Pbr, false, true, false)
-	defer memory.framebuffer_destroy(&forward)
+	defer framebuffer.destroy(&forward)
 	deferred := render_deferred_case(t, 32, 32, &mesh, &textures, .Pbr, true, true, false)
-	defer memory.framebuffer_destroy(&deferred)
+	defer framebuffer.destroy(&deferred)
 	expect_frames_identical(t, &forward, &deferred)
 }
 
 @(test)
 test_tiled_deferred_partial_edge_tiles_match_forward :: proc(t: ^testing.T) {
 	mesh := make_deferred_test_mesh()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	texture, texture_err := tex.init(1, 1, []u32{0xFFC08040}, .Tiled_4x4, .Srgb)
 	testing.expect_value(t, texture_err, tex.Error.None)
 	defer tex.destroy(&texture)
@@ -214,16 +215,16 @@ test_tiled_deferred_partial_edge_tiles_match_forward :: proc(t: ^testing.T) {
 	}
 
 	forward := render_deferred_case(t, 20, 20, &mesh, &textures, .Diffuse, false, false, false)
-	defer memory.framebuffer_destroy(&forward)
+	defer framebuffer.destroy(&forward)
 	deferred := render_deferred_case(t, 20, 20, &mesh, &textures, .Diffuse, true, false, false)
-	defer memory.framebuffer_destroy(&deferred)
+	defer framebuffer.destroy(&deferred)
 	expect_frames_identical(t, &forward, &deferred)
 }
 
 @(test)
 test_tiled_hdr_matches_forward_deferred :: proc(t: ^testing.T) {
 	mesh := make_deferred_test_mesh()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	base, base_err := tex.init(
 		4,
 		4,
@@ -286,19 +287,19 @@ test_tiled_hdr_matches_forward_deferred :: proc(t: ^testing.T) {
 	}
 
 	forward_hdr := render_deferred_case(t, 32, 32, &mesh, &textures, .Pbr, false, true, true)
-	defer memory.framebuffer_destroy(&forward_hdr)
+	defer framebuffer.destroy(&forward_hdr)
 	deferred_hdr := render_deferred_case(t, 32, 32, &mesh, &textures, .Pbr, true, true, true)
-	defer memory.framebuffer_destroy(&deferred_hdr)
+	defer framebuffer.destroy(&deferred_hdr)
 	expect_frames_identical(t, &forward_hdr, &deferred_hdr)
 
 	plain := render_deferred_case(t, 32, 32, &mesh, &textures, .Pbr, false, true, false)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	testing.expect(t, !slice.equal(plain.color, forward_hdr.color), "HDR path changes output")
 }
 
 @(private = "file")
-make_shadow_quad :: proc(center: vmath.Vec3, half_w, half_h: f32) -> assets.Mesh {
-	mesh := assets.Mesh {
+make_shadow_quad :: proc(center: vmath.Vec3, half_w, half_h: f32) -> meshes.Mesh {
+	mesh := meshes.Mesh {
 		positions = make([dynamic]vmath.Vec3, 0, context.allocator),
 		normals   = make([dynamic]vmath.Vec3, 0, context.allocator),
 		uvs       = make([dynamic]vmath.Vec2, 0, context.allocator),
@@ -334,9 +335,9 @@ make_shadow_quad :: proc(center: vmath.Vec3, half_w, half_h: f32) -> assets.Mesh
 @(test)
 test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 	receiver := make_shadow_quad({0, 0, 0}, 1.5, 1.5)
-	defer assets.mesh_destroy(&receiver)
+	defer meshes.destroy(&receiver)
 	occluder := make_shadow_quad({0.5, 0.75, 1.0}, 0.5, 0.5)
-	defer assets.mesh_destroy(&occluder)
+	defer meshes.destroy(&occluder)
 
 	texture, texture_err := tex.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	testing.expect_value(t, texture_err, tex.Error.None)
@@ -345,21 +346,21 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 		base = &texture,
 	}
 
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_deferred_shading = false
 	renderer.state.use_hierarchical_z = false
 
-	fb, fb_err := memory.framebuffer_init(32, 32)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
+	fb, fb_err := framebuffer.init(32, 32)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
 
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0, 0, 3.5},
 	}
 
-	darkest_red_near :: proc(fb: ^memory.Framebuffer) -> int {
+	darkest_red_near :: proc(fb: ^framebuffer.Framebuffer) -> int {
 		darkest := 256
 		for py in 16 ..< 21 {
 			for px in 17 ..< 22 {
@@ -373,7 +374,7 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 	// Receiver alone: its shadow map contains only itself.
 	testing.expect(
 		t,
-		tiled.scene_tiled(&fb, &receiver, &textures, {}, camera, &renderer.state, true, .Diffuse),
+		tiled.draw_mesh(&fb, &receiver, &textures, {}, camera, &renderer.state, true, .Diffuse),
 		"receiver-only render succeeds",
 	)
 	lit_red := darkest_red_near(&fb)
@@ -386,12 +387,12 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 	append(&subs, gltf.Submesh{mesh = receiver})
 	testing.expect(
 		t,
-		tiled.shadow_map_tiled_multi(&renderer.state, tiled.scene_light_view_projection(), &subs),
+		tiled.shadow_map_submeshes(&renderer.state, tiled.scene_light_view_projection(), &subs),
 		"multi shadow render succeeds",
 	)
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&fb,
 			&receiver,
 			&textures,
@@ -415,9 +416,9 @@ test_tiled_shadow_map_multi_occludes_across_submeshes :: proc(t: ^testing.T) {
 @(test)
 test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 	receiver := make_shadow_quad({0, 0, 0}, 1.5, 1.5)
-	defer assets.mesh_destroy(&receiver)
+	defer meshes.destroy(&receiver)
 	occluder := make_shadow_quad({0.5, 5, 1.0}, 0.5, 0.5)
-	defer assets.mesh_destroy(&occluder)
+	defer meshes.destroy(&occluder)
 
 	texture, texture_err := tex.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	testing.expect_value(t, texture_err, tex.Error.None)
@@ -426,21 +427,21 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 		base = &texture,
 	}
 
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_deferred_shading = false
 	renderer.state.use_hierarchical_z = false
 
-	fb, fb_err := memory.framebuffer_init(32, 32)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
+	fb, fb_err := framebuffer.init(32, 32)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
 
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0, 0, 3.5},
 	}
 
-	darkest_red_near :: proc(fb: ^memory.Framebuffer) -> int {
+	darkest_red_near :: proc(fb: ^framebuffer.Framebuffer) -> int {
 		darkest := 256
 		for py in 16 ..< 21 {
 			for px in 17 ..< 22 {
@@ -458,15 +459,15 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 
 	render_receiver :: proc(
 		t: ^testing.T,
-		fb: ^memory.Framebuffer,
-		receiver: ^assets.Mesh,
+		fb: ^framebuffer.Framebuffer,
+		receiver: ^meshes.Mesh,
 		textures: ^tiled.Pbr_Scene_Textures,
-		cam: camera.FREE_LOOK_CAMERA,
-		state: ^tiled.Tile_Render_State,
+		cam: cameras.Camera,
+		state: ^tiled.State,
 	) {
 		testing.expect(
 			t,
-			tiled.scene_tiled(
+			tiled.draw_mesh(
 				fb,
 				receiver,
 				textures,
@@ -487,7 +488,7 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 
 	testing.expect(
 		t,
-		tiled.shadow_map_tiled_multi(&renderer.state, tiled.scene_light_view_projection(), &subs),
+		tiled.shadow_map_submeshes(&renderer.state, tiled.scene_light_view_projection(), &subs),
 		"initial multi shadow render succeeds",
 	)
 	render_receiver(t, &fb, &receiver, &textures, camera, &renderer.state)
@@ -500,7 +501,7 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 
 	testing.expect(
 		t,
-		tiled.shadow_map_tiled_multi(&renderer.state, tiled.scene_light_view_projection(), &subs),
+		tiled.shadow_map_submeshes(&renderer.state, tiled.scene_light_view_projection(), &subs),
 		"refreshed multi shadow render succeeds",
 	)
 	render_receiver(t, &fb, &receiver, &textures, camera, &renderer.state)
@@ -511,9 +512,9 @@ test_tiled_shadow_map_refresh_picks_up_moved_geometry :: proc(t: ^testing.T) {
 @(test)
 test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 	receiver := make_shadow_quad({0, 0, 0}, 1.5, 1.5)
-	defer assets.mesh_destroy(&receiver)
+	defer meshes.destroy(&receiver)
 	occluder := make_shadow_quad({0.5, 0.75, 1.0}, 0.5, 0.5)
-	defer assets.mesh_destroy(&occluder)
+	defer meshes.destroy(&occluder)
 	// Back-facing winding only.
 	occluder.indices[0] = 0
 	occluder.indices[1] = 2
@@ -529,20 +530,20 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 		base = &texture,
 	}
 
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_deferred_shading = false
 	renderer.state.use_hierarchical_z = false
 
-	fb, fb_err := memory.framebuffer_init(32, 32)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
-	camera := camera.FREE_LOOK_CAMERA {
+	fb, fb_err := framebuffer.init(32, 32)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	camera := cameras.Camera {
 		position = {0, 0, 3.5},
 	}
 
-	darkest_red_near :: proc(fb: ^memory.Framebuffer) -> int {
+	darkest_red_near :: proc(fb: ^framebuffer.Framebuffer) -> int {
 		darkest := 256
 		for py in 16 ..< 21 {
 			for px in 17 ..< 22 {
@@ -555,11 +556,11 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 
 	measure :: proc(
 		t: ^testing.T,
-		fb: ^memory.Framebuffer,
-		occluder, receiver: ^assets.Mesh,
+		fb: ^framebuffer.Framebuffer,
+		occluder, receiver: ^meshes.Mesh,
 		textures: ^tiled.Pbr_Scene_Textures,
-		cam: camera.FREE_LOOK_CAMERA,
-		renderer: ^tiled.Tile_Renderer,
+		cam: cameras.Camera,
+		renderer: ^tiled.Renderer,
 		double_sided: bool,
 	) -> int {
 		subs := make([dynamic]gltf.Submesh, 0, context.allocator)
@@ -568,7 +569,7 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 			&subs,
 			gltf.Submesh {
 				mesh = occluder^,
-				material = assets.Loaded_Pbr_Material {
+				material = material.Loaded {
 					factors = pbr.Material{double_sided = double_sided},
 				},
 			},
@@ -576,7 +577,7 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 		append(&subs, gltf.Submesh{mesh = receiver^})
 		testing.expect(
 			t,
-			tiled.shadow_map_tiled_multi(
+			tiled.shadow_map_submeshes(
 				&renderer.state,
 				tiled.scene_light_view_projection(),
 				&subs,
@@ -585,7 +586,7 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 		)
 		testing.expect(
 			t,
-			tiled.scene_tiled(
+			tiled.draw_mesh(
 				fb,
 				receiver,
 				textures,

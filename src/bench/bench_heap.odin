@@ -1,14 +1,14 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:math/rand"
 import "core:slice"
 import "core:time"
-import "src:assets"
-import "src:memory"
-import tex "src:memory/texture"
-import "src:render/camera"
-import "src:render/tiled"
+import cameras "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
+import tex "src:texture"
+import "src:tiled"
 
 make_compact_heap_chain :: proc(count: int, seed: u64) -> []Heap_Node {
 	nodes := make([]Heap_Node, count, context.allocator)
@@ -67,6 +67,7 @@ scan_heap_chain_scattered :: proc(nodes: [dynamic]^Heap_Node, repetitions: int) 
 }
 
 HEAP_CHURN_SIZES :: [5]int{32, 64, 256, 1024, 4096}
+
 HEAP_CHURN_BLOCKS :: 2048
 
 heap_churn_append_block :: proc(gen: rand.Generator, ballast: ^[dynamic][]u8, live_bytes: ^int) {
@@ -180,19 +181,19 @@ report_heap_paired :: proc(label: string, times_in: [HEAP_SAMPLES]u64) -> u64 {
 }
 
 Aging_Renderer :: struct {
-	fb:       memory.Framebuffer,
-	renderer: tiled.Tile_Renderer,
+	fb:       framebuffer.Framebuffer,
+	renderer: tiled.Renderer,
 }
 
 aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool {
-	fb, fb_err := memory.framebuffer_init(width, height)
+	fb, fb_err := framebuffer.init(width, height)
 	if fb_err != .None {
 		return false
 	}
 
 	aging.fb = fb
-	if !tiled.tile_renderer_init(&aging.renderer, 4) {
-		memory.framebuffer_destroy(&aging.fb)
+	if !tiled.renderer_init(&aging.renderer, 4) {
+		framebuffer.destroy(&aging.fb)
 		return false
 	}
 
@@ -202,17 +203,17 @@ aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool 
 }
 
 aging_renderer_destroy :: proc(aging: ^Aging_Renderer) {
-	tiled.tile_renderer_destroy(&aging.renderer)
-	memory.framebuffer_destroy(&aging.fb)
+	tiled.renderer_destroy(&aging.renderer)
+	framebuffer.destroy(&aging.fb)
 }
 
 aging_render :: proc(
 	aging: ^Aging_Renderer,
-	mesh: ^assets.Mesh,
+	mesh: ^meshes.Mesh,
 	textures: ^tiled.Pbr_Scene_Textures,
-	cam: camera.FREE_LOOK_CAMERA,
+	cam: cameras.Camera,
 ) -> bool {
-	return tiled.scene_tiled(
+	return tiled.draw_mesh(
 		&aging.fb,
 		mesh,
 		textures,
@@ -278,13 +279,13 @@ run_heap_aging :: proc(args: []string) {
 		HEAP_SAMPLES,
 	)
 
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
 	if mesh_err != .None {
 		bench_fail("could not load bundled clipping sphere OBJ")
 	}
 
-	defer assets.mesh_destroy(&mesh)
-	camera := camera.FREE_LOOK_CAMERA {
+	defer meshes.destroy(&mesh)
+	camera := cameras.Camera {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,

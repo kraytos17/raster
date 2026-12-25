@@ -1,12 +1,16 @@
 package raster
 
 import cm "core:math"
-import "src:memory"
+import "src:framebuffer"
 
 HIZ_LEVEL_COUNT :: 5
+
 HIZ_NODE_COUNT :: 341
+
 HIZ_LEVEL_OFFSETS :: [HIZ_LEVEL_COUNT]int{0, 256, 320, 336, 340}
+
 HIZ_DEPTH_EPSILON :: f32(1.1920928955078125e-7)
+
 HIZ_EMPTY_MIN :: f32(1e30)
 
 // A fixed 16x16 reverse-Z minimum-depth pyramid. Level 0 contains leaves;
@@ -27,8 +31,8 @@ depth_hierarchy_build :: proc(
 ) {
 	hiz^ = {}
 	hiz.region = region
-	for local_y in 0 ..< memory.TILE_SIZE {
-		for local_x in 0 ..< memory.TILE_SIZE {
+	for local_y in 0 ..< framebuffer.TILE_SIZE {
+		for local_x in 0 ..< framebuffer.TILE_SIZE {
 			x := region.min_x + local_x
 			y := region.min_y + local_y
 			value: f32
@@ -41,13 +45,13 @@ depth_hierarchy_build :: proc(
 					}
 				}
 			}
-			hiz.min_depth[local_y * memory.TILE_SIZE + local_x] = value
+			hiz.min_depth[local_y * framebuffer.TILE_SIZE + local_x] = value
 		}
 	}
 
 	level_offsets := HIZ_LEVEL_OFFSETS
 	for level in 1 ..< HIZ_LEVEL_COUNT {
-		parent_width := memory.TILE_SIZE >> uint(level)
+		parent_width := framebuffer.TILE_SIZE >> uint(level)
 		child_width := parent_width * 2
 		child_offset := level_offsets[level - 1]
 		parent_offset := level_offsets[level]
@@ -83,7 +87,7 @@ depth_hierarchy_update_pixel :: proc(hiz: ^HiZ_Pyramid, x, y: int, z: f32) {
 
 	local_x := x - hiz.region.min_x
 	local_y := y - hiz.region.min_y
-	leaf_index := local_y * memory.TILE_SIZE + local_x
+	leaf_index := local_y * framebuffer.TILE_SIZE + local_x
 	if z <= hiz.min_depth[leaf_index] {
 		return
 	}
@@ -91,7 +95,7 @@ depth_hierarchy_update_pixel :: proc(hiz: ^HiZ_Pyramid, x, y: int, z: f32) {
 	hiz.min_depth[leaf_index] = z
 	level_offsets := HIZ_LEVEL_OFFSETS
 	for level in 1 ..< HIZ_LEVEL_COUNT {
-		parent_width := memory.TILE_SIZE >> uint(level)
+		parent_width := framebuffer.TILE_SIZE >> uint(level)
 		child_width := parent_width * 2
 		child_offset := level_offsets[level - 1]
 		parent_offset := level_offsets[level]
@@ -142,7 +146,7 @@ depth_hierarchy_min_rect :: proc(
 		x := lx0
 		row_size := 0
 		for x < lx1 {
-			bound := memory.TILE_SIZE
+			bound := framebuffer.TILE_SIZE
 			if x != 0 {
 				bound = min(bound, x & -x)
 			}
@@ -158,7 +162,7 @@ depth_hierarchy_min_rect :: proc(
 				level += 1
 			}
 
-			level_width := memory.TILE_SIZE >> uint(level)
+			level_width := framebuffer.TILE_SIZE >> uint(level)
 			node_index := level_offsets[level] + (y / size) * level_width + x / size
 			minimum = min(minimum, hiz.min_depth[node_index])
 			// Advance by the smallest node so no column skips rows.

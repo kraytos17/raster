@@ -3,7 +3,9 @@ package vmath
 import cm "core:math"
 
 Vec2 :: distinct [2]f32
+
 Vec3 :: distinct [3]f32
+
 Vec4 :: distinct [4]f32
 
 dot :: proc {

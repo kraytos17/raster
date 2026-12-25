@@ -1,7 +1,7 @@
 package raster
 
 import "base:intrinsics"
-import simd "core:simd"
+import "core:simd"
 
 // Half-open pixel region restricting the quad walk. Tiles partition the
 // framebuffer into disjoint regions so workers never share a pixel; the

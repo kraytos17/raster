@@ -1,15 +1,16 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:slice"
 import "core:time"
-import "src:assets"
-import "src:memory"
-import tex "src:memory/texture"
+import cameras "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
 import "src:raster"
 import "src:render"
-import "src:render/camera"
-import "src:render/floor"
+import "src:shade"
+import shadows "src:shadow"
+import textures "src:texture"
 
 run_shade_only :: proc(args: []string) {
 	columns := parse_extent(args, 2, 224)
@@ -17,38 +18,38 @@ run_shade_only :: proc(args: []string) {
 	height := parse_extent(args, 4, 480)
 	repetitions := max(parse_extent(args, 5, 11), 3)
 	checker := make_checker_4k(context.temp_allocator)
-	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
+	texture, tex_err := textures.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
 		bench_fail("shade-only texture build failed")
 	}
 
-	defer tex.destroy(&texture)
-	mesh := assets.make_grid_mesh(columns, columns, 30, -0.5, -90, 8)
-	defer assets.mesh_destroy(&mesh)
-	camera := camera.FREE_LOOK_CAMERA {
+	defer textures.destroy(&texture)
+	mesh := meshes.make_grid(columns, columns, 30, -0.5, -90, 8)
+	defer meshes.destroy(&mesh)
+	camera := cameras.Camera {
 		position = {0, 6, 6},
 		yaw      = 0,
 		pitch    = -0.19,
 	}
 
-	fb, fb_err := memory.framebuffer_init(width, height)
+	fb, fb_err := framebuffer.init(width, height)
 	if fb_err != .None {
 		bench_fail("shade-only framebuffer build failed")
 	}
 
-	defer memory.framebuffer_destroy(&fb)
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	defer framebuffer.destroy(&fb)
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 
 	render_once :: proc(
-		fb: ^memory.Framebuffer,
-		mesh: ^assets.Mesh,
-		texture: ^tex.Texture2D,
-		cam: camera.FREE_LOOK_CAMERA,
-		shadow: ^floor.Shadow_Map,
-		prepared: ^[dynamic]floor.Prepared_Triangle,
+		fb: ^framebuffer.Framebuffer,
+		mesh: ^meshes.Mesh,
+		texture: ^textures.Texture,
+		cam: cameras.Camera,
+		shadow: ^shadows.Map,
+		prepared: ^[dynamic]shade.Prepared_Triangle,
 	) -> bool {
 		return render.scene_diffuse(fb, mesh, texture, cam, shadow, prepared, true)
 	}
@@ -205,7 +206,9 @@ run_raster_stages :: proc(args: []string) {
 }
 
 HEAP_SCAN_REPS :: 16
+
 HEAP_WARMUPS :: 2
+
 HEAP_SAMPLES :: 9
 
 Heap_Node :: struct {

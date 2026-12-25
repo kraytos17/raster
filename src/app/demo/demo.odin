@@ -1,0 +1,359 @@
+package demo
+
+// The interactive showcase behind --demo: an orbit viewer over every model, with
+// scenery, debug views and an on-screen overlay.
+
+import "core:fmt"
+import "src:app/cli"
+import "src:app/scene"
+import backdrops "src:backdrop"
+import "src:framebuffer"
+import "src:resolution"
+import "src:tiled"
+import "vendor:sdl3"
+
+// Idle time before the model starts turning on its own.
+@(private = "file")
+TURNTABLE_DELAY_NS :: 5_000_000_000
+
+@(private = "file")
+TURNTABLE_RATE :: 0.28 // radians per second
+
+// The frame rate moving frames are sized for: below the window's 60, for a
+// sharper picture.
+@(private = "file")
+DEMO_TARGET_FPS :: 40
+
+// How long the view has to rest before it is redrawn at its best.
+@(private = "file")
+REST_DELAY_NS :: 180_000_000
+
+@(private)
+HISTORY_FRAMES :: 120
+
+@(private)
+Settings :: struct {
+	view:         View_Mode,
+	backdrop:     backdrops.Style,
+	floor:        bool,
+	soft_shadows: bool,
+	environment:  bool, // image-based lighting
+	antialias:    bool,
+	supersample:  bool,
+	turntable:    bool,
+	paused:       bool,
+	overlay:      bool,
+	help:         bool,
+	fullscreen:   bool,
+}
+
+@(private)
+State :: struct {
+	window:        ^sdl3.Window,
+	renderer:      ^sdl3.Renderer,
+	texture:       ^sdl3.Texture,
+	texture_size:  [2]int,
+	tiles:         ^tiled.Renderer,
+	options:       cli.Options,
+	models:        [dynamic]string,
+	index:         int,
+	model:         ^Model, // on the heap: the renderer points into it
+	fb, samples:   framebuffer.Framebuffer,
+	orbit:         Orbit,
+	settings:      Settings,
+	scaler:        resolution.Scaler,
+	anim_time:     f32,
+	anim_index:    int,
+	anim_count:    int,
+	running:       bool,
+	dirty:         bool, // the frame on screen is out of date
+	supersampled:  bool, // the frame on screen
+	moving:        bool, // the frame on screen was drawn on the move
+	frame_ms:      f32, // cost of the frame on screen
+	history:       [HISTORY_FRAMES]f32,
+	history_next:  int,
+	now_ns:        u64,
+	input_ns:      u64, // last interaction
+	changed_ns:    u64, // last time the image moved
+	loaded_ns:     u64,
+	toast:         [160]u8,
+	toast_length:  int,
+	toast_until:   u64,
+	wanted_model:  int, // index to switch to, or -1
+	dropped:       bool, // wanted_model was added for this switch
+	screenshot:    bool,
+}
+
+@(private)
+toast :: proc(d: ^State, format: string, args: ..any) {
+	text := fmt.bprintf(d.toast[:], format, ..args)
+	d.toast_length = len(text)
+	// Not now_ns: a load can have run since the loop read it.
+	d.toast_until = sdl3.GetTicksNS() + 2_200_000_000
+}
+
+// Loads models[index] in place of the current one, which stays on failure.
+@(private = "file")
+switch_model :: proc(d: ^State, index: int) -> bool {
+	// Say what is happening: loading can take a moment.
+	toast(d, "loading %s ...", model_name(d.models[index]))
+	present(d)
+
+	next := new(Model)
+	ok := model_load(next, d.options, d.models[index], d.tiles)
+	if ok {
+		model_destroy(d.model)
+		free(d.model)
+		d.model = next
+		d.index = index
+		aspect := f32(d.fb.width) / f32(d.fb.height)
+		d.orbit = orbit_init(d.model.ground.center, d.model.ground.radius, aspect)
+		d.anim_time, d.anim_index, d.anim_count = 0, 0, 0
+		d.toast_length = 0
+		d.loaded_ns = sdl3.GetTicksNS()
+		// The variant argument names a variant of the first model only.
+		d.options.variant_arg = ""
+	} else {
+		free(next)
+		toast(d, "could not load %s", model_name(d.models[index]))
+	}
+	if d.model.draws > 0 {
+		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
+	}
+	d.input_ns = sdl3.GetTicksNS()
+	d.dirty = true
+	return ok
+}
+
+// Loads the first model that works, starting at d.index.
+@(private = "file")
+load_first :: proc(d: ^State) -> bool {
+	for offset in 0 ..< len(d.models) {
+		if switch_model(d, (d.index + offset) % len(d.models)) {
+			return true
+		}
+		// An explicit request that fails is an error, not a cue to show another.
+		if d.options.gltf_path != "" {
+			break
+		}
+	}
+	return false
+}
+
+// Redraws the frame if anything it shows has changed.
+@(private = "file")
+update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
+	animating := d.anim_count > 0 && !d.settings.paused
+	if moving || animating {
+		d.changed_ns = d.now_ns
+	}
+	resting := !moving && !animating && d.now_ns - d.changed_ns >= REST_DELAY_NS
+	shaded := d.settings.view == .Final || d.settings.view == .Clay
+	// The debug views are cheap enough to draw at full size all the time.
+	width, height := resolution.extent(
+		&d.scaler,
+		d.fb.width,
+		d.fb.height,
+		resting || !shaded,
+	)
+	supersample :=
+		d.settings.supersample &&
+		shaded &&
+		resting &&
+		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
+
+	stale := d.dirty || moving || animating
+	if resting {
+		stale ||= d.texture_size != {width, height} || d.supersampled != supersample
+	}
+	if !stale {
+		return {}
+	}
+
+	start := sdl3.GetTicksNS()
+	frame, failure := render_frame(d, width, height, supersample)
+	if failure.what != "" {
+		return failure
+	}
+	if d.texture_size != {width, height} {
+		sdl3.DestroyTexture(d.texture)
+		d.texture = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
+		if d.texture == nil {
+			return {what = "texture creation failed"}
+		}
+		sdl3.SetTextureScaleMode(d.texture, .LINEAR)
+		d.texture_size = {width, height}
+	}
+	sdl3.UpdateTexture(d.texture, nil, raw_data(frame.color), i32(width * 4))
+
+	d.frame_ms = f32(f64(sdl3.GetTicksNS() - start) * 1e-6)
+	if !resting {
+		if shaded {
+			resolution.record(&d.scaler, f64(d.frame_ms))
+		}
+		d.history[d.history_next] = d.frame_ms
+		d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+	}
+	d.supersampled = supersample
+	d.moving = !resting
+	d.dirty = false
+	return {}
+}
+
+@(private = "file")
+present :: proc(d: ^State) {
+	sdl3.SetRenderDrawColor(d.renderer, 0x0E, 0x10, 0x14, 0xFF)
+	sdl3.RenderClear(d.renderer)
+	if d.texture != nil {
+		sdl3.RenderTexture(d.renderer, d.texture, nil, nil)
+	}
+	draw_overlay(d)
+	sdl3.RenderPresent(d.renderer)
+}
+
+// The showcase window. False, with the reason printed, when it could not start
+// or stopped because of a failure.
+
+run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
+	d := new(State)
+	d^ = {
+		model = new(Model),
+		tiles = tiles,
+		options = options,
+		running = true,
+		wanted_model = -1,
+		settings = {
+			floor = true,
+			soft_shadows = !options.hard_shadows,
+			environment = true,
+			antialias = !options.no_antialias,
+			supersample = true,
+			turntable = true,
+			overlay = true,
+		},
+	}
+	defer {
+		model_destroy(d.model)
+		free(d.model)
+		for path in d.models {
+			delete(path)
+		}
+		delete(d.models)
+		framebuffer.destroy(&d.fb)
+		framebuffer.destroy(&d.samples)
+		free(d)
+	}
+
+	list_models(&d.models)
+	if options.gltf_path != "" {
+		found := false
+		for path, i in d.models {
+			if path == options.gltf_path {
+				d.index, found = i, true
+			}
+		}
+		if !found {
+			d.index = len(d.models)
+			append(&d.models, fmt.aprint(options.gltf_path))
+		}
+	}
+	if len(d.models) == 0 {
+		fmt.eprintln("raster-odin: no models in assets/models; run `just fetch-models`")
+		return false
+	}
+
+	if !sdl3.Init({.VIDEO}) {
+		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
+		return false
+	}
+	defer sdl3.Quit()
+	if !sdl3.CreateWindowAndRenderer(
+		"raster-odin demo",
+		i32(options.width),
+		i32(options.height),
+		{.RESIZABLE},
+		&d.window,
+		&d.renderer,
+	) {
+		fmt.eprintln("window/renderer creation failed:", sdl3.GetError())
+		return false
+	}
+	defer sdl3.DestroyWindow(d.window)
+	defer sdl3.DestroyRenderer(d.renderer)
+	defer sdl3.DestroyTexture(d.texture)
+	// Paces the loop while nothing needs rendering.
+	sdl3.SetRenderVSync(d.renderer, 1)
+
+	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
+	if fb_err != .None {
+		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
+		return false
+	}
+	d.fb = fb
+	d.scaler = resolution.init(DEMO_TARGET_FPS, !options.fixed_size)
+	d.now_ns = sdl3.GetTicksNS()
+	if !load_first(d) {
+		return false
+	}
+
+	presented := 0
+	previous_ns := sdl3.GetTicksNS()
+	for d.running {
+		if options.frame_limit > 0 && presented >= options.frame_limit {
+			break
+		}
+		d.now_ns = sdl3.GetTicksNS()
+		dt := clamp(f32(f64(d.now_ns - previous_ns) * 1e-9), 0, scene.MAX_FRAME_DT)
+		previous_ns = d.now_ns
+
+		event: sdl3.Event
+		for sdl3.PollEvent(&event) {
+			handle_event(d, event)
+		}
+
+		width, height: i32
+		if sdl3.GetWindowSizeInPixels(d.window, &width, &height) &&
+		   min(width, height) > 0 &&
+		   (int(width) != d.fb.width || int(height) != d.fb.height) {
+			resize_err := framebuffer.set_size(&d.fb, int(width), int(height))
+			if resize_err != .None {
+				fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
+				return false
+			}
+			d.scaler.sample_count = 0
+			d.dirty = true
+		}
+
+		if d.wanted_model >= 0 {
+			// A file that turns out not to load leaves the list again.
+			if !switch_model(d, d.wanted_model) && d.dropped {
+				delete(pop(&d.models))
+			}
+			d.wanted_model, d.dropped = -1, false
+			previous_ns = sdl3.GetTicksNS()
+		}
+
+		if d.settings.turntable && d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
+			orbit_rotate(&d.orbit, TURNTABLE_RATE * dt, 0)
+		}
+		moving := orbit_step(&d.orbit, dt)
+		if d.anim_count > 0 && !d.settings.paused {
+			d.anim_time += dt
+		}
+
+		if d.screenshot {
+			d.screenshot = false
+			screenshot(d)
+		}
+		if failure := update_frame(d, moving); failure.what != "" {
+			scene.report(failure)
+			return false
+		}
+		present(d)
+		presented += 1
+		free_all(context.temp_allocator)
+	}
+
+	fmt.printfln("raster-odin: presented %d frames", presented)
+	return true
+}

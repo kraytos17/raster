@@ -1,4 +1,4 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:hash"
@@ -6,40 +6,46 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 import "core:time"
-import "src:assets"
-import "src:assets/gltf"
-import "src:memory"
-import "src:memory/texture"
-import "src:presenter"
+import cameras "src:camera"
+import environments "src:environment"
+import executors "src:executor"
+import "src:framebuffer"
+import "src:gltf"
+import meshes "src:mesh"
 import "src:render"
-import cam "src:render/camera"
-import "src:render/tiled"
+import "src:targa"
+import "src:term/cells"
+import "src:term/iterm2"
+import "src:term/kitty"
+import sixels "src:term/sixel"
+import "src:texture"
+import "src:tiled"
 
 // The app's frame path (HDR framebuffer, PBR, tonemap), headless.
 @(private = "file")
 App_Bench_Scene :: struct {
 	use_gltf:     bool,
-	mesh:         assets.Mesh,
-	tex:          texture.Texture2D,
+	mesh:         meshes.Mesh,
+	tex:          texture.Texture,
 	submeshes:    [dynamic]gltf.Submesh,
-	white:        texture.Texture2D,
+	white:        texture.Texture,
 	lights:       [dynamic]gltf.Light,
-	environment:  assets.Ibl_Environment,
+	environment:  environments.Ibl,
 	soft_shadows: bool,
-	renderer:     tiled.Tile_Renderer,
-	camera:       cam.FREE_LOOK_CAMERA,
+	renderer:     tiled.Renderer,
+	camera:       cameras.Camera,
 }
 
 @(private = "file")
 app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, workers: int) {
 	scene.use_gltf = path != "obj"
 	scene.soft_shadows = bench_soft_shadows_enabled()
-	if !tiled.tile_renderer_init(&scene.renderer, workers) {
+	if !tiled.renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
 	if !scene.use_gltf {
-		mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-		image, image_err := assets.load_tga("assets/textures/pbr_base.tga")
+		mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+		image, image_err := targa.load("assets/textures/pbr_base.tga")
 		if mesh_err != .None || image_err != .None {
 			bench_fail("could not load bundled sphere scene")
 		}
@@ -51,7 +57,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		}
 
 		scene.mesh, scene.tex = mesh, tex
-		if !render.obj_scene_prepare(&scene.renderer, &scene.mesh, scene.soft_shadows) {
+		if !render.obj_prepare(&scene.renderer, &scene.mesh, scene.soft_shadows) {
 			bench_fail("shadow map setup failed")
 		}
 		scene.camera = {
@@ -69,14 +75,14 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		bench_fail(fmt.tprintf("could not load %s: %v", path, load_err))
 	}
 
-	environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
+	environment, environment_err := environments.load(render.ENVIRONMENT_PATH)
 	if environment_err != .None {
 		bench_fail(fmt.tprintf("could not load %s: %v", render.ENVIRONMENT_PATH, environment_err))
 	}
 
 	scene.environment = environment
 	scene.submeshes, scene.white = submeshes, white
-	if !render.gltf_scene_shadows(
+	if !render.gltf_shadows(
 		&scene.renderer,
 		&scene.submeshes,
 		scene.lights[:],
@@ -85,7 +91,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		bench_fail("shadow map setup failed")
 	}
 	if authored.fov_y > 0 {
-		scene.camera = cam.free_look_camera_from_forward(
+		scene.camera = cameras.from_forward(
 			authored.position,
 			authored.forward,
 			authored.fov_y,
@@ -93,35 +99,35 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 			authored.far,
 		)
 	} else {
-		scene.camera = render.gltf_scene_framed_camera(&scene.submeshes, aspect)
+		scene.camera = render.frame_gltf(&scene.submeshes, aspect)
 	}
 }
 
 @(private = "file")
 app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 	if scene.use_gltf {
-		gltf.destroy_submeshes(&scene.submeshes)
+		gltf.destroy(&scene.submeshes)
 		texture.destroy(&scene.white)
-		assets.ibl_environment_destroy(&scene.environment)
+		environments.destroy_ibl(&scene.environment)
 	} else {
-		assets.mesh_destroy(&scene.mesh)
+		meshes.destroy(&scene.mesh)
 		texture.destroy(&scene.tex)
 	}
 
 	delete(scene.lights)
-	tiled.tile_renderer_destroy(&scene.renderer)
+	tiled.renderer_destroy(&scene.renderer)
 }
 
 @(private = "file")
 app_scene_draw :: proc(
 	scene: ^App_Bench_Scene,
-	fb: ^memory.Framebuffer,
+	fb: ^framebuffer.Framebuffer,
 	anim_time: f32,
 	timings: ^render.Frame_Timings,
 ) {
 	ok: bool
 	if scene.use_gltf {
-		_, ok = render.render_gltf_frame(
+		_, ok = render.gltf_frame(
 			fb,
 			{
 				submeshes = &scene.submeshes,
@@ -138,7 +144,7 @@ app_scene_draw :: proc(
 		)
 	} else {
 		start := time.tick_now()
-		ok = render.render_obj_frame(fb, &scene.mesh, &scene.tex, &scene.renderer, scene.camera)
+		ok = render.obj_frame(fb, &scene.mesh, &scene.tex, &scene.renderer, scene.camera)
 		timings.draw_ms = time.duration_milliseconds(time.tick_since(start))
 	}
 	if !ok {
@@ -169,12 +175,12 @@ run_frame :: proc(args: []string) {
 	scene: App_Bench_Scene
 	app_scene_load(&scene, path, f32(width) / f32(height), workers)
 	defer app_scene_destroy(&scene)
-	fb, fb_err := memory.framebuffer_init_ex(width, height, true)
+	fb, fb_err := framebuffer.init_ex(width, height, true)
 	if fb_err != .None {
 		bench_fail("framebuffer setup failed")
 	}
 
-	defer memory.framebuffer_destroy(&fb)
+	defer framebuffer.destroy(&fb)
 
 	Stage :: enum {
 		Total,
@@ -196,9 +202,9 @@ run_frame :: proc(args: []string) {
 
 	// With RASTER_SSAA the frame is drawn at twice the size and averaged down.
 	supersample := bench_supersample_enabled()
-	samples_fb: memory.Framebuffer
-	defer memory.framebuffer_destroy(&samples_fb)
-	if supersample && memory.framebuffer_fit_samples(&samples_fb, width, height) != .None {
+	samples_fb: framebuffer.Framebuffer
+	defer framebuffer.destroy(&samples_fb)
+	if supersample && framebuffer.fit_samples(&samples_fb, width, height) != .None {
 		bench_fail("supersampling setup failed")
 	}
 
@@ -212,15 +218,15 @@ run_frame :: proc(args: []string) {
 		app_scene_draw(&scene, target, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
 		if supersample {
-			tiled.present_supersampled_tiled(target, fb.color, &scene.renderer)
+			tiled.supersample(target, fb.color, &scene.renderer)
 		} else {
-			tiled.present_tonemap_tiled(&fb, &scene.renderer)
+			tiled.tonemap(&fb, &scene.renderer)
 		}
 
 		tonemap_ms := time.duration_milliseconds(time.tick_since(tonemap_start))
 		antialias_start := time.tick_now()
 		if antialias {
-			pixels, ok := tiled.antialias_tiled(&fb, &scene.renderer)
+			pixels, ok := tiled.antialias(&fb, &scene.renderer)
 			if !ok {
 				bench_fail("anti-aliasing failed")
 			}
@@ -245,7 +251,7 @@ run_frame :: proc(args: []string) {
 		path,
 		width,
 		height,
-		tiled.executor_concurrency(&scene.renderer.state.executor),
+		executors.concurrency(&scene.renderer.state.executor),
 		total,
 		median(samples[.Anim]),
 		median(samples[.Shadow]),
@@ -257,12 +263,12 @@ run_frame :: proc(args: []string) {
 		checksum_framebuffer(image_pixels),
 	)
 	if len(args) > 7 {
-		image := assets.Tga_Image {
+		image := targa.Image {
 			width  = width,
 			height = height,
 			pixels = image_pixels,
 		}
-		if assets.write_tga(args[7], image) != .None {
+		if targa.write(args[7], image) != .None {
 			bench_fail("could not write frame dump")
 		}
 	}
@@ -289,27 +295,27 @@ run_present :: proc(args: []string) {
 	cols := parse_extent(args, 3, 200)
 	rows := parse_extent(args, 4, 50)
 	reps := parse_extent(args, 5, 20)
-	width, height := presenter.presenter_render_size(cols, rows, 2)
+	width, height := cells.render_size(cols, rows, 2)
 
 	scene: App_Bench_Scene
 	app_scene_load(&scene, args[2], f32(width) / f32(height), 0)
 	defer app_scene_destroy(&scene)
 
-	fb, fb_err := memory.framebuffer_init_ex(width, height, true)
+	fb, fb_err := framebuffer.init_ex(width, height, true)
 	if fb_err != .None {
 		bench_fail("framebuffer setup failed")
 	}
 
-	defer memory.framebuffer_destroy(&fb)
+	defer framebuffer.destroy(&fb)
 	timings: render.Frame_Timings
 	app_scene_draw(&scene, &fb, 0, &timings)
 
-	memory.present_tonemap(&fb)
-	pres := presenter.presenter_init()
-	defer presenter.presenter_destroy(&pres)
+	framebuffer.tonemap(&fb)
+	pres := cells.init()
+	defer cells.destroy(&pres)
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
-	origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
+	origin_c, origin_r, used_c, used_r := cells.fit(
 		width,
 		height,
 		cols,
@@ -324,28 +330,28 @@ run_present :: proc(args: []string) {
 	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
 
 	executor := &scene.renderer.state.executor
-	shm: presenter.Kitty_Shm
-	defer presenter.kitty_shm_destroy(&shm)
-	sixel := presenter.sixel_state_init()
-	defer presenter.sixel_state_destroy(sixel)
+	shm: kitty.Shm
+	defer kitty.shm_destroy(&shm)
+	sixel := sixels.init()
+	defer sixels.destroy(sixel)
 	for encoder in Present_Encoder {
 		for i in 0 ..< reps {
-			presenter.presenter_reset(&pres)
+			cells.reset(&pres)
 			strings.builder_reset(&builder)
 			start := time.tick_now()
 			switch encoder {
 			case .Cells_Quadrant:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Quadrant, &builder, executor)
+				cells.encode(&pres, &fb, cols, rows, 2, .Quadrant, &builder, executor)
 			case .Cells_Half:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Half, &builder, executor)
+				cells.encode(&pres, &fb, cols, rows, 2, .Half, &builder, executor)
 			case .Cells_Braille:
-				presenter.encode_frame(&pres, &fb, cols, rows, 2, .Braille, &builder, executor)
+				cells.encode(&pres, &fb, cols, rows, 2, .Braille, &builder, executor)
 			case .Kitty:
-				png, ok := presenter.encode_fb_png(&fb, width, height)
+				png, ok := framebuffer.encode_png(&fb, width, height)
 				if !ok {
 					bench_fail("png encode failed")
 				}
-				presenter.kitty_encode_frame(
+				kitty.encode_frame(
 					&builder,
 					png[:],
 					1,
@@ -358,7 +364,7 @@ run_present :: proc(args: []string) {
 				)
 				delete(png)
 			case .Kitty_Shm:
-				if !presenter.kitty_shm_encode_frame(
+				if !kitty.shm_encode_frame(
 					&builder,
 					&shm,
 					fb.color,
@@ -372,15 +378,15 @@ run_present :: proc(args: []string) {
 					bench_fail("shared memory encode failed")
 				}
 			case .ITerm2:
-				png, ok := presenter.encode_fb_png(&fb, width, height)
+				png, ok := framebuffer.encode_png(&fb, width, height)
 				if !ok {
 					bench_fail("png encode failed")
 				}
 
-				presenter.iterm2_encode_frame(&builder, png[:], used_c, used_r, origin_c, origin_r)
+				iterm2.encode_frame(&builder, png[:], used_c, used_r, origin_c, origin_r)
 				delete(png)
 			case .Sixel:
-				if !presenter.sixel_encode_frame(&builder, &fb, width, height, sixel, executor) {
+				if !sixels.encode_frame(&builder, &fb, width, height, sixel, executor) {
 					bench_fail("sixel encode failed")
 				}
 			}
@@ -404,8 +410,8 @@ run_compare :: proc(args: []string) {
 		bench_usage_error("compare <a.tga> <b.tga>")
 	}
 
-	a, a_err := assets.load_tga(args[2])
-	b, b_err := assets.load_tga(args[3])
+	a, a_err := targa.load(args[2])
+	b, b_err := targa.load(args[3])
 	if a_err != .None || b_err != .None {
 		bench_fail("could not load compare inputs")
 	}

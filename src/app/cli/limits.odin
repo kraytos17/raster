@@ -1,0 +1,15 @@
+package cli
+
+WIDTH :: 640
+
+HEIGHT :: 480
+
+DEMO_WIDTH :: 1280
+
+DEMO_HEIGHT :: 720
+
+MIN_EXTENT :: 32
+
+MAX_EXTENT :: 8192
+
+DEFAULT_FPS :: 60

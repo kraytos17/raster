@@ -1,0 +1,283 @@
+package environment
+
+import "base:intrinsics"
+import "base:runtime"
+import "core:simd"
+import "src:texture"
+import "src:vmath"
+
+// Mip chain of an octahedral direction map, decoded to linear R,G,B,0. Each
+// level carries a border of one texel, so filtering needs no wrapping: past an
+// edge the map continues at the same edge, mirrored along it.
+Map :: struct {
+	levels:    []Level,
+	texels:    [][4]f32, // every level in turn, row-major
+	allocator: runtime.Allocator,
+}
+
+Level :: struct {
+	width, height: f32, // without the border
+	stride, first: i32, // texels per row with the border, and the first texel
+}
+
+// Decodes every level of `tex`, which can be destroyed afterwards.
+init :: proc(
+	tex: ^texture.Texture,
+	allocator := context.allocator,
+) -> (
+	environment: Map,
+	err: texture.Error,
+) {
+	count := 0
+	for level in tex.levels {
+		count += (level.width + 2) * (level.height + 2)
+	}
+
+	environment.allocator = allocator
+	alloc_err: runtime.Allocator_Error
+	environment.levels, alloc_err = make([]Level, len(tex.levels), allocator)
+	if alloc_err == nil {
+		environment.texels, alloc_err = make([][4]f32, count, allocator)
+	}
+	if alloc_err != nil {
+		destroy(&environment)
+		return {}, .Out_Of_Memory
+	}
+
+	first := 0
+	for level, i in tex.levels {
+		width, height := level.width, level.height
+		environment.levels[i] = {f32(width), f32(height), i32(width + 2), i32(first)}
+		for y in -1 ..= height {
+			for x in -1 ..= width {
+				column, row := octahedral_fold(x, y, width, height)
+				texel := level.texels[texture.layout_index(level.layout, width, height, row, column)]
+				color := texture.texel_rgb(texel, tex.color_space)
+				environment.texels[first] = {color.x, color.y, color.z, 0}
+				first += 1
+			}
+		}
+	}
+	return environment, .None
+}
+
+destroy :: proc(environment: ^Map) {
+	delete(environment.texels, environment.allocator)
+	delete(environment.levels, environment.allocator)
+	environment.texels, environment.levels = nil, nil
+}
+
+// Texel holding (x, y), which may be one texel outside an octahedral map.
+@(private = "file")
+octahedral_fold :: proc(x, y, width, height: int) -> (folded_x, folded_y: int) {
+	folded_x, folded_y = x, y
+	if folded_x < 0 || folded_x >= width {
+		folded_x = clamp(folded_x, 0, width - 1)
+		folded_y = height - 1 - folded_y
+	}
+	if folded_y < 0 || folded_y >= height {
+		folded_y = clamp(folded_y, 0, height - 1)
+		folded_x = width - 1 - folded_x
+	}
+	return
+}
+
+@(private = "file")
+F32x4 :: #simd[4]f32
+
+@(private = "file")
+F32x8 :: #simd[8]f32
+
+@(private = "file")
+I32x8 :: #simd[8]i32
+
+// Eight colours: R, G and B vectors in linear light.
+Rgb8 :: [3]#simd[8]f32
+
+// Environment_Level of every lane.
+@(private = "file")
+Levels8 :: struct {
+	width, height: F32x8,
+	stride, first: I32x8,
+}
+
+@(private = "file")
+levels8 :: #force_inline proc(environment: ^Map, index: I32x8) -> (levels: Levels8) {
+	pair :: #force_inline proc(levels: []Level, a, b: i32) -> F32x8 {
+		low, high := transmute(F32x4)levels[a], transmute(F32x4)levels[b]
+		return simd.shuffle(low, high, 0, 1, 2, 3, 4, 5, 6, 7)
+	}
+
+	// The records of the eight lanes, transposed.
+	i := simd.to_array(index)
+	r04, r15 := pair(environment.levels, i[0], i[4]), pair(environment.levels, i[1], i[5])
+	r26, r37 := pair(environment.levels, i[2], i[6]), pair(environment.levels, i[3], i[7])
+	sizes_01 := simd.shuffle(r04, r15, 0, 8, 1, 9, 4, 12, 5, 13)
+	sizes_23 := simd.shuffle(r26, r37, 0, 8, 1, 9, 4, 12, 5, 13)
+	spans_01 := simd.shuffle(r04, r15, 2, 10, 3, 11, 6, 14, 7, 15)
+	spans_23 := simd.shuffle(r26, r37, 2, 10, 3, 11, 6, 14, 7, 15)
+	levels.width = simd.shuffle(sizes_01, sizes_23, 0, 1, 8, 9, 4, 5, 12, 13)
+	levels.height = simd.shuffle(sizes_01, sizes_23, 2, 3, 10, 11, 6, 7, 14, 15)
+	levels.stride = transmute(I32x8)simd.shuffle(spans_01, spans_23, 0, 1, 8, 9, 4, 5, 12, 13)
+	levels.first = transmute(I32x8)simd.shuffle(spans_01, spans_23, 2, 3, 10, 11, 6, 7, 14, 15)
+	return levels
+}
+
+// Pairs of lanes, 0 and 1 first, each repeated over the channels of a texel.
+@(private = "file")
+spread :: #force_inline proc(x: F32x8) -> [4]F32x8 {
+	return {
+		simd.shuffle(x, x, 0, 0, 0, 0, 1, 1, 1, 1),
+		simd.shuffle(x, x, 2, 2, 2, 2, 3, 3, 3, 3),
+		simd.shuffle(x, x, 4, 4, 4, 4, 5, 5, 5, 5),
+		simd.shuffle(x, x, 6, 6, 6, 6, 7, 7, 7, 7),
+	}
+}
+
+// Bilinear lookup at one level per lane. Each result holds the colours of two
+// lanes, as stored.
+@(private = "file")
+environment_bilinear8 :: #force_inline proc(
+	environment: ^Map,
+	levels: Levels8,
+	u, v: F32x8,
+) -> (
+	colors: [4]F32x8,
+) {
+	// First texel, counting the border, and blend fraction along one axis. The
+	// coordinate is clamped to [0, 1]; NaN becomes 0.
+	axis :: #force_inline proc(coordinate, extent: F32x8) -> (first: I32x8, fraction: F32x8) {
+		zero, one := F32x8(0), F32x8(1)
+		positive := simd.lanes_gt(coordinate, zero)
+		clamped := simd.select(positive, simd.min(coordinate, one), zero)
+		texel := clamped * extent - F32x8(0.5)
+		base := I32x8(texel) - simd.select(simd.lanes_lt(texel, zero), I32x8(1), I32x8(0))
+		return base + I32x8(1), texel - F32x8(base)
+	}
+
+	load2 :: #force_inline proc(a, b: ^[4]f32) -> F32x8 {
+		low := intrinsics.unaligned_load((^F32x4)(a))
+		high := intrinsics.unaligned_load((^F32x4)(b))
+		return simd.shuffle(low, high, 0, 1, 2, 3, 4, 5, 6, 7)
+	}
+
+	first_x, fraction_x := axis(u, levels.width)
+	first_y, fraction_y := axis(v, levels.height)
+	corner := levels.first + first_y * levels.stride + first_x
+	// One check for all 32 texels: the last of each lane is a row and a column
+	// past its first.
+	last := corner + levels.stride + I32x8(1)
+	outside :=
+		simd.lanes_lt(corner, I32x8(0)) | simd.lanes_ge(last, I32x8(i32(len(environment.texels))))
+
+	assert(simd.reduce_or(outside) == 0, "environment lookup outside the map")
+	texels := raw_data(environment.texels)
+	corners := simd.to_array(corner)
+	strides := simd.to_array(levels.stride)
+	right, left := spread(fraction_x), spread(1 - fraction_x)
+	lower, upper := spread(fraction_y), spread(1 - fraction_y)
+	#unroll for pair in 0 ..< 4 {
+		a, b := 2 * pair, 2 * pair + 1
+		stride_a, stride_b := int(strides[a]), int(strides[b])
+		corners_a := texels[corners[a]:]
+		corners_b := texels[corners[b]:]
+		top :=
+			load2(&corners_a[0], &corners_b[0]) * left[pair] +
+			load2(&corners_a[1], &corners_b[1]) * right[pair]
+		bottom :=
+			load2(&corners_a[stride_a], &corners_b[stride_b]) * left[pair] +
+			load2(&corners_a[stride_a + 1], &corners_b[stride_b + 1]) * right[pair]
+		colors[pair] = top * upper[pair] + bottom * lower[pair]
+	}
+	return colors
+}
+
+// Trilinear lookups at octahedral coordinates (see pbr.octahedral_encode), each
+// lane at its own level. Fractions near a level snap to it, as in mip_blend.
+sample8 :: proc(environment: ^Map, u, v, lods: #simd[8]f32) -> Rgb8 {
+	top := i32(len(environment.levels) - 1)
+	lod := simd.clamp(lods, F32x8(0), F32x8(f32(top)))
+	low := I32x8(lod)
+	high := simd.min(low + I32x8(1), I32x8(top))
+	fraction := lod - F32x8(low)
+	snap_low := simd.lanes_lt(fraction, F32x8(1.0 / 32))
+	snap_high := simd.lanes_gt(fraction, F32x8(31.0 / 32))
+	fraction = simd.select(snap_low | snap_high, F32x8(0), fraction)
+	high = simd.select(snap_low, low, high)
+	low = simd.select(snap_high, high, low)
+	colors := environment_bilinear8(environment, levels8(environment, low), u, v)
+	if low != high {
+		coarser := environment_bilinear8(environment, levels8(environment, high), u, v)
+		fractions := spread(fraction)
+		#unroll for pair in 0 ..< 4 {
+			colors[pair] += (coarser[pair] - colors[pair]) * fractions[pair]
+		}
+	}
+	return environment_rgb8(colors)
+}
+
+// Bilinear lookups in the finest level: sample8 with every lod 0.
+sample_base8 :: proc(environment: ^Map, u, v: #simd[8]f32) -> Rgb8 {
+	finest := environment.levels[0]
+	levels := Levels8 {
+		width  = F32x8(finest.width),
+		height = F32x8(finest.height),
+		stride = I32x8(finest.stride),
+		first  = I32x8(finest.first),
+	}
+	return environment_rgb8(environment_bilinear8(environment, levels, u, v))
+}
+
+// The colours of environment_bilinear8, one vector per channel.
+@(private = "file")
+environment_rgb8 :: #force_inline proc(colors: [4]F32x8) -> Rgb8 {
+	c04 := simd.shuffle(colors[0], colors[2], 0, 1, 2, 3, 8, 9, 10, 11)
+	c15 := simd.shuffle(colors[0], colors[2], 4, 5, 6, 7, 12, 13, 14, 15)
+	c26 := simd.shuffle(colors[1], colors[3], 0, 1, 2, 3, 8, 9, 10, 11)
+	c37 := simd.shuffle(colors[1], colors[3], 4, 5, 6, 7, 12, 13, 14, 15)
+	rg_01 := simd.shuffle(c04, c15, 0, 8, 1, 9, 4, 12, 5, 13)
+	rg_23 := simd.shuffle(c26, c37, 0, 8, 1, 9, 4, 12, 5, 13)
+	b_01 := simd.shuffle(c04, c15, 2, 10, 3, 11, 6, 14, 7, 15)
+	b_23 := simd.shuffle(c26, c37, 2, 10, 3, 11, 6, 14, 7, 15)
+	return {
+		simd.shuffle(rg_01, rg_23, 0, 1, 8, 9, 4, 5, 12, 13),
+		simd.shuffle(rg_01, rg_23, 2, 3, 10, 11, 6, 7, 14, 15),
+		simd.shuffle(b_01, b_23, 0, 1, 8, 9, 4, 5, 12, 13),
+	}
+}
+
+// sample8 for four lanes, with one R,G,B vector per lane.
+sample_quad4 :: proc(
+	environment: ^Map,
+	u, v, lods: [4]f32,
+) -> [4]vmath.Vec3 {
+	return first_quad(sample8(environment, twice(u), twice(v), twice(lods)))
+}
+
+// sample_base8 for four lanes, with one R,G,B vector per lane.
+sample_base_quad4 :: proc(
+	environment: ^Map,
+	u, v: [4]f32,
+) -> [4]vmath.Vec3 {
+	return first_quad(sample_base8(environment, twice(u), twice(v)))
+}
+
+@(private = "file")
+twice :: #force_inline proc(x: [4]f32) -> F32x8 {
+	lanes := simd.from_array(x)
+	return simd.shuffle(lanes, lanes, 0, 1, 2, 3, 4, 5, 6, 7)
+}
+
+@(private = "file")
+first_quad :: #force_inline proc(colors: Rgb8) -> [4]vmath.Vec3 {
+	quad: texture.Rgb4
+	for channel, c in colors {
+		quad[c] = simd.shuffle(channel, channel, 0, 1, 2, 3)
+	}
+	return texture.rgb4_lanes(quad)
+}
+
+// One lookup of sample8.
+sample :: proc(environment: ^Map, u, v, lod: f32) -> vmath.Vec3 {
+	return sample_quad4(environment, u, v, lod)[0]
+}

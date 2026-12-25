@@ -2,19 +2,19 @@ package render
 
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import tex "src:memory/texture"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import cameras "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
+import "src:shade"
+import tex "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 HIZ_TEST_LAYERS :: [4]f32{0, -0.5, -1, -1.5}
 
 @(private = "file")
-make_hiz_layered_quads :: proc(allocator := context.allocator) -> assets.Mesh {
-	mesh := assets.Mesh {
+make_hiz_layered_quads :: proc(allocator := context.allocator) -> meshes.Mesh {
+	mesh := meshes.Mesh {
 		positions = make([dynamic]vmath.Vec3, 0, allocator),
 		normals   = make([dynamic]vmath.Vec3, 0, allocator),
 		uvs       = make([dynamic]vmath.Vec2, 0, allocator),
@@ -46,32 +46,32 @@ make_hiz_layered_quads :: proc(allocator := context.allocator) -> assets.Mesh {
 @(test)
 test_tiled_hiz_matches_reference :: proc(t: ^testing.T) {
 	mesh := make_hiz_layered_quads()
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 	texture, texture_err := tex.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	testing.expect_value(t, texture_err, tex.Error.None)
 	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0, 0, 3.5},
 	}
 
-	with_hiz, with_hiz_err := memory.framebuffer_init(80, 64)
-	testing.expect_value(t, with_hiz_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&with_hiz)
-	without_hiz, without_hiz_err := memory.framebuffer_init(80, 64)
-	testing.expect_value(t, without_hiz_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&without_hiz)
+	with_hiz, with_hiz_err := framebuffer.init(80, 64)
+	testing.expect_value(t, with_hiz_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&with_hiz)
+	without_hiz, without_hiz_err := framebuffer.init(80, 64)
+	testing.expect_value(t, without_hiz_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&without_hiz)
 
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 2))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2))
+	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = true
-	enabled_diagnostics: floor.Stats
+	enabled_diagnostics: shade.Stats
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&with_hiz,
 			&mesh,
 			&textures,
@@ -91,10 +91,10 @@ test_tiled_hiz_matches_reference :: proc(t: ^testing.T) {
 	)
 
 	renderer.state.use_hierarchical_z = false
-	reference_diagnostics: floor.Stats
+	reference_diagnostics: shade.Stats
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&without_hiz,
 			&mesh,
 			&textures,

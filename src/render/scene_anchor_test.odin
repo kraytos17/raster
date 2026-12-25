@@ -2,18 +2,19 @@ package render
 
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import tx "src:memory/texture"
+import "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import "src:texture"
+import "src:tiled"
 import "src:vmath"
 
 @(private)
-make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -> assets.Mesh {
-	mesh := assets.Mesh{}
+make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -> meshes.Mesh {
+	mesh := meshes.Mesh{}
 	append(&mesh.positions, {-1, -1, 0}, {1, -1, 0}, {0, 1, 0})
 	append(&mesh.normals, normal, normal, normal)
 	append(&mesh.uvs, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5})
@@ -24,7 +25,7 @@ make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -
 // Shadow fixture from test_scene.cpp: face-on receiver plus an occluder
 // square perpendicular to the sun, behind the main camera.
 @(private)
-make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
+make_test_shadow_scene :: proc(allocator := context.allocator) -> meshes.Mesh {
 	sun := vmath.Vec3{0, 0.6, 0.8}
 	center := vmath.Vec3{0, 3, 4}
 	side := vmath.normalize(vmath.cross(sun, vmath.Vec3{0, 1, 0}))
@@ -53,7 +54,7 @@ make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
 		},
 	}
 	facing := vmath.Vec3{0, 0.6, 0.8}
-	mesh := assets.Mesh{}
+	mesh := meshes.Mesh{}
 	append(
 		&mesh.positions,
 		{-1, -1, 0},
@@ -80,16 +81,20 @@ make_test_shadow_scene :: proc(allocator := context.allocator) -> assets.Mesh {
 }
 
 @(private)
-PBR_ANCHOR_CAMERA :: camera.FREE_LOOK_CAMERA {
+PBR_ANCHOR_CAMERA :: camera.Camera {
 	position = {0.1, -0.2, 3.5},
 	yaw      = 0.07,
 	pitch    = 0.03,
 }
 
 @(private)
-make_pbr_test_texture :: proc(t: ^testing.T, pixel: u32, space: tx.Color_Space) -> tx.Texture2D {
-	tex, err := tx.init(1, 1, []u32{pixel}, .Tiled_4x4, space)
-	testing.expect_value(t, err, tx.Error.None)
+make_pbr_test_texture :: proc(
+	t: ^testing.T,
+	pixel: u32,
+	space: texture.Color_Space,
+) -> texture.Texture {
+	tex, err := texture.init(1, 1, []u32{pixel}, .Tiled_4x4, space)
+	testing.expect_value(t, err, texture.Error.None)
 	return tex
 }
 
@@ -97,19 +102,19 @@ make_pbr_test_texture :: proc(t: ^testing.T, pixel: u32, space: tx.Color_Space) 
 @(private)
 render_pbr_anchor :: proc(
 	t: ^testing.T,
-	mesh: ^assets.Mesh,
+	mesh: ^meshes.Mesh,
 	textures: ^tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
 	width, height: int,
-	cam: camera.FREE_LOOK_CAMERA,
+	cam: camera.Camera,
 	shadows_enabled: bool,
-	shading: floor.Shading,
-) -> memory.Framebuffer {
-	fb, fb_err := memory.framebuffer_init(width, height)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	shading: shade.Shading,
+) -> framebuffer.Framebuffer {
+	fb, fb_err := framebuffer.init(width, height)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 	ok := scene_pbr(
 		&fb,
@@ -131,25 +136,25 @@ render_pbr_anchor :: proc(
 @(private)
 expect_tiled_matches_serial :: proc(
 	t: ^testing.T,
-	mesh: ^assets.Mesh,
+	mesh: ^meshes.Mesh,
 	textures: ^tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
 	width, height: int,
-	cam: camera.FREE_LOOK_CAMERA,
+	cam: camera.Camera,
 	shadows_enabled: bool,
-	shading: floor.Shading,
-	serial: ^memory.Framebuffer,
+	shading: shade.Shading,
+	serial: ^framebuffer.Framebuffer,
 ) {
-	renderer: tiled.Tile_Renderer
-	testing.expect(t, tiled.tile_renderer_init(&renderer, 4))
-	defer tiled.tile_renderer_destroy(&renderer)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 4))
+	defer tiled.renderer_destroy(&renderer)
 
-	tiled_fb, tiled_err := memory.framebuffer_init(width, height)
-	testing.expect_value(t, tiled_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&tiled_fb)
+	tiled_fb, tiled_err := framebuffer.init(width, height)
+	testing.expect_value(t, tiled_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&tiled_fb)
 	testing.expect(
 		t,
-		tiled.scene_tiled(
+		tiled.draw_mesh(
 			&tiled_fb,
 			mesh,
 			textures,

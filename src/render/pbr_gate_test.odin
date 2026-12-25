@@ -1,18 +1,21 @@
 package render
 
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import "src:memory/texture"
+import "src:asset"
+import "src:camera"
+import "src:framebuffer"
+import materials "src:material"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/floor"
-import "src:render/tiled"
+import "src:shade"
+import shadows "src:shadow"
+import "src:texture"
+import "src:tiled"
 
 // M5 gate: the 8 `pbr-profile` framebuffer checksums from docs/perf-history.md
 // (legacy-impl), reproduced through the serial Odin PBR path at 640x480.
 // Setup (mesh, material, camera) matches bench/texture_layout_benchmark.cpp.
-PBR_GATE_CAMERA :: camera.FREE_LOOK_CAMERA {
+PBR_GATE_CAMERA :: camera.Camera {
 	position = {0.1, -0.2, 3.5},
 	yaw      = 0.07,
 	pitch    = 0.03,
@@ -24,15 +27,15 @@ PBR_GATE_CAMERA :: camera.FREE_LOOK_CAMERA {
 load_pbr_gate_scene :: proc(
 	t: ^testing.T,
 ) -> (
-	assets.Mesh,
-	assets.Loaded_Pbr_Material,
-	texture.Texture2D,
+	meshes.Mesh,
+	materials.Loaded,
+	texture.Texture,
 ) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
 
-	loaded, load_err := assets.load_pbr_material("assets/materials/pbr_demo.rmat")
-	testing.expect_value(t, load_err, assets.Asset_Error.None)
+	loaded, load_err := materials.load("assets/materials/pbr_demo.rmat")
+	testing.expect_value(t, load_err, asset.Error.None)
 
 	// Encoded base: mip-0 texels of the sRGB base rearranged to row-major,
 	// re-encoded as byte-domain (mirrors the bench's encoded_base image).
@@ -56,8 +59,8 @@ load_pbr_gate_scene :: proc(
 }
 
 pbr_gate_variant_setup :: proc(
-	loaded: ^assets.Loaded_Pbr_Material,
-	encoded_base: ^texture.Texture2D,
+	loaded: ^materials.Loaded,
+	encoded_base: ^texture.Texture,
 	variant: Pbr_Gate_Variant,
 ) -> (
 	textures: tiled.Pbr_Scene_Textures,
@@ -86,19 +89,19 @@ pbr_gate_variant_setup :: proc(
 
 render_pbr_gate_variant :: proc(
 	t: ^testing.T,
-	mesh: ^assets.Mesh,
-	loaded: ^assets.Loaded_Pbr_Material,
-	encoded_base: ^texture.Texture2D,
+	mesh: ^meshes.Mesh,
+	loaded: ^materials.Loaded,
+	encoded_base: ^texture.Texture,
 	variant: Pbr_Gate_Variant,
 ) -> u64 {
 	textures, material := pbr_gate_variant_setup(loaded, encoded_base, variant)
-	fb, fb_err := memory.framebuffer_init(640, 480)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
+	fb, fb_err := framebuffer.init(640, 480)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
 
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 
 	ok := scene_pbr(
@@ -120,8 +123,8 @@ render_pbr_gate_variant :: proc(
 @(test)
 test_m5_gate_pbr_profile_checksums :: proc(t: ^testing.T) {
 	mesh, loaded, encoded_base := load_pbr_gate_scene(t)
-	defer assets.mesh_destroy(&mesh)
-	defer assets.loaded_pbr_material_destroy(&loaded)
+	defer meshes.destroy(&mesh)
+	defer materials.destroy(&loaded)
 	defer texture.destroy(&encoded_base)
 
 	for variant in PBR_GATE_VARIANTS {

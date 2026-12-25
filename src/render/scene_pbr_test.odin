@@ -3,26 +3,28 @@ package render
 import "core:math"
 import "core:slice"
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import tx "src:memory/texture"
+import "src:asset"
+import "src:camera"
+import "src:framebuffer"
+import "src:material"
+import meshes "src:mesh"
 import "src:pbr"
-import "src:render/camera"
-import "src:render/tiled"
+import tex "src:texture"
+import "src:tiled"
 
 @(test)
 test_pbr_coat_ibl_responds_to_coat_roughness :: proc(t: ^testing.T) {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
-	loaded, load_err := assets.load_pbr_material("assets/materials/pbr_demo.rmat")
-	testing.expect_value(t, load_err, assets.Asset_Error.None)
-	defer assets.loaded_pbr_material_destroy(&loaded)
+	loaded, load_err := material.load("assets/materials/pbr_demo.rmat")
+	testing.expect_value(t, load_err, asset.Error.None)
+	defer material.destroy(&loaded)
 	testing.expect(t, loaded.has_environment, "demo material must bundle an environment")
 
 	base := make_pbr_test_texture(t, 0xFFB08050, .Srgb)
-	defer tx.destroy(&base)
+	defer tex.destroy(&base)
 	textures := tiled.Pbr_Scene_Textures {
 		base        = &base,
 		environment = &loaded.environment,
@@ -51,7 +53,7 @@ test_pbr_coat_ibl_responds_to_coat_roughness :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&plain)
+	defer framebuffer.destroy(&plain)
 	coated_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -63,11 +65,11 @@ test_pbr_coat_ibl_responds_to_coat_roughness :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&coated_frame)
+	defer framebuffer.destroy(&coated_frame)
 	testing.expect(t, !slice.equal(coated_frame.color, plain.color), "coat IBL must move pixels")
 
 	again := render_pbr_anchor(t, &mesh, &textures, coated, 96, 80, PBR_ANCHOR_CAMERA, true, .Pbr)
-	defer memory.framebuffer_destroy(&again)
+	defer framebuffer.destroy(&again)
 	testing.expect(t, slice.equal(again.color, coated_frame.color), "coat must be deterministic")
 	expect_tiled_matches_serial(
 		t,
@@ -83,11 +85,10 @@ test_pbr_coat_ibl_responds_to_coat_roughness :: proc(t: ^testing.T) {
 	)
 }
 
-
 @(test)
 test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 	texture := make_pbr_test_texture(t, 0xFF808080, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -95,13 +96,13 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 		base_color           = {1, 1, 1},
 		perceptual_roughness = 1,
 	}
-	face_cam := camera.FREE_LOOK_CAMERA {
+	face_cam := camera.Camera {
 		position = {0, 3, 4},
 	}
 	face_cam.pitch = -math.atan2(f32(3), f32(4))
 
 	face_on := make_test_triangle({0, 0.6, 0.8})
-	defer assets.mesh_destroy(&face_on)
+	defer meshes.destroy(&face_on)
 	face_frame := render_pbr_anchor(
 		t,
 		&face_on,
@@ -113,11 +114,11 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&face_frame)
+	defer framebuffer.destroy(&face_frame)
 	testing.expect_value(t, face_frame.color[32 * 64 + 32], u32(0xFF646464))
 
 	shadow_scene := make_test_shadow_scene()
-	defer assets.mesh_destroy(&shadow_scene)
+	defer meshes.destroy(&shadow_scene)
 	with_shadows := render_pbr_anchor(
 		t,
 		&shadow_scene,
@@ -129,7 +130,7 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 		true,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&with_shadows)
+	defer framebuffer.destroy(&with_shadows)
 	without_shadows := render_pbr_anchor(
 		t,
 		&shadow_scene,
@@ -141,7 +142,7 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&without_shadows)
+	defer framebuffer.destroy(&without_shadows)
 	changed := 0
 	for y in 0 ..< 64 {
 		for x in 0 ..< 64 {
@@ -174,10 +175,10 @@ test_pbr_preserves_fill_under_shadows :: proc(t: ^testing.T) {
 @(test)
 test_emissive_factor_adds_red :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	textures := tiled.Pbr_Scene_Textures {
 		base = &texture,
 	}
@@ -199,7 +200,7 @@ test_emissive_factor_adds_red :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&control)
+	defer framebuffer.destroy(&control)
 	emissive_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -211,7 +212,7 @@ test_emissive_factor_adds_red :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&emissive_frame)
+	defer framebuffer.destroy(&emissive_frame)
 
 	control_pixel := control.color[32 * 64 + 32]
 	emissive_pixel := emissive_frame.color[32 * 64 + 32]
@@ -227,12 +228,12 @@ test_emissive_factor_adds_red :: proc(t: ^testing.T) {
 @(test)
 test_occlusion_darkens_indirect :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})
-	defer assets.mesh_destroy(&mesh)
+	defer meshes.destroy(&mesh)
 
 	texture := make_pbr_test_texture(t, 0xFFFFFFFF, .Srgb)
-	defer tx.destroy(&texture)
+	defer tex.destroy(&texture)
 	occlusion := make_pbr_test_texture(t, 0xFF000000, .Encoded_Bytes)
-	defer tx.destroy(&occlusion)
+	defer tex.destroy(&occlusion)
 
 	plain := pbr.Material {
 		base_color           = {1, 1, 1},
@@ -252,7 +253,7 @@ test_occlusion_darkens_indirect :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&control)
+	defer framebuffer.destroy(&control)
 	ao_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -264,7 +265,7 @@ test_occlusion_darkens_indirect :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&ao_frame)
+	defer framebuffer.destroy(&ao_frame)
 	zero_frame := render_pbr_anchor(
 		t,
 		&mesh,
@@ -276,7 +277,7 @@ test_occlusion_darkens_indirect :: proc(t: ^testing.T) {
 		false,
 		.Pbr,
 	)
-	defer memory.framebuffer_destroy(&zero_frame)
+	defer framebuffer.destroy(&zero_frame)
 
 	control_pixel := control.color[32 * 64 + 32]
 	ao_pixel := ao_frame.color[32 * 64 + 32]

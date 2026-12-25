@@ -1,9 +1,9 @@
-package bench
+package main
 
 import "core:fmt"
 import "core:slice"
 import "core:time"
-import "src:memory/texture"
+import "src:texture"
 
 run_fetch_pass :: proc(
 	layout: texture.Layout,

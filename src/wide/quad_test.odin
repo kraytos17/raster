@@ -1,7 +1,7 @@
 package wide
 
 import "core:math"
-import simd "core:simd"
+import "core:simd"
 import "core:testing"
 import "src:pbr"
 import "src:vmath"

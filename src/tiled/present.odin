@@ -1,0 +1,94 @@
+package tiled
+
+import "src:executor"
+import "src:framebuffer"
+
+@(private = "file")
+PRESENT_BAND_ROWS :: 16
+
+@(private = "file")
+Tonemap_Ctx :: struct {
+	fb: ^framebuffer.Framebuffer,
+}
+
+@(private = "file")
+tonemap_band_worker :: proc(ctx: ^Tonemap_Ctx, band: int) {
+	begin := band * PRESENT_BAND_ROWS
+	framebuffer.tonemap_rows(ctx.fb, begin, min(begin + PRESENT_BAND_ROWS, ctx.fb.height))
+}
+
+// `framebuffer.tonemap` split into row bands across the renderer's workers.
+tonemap :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
+	ctx := Tonemap_Ctx {
+		fb = fb,
+	}
+
+	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
+	executor.execute(Tonemap_Ctx, &renderer.state.executor, bands, &ctx, tonemap_band_worker)
+}
+
+@(private = "file")
+Supersample_Ctx :: struct {
+	fb:  ^framebuffer.Framebuffer,
+	out: []u32,
+}
+
+@(private = "file")
+supersample_band_worker :: proc(ctx: ^Supersample_Ctx, band: int) {
+	begin := band * PRESENT_BAND_ROWS
+	end := min(begin + PRESENT_BAND_ROWS, ctx.fb.height / 2)
+	framebuffer.supersample_rows(ctx.fb, ctx.out, begin, end)
+}
+
+// `framebuffer.supersample_rows` split into row bands across the renderer's
+// workers.
+supersample :: proc(fb: ^framebuffer.Framebuffer, out: []u32, renderer: ^Renderer) {
+	ctx := Supersample_Ctx {
+		fb  = fb,
+		out = out,
+	}
+
+	bands := (fb.height / 2 + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
+	executor.execute(
+		Supersample_Ctx,
+		&renderer.state.executor,
+		bands,
+		&ctx,
+		supersample_band_worker,
+	)
+}
+
+@(private = "file")
+Antialias_Ctx :: struct {
+	fb:  ^framebuffer.Framebuffer,
+	out: []u32,
+}
+
+@(private = "file")
+antialias_band_worker :: proc(ctx: ^Antialias_Ctx, band: int) {
+	begin := band * PRESENT_BAND_ROWS
+	end := min(begin + PRESENT_BAND_ROWS, ctx.fb.height)
+	framebuffer.antialias_rows(ctx.fb, ctx.out, begin, end)
+}
+
+// Smooths the edges of the tonemapped image. The result belongs to `renderer`
+// and is valid until the next call; `fb` is unchanged. False if out of memory.
+antialias :: proc(
+	fb: ^framebuffer.Framebuffer,
+	renderer: ^Renderer,
+) -> (
+	pixels: []u32,
+	ok: bool,
+) {
+	if resize(&renderer.antialiased, fb.width * fb.height) != nil {
+		return nil, false
+	}
+	ctx := Antialias_Ctx {
+		fb  = fb,
+		out = renderer.antialiased[:],
+	}
+
+	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
+	executor.execute(Antialias_Ctx, &renderer.state.executor, bands, &ctx, antialias_band_worker)
+	return renderer.antialiased[:], true
+}

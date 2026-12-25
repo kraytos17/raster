@@ -1,11 +1,14 @@
 package render
 
 import "core:testing"
-import "src:assets"
-import "src:memory"
-import "src:memory/texture"
-import "src:render/camera"
-import "src:render/floor"
+import "src:asset"
+import cameras "src:camera"
+import "src:framebuffer"
+import meshes "src:mesh"
+import "src:shade"
+import shadows "src:shadow"
+import "src:targa"
+import "src:texture"
 
 gate_checksum :: proc(pixels: []u32) -> u64 {
 	hash: u64
@@ -17,12 +20,12 @@ gate_checksum :: proc(pixels: []u32) -> u64 {
 
 @(private = "file")
 render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
-	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-	testing.expect_value(t, mesh_err, assets.Asset_Error.None)
-	defer assets.mesh_destroy(&mesh)
+	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	testing.expect_value(t, mesh_err, asset.Error.None)
+	defer meshes.destroy(&mesh)
 
-	image, tga_err := assets.load_tga("assets/textures/pbr_base.tga")
-	testing.expect_value(t, tga_err, assets.Asset_Error.None)
+	image, tga_err := targa.load("assets/textures/pbr_base.tga")
+	testing.expect_value(t, tga_err, asset.Error.None)
 	defer delete(image.pixels)
 
 	color_space := texture.Color_Space.Encoded_Bytes
@@ -33,16 +36,16 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 	testing.expect_value(t, tex_err, texture.Error.None)
 	defer texture.destroy(&tex)
 
-	fb, fb_err := memory.framebuffer_init(640, 480)
-	testing.expect_value(t, fb_err, memory.Framebuffer_Error.None)
-	defer memory.framebuffer_destroy(&fb)
+	fb, fb_err := framebuffer.init(640, 480)
+	testing.expect_value(t, fb_err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
 
-	shadow := floor.shadow_map_init()
-	defer floor.shadow_map_destroy(&shadow)
-	prepared: [dynamic]floor.Prepared_Triangle
+	shadow := shadows.init()
+	defer shadows.destroy(&shadow)
+	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 
-	camera := camera.FREE_LOOK_CAMERA {
+	camera := cameras.Camera {
 		position = {0.1, -0.2, 3.5},
 		yaw      = 0.07,
 		pitch    = 0.03,
