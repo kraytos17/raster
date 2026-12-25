@@ -166,6 +166,11 @@ test_quad_lookup_matches_the_scalar_one_for_every_filter :: proc(t: ^testing.T) 
 						want := sample_trilinear_rgb(&tex, u[lane], v[lane], lod)
 						testing.expect_value(t, color, want)
 					}
+					packed := sample_trilinear_quad4_lod(&tex, u, v, lod)
+					for texel, lane in packed {
+						want := sample_trilinear(&tex, u[lane], v[lane], lod)
+						testing.expect_value(t, texel, want)
+					}
 				}
 			}
 		}

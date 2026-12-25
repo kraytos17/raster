@@ -1,13 +1,20 @@
 package texture
 
 import cm "core:math"
+import "core:simd"
 import "core:testing"
 
 @(test)
 test_encode_srgb_byte_matches_reference :: proc(t: ^testing.T) {
 	mismatches := 0
 	check :: proc(x: f32, mismatches: ^int) {
-		if encode_srgb_byte(x) != encode_srgb_reference(x) {
+		want := encode_srgb_reference(x)
+		if encode_srgb_byte(x) != want {
+			mismatches^ += 1
+		}
+		// The other lanes hold different bytes.
+		lanes := simd.to_array(encode_srgb_lanes(simd.f32x4{0.2, x, 1, x}))
+		if x == x && lanes != {124, f32(want), 255, f32(want)} {
 			mismatches^ += 1
 		}
 	}

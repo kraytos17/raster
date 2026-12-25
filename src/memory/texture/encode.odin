@@ -1,5 +1,7 @@
 package texture
 
+import "core:simd"
+
 // Table-driven sRGB encode, bit-identical to
 // `quantize_channel(linear_to_srgb(x) * 255)` for every f32.
 // Bucket = float bit pattern >> SHIFT, covering [2^-13, 1].
@@ -60,4 +62,22 @@ encode_srgb_byte :: #force_inline proc(linear: f32) -> u32 {
 	byte := u32(bucket_byte[bucket]) if bucket >= 0 else 0
 	// A bucket spans less than one output byte, so one step is enough.
 	return byte + u32(linear >= srgb_thresholds[byte + 1])
+}
+
+// encode_srgb_byte in every lane, as whole numbers. NaN encodes to 0.
+encode_srgb_lanes :: #force_inline proc(linear: $T/#simd[$N]f32) -> T {
+	Bits :: #simd[N]u32
+	// Everything below the first bucket encodes to 0, like its lower edge.
+	lowest := T(transmute(f32)(FIRST_BUCKET << SHIFT))
+	value := simd.select(simd.lanes_gt(linear, lowest), simd.min(linear, T(1)), lowest)
+	buckets := simd.to_array(simd.shr(transmute(Bits)value, Bits(SHIFT)) - Bits(FIRST_BUCKET))
+	bytes: [N]i32
+	next: [N]f32
+	// `value` lies in [lowest, 1], so both tables are read inside their ends.
+	#no_bounds_check for bucket, lane in buckets {
+		byte := i32(bucket_byte[bucket])
+		bytes[lane], next[lane] = byte, srgb_thresholds[byte + 1]
+	}
+	step := simd.select(simd.lanes_ge(value, simd.from_array(next)), T(1), T(0))
+	return T(simd.from_array(bytes)) + step
 }

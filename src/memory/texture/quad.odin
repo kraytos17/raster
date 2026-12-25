@@ -43,39 +43,55 @@ aniso_plan :: proc(
 	return true, taps, lod_tap, major_duv
 }
 
-// Four-lane packed trilinear. Blends run wide in the texture's filter domain
-// (bytes for EncodedBytes, linear light for sRGB); sRGB levels are encoded
-// per lane, matching the scalar path exactly.
-// Explicit-LOD form of the packed quad entry (legacy lod callers: env/IBL
-// sampling where LOD is chosen, not derived from derivatives).
+// Four-lane trilinear at an explicit LOD. Blends run wide in the texture's
+// filter domain (bytes for Encoded_Bytes, linear light for sRGB). Returns what
+// sample_trilinear packs, one vector per byte in texel order (B, G, R, A).
+sample_trilinear_bytes4_lod :: proc(
+	tex: ^Texture2D,
+	u, v: [4]f32,
+	lod: f32,
+	cache: ^Footprint_Cache = nil,
+) -> [4]simd.f32x4 {
+	scratch: Lookup = ---
+	lookup := quad4_lookup(tex, u, v, lod, cache, &scratch)
+	if lookup.use_nearest {
+		packed: [4]u32
+		for lane in 0 ..< 4 {
+			packed[lane] = sample_trilinear(tex, u[lane], v[lane], lod)
+		}
+		texels := simd.from_array(packed)
+		bytes: [4]simd.f32x4
+		#unroll for channel in 0 ..< 4 {
+			byte := simd.shr(texels, simd.u32x4(u32(channel * 8))) & simd.u32x4(0xFF)
+			bytes[channel] = simd.f32x4(simd.i32x4(byte))
+		}
+		return bytes
+	}
+
+	srgb := tex.color_space == .Srgb
+	mixed := sample_bilinear4(&tex.levels[lookup.low_level], &lookup.footprints[0], srgb, 4)
+	if lookup.low_level != lookup.high_level {
+		high := sample_bilinear4(&tex.levels[lookup.high_level], &lookup.footprints[1], srgb, 4)
+		#unroll for channel in 0 ..< 4 {
+			mixed[channel] = wide.trilinear_mix4(mixed[channel], high[channel], lookup.fraction)
+		}
+	}
+	return quantize4(mixed, srgb)
+}
+
+// sample_trilinear_bytes4_lod, packed to 0xAARRGGBB.
 sample_trilinear_quad4_lod :: proc(
 	tex: ^Texture2D,
 	u, v: [4]f32,
 	lod: f32,
 	cache: ^Footprint_Cache = nil,
 ) -> [4]u32 {
-	scratch: Lookup = ---
-	lookup := quad4_lookup(tex, u, v, lod, cache, &scratch)
-	if lookup.use_nearest {
-		out: [4]u32
-		for lane in 0 ..< 4 {
-			out[lane] = sample_trilinear(tex, u[lane], v[lane], lod)
-		}
-		return out
+	bytes := sample_trilinear_bytes4_lod(tex, u, v, lod, cache)
+	packed: simd.i32x4
+	#unroll for channel in 0 ..< 4 {
+		packed |= simd.shl(simd.i32x4(bytes[channel]), simd.u32x4(u32(channel * 8)))
 	}
-
-	srgb := tex.color_space == .Srgb
-	low := sample_bilinear4(&tex.levels[lookup.low_level], &lookup.footprints[0], srgb, 4)
-	if lookup.low_level == lookup.high_level {
-		return quad4_pack(tex, low, srgb)
-	}
-
-	high := sample_bilinear4(&tex.levels[lookup.high_level], &lookup.footprints[1], srgb, 4)
-	mixed: [4]simd.f32x4
-	for channel in 0 ..< 4 {
-		mixed[channel] = wide.trilinear_mix4(low[channel], high[channel], lookup.fraction)
-	}
-	return quad4_pack(tex, mixed, srgb)
+	return transmute([4]u32)packed
 }
 
 @(private = "file")
@@ -168,31 +184,24 @@ sample_nearest4 :: proc(tex: ^Texture2D, level: int, u, v: [4]f32) -> [3]simd.f3
 	return {simd.from_array(blue), simd.from_array(green), simd.from_array(red)}
 }
 
-// Encodes one SoA level to packed texels: sRGB levels go through the
-// linear-to-sRGB curve per lane, EncodedBytes levels pack directly. Channel
-// order is packed order (B, G, R, A), matching sample_bilinear_channels.
+// Filtered channels to bytes, rounded half up: sRGB colours go through the
+// linear-to-sRGB curve, the others are bytes already.
 @(private = "file")
-quad4_pack :: proc(tex: ^Texture2D, levels: [4]simd.f32x4, srgb: bool) -> [4]u32 {
-	blue := simd.to_array(levels[0])
-	green := simd.to_array(levels[1])
-	red := simd.to_array(levels[2])
-	alpha := simd.to_array(levels[3])
-	out: [4]u32
-	for lane in 0 ..< 4 {
-		encoded: [4]f32
-		if srgb {
-			encoded = {
-				f32(encode_srgb_byte(blue[lane])),
-				f32(encode_srgb_byte(green[lane])),
-				f32(encode_srgb_byte(red[lane])),
-				alpha[lane] * 255,
-			}
-		} else {
-			encoded = {blue[lane], green[lane], red[lane], alpha[lane]}
-		}
-		out[lane] = pack_channels(encoded)
+quantize4 :: #force_inline proc(channels: [4]simd.f32x4, srgb: bool) -> (bytes: [4]simd.f32x4) {
+	round :: #force_inline proc(x: simd.f32x4) -> simd.f32x4 {
+		return simd.f32x4(simd.i32x4(x + 0.5) & 0xFF)
 	}
-	return out
+	if srgb {
+		#unroll for channel in 0 ..< 3 {
+			bytes[channel] = encode_srgb_lanes(channels[channel])
+		}
+		bytes[3] = round(channels[3] * 255)
+	} else {
+		#unroll for channel in 0 ..< 4 {
+			bytes[channel] = round(channels[channel])
+		}
+	}
+	return bytes
 }
 
 // One authored mip image (row-major, native 0xAARRGGBB).

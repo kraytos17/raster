@@ -23,18 +23,17 @@ store_diffuse_quad :: proc(
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	base := &shader.texture.levels[0]
 	lod := texture.mip_lod(derivatives, base.width, base.height)
-	packed := texture.sample_trilinear_quad4_lod(shader.texture, base_u, base_v, lod)
-	red, green, blue: [4]f32
+	bytes := texture.sample_trilinear_bytes4_lod(shader.texture, base_u, base_v, lod)
+	full := simd.f32x4(255)
+	blue, green, red := bytes[0] / full, bytes[1] / full, bytes[2] / full
+	alpha := bytes[3] / full * simd.f32x4(shader.material.alpha)
+	lane_alpha := simd.to_array(alpha)
 	lane_sun: [4]f32
 	discarded: [4]bool
-	lane_alpha: [4]f32
-	for lane in 0 ..< 4 {
-		red[lane] = f32((packed[lane] >> 16) & 0xFF) / 255
-		green[lane] = f32((packed[lane] >> 8) & 0xFF) / 255
-		blue[lane] = f32(packed[lane] & 0xFF) / 255
-		lane_alpha[lane] = f32((packed[lane] >> 24) & 0xFF) / 255 * shader.material.alpha
-		discarded[lane] =
-			shader.material.alpha_mode == .Mask && lane_alpha[lane] < shader.material.alpha_cutoff
+	if shader.material.alpha_mode == .Mask {
+		for lane in 0 ..< 4 {
+			discarded[lane] = lane_alpha[lane] < shader.material.alpha_cutoff
+		}
 	}
 
 	normal: [3]simd.f32x4
@@ -67,9 +66,9 @@ store_diffuse_quad :: proc(
 	// One normalize + dot per lane shared by the shadow slope and the
 	// diffuse term; the light application and packing run wide.
 	lit_red, lit_green, lit_blue := wide.apply_light_dot4(
-		simd.from_array(red),
-		simd.from_array(green),
-		simd.from_array(blue),
+		red,
+		green,
+		blue,
 		ndotl,
 		shader.ambient,
 		simd.from_array(lane_sun),
