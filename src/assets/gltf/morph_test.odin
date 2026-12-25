@@ -67,7 +67,7 @@ test_gltf_morph_weights_animate :: proc(t: ^testing.T) {
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect_value(t, sub.morph_count, 1)
+	testing.expect_value(t, sub.parts[0].morph_count, 1)
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
@@ -107,9 +107,9 @@ test_gltf_unskinned_morph_weights_animate :: proc(t: ^testing.T) {
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "animation-only rig built")
-	testing.expect_value(t, len(sub.skin_rig.joint_nodes), 0)
-	testing.expect_value(t, sub.morph_count, 1)
+	testing.expect_value(t, len(sub.parts), 1)
+	testing.expect_value(t, len(sub.parts[0].rig.joint_nodes), 0)
+	testing.expect_value(t, sub.parts[0].morph_count, 1)
 	for position in sub.mesh.positions {
 		testing.expect_value(t, position.z, f32(0))
 	}

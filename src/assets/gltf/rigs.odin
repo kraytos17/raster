@@ -41,8 +41,8 @@ rigs_cleanup :: proc(
 	state.rigs = nil
 }
 
-// Builds one Skin_Rig per skin plus the shared hierarchy/rest/animation
-// arrays (owned by rig 0). Only called when the document has skins.
+// Builds one Skin_Rig per skin, one without joints for moving nodes if anything
+// is animated, and the hierarchy/rest/animation arrays they share.
 @(private)
 build_rigs :: proc(
 	state: ^Build_State,
@@ -285,7 +285,7 @@ build_rigs :: proc(
 		}
 	}
 
-	state.rigs = make([]^Skin_Rig, len(skins), allocator)
+	state.rigs = make([]^Skin_Rig, len(skins) + (1 if has_anim else 0), allocator)
 	for skin_index in 0 ..< len(skins) {
 		skin, skin_obj_err := object_at(skins, skin_index)
 		if skin_obj_err != .None {
@@ -355,7 +355,8 @@ build_rigs :: proc(
 		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
 		state.rigs[skin_index] = rig
 	}
-	if len(state.rigs) == 0 {
+	if has_anim {
+		state.node_rig = len(skins)
 		rig := new(Skin_Rig, allocator)
 		rig.joint_nodes = make([]int, 0, allocator)
 		rig.ibms = make([]vmath.Mat4, 0, allocator)
@@ -366,28 +367,51 @@ build_rigs :: proc(
 		rig.scratch_mats = make([]vmath.Mat4, 0, allocator)
 		rig.scratch_path = make([]int, node_count, allocator)
 		rig.scratch_weights = make([]f32, max_weight_comps, allocator)
-		state.rigs = make([]^Skin_Rig, 1, allocator)
-		state.rigs[0] = rig
+		state.rigs[state.node_rig] = rig
 	}
-	if len(state.rigs) > 0 {
-		owner := state.rigs[0]
-		owner.parents = parents
-		owner.rest_t = rest_t
-		owner.rest_r = rest_r
-		owner.rest_s = rest_s
-		owner.rest_local = rest_local
-		owner.anims = anims
-		owner.has_anim = has_anim
-		owner.owns_shared = true
-		for rig in state.rigs[1:] {
-			rig.parents = parents
-			rig.rest_t = rest_t
-			rig.rest_r = rest_r
-			rig.rest_s = rest_s
-			rig.rest_local = rest_local
-			rig.anims = anims
-			rig.has_anim = has_anim
-		}
+	mark_animated_nodes(state, parents, anims)
+	if len(state.rigs) == 0 {
+		rigs_cleanup(state, parents, rest_t, rest_r, rest_s, rest_local, anims)
+		return .None
+	}
+
+	shared := new(Rig_Shared, allocator)
+	shared^ = {
+		parents    = parents,
+		rest_t     = rest_t,
+		rest_r     = rest_r,
+		rest_s     = rest_s,
+		rest_local = rest_local,
+		anims      = anims,
+		has_anim   = has_anim,
+		refs       = len(state.rigs),
+	}
+	for rig in state.rigs {
+		rig.shared = shared
 	}
 	return .None
+}
+
+// Records which nodes any animation moves or morphs.
+@(private = "file")
+mark_animated_nodes :: proc(state: ^Build_State, parents: []int, anims: []Animation) {
+	targeted := make([]bool, len(parents), context.temp_allocator)
+	state.node_moves = make([]bool, len(parents), context.temp_allocator)
+	state.node_morphs = make([]bool, len(parents), context.temp_allocator)
+	for anim in anims {
+		for channel in anim.channels {
+			if channel.path == .Weights {
+				state.node_morphs[channel.node] = true
+			} else {
+				targeted[channel.node] = true
+			}
+		}
+	}
+	for &moves, i in state.node_moves {
+		node := i
+		for depth := 0; node >= 0 && depth < 128 && !moves; depth += 1 {
+			moves = targeted[node]
+			node = parents[node]
+		}
+	}
 }

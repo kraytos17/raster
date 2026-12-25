@@ -174,7 +174,27 @@ normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f
 	return rows, determinant
 }
 
+// A vertex range of a submesh that animation rewrites.
+Anim_Part :: struct {
+	first_vertex, vertex_count: int,
+	first_index, index_count:   int, // in the submesh's indices
+	rig:                        ^Skin_Rig,
+	rig_owned:                  bool,
+	node:                       int, // node rig only: the node whose world transform applies
+	normals_valid:              bool, // the primitive authored normals
+	tangents_valid:             bool,
+	morph_node:                 int,
+	morph_start, morph_count:   int, // block of morph_count * vertex_count in morph_*
+	morph_weights_static:       []f32, // owned
+	morph_normals_valid:        bool,
+	morph_tangents_valid:       bool,
+	morph_uvs_valid:            bool,
+	morph_uv1s_valid:           bool,
+	morph_colors_valid:         bool,
+}
+
 Submesh :: struct {
+	parts:                [dynamic]Anim_Part,
 	mesh:                 assets.Mesh,
 	material:             assets.Loaded_Pbr_Material,
 	variant_materials:    [dynamic]assets.Loaded_Pbr_Material,
@@ -184,10 +204,6 @@ Submesh :: struct {
 	bind_tangents:        [dynamic]vmath.Vec4,
 	bind_joints:          [dynamic]u32,
 	bind_weights:         [dynamic]f32,
-	skin_rig:             ^Skin_Rig,
-	rig_owned:            bool,
-	bind_normals_valid:   bool,
-	bind_tangents_valid:  bool,
 	morph_positions:      [dynamic]vmath.Vec3,
 	morph_normals:        [dynamic]vmath.Vec3,
 	morph_tangents:       [dynamic]vmath.Vec3,
@@ -197,14 +213,6 @@ Submesh :: struct {
 	morph_uvs:            [dynamic]vmath.Vec2,
 	morph_uv1s:           [dynamic]vmath.Vec2,
 	morph_colors:         [dynamic]vmath.Vec4,
-	morph_count:          int,
-	morph_node:           int,
-	morph_weights_static: []f32,
-	morph_normals_valid:  bool,
-	morph_tangents_valid: bool,
-	morph_uvs_valid:      bool,
-	morph_uv1s_valid:     bool,
-	morph_colors_valid:   bool,
 }
 
 Authored_Camera :: struct {
@@ -277,6 +285,9 @@ Build_State :: struct {
 	morph_uv1_deltas:    [dynamic]vmath.Vec2,
 	morph_color_deltas:  [dynamic]vmath.Vec4,
 	rigs:                []^Skin_Rig,
+	node_rig:            int, // index in rigs of the rig that moves nodes, or -1
+	node_moves:          []bool, // nodes an animation transforms, directly or above
+	node_morphs:         []bool, // nodes with animated morph weights
 	any_tangent_missing: bool,
 }
 

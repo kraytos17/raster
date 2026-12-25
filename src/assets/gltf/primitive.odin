@@ -645,7 +645,9 @@ append_primitive :: proc(
 	bind_uv1_src := morph_result.bind_uv1
 	bind_color_src := morph_result.bind_color
 	normal_rows, determinant := normal_matrix(world)
-	if skin_mats == nil && determinant == 0 {
+	// An animation may grow a node from zero scale, hiding it until then.
+	moves := node_index >= 0 && node_index < len(state.node_moves) && state.node_moves[node_index]
+	if skin_mats == nil && determinant == 0 && !moves {
 		return .UnsupportedGltf
 	}
 

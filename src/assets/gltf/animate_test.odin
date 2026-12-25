@@ -147,8 +147,8 @@ test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
-	testing.expect(t, sub.skin_rig.has_anim, "animation parsed")
+	testing.expect_value(t, len(sub.parts), 1)
+	testing.expect(t, sub.parts[0].rig.has_anim, "animation parsed")
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 
 	apply_animation(sub, 1)
@@ -177,7 +177,7 @@ test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, assets.Asset_Error.None)
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
-	rig := submeshes[0].skin_rig
+	rig := submeshes[0].parts[0].rig
 	testing.expect(t, rig != nil, "skin rig built")
 	testing.expect_value(t, rig.eval_count, 0)
 
@@ -219,10 +219,10 @@ test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
+	testing.expect_value(t, len(sub.parts), 1)
 	testing.expect_value(
 		t,
-		sub.skin_rig.anims[0].samplers[0].interpolation,
+		sub.parts[0].rig.anims[0].samplers[0].interpolation,
 		Anim_Interpolation.CubicSpline,
 	)
 
@@ -246,26 +246,26 @@ test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
 	defer destroy_submeshes(&submeshes)
 	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect(t, sub.skin_rig != nil, "skin rig built")
-	testing.expect_value(t, len(sub.skin_rig.anims), 2)
+	testing.expect_value(t, len(sub.parts), 1)
+	testing.expect_value(t, len(sub.parts[0].rig.anims), 2)
 
 	apply_animation(sub, 1, 0)
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
 	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-	testing.expect_value(t, sub.skin_rig.eval_count, 1)
+	testing.expect_value(t, sub.parts[0].rig.eval_count, 1)
 
 	apply_animation(sub, 1, 1)
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 15, 5})
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
 
 	apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
 
 	apply_animation(sub, 1, 5)
-	testing.expect_value(t, sub.skin_rig.eval_count, 2)
+	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
 	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
 	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
 }

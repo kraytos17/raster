@@ -4,10 +4,11 @@ import "core:math"
 import "src:assets"
 import "src:vmath"
 
-// Animation playback over the static skinning bake: bind-pose arrays and
-// skin indices/weights live on each Submesh; the shared Skin_Rig holds
-// the node hierarchy, rest TRS, inverse bind matrices, and the first
-// animation. apply_animation re-skins bind -> mesh in place per frame.
+// Animation playback over the static bake: bind-pose arrays and skin
+// indices/weights live on each Submesh, whose parts list the vertex ranges
+// that move. A Skin_Rig poses one skin, or with no joints whole nodes; all
+// rigs of a document share the hierarchy and animations. apply_animation
+// rewrites bind -> mesh in place per frame.
 
 Anim_Path :: enum {
 	Translation,
@@ -41,17 +42,22 @@ Animation :: struct {
 	duration: f32,
 }
 
+// Node hierarchy and animations, shared by every rig of a document.
+Rig_Shared :: struct {
+	parents:    []int,
+	rest_t:     []vmath.Vec3,
+	rest_r:     []vmath.Vec4,
+	rest_s:     []vmath.Vec3,
+	rest_local: []vmath.Mat4,
+	anims:      []Animation,
+	has_anim:   bool,
+	refs:       int,
+}
+
 Skin_Rig :: struct {
-	parents:         []int,
-	rest_t:          []vmath.Vec3,
-	rest_r:          []vmath.Vec4,
-	rest_s:          []vmath.Vec3,
-	rest_local:      []vmath.Mat4,
+	using shared:    ^Rig_Shared,
 	joint_nodes:     []int,
 	ibms:            []vmath.Mat4,
-	anims:           []Animation,
-	has_anim:        bool,
-	owns_shared:     bool, // parents/rest/anim shared with other rigs; only rig 0 owns
 	scratch_t:       []vmath.Vec3,
 	scratch_r:       []vmath.Vec4,
 	scratch_s:       []vmath.Vec3,
@@ -79,22 +85,26 @@ skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 	delete(rig.scratch_mats)
 	delete(rig.scratch_path)
 	delete(rig.scratch_weights)
-	if rig.owns_shared {
-		delete(rig.parents)
-		delete(rig.rest_t)
-		delete(rig.rest_r)
-		delete(rig.rest_s)
-		delete(rig.rest_local)
-		for anim in rig.anims {
-			for sampler in anim.samplers {
-				delete(sampler.times)
-				delete(sampler.output)
-			}
+	if rig.shared != nil {
+		rig.shared.refs -= 1
+		if rig.shared.refs == 0 {
+			delete(rig.parents)
+			delete(rig.rest_t)
+			delete(rig.rest_r)
+			delete(rig.rest_s)
+			delete(rig.rest_local)
+			for anim in rig.anims {
+				for sampler in anim.samplers {
+					delete(sampler.times)
+					delete(sampler.output)
+				}
 
-			delete(anim.samplers)
-			delete(anim.channels)
+				delete(anim.samplers)
+				delete(anim.channels)
+			}
+			delete(rig.anims)
+			free(rig.shared)
 		}
-		delete(rig.anims)
 	}
 	free(rig)
 }
@@ -312,34 +322,29 @@ sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	return slerp(a, b, alpha)
 }
 
-// Re-skins sub.mesh from its bind arrays at the given animation time.
-// No-op for submeshes without a rig/animation. Weights were normalized at
-// load; out-of-range joint indices (impossible after load validation)
-// contribute weight 0.
-apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
-	rig := sub.skin_rig
-	if rig == nil ||
-	   !rig.has_anim ||
-	   len(sub.bind_positions) == 0 ||
-	   len(sub.bind_positions) != len(sub.mesh.positions) {
-		return
-	}
-	if anim_index < 0 || anim_index >= len(rig.anims) {
-		return
+// World matrix of a node in the pose last evaluated.
+@(private = "file")
+node_world :: proc(rig: ^Skin_Rig, node_index: int) -> vmath.Mat4 {
+	depth := 0
+	node := node_index
+	for node >= 0 && depth < len(rig.scratch_path) && depth < 128 {
+		rig.scratch_path[depth] = node
+		depth += 1
+		node = rig.parents[node]
 	}
 
+	world := vmath.identity()
+	for k := depth - 1; k >= 0; k -= 1 {
+		n := rig.scratch_path[k]
+		world = vmath.mul_mat_mat(world, rig.scratch_locals[n])
+	}
+	return world
+}
+
+// Poses the node locals and joint matrices at time `t`, unless they already are.
+@(private = "file")
+evaluate_pose :: proc(rig: ^Skin_Rig, anim_index: int, t: f32) {
 	anim := &rig.anims[anim_index]
-	if len(anim.channels) == 0 {
-		return
-	}
-
-	t := time_s
-	if anim.duration > 0 {
-		t = time_s - math.floor(time_s / anim.duration) * anim.duration
-		if t < 0 {
-			t += anim.duration
-		}
-	}
 	if !rig.cache_valid || rig.cached_time != t || rig.cached_anim != anim_index {
 		rig.cached_time = t
 		rig.cached_anim = anim_index
@@ -377,41 +382,83 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 			)
 		}
 		for joint_node, j in rig.joint_nodes {
-			depth := 0
-			node := joint_node
-			for node >= 0 && depth < len(rig.scratch_path) && depth < 128 {
-				rig.scratch_path[depth] = node
-				depth += 1
-				node = rig.parents[node]
-			}
-
-			world := vmath.identity()
-			for k := depth - 1; k >= 0; k -= 1 {
-				n := rig.scratch_path[k]
-				world = vmath.mul_mat_mat(world, rig.scratch_locals[n])
-			}
-			rig.scratch_mats[j] = vmath.mul_mat_mat(world, rig.ibms[j])
+			rig.scratch_mats[j] = vmath.mul_mat_mat(node_world(rig, joint_node), rig.ibms[j])
 		}
 	}
+}
 
-	vertex_count := len(sub.bind_positions)
-	weights := sub.morph_weights_static
-	if sub.morph_count > 0 && len(rig.scratch_weights) >= sub.morph_count {
-		copy(rig.scratch_weights[:sub.morph_count], sub.morph_weights_static)
+// Rewrites the moving vertex ranges of sub.mesh from the bind arrays at the
+// given animation time. No-op without parts or an animation. Weights were
+// normalized at load; out-of-range joint indices (impossible after load
+// validation) contribute weight 0.
+apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
+	if len(sub.bind_positions) == 0 || len(sub.bind_positions) != len(sub.mesh.positions) {
+		return
+	}
+
+	stale_tangents := false
+	for &part in sub.parts {
+		rig := part.rig
+		if !rig.has_anim || anim_index < 0 || anim_index >= len(rig.anims) {
+			continue
+		}
+
+		anim := &rig.anims[anim_index]
+		if len(anim.channels) == 0 {
+			continue
+		}
+
+		t := time_s
+		if anim.duration > 0 {
+			t = time_s - math.floor(time_s / anim.duration) * anim.duration
+			if t < 0 {
+				t += anim.duration
+			}
+		}
+		evaluate_pose(rig, anim_index, t)
+		pose_part(sub, &part, anim, t)
+		stale_tangents ||= !part.tangents_valid
+	}
+
+	if stale_tangents &&
+	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
+	   len(sub.mesh.positions) > 0 {
+		assets.compute_tangent_frames(&sub.mesh)
+	}
+}
+
+@(private = "file")
+pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
+	rig := part.rig
+	weights := part.morph_weights_static
+	if part.morph_count > 0 && len(rig.scratch_weights) >= part.morph_count {
+		copy(rig.scratch_weights[:part.morph_count], part.morph_weights_static)
 		for channel in anim.channels {
-			if channel.path == .Weights && channel.node == sub.morph_node {
+			if channel.path == .Weights && channel.node == part.morph_node {
 				sampler := &anim.samplers[channel.sampler]
-				if sampler.components == sub.morph_count {
-					sample_all(sampler, t, rig.scratch_weights[:sub.morph_count])
+				if sampler.components == part.morph_count {
+					sample_all(sampler, t, rig.scratch_weights[:part.morph_count])
 				}
 			}
 		}
-		weights = rig.scratch_weights[:sub.morph_count]
+		weights = rig.scratch_weights[:part.morph_count]
 	}
-	for vertex in 0 ..< vertex_count {
+
+	// A rig without joints moves its node's vertices as the load bake placed them.
+	skinned := len(rig.joint_nodes) > 0
+	world: vmath.Mat4
+	normal_rows: [3]vmath.Vec3
+	determinant: f32
+	if !skinned {
+		world = node_world(rig, part.node)
+		normal_rows, determinant = normal_matrix(world)
+	}
+
+	for local in 0 ..< part.vertex_count {
+		vertex := part.first_vertex + local
 		blended: vmath.Mat4
-		if len(rig.joint_nodes) == 0 {
-			blended = vmath.identity()
+		if !skinned {
+			blended = world
 		} else {
 			for c in 0 ..< 4 {
 				w := sub.bind_weights[vertex * 4 + c]
@@ -437,89 +484,106 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 		bn := sub.bind_normals[vertex] if vertex < len(sub.bind_normals) else vmath.Vec3{}
 		bt :=
 			sub.bind_tangents[vertex] if vertex < len(sub.bind_tangents) else vmath.Vec4{1, 0, 0, 1}
-		if sub.morph_count > 0 {
-			for ti in 0 ..< sub.morph_count {
-				w := weights[ti]
-				if w == 0 {
-					continue
-				}
+		// Morph deltas come in one block of the part's vertices per target.
+		block := part.morph_start + local
+		for ti in 0 ..< part.morph_count {
+			w := weights[ti]
+			if w == 0 {
+				continue
+			}
 
-				d := sub.morph_positions[ti * vertex_count + vertex]
-				bp = {bp.x + w * d.x, bp.y + w * d.y, bp.z + w * d.z}
-				if sub.morph_normals_valid {
-					nd := sub.morph_normals[ti * vertex_count + vertex]
-					bn = {bn.x + w * nd.x, bn.y + w * nd.y, bn.z + w * nd.z}
-				}
-				if sub.morph_tangents_valid {
-					td := sub.morph_tangents[ti * vertex_count + vertex]
-					bt = {bt.x + w * td.x, bt.y + w * td.y, bt.z + w * td.z, bt.w}
-				}
+			delta := block + ti * part.vertex_count
+			d := sub.morph_positions[delta]
+			bp = {bp.x + w * d.x, bp.y + w * d.y, bp.z + w * d.z}
+			if part.morph_normals_valid {
+				nd := sub.morph_normals[delta]
+				bn = {bn.x + w * nd.x, bn.y + w * nd.y, bn.z + w * nd.z}
+			}
+			if part.morph_tangents_valid {
+				td := sub.morph_tangents[delta]
+				bt = {bt.x + w * td.x, bt.y + w * td.y, bt.z + w * td.z, bt.w}
 			}
 		}
 
 		p := vmath.mul_mat_vec(blended, {bp.x, bp.y, bp.z, 1})
 		sub.mesh.positions[vertex] = {p.x, p.y, p.z}
-		if sub.bind_normals_valid && vertex < len(sub.mesh.normals) {
-			n := vmath.mul_mat_vec(blended, {bn.x, bn.y, bn.z, 0})
-			sub.mesh.normals[vertex] = vmath.normalize(vmath.Vec3{n.x, n.y, n.z})
+		if part.normals_valid && vertex < len(sub.mesh.normals) {
+			n: vmath.Vec3
+			if skinned {
+				v := vmath.mul_mat_vec(blended, {bn.x, bn.y, bn.z, 0})
+				n = {v.x, v.y, v.z}
+			} else {
+				n = {
+					vmath.dot(normal_rows[0], bn),
+					vmath.dot(normal_rows[1], bn),
+					vmath.dot(normal_rows[2], bn),
+				}
+			}
+			sub.mesh.normals[vertex] = vmath.normalize(n)
 		}
-		if sub.bind_tangents_valid && vertex < len(sub.mesh.tangents) {
+		if part.tangents_valid && vertex < len(sub.mesh.tangents) {
 			tv := vmath.mul_mat_vec(blended, {bt.x, bt.y, bt.z, 0})
 			nt := vmath.normalize(vmath.Vec3{tv.x, tv.y, tv.z})
-			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, bt.w}
+			handedness := -bt.w if !skinned && determinant < 0 else bt.w
+			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, handedness}
 		}
-		if sub.morph_count > 0 &&
-		   sub.morph_uvs_valid &&
+		if part.morph_count > 0 &&
+		   part.morph_uvs_valid &&
 		   vertex < len(sub.mesh.uvs) &&
 		   vertex < len(sub.bind_uvs) {
 			uv := sub.bind_uvs[vertex]
-			for ti in 0 ..< sub.morph_count {
+			for ti in 0 ..< part.morph_count {
 				w := weights[ti]
 				if w == 0 {
 					continue
 				}
 
-				d := sub.morph_uvs[ti * vertex_count + vertex]
+				d := sub.morph_uvs[block + ti * part.vertex_count]
 				uv = {uv.x + w * d.x, uv.y + w * d.y}
 			}
 			sub.mesh.uvs[vertex] = uv
 		}
-		if sub.morph_count > 0 &&
-		   sub.morph_uv1s_valid &&
+		if part.morph_count > 0 &&
+		   part.morph_uv1s_valid &&
 		   vertex < len(sub.mesh.uv1s) &&
 		   vertex < len(sub.bind_uv1s) {
 			uv := sub.bind_uv1s[vertex]
-			for ti in 0 ..< sub.morph_count {
+			for ti in 0 ..< part.morph_count {
 				w := weights[ti]
 				if w == 0 {
 					continue
 				}
 
-				d := sub.morph_uv1s[ti * vertex_count + vertex]
+				d := sub.morph_uv1s[block + ti * part.vertex_count]
 				uv = {uv.x + w * d.x, uv.y + w * d.y}
 			}
 			sub.mesh.uv1s[vertex] = uv
 		}
-		if sub.morph_count > 0 &&
-		   sub.morph_colors_valid &&
+		if part.morph_count > 0 &&
+		   part.morph_colors_valid &&
 		   vertex < len(sub.mesh.colors) &&
 		   vertex < len(sub.bind_colors) {
 			col := sub.bind_colors[vertex]
-			for ti in 0 ..< sub.morph_count {
+			for ti in 0 ..< part.morph_count {
 				w := weights[ti]
 				if w == 0 {
 					continue
 				}
 
-				d := sub.morph_colors[ti * vertex_count + vertex]
+				d := sub.morph_colors[block + ti * part.vertex_count]
 				col = {col.x + w * d.x, col.y + w * d.y, col.z + w * d.z, col.w + w * d.w}
 			}
 			sub.mesh.colors[vertex] = col
 		}
 	}
-	if !sub.bind_tangents_valid &&
-	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
-	   len(sub.mesh.positions) > 0 {
-		assets.compute_tangent_frames(&sub.mesh)
+
+	// Moved geometry without authored normals keeps them from its faces.
+	if !skinned && !part.normals_valid && sub.mesh.topology == .Triangles {
+		recompute_normals(
+			&sub.mesh,
+			sub.mesh.indices[part.first_index:part.first_index + part.index_count],
+			part.first_vertex,
+			part.vertex_count,
+		)
 	}
 }

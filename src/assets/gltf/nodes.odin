@@ -137,7 +137,8 @@ visit_node_inner :: proc(
 @(private = "file")
 Normal_Accum :: struct {
 	mesh:        ^assets.Mesh,
-	accumulated: []vmath.Vec3,
+	accumulated: []vmath.Vec3, // of the vertices from `first` on
+	first:       int,
 }
 
 @(private = "file")
@@ -148,9 +149,32 @@ accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
 		mesh.positions[i2] - mesh.positions[i0],
 	)
 
-	ctx.accumulated[i0] = ctx.accumulated[i0] + face
-	ctx.accumulated[i1] = ctx.accumulated[i1] + face
-	ctx.accumulated[i2] = ctx.accumulated[i2] + face
+	for index in ([3]u32{i0, i1, i2}) {
+		ctx.accumulated[int(index) - ctx.first] += face
+	}
+}
+
+@(private = "file")
+normal_from_faces :: proc(sum: vmath.Vec3) -> vmath.Vec3 {
+	if vmath.length_squared(sum) == 0 {
+		return {0, 0, 1}
+	}
+	return vmath.normalize(sum)
+}
+
+// Smooth normals for a vertex range from the triangles in `indices`, which
+// refer to that range only.
+@(private)
+recompute_normals :: proc(mesh: ^assets.Mesh, indices: []u32, first, count: int) {
+	accum := Normal_Accum {
+		mesh        = mesh,
+		accumulated = make([]vmath.Vec3, count, context.temp_allocator),
+		first       = first,
+	}
+	assets.for_each_triangle(Normal_Accum, indices, &accum, accumulate_face_normal)
+	for sum, i in accum.accumulated {
+		mesh.normals[first + i] = normal_from_faces(sum)
+	}
 }
 
 @(private)
@@ -165,11 +189,7 @@ fill_missing_normals :: proc(state: ^Build_State) {
 	assets.for_each_triangle(Normal_Accum, mesh.indices[:], &accum, accumulate_face_normal)
 	for range_pair in state.needs_normals {
 		for vertex in range_pair[0] ..< range_pair[1] {
-			if vmath.length_squared(accumulated[vertex]) == 0 {
-				mesh.normals[vertex] = {0, 0, 1}
-			} else {
-				mesh.normals[vertex] = vmath.normalize(accumulated[vertex])
-			}
+			mesh.normals[vertex] = normal_from_faces(accumulated[vertex])
 		}
 	}
 }

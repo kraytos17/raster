@@ -154,11 +154,9 @@ render_gltf_frame :: proc(
 	for i in 0 ..< len(frame.submeshes^) {
 		sub := &frame.submeshes^[i]
 		gltf.apply_animation(sub, frame.anim_time, frame.anim_index)
-		if sub.skin_rig != nil {
-			anim_count = max(anim_count, len(sub.skin_rig.anims))
-			if sub.skin_rig.has_anim {
-				animated = true
-			}
+		for part in sub.parts {
+			anim_count = max(anim_count, len(part.rig.anims))
+			animated ||= part.rig.has_anim
 		}
 	}
 	if timings != nil {
