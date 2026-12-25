@@ -226,15 +226,6 @@ local_light8 :: proc(lobe: ^Lobe8, position: Vec8x3, light: ^Punctual_Light) -> 
 	return out
 }
 
-// Texture lookups of one quad. Material textures usually share size and
-// coordinates, hence the cache.
-@(private = "file")
-Quad_Textures :: struct {
-	uvs:         [2][2][4]f32, // u and v of each texture coordinate set
-	derivatives: [2]texture.Quad_Derivatives, // by coordinate set
-	footprints:  texture.Footprint_Cache,
-}
-
 // White where the slot is empty. Inlined, so an empty slot costs one check.
 @(private = "file")
 sample_slot8 :: #force_inline proc(

@@ -7,25 +7,39 @@ import "src:pbr"
 import "src:vmath"
 import "src:wide"
 
+// Texture lookups of one quad. Material textures usually share size and
+// coordinates, hence the cache.
+@(private)
+Quad_Textures :: struct {
+	uvs:         [2][2][4]f32, // u and v of each texture coordinate set
+	derivatives: [2]texture.Quad_Derivatives, // by coordinate set
+	footprints:  texture.Footprint_Cache,
+}
+
 // Samples one material texture, or returns `fallback` when the slot is empty.
 // Inlined, so an empty slot costs only the check: most materials bind few.
 @(private)
-sample_slot_rgb :: #force_inline proc(
+sample_slot_quad :: #force_inline proc(
+	textures: ^Quad_Textures,
 	tex: ^texture.Texture2D,
-	u, v, u1, v1: [4]f32,
-	use_uv1: bool,
-	transform: pbr.Uv_Transform,
-	derivatives: [2]texture.Quad_Derivatives,
+	texcoord: int,
+	transform: ^pbr.Uv_Transform,
 	fallback: [4]vmath.Vec3,
-	cache: ^texture.Footprint_Cache,
 ) -> [4]vmath.Vec3 {
 	if tex == nil {
 		return fallback
 	}
-	if use_uv1 {
-		return sample_bound_rgb(tex, u1, v1, transform, derivatives[1], cache)
-	}
-	return sample_bound_rgb(tex, u, v, transform, derivatives[0], cache)
+
+	set := 1 if texcoord == 1 else 0
+	uv := textures.uvs[set]
+	return sample_bound_rgb(
+		tex,
+		uv[0],
+		uv[1],
+		transform^,
+		textures.derivatives[set],
+		&textures.footprints,
+	)
 }
 
 @(private = "file")
@@ -49,32 +63,25 @@ sample_bound_rgb :: #force_no_inline proc(
 
 @(private)
 sample_slot_packed :: #force_inline proc(
+	textures: ^Quad_Textures,
 	tex: ^texture.Texture2D,
-	u, v, u1, v1: [4]f32,
-	use_uv1: bool,
-	transform: pbr.Uv_Transform,
-	derivatives: [2]texture.Quad_Derivatives,
+	texcoord: int,
+	transform: ^pbr.Uv_Transform,
 	fallback: [4]u32,
-	cache: ^texture.Footprint_Cache,
 ) -> [4]u32 {
 	if tex == nil {
 		return fallback
 	}
 
-	su, sv := u, v
-	set := 0
-	if use_uv1 {
-		su, sv = u1, v1
-		set = 1
-	}
-
-	apply_uv_transform(&su, &sv, transform)
+	set := 1 if texcoord == 1 else 0
+	uv := textures.uvs[set]
+	apply_uv_transform(&uv[0], &uv[1], transform^)
 	return texture.sample_trilinear_quad4(
 		tex,
-		su,
-		sv,
-		transform_derivatives(derivatives[set], transform),
-		cache,
+		uv[0],
+		uv[1],
+		transform_derivatives(textures.derivatives[set], transform^),
+		&textures.footprints,
 	)
 }
 
@@ -444,21 +451,24 @@ gather_ibl_environment :: proc(
 	return irradiance, env_specular, dfg, coat_light
 }
 
+// Where the pixels of one quad go.
+@(private)
+Quad_Target :: struct {
+	color:       []u32,
+	hdr:         []f32,
+	width, x, y: int,
+}
+
 @(private)
 shade_and_store_quad :: proc(
-	color: []u32,
-	hdr: []f32,
-	width: int,
-	shader: ^Shader,
-	visible: u32,
-	quad_x, quad_y: int,
-	samples: ^[4]Pbr_Sample,
-	surf_normals: [4]vmath.Vec3,
-	base: ^pbr.Material,
+	target: Quad_Target,
+	ctx: ^Pbr_Resolve_Ctx,
 	surfaces: [4]Surface,
 	sun_visibility: [4]f32,
 	sampled_occlusion: [4]vmath.Vec3,
 ) {
+	shader, visible, samples, base := ctx.shader, ctx.visible, ctx.samples, ctx.base
+	surf_normals := ctx.surf_normals
 	irradiance, env_specular, dfg, coat_light := gather_ibl_environment(
 		shader,
 		visible,
@@ -501,8 +511,8 @@ shade_and_store_quad :: proc(
 			occlusion[lane],
 		)
 
-		pixel := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded, surface.alpha)
+		pixel := (target.y + (lane >> 1)) * target.width + target.x + (lane & 1)
+		store_pbr_pixel(target.color, target.hdr, pixel, base.alpha_mode, shaded, surface.alpha)
 	}
 }
 
@@ -583,221 +593,143 @@ store_pbr_quad_scalar :: proc(
 	base: ^pbr.Material,
 	quad: ^Shading_Quad,
 ) {
-	samples, derivatives := quad.samples, quad.derivatives
-	// Material textures usually share size and coordinates.
-	footprints: texture.Footprint_Cache
-	u, v := simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)
-	u1, v1 := simd.to_array(samples.uv1.x), simd.to_array(samples.uv1.y)
+	samples := quad.samples
+	textures := Quad_Textures {
+		uvs         = {
+			{simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)},
+			{simd.to_array(samples.uv1.x), simd.to_array(samples.uv1.y)},
+		},
+		derivatives = quad.derivatives,
+	}
 	pixels := unload_samples(samples)
-	sampled_base := sample_slot_rgb(
+	sampled_base := sample_slot_quad(
+		&textures,
 		shader.texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.base_texcoord == 1,
-		shader.material.base_transform,
-		derivatives,
+		shader.material.base_texcoord,
+		&shader.material.base_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
-		&footprints,
 	)
-	sampled_mr := sample_slot_rgb(
+	sampled_mr := sample_slot_quad(
+		&textures,
 		shader.metallic_roughness_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.mr_texcoord == 1,
-		shader.material.mr_transform,
-		derivatives,
+		shader.material.mr_texcoord,
+		&shader.material.mr_transform,
 		{},
-		&footprints,
 	)
 
 	use_normal_map := shader.normal_map != nil
-	sampled_normal := sample_slot_rgb(
+	sampled_normal := sample_slot_quad(
+		&textures,
 		shader.normal_map,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.normal_texcoord == 1,
-		shader.material.normal_transform,
-		derivatives,
+		shader.material.normal_texcoord,
+		&shader.material.normal_transform,
 		{},
-		&footprints,
 	)
-	sampled_emissive := sample_slot_rgb(
+	sampled_emissive := sample_slot_quad(
+		&textures,
 		shader.emissive_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.emissive_texcoord == 1,
-		shader.material.emissive_transform,
-		derivatives,
+		shader.material.emissive_texcoord,
+		&shader.material.emissive_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
-		&footprints,
 	)
-	sampled_occlusion := sample_slot_rgb(
+	sampled_occlusion := sample_slot_quad(
+		&textures,
 		shader.occlusion_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.occlusion_texcoord == 1,
-		shader.material.occlusion_transform,
-		derivatives,
+		shader.material.occlusion_texcoord,
+		&shader.material.occlusion_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
-		&footprints,
 	)
 
-	base_u, base_v := u, v
-	if shader.material.base_texcoord == 1 {
-		base_u, base_v = u1, v1
-	}
-
-	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
 	sampled_alpha: [4]f32 = {1, 1, 1, 1}
 	if shader.material.alpha_mode != .Opaque {
+		set := 1 if shader.material.base_texcoord == 1 else 0
+		uv := textures.uvs[set]
+		apply_uv_transform(&uv[0], &uv[1], shader.material.base_transform)
 		packed_alpha := texture.sample_trilinear_quad4(
 			shader.texture,
-			base_u,
-			base_v,
-			transform_derivatives(
-				derivatives[1 if shader.material.base_texcoord == 1 else 0],
-				shader.material.base_transform,
-			),
-			&footprints,
+			uv[0],
+			uv[1],
+			transform_derivatives(textures.derivatives[set], shader.material.base_transform),
+			&textures.footprints,
 		)
 		for lane in 0 ..< 4 {
 			sampled_alpha[lane] = f32((packed_alpha[lane] >> 24) & 0xFF) / 255
 		}
 	}
 
-	sampled_coat := sample_slot_rgb(
+	sampled_coat := sample_slot_quad(
+		&textures,
 		shader.clearcoat_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.clearcoat_texcoord == 1,
-		shader.material.clearcoat_transform,
-		derivatives,
+		shader.material.clearcoat_texcoord,
+		&shader.material.clearcoat_transform,
 		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
-		&footprints,
 	)
-	sampled_coat_rough := sample_slot_rgb(
+	sampled_coat_rough := sample_slot_quad(
+		&textures,
 		shader.clearcoat_roughness_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.coat_rough_texcoord == 1,
-		shader.material.coat_rough_transform,
-		derivatives,
+		shader.material.coat_rough_texcoord,
+		&shader.material.coat_rough_transform,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
-		&footprints,
 	)
-	sampled_specular := sample_slot_rgb(
+	sampled_specular := sample_slot_quad(
+		&textures,
 		shader.specular_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.specular_texcoord == 1,
-		shader.material.specular_transform,
-		derivatives,
+		shader.material.specular_texcoord,
+		&shader.material.specular_transform,
 		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
-		&footprints,
 	)
-	sampled_spec_color := sample_slot_rgb(
+	sampled_spec_color := sample_slot_quad(
+		&textures,
 		shader.specular_color_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.specular_color_texcoord == 1,
-		shader.material.specular_color_transform,
-		derivatives,
+		shader.material.specular_color_texcoord,
+		&shader.material.specular_color_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
-		&footprints,
 	)
-	sampled_sheen_color := sample_slot_rgb(
+	sampled_sheen_color := sample_slot_quad(
+		&textures,
 		shader.sheen_color_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.sheen_color_texcoord == 1,
-		shader.material.sheen_color_transform,
-		derivatives,
+		shader.material.sheen_color_texcoord,
+		&shader.material.sheen_color_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
-		&footprints,
 	)
-	sampled_irid := sample_slot_rgb(
+	sampled_irid := sample_slot_quad(
+		&textures,
 		shader.iridescence_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.iridescence_texcoord == 1,
-		shader.material.iridescence_transform,
-		derivatives,
+		shader.material.iridescence_texcoord,
+		&shader.material.iridescence_transform,
 		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
-		&footprints,
 	)
-	sampled_transmission := sample_slot_rgb(
+	sampled_transmission := sample_slot_quad(
+		&textures,
 		shader.transmission_factor_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.transmission_texcoord == 1,
-		shader.material.transmission_transform,
-		derivatives,
+		shader.material.transmission_texcoord,
+		&shader.material.transmission_transform,
 		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
-		&footprints,
 	)
-	sampled_irid_thick := sample_slot_rgb(
+	sampled_irid_thick := sample_slot_quad(
+		&textures,
 		shader.iridescence_thickness_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.iridescence_thickness_texcoord == 1,
-		shader.material.iridescence_thickness_transform,
-		derivatives,
+		shader.material.iridescence_thickness_texcoord,
+		&shader.material.iridescence_thickness_transform,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
-		&footprints,
 	)
-	sampled_aniso := sample_slot_rgb(
+	sampled_aniso := sample_slot_quad(
+		&textures,
 		shader.anisotropy_texture,
-		u,
-		v,
-		u1,
-		v1,
-		shader.material.anisotropy_texcoord == 1,
-		shader.material.anisotropy_transform,
-		derivatives,
+		shader.material.anisotropy_texcoord,
+		&shader.material.anisotropy_transform,
 		{{0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.5, 1}},
-		&footprints,
 	)
 
 	// glTF sheenRoughnessTexture reads the A channel of the packed texel.
 	sampled_sheen_rough_a := [4]f32{1, 1, 1, 1}
 	{
 		packed := sample_slot_packed(
+			&textures,
 			shader.sheen_roughness_texture,
-			u,
-			v,
-			u1,
-			v1,
-			shader.material.sheen_roughness_texcoord == 1,
-			shader.material.sheen_roughness_transform,
-			derivatives,
+			shader.material.sheen_roughness_texcoord,
+			&shader.material.sheen_roughness_transform,
 			{0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF},
-			&footprints,
 		)
 		for lane in 0 ..< 4 {
 			sampled_sheen_rough_a[lane] = f32(packed[lane] >> 24) / 255
@@ -829,16 +761,8 @@ store_pbr_quad_scalar :: proc(
 
 	surfaces, sun_visibility := resolve_quad_materials(&resolve_ctx)
 	shade_and_store_quad(
-		color,
-		hdr,
-		width,
-		shader,
-		quad.visible,
-		quad.x,
-		quad.y,
-		&pixels,
-		surf_normals,
-		base,
+		{color = color, hdr = hdr, width = width, x = quad.x, y = quad.y},
+		&resolve_ctx,
 		surfaces,
 		sun_visibility,
 		sampled_occlusion,
