@@ -87,9 +87,6 @@ F32x4 :: #simd[4]f32
 @(private = "file")
 F32x8 :: #simd[8]f32
 
-@(private = "file")
-I32x8 :: #simd[8]i32
-
 // Eight colours: R, G and B vectors in linear light.
 Rgb8 :: [3]#simd[8]f32
 

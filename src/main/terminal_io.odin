@@ -1,0 +1,250 @@
+package main
+
+import "core:math"
+import "core:os"
+import "core:strings"
+import posix "core:sys/posix"
+import cterm "core:terminal"
+import "core:time"
+import "src:presenter"
+import cam "src:render/camera"
+import "src:vmath"
+
+Terminal_Size :: struct {
+	cols, rows:     int,
+	xpixel, ypixel: int,
+	ok:             bool,
+}
+
+TERMINAL_ENTER :: "\x1b[?1049h\x1b[?25l\x1b[2J"
+
+TERMINAL_ENTER_MOUSE :: "\x1b[?1000h\x1b[?1006h"
+
+TERMINAL_LEAVE_MOUSE :: "\x1b[?1006l\x1b[?1000l"
+
+TERMINAL_LEAVE :: "\x1b[0m\x1b[?1049l\x1b[?25h"
+
+write_all_stdout :: proc(input: []byte) {
+	bytes := input
+	for len(bytes) > 0 {
+		n, write_err := os.write(os.stdout, bytes)
+		if write_err != nil || n == 0 {
+			break
+		}
+		bytes = bytes[n:]
+	}
+}
+
+write_all_string :: proc(text: string) {
+	write_all_stdout(transmute([]byte)text)
+}
+
+// Interactive terminal pres: renders the scene to stdout as ANSI
+// quadrant-block cells. The render resolution tracks the terminal size and
+// true cell aspect, so the image fills the window and refits on resize.
+// Keys mirror SDL bindings (WASD/arrows move, E/Q vertical); the mouse
+// wheel dollies; ESC or Ctrl-C quits. `--frames N` bounds the loop.
+env_lookup_adapter :: proc(name: string) -> (string, bool) {
+	return os.lookup_env_alloc(name, context.temp_allocator)
+}
+
+// Asks the terminal whether it supports the Kitty graphics protocol and
+// waits up to 100 ms for the response (terminated by the DA1 reply).
+// Response bytes are consumed here and never reach the input parser.
+kitty_query_supported :: proc() -> bool {
+	write_all_string("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c")
+	return kitty_reply_ok("i=31")
+}
+
+// Asks the terminal to load a one-pixel shared-memory image; only a terminal
+// on this machine can.
+kitty_shm_supported :: proc() -> bool {
+	buffer: [64]u8
+	name := presenter.kitty_shm_name(buffer[:], 0)
+	if !presenter.kitty_shm_write(name, {0}) {
+		return false
+	}
+
+	defer posix.shm_unlink(name)
+	query := strings.builder_make(context.temp_allocator)
+	if !presenter.kitty_shm_command(&query, "i=32,s=1,v=1,a=q,t=s,f=24", name) {
+		return false
+	}
+
+	strings.write_string(&query, "\x1b[c")
+	write_all_string(strings.to_string(query))
+	return kitty_reply_ok("i=32")
+}
+
+// Reads the reply to a graphics query followed by a device-attributes request.
+kitty_reply_ok :: proc(id: string) -> bool {
+	acc: [2048]u8
+	acc_len := 0
+	start := time.now()
+	for time.since(start) < 100 * time.Millisecond {
+		tmp: [256]u8
+		n, read_err := os.read(os.stdin, tmp[:])
+		if read_err == nil && n > 0 {
+			take := min(n, len(acc) - acc_len)
+			copy(acc[acc_len:acc_len + take], tmp[:take])
+			acc_len += take
+			text := string(acc[:acc_len])
+			if idx := strings.index(text, id); idx >= 0 && strings.contains(text[idx:], "OK") {
+				return true
+			}
+			if acc_len >= 2 && acc[acc_len - 1] == 'c' {
+				return false
+			}
+		} else {
+			time.sleep(2 * time.Millisecond)
+		}
+	}
+	return false
+}
+
+Terminal_Raw_Mode :: struct {
+	saved:  posix.termios,
+	active: bool,
+	fd:     posix.FD,
+}
+
+// Raw, non-blocking-by-termios input. VMIN=0/VTIME=0 makes read()
+// return immediately when no bytes are pending, WITHOUT setting
+// O_NONBLOCK: stdin and stdout share one tty file description, so
+// O_NONBLOCK would make large frame writes fail with EAGAIN mid-frame
+// and tear the screen.
+@(private)
+terminal_raw_enter :: proc() -> Terminal_Raw_Mode {
+	mode := Terminal_Raw_Mode {
+		fd = posix.FD(0),
+	}
+	if cterm.is_terminal(os.stdin) {
+		if posix.tcgetattr(mode.fd, &mode.saved) == .OK {
+			raw := mode.saved
+			raw.c_lflag -= {.ECHO, .ICANON, .ISIG, .IEXTEN}
+			raw.c_iflag -= {.ICRNL}
+			raw.c_cc[.VMIN] = 0
+			raw.c_cc[.VTIME] = 0
+			if posix.tcsetattr(mode.fd, .TCSANOW, &raw) == .OK {
+				mode.active = true
+			}
+		}
+	}
+	return mode
+}
+
+@(private)
+terminal_raw_leave :: proc(mode: ^Terminal_Raw_Mode, protocol: presenter.Term_Protocol) {
+	if mode.active {
+		posix.tcsetattr(mode.fd, .TCSANOW, &mode.saved)
+		write_all_string(TERMINAL_LEAVE_MOUSE)
+	}
+	if protocol == .Kitty {
+		del_builder := strings.builder_make()
+		presenter.kitty_delete_frame(&del_builder, 1)
+		write_all_string(strings.to_string(del_builder))
+		strings.builder_destroy(&del_builder)
+	}
+	write_all_string(TERMINAL_LEAVE)
+}
+
+@(private)
+select_term_protocol :: proc(
+	protocol_override: string,
+) -> (
+	protocol: presenter.Term_Protocol,
+	proto_forced: bool,
+	sync_output: bool,
+	wrap_tmux: bool,
+) {
+	protocol, proto_forced = presenter.term_protocol_from_env(env_lookup_adapter)
+	if protocol_override != "" {
+		if p2, f2 := presenter.term_protocol_from_override(protocol_override); f2 {
+			protocol, proto_forced = p2, true
+		}
+	}
+
+	sync_output = presenter.term_sync_supported(env_lookup_adapter)
+	_, wrap_tmux = os.lookup_env_alloc("TMUX", context.temp_allocator)
+	return protocol, proto_forced, sync_output, wrap_tmux
+}
+
+@(private)
+Terminal_Input_State :: struct {
+	camera:         cam.FREE_LOOK_CAMERA,
+	camera_touched: bool,
+	glyphs:         presenter.Glyph_Mode,
+	dirty:          bool,
+	running:        bool,
+}
+
+@(private)
+terminal_poll_input :: proc(
+	state: ^Terminal_Input_State,
+	scene: ^App_Scene,
+	pres: ^presenter.Presenter,
+	parser: ^presenter.Input_Parser,
+	keys: ^[dynamic]presenter.Key,
+) -> bool {
+	input: [64]byte
+	for {
+		n, read_err := os.read(os.stdin, input[:])
+		if read_err != nil || n == 0 {
+			break
+		}
+
+		presenter.input_feed(parser, input[:n], keys)
+		if n < len(input) {
+			break
+		}
+	}
+
+	presenter.input_tick(parser, keys, time.tick_now())
+	step := cam.free_look_movement_speed(state.camera) * (1.0 / 30.0)
+	forward := vmath.Vec3{math.sin(state.camera.yaw), 0, -math.cos(state.camera.yaw)}
+	right := vmath.Vec3{math.cos(state.camera.yaw), 0, math.sin(state.camera.yaw)}
+	for key in keys {
+		switch key {
+		case .Quit:
+			state.running = false
+		case .Forward:
+			state.camera.position += forward * step
+		case .Back:
+			state.camera.position -= forward * step
+		case .Left:
+			state.camera.position -= right * step
+		case .Right:
+			state.camera.position += right * step
+		case .Rise:
+			state.camera.position.y += step
+		case .Fall:
+			state.camera.position.y -= step
+		case .Wheel_Forward:
+			state.camera.position += forward * step * 2
+		case .Wheel_Back:
+			state.camera.position -= forward * step * 2
+		case .Next_Animation:
+			scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
+			scene.anim_time = 0
+		case .Toggle_Glyphs:
+			switch state.glyphs {
+			case .Quadrant:
+				state.glyphs = .Braille
+			case .Braille:
+				state.glyphs = .Half
+			case .Half:
+				state.glyphs = .Quadrant
+			}
+			presenter.presenter_reset(pres)
+		}
+		if key != .Quit {
+			state.dirty = true
+		}
+		if key != .Quit && key != .Toggle_Glyphs && key != .Next_Animation {
+			state.camera_touched = true
+		}
+	}
+
+	clear(keys)
+	return !state.running
+}

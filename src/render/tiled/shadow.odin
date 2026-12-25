@@ -1,6 +1,9 @@
 package tiled
 
+import "core:slice"
+import "core:sync"
 import "src:assets"
+import "src:assets/gltf"
 import "src:raster"
 import "src:render/floor"
 import "src:render/meshprep"
@@ -89,4 +92,153 @@ shadow_map :: proc(
 		rasterize_shadow_setup(shadow.depth, floor.SHADOW_MAP_SIZE, triangle.setup)
 	}
 	return true
+}
+
+// Depth-only shadow pass over tiles: parallel prepare into per-worker
+// scratch, CSR binning, then one worker per shadow-map tile rasterizing
+// depth with a no-op fragment.
+@(private)
+shadow_pass :: proc(
+	depth: []f32,
+	size: int,
+	light_view_projection: vmath.Mat4,
+	casters: []Shadow_Caster,
+	state: ^Tile_Render_State,
+	clear_map: bool,
+) -> bool {
+	clear(&state.work_ranges)
+	stats: floor.Stats_Local
+	total := 0
+	for caster, i in casters {
+		total += append_work_ranges(
+			&state.work_ranges,
+			{mesh = caster.mesh, draw = u32(i), double_sided = caster.double_sided},
+			caster.chunks,
+			light_view_projection,
+			&stats,
+		)
+	}
+
+	worker_count := executor_concurrency(&state.executor)
+	reserve_prepared(&state.thread_shadow_prepared, worker_count, total)
+	failed := 0
+	prepare_ctx := Tiled_Depth_Prepare_Ctx {
+		ranges       = state.work_ranges[:],
+		total        = total,
+		mvp          = light_view_projection,
+		size         = size,
+		worker_count = worker_count,
+		out          = &state.thread_shadow_prepared,
+		failed       = &failed,
+	}
+	executor_execute(
+		Tiled_Depth_Prepare_Ctx,
+		&state.executor,
+		worker_count,
+		&prepare_ctx,
+		tiled_depth_prepare_worker,
+	)
+	if sync.atomic_load(&failed) != 0 {
+		return false
+	}
+
+	bin_triangles(&state.bins, &state.thread_shadow_prepared, size, size, &state.executor)
+	shadow_ctx := Tiled_Shadow_Ctx {
+		depth = depth,
+		size  = size,
+		clear = clear_map,
+		state = state,
+	}
+	executor_execute(
+		Tiled_Shadow_Ctx,
+		&state.executor,
+		tile_bin_count(&state.bins),
+		&shadow_ctx,
+		tiled_shadow_worker,
+	)
+	return true
+}
+
+shadow_map_tiled :: proc(
+	shadow: ^floor.Shadow_Map,
+	light_view_projection: vmath.Mat4,
+	mesh: ^assets.Mesh,
+	state: ^Tile_Render_State,
+	chunks: []assets.SceneChunk = nil,
+	lod: vmath.Vec3 = {},
+	clear_map := true,
+	double_sided: bool = false,
+) -> bool {
+	casters := [1]Shadow_Caster{{mesh, double_sided, chunks}}
+	state.use_soft_shadow = false
+	return shadow_pass(
+		shadow.depth,
+		floor.SHADOW_MAP_SIZE,
+		light_view_projection,
+		casters[:],
+		state,
+		clear_map,
+	)
+}
+
+// Renders every caster's depth into the state's shadow map in one pass.
+shadow_map_tiled_draws :: proc(
+	state: ^Tile_Render_State,
+	light_view_projection: vmath.Mat4,
+	casters: []Shadow_Caster,
+) -> bool {
+	state.use_soft_shadow = false
+	return shadow_pass(
+		state.shadow_map.depth,
+		floor.SHADOW_MAP_SIZE,
+		light_view_projection,
+		casters,
+		state,
+		true,
+	)
+}
+
+// Renders every submesh's depth into the shared shadow map, so parts shadow
+// each other correctly.
+shadow_map_tiled_multi :: proc(
+	state: ^Tile_Render_State,
+	light_view_projection: vmath.Mat4,
+	submeshes: ^[dynamic]gltf.Submesh,
+) -> bool {
+	return shadow_map_tiled_draws(state, light_view_projection, submesh_casters(submeshes))
+}
+
+// One caster per submesh, in temporary storage.
+submesh_casters :: proc(submeshes: ^[dynamic]gltf.Submesh) -> []Shadow_Caster {
+	casters := make([]Shadow_Caster, len(submeshes^), context.temp_allocator)
+	for &caster, i in casters {
+		caster = {
+			mesh         = &submeshes^[i].mesh,
+			double_sided = submeshes^[i].material.factors.double_sided,
+		}
+	}
+	return casters
+}
+
+Tiled_Shadow_Ctx :: struct {
+	depth: []f32,
+	size:  int,
+	clear: bool,
+	state: ^Tile_Render_State,
+}
+
+@(private = "file")
+tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
+	c := ctx
+	bins := &c.state.bins
+	region := tile_region(bins.columns, tile, c.size, c.size)
+	if c.clear {
+		for y in region.min_y ..< region.max_y {
+			slice.fill(c.depth[y * c.size + region.min_x:y * c.size + region.max_x], 0)
+		}
+	}
+	for packed in tile_bin_indices(bins, tile) {
+		tri := binned_triangle(c.state.thread_shadow_prepared, packed)
+		rasterize_shadow_setup(c.depth, c.size, tri.setup, region)
+	}
 }

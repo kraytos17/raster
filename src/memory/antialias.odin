@@ -18,9 +18,6 @@ ANTIALIAS_SEARCH :: 12
 ANTIALIAS_THIN_BLEND :: f32(0.5)
 
 @(private = "file")
-U32x8 :: #simd[8]u32
-
-@(private = "file")
 luma :: #force_inline proc "contextless" (pixel: u32) -> int {
 	return int(
 		(((pixel >> 16) & 0xFF) * 77 + ((pixel >> 8) & 0xFF) * 150 + (pixel & 0xFF) * 29) >> 8,
