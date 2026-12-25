@@ -36,6 +36,9 @@ remaining C++ gaps: none.
   size when the view is still; `--fixed-resolution` turns that off.
 - **Anti-aliasing:** on in the window and in terminal image modes;
   `--no-antialias` turns it off.
+- **Supersampling:** `--supersample` draws a still view with four samples per
+  pixel, up to 3840x2160 and at a few times the frame cost. It never applies to
+  animated models or terminal cell glyphs.
 - **Shadows:** soft-edged, from a map fitted to the scene; `--hard-shadows`
   restores the single-sample map with a fixed extent.
 - **Optional:** `just`, a C compiler for Odin's LLVM backend is bundled.

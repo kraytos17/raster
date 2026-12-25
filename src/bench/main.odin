@@ -37,6 +37,12 @@ bench_antialias_enabled :: proc() -> bool {
 }
 
 @(private)
+bench_supersample_enabled :: proc() -> bool {
+	_, enabled := os.lookup_env_alloc("RASTER_SSAA", context.temp_allocator)
+	return enabled
+}
+
+@(private)
 bench_soft_shadows_enabled :: proc() -> bool {
 	_, enabled := os.lookup_env_alloc("RASTER_SOFT_SHADOWS", context.temp_allocator)
 	return enabled

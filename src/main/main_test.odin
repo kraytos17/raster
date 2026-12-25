@@ -72,3 +72,12 @@ test_resolve_variant_arg :: proc(t: ^testing.T) {
 	_, result = resolve_variant_arg("0", nil)
 	testing.expect_value(t, result, Variant_Resolve.Index_Out_Of_Range)
 }
+
+@(test)
+test_supersample_flag_is_off_by_default :: proc(t: ^testing.T) {
+	options, ok := parse_cli_args({"--supersample"})
+	testing.expect(t, ok, "arguments parse")
+	testing.expect(t, options.supersample, "flag turns supersampling on")
+	defaults, _ := parse_cli_args({})
+	testing.expect(t, !defaults.supersample, "off by default")
+}

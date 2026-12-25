@@ -267,6 +267,7 @@ run_terminal :: proc(
 	fps: int,
 	fixed_size: bool,
 	antialias: bool,
+	supersample: bool,
 	initial_glyphs: presenter.Glyph_Mode,
 	protocol_override: string,
 ) {
@@ -312,6 +313,10 @@ run_terminal :: proc(
 	scaler := render.resolution_scaler_init(fps, !fixed_size && protocol != .Sixel)
 	drawn_size: [2]int
 	lowest: [2]int
+	samples_fb: memory.Framebuffer
+	defer memory.framebuffer_destroy(&samples_fb)
+	drawn_supersampled := false
+	supersampled_frames := 0
 
 	image_sent := false
 	builder := strings.builder_make()
@@ -380,7 +385,13 @@ run_terminal :: proc(
 			!input_state.dirty &&
 			scene.anim_count == 0 &&
 			time.tick_since(moved_at) >= render.RESOLUTION_STILL_DELAY
-		refine := still && drawn_size != {fb.width, fb.height}
+		// Cells average several pixels each, which already smooths edges.
+		sharpen :=
+			supersample &&
+			protocol != .Unicode &&
+			fb.width * fb.height <= memory.SUPERSAMPLE_MAX_PIXELS
+		refine :=
+			still && (drawn_size != {fb.width, fb.height} || sharpen && !drawn_supersampled)
 		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 && !refine {
 			// Poll floor keeps an uncapped idle loop from spinning.
 			idle_interval := max(frame_interval, 4 * time.Millisecond)
@@ -405,14 +416,27 @@ run_terminal :: proc(
 		if presented == 0 || width * height < lowest.x * lowest.y {
 			lowest = drawn_size
 		}
-		if !render_app_scene(scene, &frame, input_state.camera) {
+		drawn_supersampled = sharpen && still
+		if drawn_supersampled {
+			fit_err := memory.framebuffer_fit_samples(&samples_fb, width, height)
+			if fit_err != .None {
+				fmt.eprintln("raster-odin: supersampling failed:", fit_err)
+				break
+			}
+		}
+		target := &samples_fb if drawn_supersampled else &frame
+		if !render_app_scene(scene, target, input_state.camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
 		}
 
-		tiled.present_tonemap_tiled(&frame, scene.tile_renderer)
-		// Cells average several pixels each, which already smooths edges.
-		if antialias && protocol != .Unicode {
+		if drawn_supersampled {
+			tiled.present_supersampled_tiled(&samples_fb, frame.color, scene.tile_renderer)
+			supersampled_frames += 1
+		} else {
+			tiled.present_tonemap_tiled(&frame, scene.tile_renderer)
+		}
+		if antialias && protocol != .Unicode && !drawn_supersampled {
 			pixels, antialias_ok := tiled.antialias_tiled(&frame, scene.tile_renderer)
 			if !antialias_ok {
 				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
@@ -568,4 +592,7 @@ run_terminal :: proc(
 		lowest.x,
 		lowest.y,
 	)
+	if supersample {
+		fmt.eprintfln("raster-odin: %d frames supersampled", supersampled_frames)
+	}
 }

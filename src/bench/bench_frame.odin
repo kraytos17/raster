@@ -193,14 +193,26 @@ run_frame :: proc(args: []string) {
 	defer for stage in samples {
 		delete(stage)
 	}
-	antialias := bench_antialias_enabled()
+	// With RASTER_SSAA the frame is drawn at twice the size and averaged down.
+	supersample := bench_supersample_enabled()
+	samples_fb: memory.Framebuffer
+	defer memory.framebuffer_destroy(&samples_fb)
+	if supersample && memory.framebuffer_fit_samples(&samples_fb, width, height) != .None {
+		bench_fail("supersampling setup failed")
+	}
+	target := &samples_fb if supersample else &fb
+	antialias := bench_antialias_enabled() && !supersample
 	image_pixels := fb.color
 	for index in 0 ..< frames + FRAME_WARMUPS {
 		timings: render.Frame_Timings
 		start := time.tick_now()
-		app_scene_draw(&scene, &fb, f32(index) / 60, &timings)
+		app_scene_draw(&scene, target, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
-		tiled.present_tonemap_tiled(&fb, &scene.renderer)
+		if supersample {
+			tiled.present_supersampled_tiled(target, fb.color, &scene.renderer)
+		} else {
+			tiled.present_tonemap_tiled(&fb, &scene.renderer)
+		}
 		tonemap_ms := time.duration_milliseconds(time.tick_since(tonemap_start))
 		antialias_start := time.tick_now()
 		if antialias {

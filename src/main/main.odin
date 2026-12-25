@@ -111,6 +111,7 @@ Cli_Options :: struct {
 	fixed_size:    bool, // never render below the output size
 	no_antialias:  bool, // leave edges jagged
 	hard_shadows:  bool, // single-sample shadows on a fixed-size map
+	supersample:   bool, // four samples per pixel while the view is still
 }
 
 // Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
@@ -146,6 +147,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	fixed_size := false
 	no_antialias := false
 	hard_shadows := false
+	supersample := false
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -176,6 +178,9 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--hard-shadows" {
 			hard_shadows = true
+		}
+		if args[index] == "--supersample" {
+			supersample = true
 		}
 		if args[index] == "--terminal" {
 			term_mode = true
@@ -260,6 +265,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			fixed_size = fixed_size,
 			no_antialias = no_antialias,
 			hard_shadows = hard_shadows,
+			supersample = supersample,
 			term_mode = term_mode,
 			gltf_path = gltf_path,
 			variant_arg = variant_arg,
@@ -486,6 +492,7 @@ main :: proc() {
 			options.fps,
 			options.fixed_size,
 			!options.no_antialias,
+			options.supersample,
 			options.glyphs,
 			options.term_protocol,
 		)
@@ -529,6 +536,9 @@ main :: proc() {
 	scaler := render.resolution_scaler_init(render.RESOLUTION_MAX_FPS, !options.fixed_size)
 	moved_ns, drawn_camera := loop_start, camera
 	lowest := [2]int{fb.width, fb.height}
+	samples_fb: memory.Framebuffer
+	defer memory.framebuffer_destroy(&samples_fb)
+	supersampled_frames := 0
 	for running {
 		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
@@ -620,15 +630,30 @@ main :: proc() {
 			target_size = {width, height}
 		}
 
+		supersample :=
+			options.supersample && still && width * height <= memory.SUPERSAMPLE_MAX_PIXELS
+		if supersample {
+			fit_err := memory.framebuffer_fit_samples(&samples_fb, width, height)
+			if fit_err != .None {
+				fmt.eprintln("raster-odin: supersampling failed:", fit_err)
+				return
+			}
+		}
+
 		// Presenting is left out of the cost: it can block on the display.
 		draw_start := sdl3.GetTicksNS()
-		if !render_app_scene(&scene, &frame, camera) {
+		if !render_app_scene(&scene, &samples_fb if supersample else &frame, camera) {
 			fmt.eprintln("raster-odin: render failed")
 			return
 		}
 
-		tiled.present_tonemap_tiled(&frame, &tile_renderer)
-		if !options.no_antialias {
+		if supersample {
+			tiled.present_supersampled_tiled(&samples_fb, frame.color, &tile_renderer)
+			supersampled_frames += 1
+		} else {
+			tiled.present_tonemap_tiled(&frame, &tile_renderer)
+		}
+		if !supersample && !options.no_antialias {
 			pixels, antialias_ok := tiled.antialias_tiled(&frame, &tile_renderer)
 			if !antialias_ok {
 				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
@@ -663,4 +688,7 @@ main :: proc() {
 		lowest.x,
 		lowest.y,
 	)
+	if options.supersample {
+		fmt.printfln("raster-odin: %d frames supersampled", supersampled_frames)
+	}
 }
