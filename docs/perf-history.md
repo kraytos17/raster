@@ -983,3 +983,28 @@ and few of its points can be skipped.
 
 No gain from skipping fully shadowed points the same way, from 4x4 blocks, from
 one test shared by a pair of quads, or from fitting the slopes to half the rows.
+
+## Tonemapping eight pixels in lanes
+
+Most of the tonemap pass was the sRGB encode, one channel at a time. `d744bb9`
+keeps one table word per bucket in place of a byte table and a threshold table,
+and `0bd061c` tonemaps and encodes each channel of eight pixels in one register.
+Output is unchanged.
+
+Medians of 11 alternating `bench frame` runs over both commits, with 8 workers,
+in ms; the tonemap columns are medians of 5:
+
+| Scene | 1920x1080 frame | tonemap | 640x480 frame | tonemap |
+|---|---|---|---|---|
+| obj | 12.92 to 12.13 | 2.14 to 1.40 | 3.22 to 3.00 | 0.39 to 0.23 |
+| Duck | 4.91 to 4.62 | 0.78 to 0.79 | 1.17 to 1.15 | 0.10 to 0.09 |
+| Lantern | 6.58 to 6.60 | 0.83 to 0.77 | 1.53 to 1.57 | 0.12 to 0.10 |
+| Avocado | 12.39 to 11.99 | 1.10 to 0.91 | 2.61 to 2.52 | 0.19 to 0.15 |
+| BoomBox | 14.11 to 13.84 | 1.12 to 0.94 | 3.69 to 3.68 | 0.19 to 0.13 |
+| DamagedHelmet | 16.41 to 16.04 | 1.09 to 0.87 | 4.59 to 4.36 | 0.17 to 0.13 |
+| BrainStem | 13.68 to 13.26 | 0.93 to 0.81 | 7.72 to 7.36 | 0.15 to 0.12 |
+| VertexColorTest | 19.35 to 18.38 | 2.08 to 1.37 | 4.04 to 3.87 | 0.38 to 0.23 |
+
+The new table with the old pixel-at-a-time loop, or the old tables with the lane
+loop, gave about half the gain. `simd_gather` was no better than eight scalar
+loads.
