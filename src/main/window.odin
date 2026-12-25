@@ -8,18 +8,19 @@ import cam "src:render/camera"
 import "src:vmath"
 import "vendor:sdl3"
 
-// The SDL window: free-look input, adaptive resolution and presentation.
+// The SDL window: free-look input, adaptive resolution and presentation. False,
+// with the reason printed, when it stopped because of a failure.
 @(private)
 run_window :: proc(
 	fb: ^memory.Framebuffer,
 	scene: ^App_Scene,
 	initial_camera: cam.FREE_LOOK_CAMERA,
 	options: Cli_Options,
-) {
+) -> bool {
 	camera := initial_camera
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
-		return
+		return false
 	}
 
 	defer sdl3.Quit()
@@ -34,7 +35,7 @@ run_window :: proc(
 		&renderer,
 	) {
 		fmt.eprintln("window/renderer creation failed:", sdl3.GetError())
-		return
+		return false
 	}
 
 	defer sdl3.DestroyWindow(window)
@@ -125,7 +126,7 @@ run_window :: proc(
 			resize_err := memory.framebuffer_resize(fb, int(window_width), int(window_height))
 			if resize_err != .None {
 				fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
-				return
+				return false
 			}
 			scaler.sample_count = 0
 		}
@@ -144,7 +145,7 @@ run_window :: proc(
 			target = sdl3.CreateTexture(renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
 			if target == nil {
 				fmt.eprintln("texture creation failed:", sdl3.GetError())
-				return
+				return false
 			}
 
 			sdl3.SetTextureScaleMode(target, .LINEAR)
@@ -157,7 +158,7 @@ run_window :: proc(
 		draw_start := sdl3.GetTicksNS()
 		antialias := !options.no_antialias
 		if !draw_view(scene, &frame, &samples_fb, camera, supersample, antialias) {
-			return
+			return false
 		}
 		if supersample {
 			supersampled_frames += 1
@@ -195,4 +196,5 @@ run_window :: proc(
 	if options.supersample {
 		fmt.printfln("raster-odin: %d frames supersampled", supersampled_frames)
 	}
+	return true
 }

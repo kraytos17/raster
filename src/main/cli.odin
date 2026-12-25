@@ -45,94 +45,85 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	}
 
 	gltf_missing, variant_missing, glyphs_invalid: bool
-	term_protocol_missing, fps_invalid, size_invalid, frames_invalid: bool
+	term_protocol_invalid, fps_invalid, size_invalid, frames_invalid: bool
+	unknown: string
 	for index := 0; index < len(args); index += 1 {
-		if args[index] == "--fps" {
-			parsed, ok := -1, false
-			if index + 1 < len(args) {
-				parsed, ok = strconv.parse_int(args[index + 1])
-				index += 1
-			}
+		// The argument after this one, which the flags that take a value consume.
+		value, has_value := "", index + 1 < len(args)
+		if has_value {
+			value = args[index + 1]
+		}
+
+		switch args[index] {
+		case "--":
+		// `just run -- --frames 2` passes the separator through.
+		case "--fixed-resolution":
+			options.fixed_size = true
+		case "--no-antialias":
+			options.no_antialias = true
+		case "--hard-shadows":
+			options.hard_shadows = true
+		case "--supersample":
+			options.supersample = true
+		case "--terminal":
+			options.term_mode = true
+		case "--fps":
+			parsed, ok := strconv.parse_int(value)
 			if ok && parsed >= 0 {
 				options.fps = parsed
 			} else {
 				fps_invalid = true
 			}
-		}
-		if args[index] == "--size" {
-			size_invalid = true
-			if index + 1 < len(args) {
-				if w, h, ok := parse_size_arg(args[index + 1]); ok {
-					options.width, options.height, size_invalid = w, h, false
-				}
-				index += 1
-			}
-		}
-		if args[index] == "--fixed-resolution" {
-			options.fixed_size = true
-		}
-		if args[index] == "--no-antialias" {
-			options.no_antialias = true
-		}
-		if args[index] == "--hard-shadows" {
-			options.hard_shadows = true
-		}
-		if args[index] == "--supersample" {
-			options.supersample = true
-		}
-		if args[index] == "--terminal" {
-			options.term_mode = true
-		}
-		if args[index] == "--gltf" {
-			if index + 1 < len(args) {
-				options.gltf_path = args[index + 1]
-				index += 1
-			} else {
-				gltf_missing = true
-			}
-		}
-		if args[index] == "--variant" {
-			if index + 1 < len(args) {
-				options.variant_arg = args[index + 1]
-				index += 1
-			} else {
-				variant_missing = true
-			}
-		}
-		if args[index] == "--glyphs" {
-			if index + 1 < len(args) && args[index + 1] == "half" {
-				options.glyphs = .Half
-			} else if index + 1 < len(args) && args[index + 1] == "quad" {
-				options.glyphs = .Quadrant
-			} else if index + 1 < len(args) && args[index + 1] == "braille" {
-				options.glyphs = .Braille
-			} else {
-				glyphs_invalid = true
-			}
-			if index + 1 < len(args) {
-				index += 1
-			}
-		}
-		if args[index] == "--term-protocol" {
-			if index + 1 < len(args) {
-				options.term_protocol = args[index + 1]
-				index += 1
-			} else {
-				term_protocol_missing = true
-			}
-		}
-		if args[index] == "--frames" {
-			parsed, ok := -1, false
-			if index + 1 < len(args) {
-				parsed, ok = strconv.parse_int(args[index + 1])
-				index += 1
-			}
+			index += 1
+		case "--frames":
+			parsed, ok := strconv.parse_int(value)
 			if ok && parsed >= 0 {
 				options.frame_limit = parsed
 			} else {
 				frames_invalid = true
 			}
+			index += 1
+		case "--size":
+			if w, h, ok := parse_size_arg(value); ok {
+				options.width, options.height = w, h
+			} else {
+				size_invalid = true
+			}
+			index += 1
+		case "--gltf":
+			options.gltf_path = value
+			gltf_missing |= !has_value
+			index += 1
+		case "--variant":
+			options.variant_arg = value
+			variant_missing |= !has_value
+			index += 1
+		case "--glyphs":
+			switch value {
+			case "quad":
+				options.glyphs = .Quadrant
+			case "half":
+				options.glyphs = .Half
+			case "braille":
+				options.glyphs = .Braille
+			case:
+				glyphs_invalid = true
+			}
+			index += 1
+		case "--term-protocol":
+			options.term_protocol = value
+			_, known := presenter.term_protocol_from_override(value)
+			term_protocol_invalid |= !known
+			index += 1
+		case:
+			if unknown == "" {
+				unknown = args[index]
+			}
 		}
+	}
+	if unknown != "" {
+		fmt.eprintfln("raster-odin: unknown argument: %s", unknown)
+		return {}, false
 	}
 	if gltf_missing {
 		fmt.eprintln("raster-odin: --gltf requires a path")
@@ -146,8 +137,10 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		fmt.eprintln("raster-odin: --glyphs requires 'quad', 'half', or 'braille'")
 		return {}, false
 	}
-	if term_protocol_missing {
-		fmt.eprintln("raster-odin: --term-protocol requires a value")
+	if term_protocol_invalid {
+		fmt.eprintln(
+			"raster-odin: --term-protocol requires 'kitty', 'iterm2', 'sixel', or 'unicode'",
+		)
 		return {}, false
 	}
 	if fps_invalid {

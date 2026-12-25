@@ -25,7 +25,7 @@ run_terminal :: proc(
 	scene: ^App_Scene,
 	initial_camera: cam.FREE_LOOK_CAMERA,
 	options: Cli_Options,
-) {
+) -> bool {
 	input_state := Terminal_Input_State {
 		camera  = initial_camera,
 		glyphs  = options.glyphs,
@@ -81,6 +81,7 @@ run_terminal :: proc(
 	loop_start := time.tick_now()
 	rendered_at := loop_start
 	moved_at := loop_start
+	failed := false
 	for input_state.running {
 		// Nothing in temp storage survives an iteration.
 		defer free_all(context.temp_allocator)
@@ -102,6 +103,7 @@ run_terminal :: proc(
 				if resize_err := memory.framebuffer_resize(fb, width, height);
 				   resize_err != .None {
 					fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
+					failed = true
 					break
 				}
 			}
@@ -158,6 +160,7 @@ run_terminal :: proc(
 		antialias := !options.no_antialias && output.protocol != .Unicode
 		camera := input_state.camera
 		if !draw_view(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias) {
+			failed = true
 			break
 		}
 		if drawn_supersampled {
@@ -213,4 +216,5 @@ run_terminal :: proc(
 	if options.supersample {
 		fmt.eprintfln("raster-odin: %d frames supersampled", supersampled_frames)
 	}
+	return !failed
 }

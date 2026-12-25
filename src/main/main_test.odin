@@ -53,6 +53,33 @@ test_frames_flag_needs_a_count :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_unknown_arguments_are_rejected :: proc(t: ^testing.T) {
+	rejected := [][]string {
+		{"--termnal"},
+		{"scene.glb"},
+		{"--frames", "1", "extra"},
+		{"--term-protocol"},
+		{"--term-protocol", "kity"},
+		{"--term-protocol", ""},
+	}
+	for args in rejected {
+		_, ok := parse_cli_args(args)
+		testing.expectf(t, !ok, "%v is rejected", args)
+	}
+
+	for protocol in ([]string{"kitty", "iterm2", "sixel", "unicode"}) {
+		options, ok := parse_cli_args({"--term-protocol", protocol})
+		testing.expectf(t, ok && options.term_protocol == protocol, "%s parses", protocol)
+	}
+
+	// The separator `just` passes through, and a value that looks like a flag.
+	options, ok := parse_cli_args({"--", "--gltf", "--terminal"})
+	testing.expect(t, ok, "separator and value parse")
+	testing.expect_value(t, options.gltf_path, "--terminal")
+	testing.expect(t, !options.term_mode, "a value is not also a flag")
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 

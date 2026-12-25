@@ -27,7 +27,7 @@ main :: proc() {
 }
 
 // Parses the arguments, loads the scene and runs a loop. False, with the reason
-// printed, when it could not get that far. A procedure of its own so that the
+// printed, when any of those failed. A procedure of its own so that the
 // deferred teardown runs before the process exits.
 @(private = "file")
 run :: proc() -> bool {
@@ -75,10 +75,7 @@ run :: proc() -> bool {
 		variant_index = loaded.variant_index,
 	}
 	if options.term_mode {
-		run_terminal(&fb, &scene, camera, options)
-		return true
+		return run_terminal(&fb, &scene, camera, options)
 	}
-
-	run_window(&fb, &scene, camera, options)
-	return true
+	return run_window(&fb, &scene, camera, options)
 }
