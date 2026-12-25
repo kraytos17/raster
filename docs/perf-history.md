@@ -1008,3 +1008,25 @@ in ms; the tonemap columns are medians of 5:
 The new table with the old pixel-at-a-time loop, or the old tables with the lane
 loop, gave about half the gain. `simd_gather` was no better than eight scalar
 loads.
+
+## Supersampling still views
+
+The bright dotted lines along seams such as the DamagedHelmet visor are bevels
+in the model that are narrower than a pixel and reflect the environment. They
+are not cracks in the rasterizer: depth is continuous there, and they fill in as
+a line when rendered at higher resolution.
+
+`--supersample` (`ae99ed9`, `89f343f`) draws a still view at twice the width and
+height and averages each four samples after the tonemap curve. The dotted line
+becomes much fainter, with some unevenness left. It is off by default, so no
+output changes without it. `RASTER_SSAA=1` turns it on in `bench frame`.
+
+Medians of 3 runs with 8 workers and soft shadows, in ms, against the normal
+frame with anti-aliasing:
+
+| Scene | 640x480 off | on | 1280x960 off | on | 1920x1080 off | on |
+|---|---|---|---|---|---|---|
+| obj | 3.41 | 11.99 | 12.18 | 43.33 | 15.95 | 57.82 |
+| DamagedHelmet | 5.68 | 16.84 | 17.87 | 49.96 | 22.12 | 64.49 |
+| BrainStem | 9.52 | 15.74 | 15.87 | 35.58 | 18.38 | 45.02 |
+| VertexColorTest | 4.68 | 14.66 | 16.46 | 57.66 | 20.92 | 76.29 |
