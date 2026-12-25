@@ -139,6 +139,47 @@ layout_index :: proc(layout: Layout, width, height, row, col: int) -> int {
 	return 0
 }
 
+// Row and column parts of `layout_index`: the index is their sum for every
+// layout (Morton's row and column bits are disjoint, so the sum is the
+// interleave). Hoisting the row part out of pixel loops keeps the per-texel
+// work to a few additions.
+@(private = "file")
+layout_row_part :: #force_inline proc(layout: Layout, width, row: int) -> int {
+	switch layout {
+	case .Row_Major:
+		return row * width
+	case .Tiled_4x4:
+		return (row / 4) * ((width + 3) / 4) * 16 + (row % 4) * 4
+	case .Morton:
+		return morton_spread(row) << 1
+	}
+	return 0
+}
+
+@(private = "file")
+layout_col_part :: #force_inline proc(layout: Layout, col: int) -> int {
+	switch layout {
+	case .Row_Major:
+		return col
+	case .Tiled_4x4:
+		return (col / 4) * 16 + col % 4
+	case .Morton:
+		return morton_spread(col)
+	}
+	return 0
+}
+
+// Spreads the low 16 bits of `value` to even bit positions.
+@(private = "file")
+morton_spread :: proc "contextless" (value: int) -> int {
+	bits := u32(value)
+	bits = (bits | bits << 8) & 0x00FF_00FF
+	bits = (bits | bits << 4) & 0x0F0F_0F0F
+	bits = (bits | bits << 2) & 0x3333_3333
+	bits = (bits | bits << 1) & 0x5555_5555
+	return int(bits)
+}
+
 @(private = "file")
 morton_padded_side :: proc(width, height: int) -> int {
 	// std::bit_ceil(max(width, height)) for width, height >= 1.
@@ -213,9 +254,15 @@ init :: proc(
 	}
 
 	append(&tex.levels, base)
-	for row in 0 ..< height {
-		for col in 0 ..< width {
-			base.texels[layout_index(layout, width, height, row, col)] = pixels[row * width + col]
+	switch layout {
+	case .Row_Major:
+		copy(base.texels, pixels)
+	case .Tiled_4x4, .Morton:
+		for row in 0 ..< height {
+			row_part := layout_row_part(layout, width, row)
+			for col in 0 ..< width {
+				base.texels[row_part + layout_col_part(layout, col)] = pixels[row * width + col]
+			}
 		}
 	}
 	if mip_err := build_mips(&tex); mip_err != .None {
@@ -259,16 +306,18 @@ build_mips :: proc(tex: ^Texture2D) -> Error {
 			return dest_err
 		}
 		for y in 0 ..< next_height {
+			srow0 := layout_row_part(source.layout, source.width, min(y * 2, source.height - 1))
+			srow1 := layout_row_part(source.layout, source.width, min(y * 2 + 1, source.height - 1))
+			drow := layout_row_part(dst.layout, next_width, y)
 			for x in 0 ..< next_width {
 				sums: [4]u32
 				linear_sums: [4]f32
 				sample_count: u32
 				for dy in 0 ..< 2 {
+					srow := srow0 if dy == 0 else srow1
 					for dx in 0 ..< 2 {
 						source_x := min(x * 2 + dx, source.width - 1)
-						source_y := min(y * 2 + dy, source.height - 1)
-						texel :=
-							source.texels[layout_index(source.layout, source.width, source.height, source_y, source_x)]
+						texel := source.texels[srow + layout_col_part(source.layout, source_x)]
 						for channel in 0 ..< 4 {
 							shift := u32(channel * 8)
 							byte := (texel >> shift) & 0xFF
@@ -305,7 +354,7 @@ build_mips :: proc(tex: ^Texture2D) -> Error {
 						result |= ((sums[channel] / sample_count) & 0xFF) << shift
 					}
 				}
-				dst.texels[layout_index(dst.layout, next_width, next_height, y, x)] = result
+				dst.texels[drow + layout_col_part(dst.layout, x)] = result
 			}
 		}
 		append(&tex.levels, dst)
