@@ -427,6 +427,19 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 	}
 }
 
+// `base` plus its weighted deltas, one block of `stride` vertices per target.
+@(private = "file")
+morphed :: #force_inline proc(base: $T, deltas: []T, weights: []f32, block, stride: int) -> T {
+	value := base
+	for w, ti in weights {
+		if w == 0 {
+			continue
+		}
+		value += deltas[block + ti * stride] * w
+	}
+	return value
+}
+
 @(private = "file")
 pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 	rig := part.rig
@@ -527,53 +540,27 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			handedness := -bt.w if !skinned && determinant < 0 else bt.w
 			sub.mesh.tangents[vertex] = {nt.x, nt.y, nt.z, handedness}
 		}
-		if part.morph_count > 0 &&
-		   part.morph_uvs_valid &&
-		   vertex < len(sub.mesh.uvs) &&
-		   vertex < len(sub.bind_uvs) {
-			uv := sub.bind_uvs[vertex]
-			for ti in 0 ..< part.morph_count {
-				w := weights[ti]
-				if w == 0 {
-					continue
-				}
-
-				d := sub.morph_uvs[block + ti * part.vertex_count]
-				uv = {uv.x + w * d.x, uv.y + w * d.y}
+		if part.morph_count > 0 {
+			active := weights[:part.morph_count]
+			stride := part.vertex_count
+			if part.morph_uvs_valid &&
+			   vertex < len(sub.mesh.uvs) &&
+			   vertex < len(sub.bind_uvs) {
+				uv := sub.bind_uvs[vertex]
+				sub.mesh.uvs[vertex] = morphed(uv, sub.morph_uvs[:], active, block, stride)
 			}
-			sub.mesh.uvs[vertex] = uv
-		}
-		if part.morph_count > 0 &&
-		   part.morph_uv1s_valid &&
-		   vertex < len(sub.mesh.uv1s) &&
-		   vertex < len(sub.bind_uv1s) {
-			uv := sub.bind_uv1s[vertex]
-			for ti in 0 ..< part.morph_count {
-				w := weights[ti]
-				if w == 0 {
-					continue
-				}
-
-				d := sub.morph_uv1s[block + ti * part.vertex_count]
-				uv = {uv.x + w * d.x, uv.y + w * d.y}
+			if part.morph_uv1s_valid &&
+			   vertex < len(sub.mesh.uv1s) &&
+			   vertex < len(sub.bind_uv1s) {
+				uv := sub.bind_uv1s[vertex]
+				sub.mesh.uv1s[vertex] = morphed(uv, sub.morph_uv1s[:], active, block, stride)
 			}
-			sub.mesh.uv1s[vertex] = uv
-		}
-		if part.morph_count > 0 &&
-		   part.morph_colors_valid &&
-		   vertex < len(sub.mesh.colors) &&
-		   vertex < len(sub.bind_colors) {
-			col := sub.bind_colors[vertex]
-			for ti in 0 ..< part.morph_count {
-				w := weights[ti]
-				if w == 0 {
-					continue
-				}
-
-				d := sub.morph_colors[block + ti * part.vertex_count]
-				col = {col.x + w * d.x, col.y + w * d.y, col.z + w * d.z, col.w + w * d.w}
+			if part.morph_colors_valid &&
+			   vertex < len(sub.mesh.colors) &&
+			   vertex < len(sub.bind_colors) {
+				color := sub.bind_colors[vertex]
+				sub.mesh.colors[vertex] = morphed(color, sub.morph_colors[:], active, block, stride)
 			}
-			sub.mesh.colors[vertex] = col
 		}
 	}
 

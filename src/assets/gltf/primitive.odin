@@ -616,16 +616,7 @@ append_primitive :: proc(
 		morph_weights,
 		vertex_count,
 		positions,
-		attrs.normals,
-		attrs.tangents,
-		attrs.uvs,
-		attrs.uv1s,
-		attrs.colors,
-		attrs.has_uvs,
-		attrs.has_uv1s,
-		attrs.has_normals,
-		attrs.has_tangents,
-		attrs.color_components,
+		&attrs,
 	)
 	if morph_err != .None {
 		return morph_err
