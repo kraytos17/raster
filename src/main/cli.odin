@@ -21,6 +21,32 @@ Cli_Options :: struct {
 	supersample:   bool, // four samples per pixel while the view is still
 }
 
+@(private = "file")
+TERM_PROTOCOLS :: "'kitty', 'iterm2', 'sixel', or 'unicode'"
+
+// Whether RASTER_TERM_PROTOCOL, where terminal mode would use it, names a
+// protocol. Prints why not. Unset and empty both leave the protocol to be
+// detected.
+@(private)
+check_term_protocol_env :: proc(
+	options: Cli_Options,
+	lookup: proc(name: string) -> (string, bool),
+) -> bool {
+	if !options.term_mode || options.term_protocol != "" {
+		return true
+	}
+
+	value, found := lookup("RASTER_TERM_PROTOCOL")
+	if !found || value == "" {
+		return true
+	}
+	if _, known := presenter.term_protocol_from_override(value); !known {
+		fmt.eprintfln("raster-odin: RASTER_TERM_PROTOCOL requires %s", TERM_PROTOCOLS)
+		return false
+	}
+	return true
+}
+
 // Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
 @(private)
 parse_size_arg :: proc(arg: string) -> (width, height: int, ok: bool) {

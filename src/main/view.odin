@@ -53,26 +53,40 @@ render_app_scene :: proc(
 	return render.render_obj_frame(fb, scene.mesh, scene.tex, scene.tile_renderer, camera)
 }
 
+// Why a loop stopped early. The zero value means it did not.
+@(private)
+View_Failure :: struct {
+	what:  string,
+	cause: memory.Framebuffer_Error,
+}
+
+@(private)
+report_failure :: proc(failure: View_Failure) {
+	if failure.cause != .None {
+		fmt.eprintfln("raster-odin: %s: %v", failure.what, failure.cause)
+	} else if failure.what != "" {
+		fmt.eprintfln("raster-odin: %s", failure.what)
+	}
+}
+
 // Draws one frame into `frame`: through `samples` when supersampling, else
-// tonemapped and optionally anti-aliased, which replaces frame.color. Prints
-// why it failed.
+// tonemapped and optionally anti-aliased, which replaces frame.color. Returns
+// why it failed, for the caller to report once it can be seen.
 @(private)
 draw_view :: proc(
 	scene: ^App_Scene,
 	frame, samples: ^memory.Framebuffer,
 	camera: cam.FREE_LOOK_CAMERA,
 	supersample, antialias: bool,
-) -> bool {
+) -> View_Failure {
 	if supersample {
 		fit_err := memory.framebuffer_fit_samples(samples, frame.width, frame.height)
 		if fit_err != .None {
-			fmt.eprintln("raster-odin: supersampling failed:", fit_err)
-			return false
+			return {"supersampling failed", fit_err}
 		}
 	}
 	if !render_app_scene(scene, samples if supersample else frame, camera) {
-		fmt.eprintln("raster-odin: render failed")
-		return false
+		return {what = "render failed"}
 	}
 	if supersample {
 		tiled.present_supersampled_tiled(samples, frame.color, scene.tile_renderer)
@@ -82,10 +96,9 @@ draw_view :: proc(
 	if antialias && !supersample {
 		pixels, ok := tiled.antialias_tiled(frame, scene.tile_renderer)
 		if !ok {
-			fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
-			return false
+			return {what = "anti-aliasing failed: out of memory"}
 		}
 		frame.color = pixels
 	}
-	return true
+	return {}
 }

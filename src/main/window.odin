@@ -157,7 +157,9 @@ run_window :: proc(
 		// Presenting is left out of the cost: it can block on the display.
 		draw_start := sdl3.GetTicksNS()
 		antialias := !options.no_antialias
-		if !draw_view(scene, &frame, &samples_fb, camera, supersample, antialias) {
+		failure := draw_view(scene, &frame, &samples_fb, camera, supersample, antialias)
+		if failure.what != "" {
+			report_failure(failure)
 			return false
 		}
 		if supersample {

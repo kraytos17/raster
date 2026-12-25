@@ -35,6 +35,9 @@ run :: proc() -> bool {
 	if !args_ok {
 		return false
 	}
+	if !check_term_protocol_env(options, env_lookup_adapter) {
+		return false
+	}
 
 	loaded: App_Assets
 	defer app_assets_destroy(&loaded)

@@ -36,6 +36,10 @@ run_terminal :: proc(
 	// Declared first so that leaving raw mode runs after the output is torn down.
 	output: Terminal_Output
 	raw_mode := terminal_raw_enter()
+	// Deferred before the leave so that it runs after it: the alternate screen
+	// would take the message with it.
+	failure: View_Failure
+	defer report_failure(failure)
 	defer terminal_raw_leave(&raw_mode, output.protocol)
 
 	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(options.term_protocol)
@@ -81,7 +85,6 @@ run_terminal :: proc(
 	loop_start := time.tick_now()
 	rendered_at := loop_start
 	moved_at := loop_start
-	failed := false
 	for input_state.running {
 		// Nothing in temp storage survives an iteration.
 		defer free_all(context.temp_allocator)
@@ -102,8 +105,7 @@ run_terminal :: proc(
 			if width != fb.width || height != fb.height {
 				if resize_err := memory.framebuffer_resize(fb, width, height);
 				   resize_err != .None {
-					fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
-					failed = true
+					failure = {"framebuffer resize failed", resize_err}
 					break
 				}
 			}
@@ -159,8 +161,8 @@ run_terminal :: proc(
 		drawn_supersampled = sharpen && still
 		antialias := !options.no_antialias && output.protocol != .Unicode
 		camera := input_state.camera
-		if !draw_view(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias) {
-			failed = true
+		failure = draw_view(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias)
+		if failure.what != "" {
 			break
 		}
 		if drawn_supersampled {
@@ -216,5 +218,5 @@ run_terminal :: proc(
 	if options.supersample {
 		fmt.eprintfln("raster-odin: %d frames supersampled", supersampled_frames)
 	}
-	return !failed
+	return failure.what == ""
 }

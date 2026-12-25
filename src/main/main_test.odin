@@ -80,6 +80,19 @@ test_unknown_arguments_are_rejected :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_term_protocol_env_is_checked_where_used :: proc(t: ^testing.T) {
+	typo :: proc(name: string) -> (string, bool) {return "kity", true}
+	empty :: proc(name: string) -> (string, bool) {return "", true}
+	terminal := Cli_Options{term_mode = true}
+
+	testing.expect(t, !check_term_protocol_env(terminal, typo), "a typo is rejected")
+	testing.expect(t, check_term_protocol_env(terminal, empty), "empty counts as unset")
+	testing.expect(t, check_term_protocol_env({}, typo), "the window does not use it")
+	terminal.term_protocol = "kitty"
+	testing.expect(t, check_term_protocol_env(terminal, typo), "the flag overrides it")
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 
