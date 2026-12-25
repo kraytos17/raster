@@ -1,6 +1,7 @@
 package memory
 
 import cm "core:math"
+import "core:math/rand"
 import "core:testing"
 import "src:memory/texture"
 
@@ -219,4 +220,30 @@ test_present_tonemap_repeated_blocks_match_single_pixels :: proc(t: ^testing.T) 
 	}
 	testing.expect_value(t, differing, 0)
 	testing.expect(t, fb.color[19] != fb.color[18], "the changed pixel is visible")
+}
+
+// Every pixel of an eight-pixel block keeps its own channels.
+@(test)
+test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
+	state := rand.create(7)
+	context.random_generator = rand.default_random_generator(&state)
+	fb, err := framebuffer_init_ex(512, 1, true)
+	single, single_err := framebuffer_init_ex(1, 1, true)
+	testing.expect_value(t, err, Framebuffer_Error.None)
+	testing.expect_value(t, single_err, Framebuffer_Error.None)
+	defer framebuffer_destroy(&fb)
+	defer framebuffer_destroy(&single)
+	for &value in fb.hdr {
+		// Below zero through well into the highlights, dense in the dark.
+		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
+	}
+	present_tonemap(&fb)
+
+	differing := 0
+	for color, i in fb.color {
+		copy(single.hdr, fb.hdr[i * 3:][:3])
+		present_tonemap(&single)
+		differing += 1 if color != single.color[0] else 0
+	}
+	testing.expect_value(t, differing, 0)
 }

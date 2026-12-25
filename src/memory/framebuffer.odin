@@ -295,6 +295,8 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 
 @(private = "file")
 F32x8 :: #simd[8]f32
+@(private = "file")
+U32x8 :: #simd[8]u32
 
 // ACES fitted curve. Non-finite channels become 0 and inputs are clamped to
 // [0, 65504] first, so huge finite values cannot overflow into NaN.
@@ -305,6 +307,27 @@ tonemap_lanes :: #force_inline proc "contextless" (v: F32x8) -> F32x8 {
 	numerator := x * (F32x8(2.51) * x + F32x8(0.03))
 	denominator := x * (F32x8(2.43) * x + F32x8(0.59)) + F32x8(0.14)
 	return simd.clamp(numerator / denominator, F32x8(0), F32x8(1))
+}
+
+// pack_display of eight interleaved pixels.
+@(private = "file")
+pack_display_lanes :: #force_inline proc(a, b, c: F32x8) -> U32x8 {
+	// Gather each channel, then tonemap and encode it in its lanes.
+	low := simd.shuffle(a, b, 0, 3, 6, 9, 12, 15, 0, 0)
+	red := simd.shuffle(low, c, 0, 1, 2, 3, 4, 5, 10, 13)
+	low = simd.shuffle(a, b, 1, 4, 7, 10, 13, 0, 0, 0)
+	green := simd.shuffle(low, c, 0, 1, 2, 3, 4, 8, 11, 14)
+	low = simd.shuffle(a, b, 2, 5, 8, 11, 14, 0, 0, 0)
+	blue := simd.shuffle(low, c, 0, 1, 2, 3, 4, 9, 12, 15)
+	encode :: #force_inline proc(v: F32x8) -> U32x8 {
+		return U32x8((#simd[8]i32)(texture.encode_srgb_lanes(tonemap_lanes(v))))
+	}
+	return(
+		U32x8(0xFF000000) |
+		simd.shl(encode(red), U32x8(16)) |
+		simd.shl(encode(green), U32x8(8)) |
+		encode(blue) \
+	)
 }
 
 @(private = "file")
@@ -346,14 +369,12 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 		}
 
 		previous, repeatable = input, true
-		mapped: [24]f32 = ---
+		lanes: [3]F32x8
 		for k in 0 ..< 3 {
-			lanes := intrinsics.unaligned_load((^F32x8)(&source[k * 8]))
-			intrinsics.unaligned_store((^F32x8)(&mapped[k * 8]), tonemap_lanes(lanes))
+			lanes[k] = transmute(F32x8)input[k]
 		}
-		for p in 0 ..< 8 {
-			fb.color[i + p] = pack_display(mapped[p * 3], mapped[p * 3 + 1], mapped[p * 3 + 2])
-		}
+		pixels := pack_display_lanes(lanes[0], lanes[1], lanes[2])
+		intrinsics.unaligned_store((^U32x8)(raw_data(fb.color[i:][:8])), pixels)
 	}
 	for ; i < end; i += 1 {
 		mapped := simd.to_array(
