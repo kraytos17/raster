@@ -111,6 +111,7 @@ shade_deferred_tile :: proc(
 		samples := floor.quad_batch_samples(&batch)
 		added: floor.Quad_Samples = ---
 		group_uvs: [4][2]simd.f32x4 = ---
+		group_uvs1: [4][2]simd.f32x4 = ---
 		group_pixels: [4]u32
 		group_count := 0
 		for pixels, slot in won {
@@ -122,17 +123,20 @@ shade_deferred_tile :: proc(
 			// pixels. Lanes nobody won are shaded along but never stored.
 			target := samples if group_count == 0 else &added
 			floor.interpolate_quad(target, entry.vertices[slot], entry.weights[slot])
-			uv := target.uv
+			uv, uv1 := target.uv, target.uv1
 			if group_count != 0 {
 				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
 				merge_samples(samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
 			}
 			group := 0
-			for group < group_count && !same_uvs(group_uvs[group], uv) {
+			for group < group_count &&
+			    !(same_uvs(group_uvs[group], uv) &&
+					    (!batch.uses_uv1 || same_uvs(group_uvs1[group], uv1))) {
 				group += 1
 			}
 			if group == group_count {
 				group_uvs[group] = uv
+				group_uvs1[group] = uv1
 				group_count += 1
 			}
 			group_pixels[group] |= u32(pixels)
@@ -141,7 +145,11 @@ shade_deferred_tile :: proc(
 		quad_x := region.min_x + index % TILE_QUADS * 2
 		quad_y := region.min_y + index / TILE_QUADS * 2
 		for group in 0 ..< group_count {
-			derivatives := texture.quad_derivatives(group_uvs[group])
+			set0 := texture.quad_derivatives(group_uvs[group])
+			derivatives := [2]texture.Quad_Derivatives{set0, set0}
+			if batch.uses_uv1 {
+				derivatives[1] = texture.quad_derivatives(group_uvs1[group])
+			}
 			floor.quad_batch_add(
 				&batch,
 				{samples, derivatives, group_pixels[group], quad_x, quad_y},

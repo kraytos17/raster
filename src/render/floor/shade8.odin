@@ -242,7 +242,7 @@ local_light8 :: proc(
 @(private = "file")
 Quad_Textures :: struct {
 	uvs:         [2][2][4]f32, // u and v of each texture coordinate set
-	derivatives: texture.Quad_Derivatives,
+	derivatives: [2]texture.Quad_Derivatives, // by coordinate set
 	footprints:  texture.Footprint_Cache,
 }
 
@@ -275,7 +275,7 @@ sample_bound8 :: #force_no_inline proc(
 			tex,
 			uv[0],
 			uv[1],
-			transform_derivatives(quad.derivatives, transform^),
+			transform_derivatives(quad.derivatives[set], transform^),
 			&quad.footprints,
 		)
 	}
@@ -290,14 +290,15 @@ sample_alpha8 :: proc(
 	transform: ^pbr.Uv_Transform,
 ) -> F32x8 {
 	alpha: [2][4]f32
+	set := 1 if texcoord == 1 else 0
 	for &quad, i in quads {
-		uv := quad.uvs[1 if texcoord == 1 else 0]
+		uv := quad.uvs[set]
 		apply_uv_transform(&uv[0], &uv[1], transform^)
 		packed := texture.sample_trilinear_quad4(
 			tex,
 			uv[0],
 			uv[1],
-			transform_derivatives(quad.derivatives, transform^),
+			transform_derivatives(quad.derivatives[set], transform^),
 			&quad.footprints,
 		)
 		for lane in 0 ..< 4 {

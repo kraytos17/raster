@@ -15,7 +15,7 @@ sample_slot_rgb :: #force_inline proc(
 	u, v, u1, v1: [4]f32,
 	use_uv1: bool,
 	transform: pbr.Uv_Transform,
-	derivatives: texture.Quad_Derivatives,
+	derivatives: [2]texture.Quad_Derivatives,
 	fallback: [4]vmath.Vec3,
 	cache: ^texture.Footprint_Cache,
 ) -> [4]vmath.Vec3 {
@@ -24,9 +24,9 @@ sample_slot_rgb :: #force_inline proc(
 	}
 
 	if use_uv1 {
-		return sample_bound_rgb(tex, u1, v1, transform, derivatives, cache)
+		return sample_bound_rgb(tex, u1, v1, transform, derivatives[1], cache)
 	}
-	return sample_bound_rgb(tex, u, v, transform, derivatives, cache)
+	return sample_bound_rgb(tex, u, v, transform, derivatives[0], cache)
 }
 
 @(private = "file")
@@ -54,7 +54,7 @@ sample_slot_packed :: #force_inline proc(
 	u, v, u1, v1: [4]f32,
 	use_uv1: bool,
 	transform: pbr.Uv_Transform,
-	derivatives: texture.Quad_Derivatives,
+	derivatives: [2]texture.Quad_Derivatives,
 	fallback: [4]u32,
 	cache: ^texture.Footprint_Cache,
 ) -> [4]u32 {
@@ -63,8 +63,10 @@ sample_slot_packed :: #force_inline proc(
 	}
 
 	su, sv := u, v
+	set := 0
 	if use_uv1 {
 		su, sv = u1, v1
+		set = 1
 	}
 
 	apply_uv_transform(&su, &sv, transform)
@@ -72,7 +74,7 @@ sample_slot_packed :: #force_inline proc(
 		tex,
 		su,
 		sv,
-		transform_derivatives(derivatives, transform),
+		transform_derivatives(derivatives[set], transform),
 		cache,
 	)
 }
@@ -664,7 +666,10 @@ store_pbr_quad_scalar :: proc(
 			shader.texture,
 			base_u,
 			base_v,
-			transform_derivatives(derivatives, shader.material.base_transform),
+			transform_derivatives(
+				derivatives[1 if shader.material.base_texcoord == 1 else 0],
+				shader.material.base_transform,
+			),
 			&footprints,
 		)
 		for lane in 0 ..< 4 {

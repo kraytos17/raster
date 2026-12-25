@@ -24,10 +24,11 @@ store_diffuse_quads :: proc(
 	bytes: [2][4]simd.f32x4
 	visible: u32
 	for quad, i in quads {
-		uv := quad.samples.uv1 if material.base_texcoord == 1 else quad.samples.uv
+		set := 1 if material.base_texcoord == 1 else 0
+		uv := quad.samples.uv1 if set == 1 else quad.samples.uv
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 		apply_uv_transform(&u, &v, material.base_transform)
-		derivatives := transform_derivatives(quad.derivatives, material.base_transform)
+		derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
 		lod := texture.mip_lod(derivatives, base.width, base.height)
 		bytes[i] = texture.sample_trilinear_bytes4_lod(shader.texture, u, v, lod)
 		visible |= quad.visible << uint(4 * i)

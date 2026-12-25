@@ -14,7 +14,11 @@ import "src:vmath"
 // Uvs vary per triangle, which changes mip levels; every third triangle has
 // none, so its quads merge with others like it.
 @(private = "file")
-random_triangles :: proc(count: int, width, height: f32) -> [dynamic]floor.Prepared_Triangle {
+random_triangles :: proc(
+	count: int,
+	width, height: f32,
+	second_set: bool,
+) -> [dynamic]floor.Prepared_Triangle {
 	sizes := [?]f32{1.5, 4, 12, 40}
 	triangles: [dynamic]floor.Prepared_Triangle
 	for i in 0 ..< count {
@@ -40,6 +44,11 @@ random_triangles :: proc(count: int, width, height: f32) -> [dynamic]floor.Prepa
 			}
 			if i % 3 == 0 {
 				vertex.attrs[floor.ATTR_UV], vertex.attrs[floor.ATTR_UV + 1] = 0, 0
+				vertex.attrs[floor.ATTR_UV1], vertex.attrs[floor.ATTR_UV1 + 1] = 0, 0
+			}
+			// Then triangles in one quad differ in the second set only.
+			if second_set {
+				vertex.attrs[floor.ATTR_UV], vertex.attrs[floor.ATTR_UV + 1] = 0, 0
 			}
 		}
 		err: raster.Setup_Error
@@ -59,6 +68,16 @@ random_triangles :: proc(count: int, width, height: f32) -> [dynamic]floor.Prepa
 // mix of triangles ends up in a quad.
 @(test)
 test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T) {
+	check_deferred_matches_forward(t, false)
+}
+
+@(test)
+test_deferred_tiles_match_forward_on_the_second_uv_set :: proc(t: ^testing.T) {
+	check_deferred_matches_forward(t, true)
+}
+
+@(private = "file")
+check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 	WIDTH :: 40
 	HEIGHT :: 26 // the last row of tiles is cut off
 	state := rand.create(5)
@@ -83,6 +102,7 @@ test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T
 		ambient       = 0.4,
 		material      = pbr.material_default(),
 	}
+	shader.material.base_texcoord = 1 if second_set else 0
 
 	forward, forward_err := memory.framebuffer_init(WIDTH, HEIGHT)
 	testing.expect_value(t, forward_err, memory.Framebuffer_Error.None)
@@ -95,7 +115,7 @@ test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T
 		shading: floor.Shading = .Pbr if round % 2 == 0 else .Diffuse
 		// The scalar PBR path as well.
 		shader.material.anisotropy = 0.5 if round % 4 == 0 else 0
-		triangles := random_triangles(400, WIDTH, HEIGHT)
+		triangles := random_triangles(400, WIDTH, HEIGHT, second_set)
 		defer delete(triangles)
 		for fb in ([]^memory.Framebuffer{&forward, &deferred}) {
 			slice.fill(fb.color, 0)

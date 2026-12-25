@@ -29,7 +29,7 @@ join4 :: #force_inline proc(a, b: [4]simd.f32x4) -> [4]F32x8 {
 // One 2x2 quad to shade: bit i of `visible` is set if lane i shows.
 Shading_Quad :: struct {
 	samples:     ^Quad_Samples,
-	derivatives: texture.Quad_Derivatives,
+	derivatives: [2]texture.Quad_Derivatives, // by texture coordinate set
 	visible:     u32,
 	x, y:        int,
 }
@@ -41,6 +41,7 @@ Quad_Batch :: struct {
 	shader:  ^Shader,
 	shading: Shading,
 	base:    pbr.Material, // set for PBR shading only
+	uses_uv1: bool, // the second set's derivatives are read
 	quads:   [2]Shading_Quad,
 	count:   int,
 	samples: [2]Quad_Samples,
@@ -54,6 +55,7 @@ quad_batch_init :: proc(
 	shading: Shading,
 ) {
 	batch.fb, batch.shader, batch.shading = fb, shader, shading
+	batch.uses_uv1 = pbr.uses_texcoord1(shader.material)
 	if shading == .Pbr {
 		batch.base = pbr_draw_material(shader)
 	}
@@ -103,7 +105,11 @@ Draw_Context :: struct {
 draw_quad_emit :: proc(ctx: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	samples := quad_batch_samples(&ctx.batch)
 	interpolate_quad(samples, ctx.vertices, quad.a)
-	derivatives := texture.quad_derivatives(samples.uv)
+	set0 := texture.quad_derivatives(samples.uv)
+	derivatives := [2]texture.Quad_Derivatives{set0, set0}
+	if ctx.batch.uses_uv1 {
+		derivatives[1] = texture.quad_derivatives(samples.uv1)
+	}
 	quad_batch_add(&ctx.batch, {samples, derivatives, quad.visible_mask, quad_x, quad_y})
 }
 

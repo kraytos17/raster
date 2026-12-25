@@ -82,6 +82,34 @@ Material :: struct {
 	coat_rough_transform:            Uv_Transform,
 }
 
+// Whether any texture slot samples the second coordinate set, which then needs
+// its own screen derivatives.
+uses_texcoord1 :: proc(material: Material) -> bool {
+	coords := [?]int {
+		material.base_texcoord,
+		material.mr_texcoord,
+		material.normal_texcoord,
+		material.occlusion_texcoord,
+		material.emissive_texcoord,
+		material.clearcoat_texcoord,
+		material.coat_rough_texcoord,
+		material.specular_texcoord,
+		material.specular_color_texcoord,
+		material.sheen_color_texcoord,
+		material.sheen_roughness_texcoord,
+		material.anisotropy_texcoord,
+		material.iridescence_texcoord,
+		material.iridescence_thickness_texcoord,
+		material.transmission_texcoord,
+	}
+	for coord in coords {
+		if coord == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 @(private = "file")
 resolve_uv_transform :: proc(t: Uv_Transform) -> Uv_Transform {
 	result := t

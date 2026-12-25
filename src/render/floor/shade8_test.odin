@@ -243,7 +243,10 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 			all_samples[i] = transmute(Quad_Samples)lanes
 			quad = {
 				samples     = &all_samples[i],
-				derivatives = texture.quad_derivatives(all_samples[i].uv),
+				derivatives = {
+					texture.quad_derivatives(all_samples[i].uv),
+					texture.quad_derivatives(all_samples[i].uv1),
+				},
 				visible     = 15 if unit(r) < 0.3 else u32(unit(r) * 16),
 				x           = 2 * i,
 			}
