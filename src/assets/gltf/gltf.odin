@@ -5,6 +5,7 @@ import json "core:encoding/json"
 import vmem "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "src:assets"
 import "src:vmath"
@@ -422,6 +423,68 @@ build_submeshes :: proc(
 	return result.subs, .None
 }
 
+// Extensions a document may require and still load.
+@(private = "file", rodata)
+SUPPORTED_EXTENSIONS := [?]string {
+	"KHR_materials_clearcoat",
+	"KHR_texture_transform",
+	"KHR_materials_specular",
+	"KHR_materials_unlit",
+	"KHR_materials_sheen",
+	"KHR_materials_anisotropy",
+	"KHR_materials_iridescence",
+	"KHR_materials_transmission",
+	"KHR_materials_volume",
+	"KHR_lights_punctual",
+	"KHR_materials_variants",
+	"KHR_materials_ior",
+	"KHR_materials_emissive_strength",
+	"KHR_mesh_quantization",
+	"EXT_meshopt_compression",
+	"EXT_texture_webp",
+}
+
+@(private = "file")
+check_required_extensions :: proc(root: json.Object) -> assets.Asset_Error {
+	required_value, present := field(root, "extensionsRequired")
+	if !present {
+		return .None
+	}
+
+	required, required_ok := as_array(required_value)
+	if !required_ok {
+		return .MalformedGltf
+	}
+	for entry in required {
+		name, name_ok := entry.(json.String)
+		if !name_ok {
+			return .MalformedGltf
+		}
+		if !slice.contains(SUPPORTED_EXTENSIONS[:], string(name)) {
+			return .UnsupportedGltf
+		}
+	}
+	return .None
+}
+
+// Visits the scene twice: pass 0 records joint world matrices everywhere in
+// the graph, pass 1 appends geometry. A mesh node may be visited before its
+// joint children, so skinning cannot rely on single-pass ordering.
+@(private = "file")
+visit_scene_roots :: proc(state: ^Build_State, roots: json.Array) -> assets.Asset_Error {
+	for pass in 0 ..< 2 {
+		state.skip_meshes = pass == 0
+		for value in roots {
+			root_index, ok := gltf_int(value)
+			if !ok {
+				return .MalformedGltf
+			}
+			visit_node(state, root_index, vmath.identity(), 0) or_return
+		}
+	}
+	return .None
+}
+
 parse_bytes :: proc(
 	data: []byte,
 	base_directory: string,
@@ -441,35 +504,8 @@ parse_bytes :: proc(
 	defer json.destroy_value(root_value, allocator)
 	defer doc_destroy(doc)
 	root := doc.root
-	if required_value, present := field(root, "extensionsRequired"); present {
-		required, required_ok := as_array(required_value)
-		if !required_ok {
-			return {}, .MalformedGltf
-		}
-		for entry in required {
-			name, name_ok := entry.(json.String)
-			if !name_ok {
-				return {}, .MalformedGltf
-			}
-			if name != "KHR_materials_clearcoat" &&
-			   name != "KHR_texture_transform" &&
-			   name != "KHR_materials_specular" &&
-			   name != "KHR_materials_unlit" &&
-			   name != "KHR_materials_sheen" &&
-			   name != "KHR_materials_anisotropy" &&
-			   name != "KHR_materials_iridescence" &&
-			   name != "KHR_materials_transmission" &&
-			   name != "KHR_materials_volume" &&
-			   name != "KHR_lights_punctual" &&
-			   name != "KHR_materials_variants" &&
-			   name != "KHR_materials_ior" &&
-			   name != "KHR_materials_emissive_strength" &&
-			   name != "KHR_mesh_quantization" &&
-			   name != "EXT_meshopt_compression" &&
-			   name != "EXT_texture_webp" {
-				return {}, .UnsupportedGltf
-			}
-		}
+	if ext_err := check_required_extensions(root); ext_err != .None {
+		return {}, ext_err
 	}
 
 	buffers_err := resolve_buffers(doc, bin_data)
@@ -557,24 +593,9 @@ parse_bytes :: proc(
 		build_destroy(&state)
 		return {}, roots_err
 	}
-	// Pass 0 records joint world matrices everywhere in the graph; pass 1
-	// appends geometry. A mesh node may be visited before its joint
-	// children, so skinning cannot rely on single-pass ordering.
-	for pass in 0 ..< 2 {
-		state.skip_meshes = pass == 0
-		for rv in roots {
-			root_index, rok := gltf_int(rv)
-			if !rok {
-				build_destroy(&state)
-				return {}, .MalformedGltf
-			}
-
-			visit_err := visit_node(&state, root_index, vmath.identity(), 0)
-			if visit_err != .None {
-				build_destroy(&state)
-				return {}, visit_err
-			}
-		}
+	if visit_err := visit_scene_roots(&state, roots); visit_err != .None {
+		build_destroy(&state)
+		return {}, visit_err
 	}
 
 	state.skip_meshes = false
