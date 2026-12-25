@@ -8,6 +8,7 @@ default:
 doctor:
 	@{{ odin }} version
 	@ldconfig -p | grep -m1 libSDL3.so || (echo "missing libSDL3 runtime" >&2 && exit 1)
+	@ldconfig -p | grep -m1 libwebp.so || (echo "missing libwebp" >&2 && exit 1)
 	@echo "SDL3 runtime OK"
 
 # Build the SDL shell. Pass x86-64-v4 (just build x86-64-v4) on an AVX-512 CPU.

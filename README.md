@@ -33,6 +33,10 @@ remaining C++ gaps: none.
   on some scenes; that binary faults on older CPUs, so it stays opt-in.
 - **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
   `--fps N` (default 60, `0` = uncapped).
+- **Image library:** `libwebp`, needed to build and to run (WebP textures).
+- **glTF compression:** `EXT_meshopt_compression` geometry and
+  `EXT_texture_webp` textures load. Draco, KTX2/Basis textures, and
+  `KHR_meshopt_compression` do not.
 - **Render size:** `--size WIDTHxHEIGHT` sets the window size (default 640x480).
   Slow frames render smaller, down to half size per axis, and return to full
   size when the view is still; `--fixed-resolution` turns that off.

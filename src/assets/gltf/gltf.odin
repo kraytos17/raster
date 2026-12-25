@@ -457,7 +457,8 @@ parse_bytes :: proc(
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
 			   name != "KHR_mesh_quantization" &&
-			   name != "EXT_meshopt_compression" {
+			   name != "EXT_meshopt_compression" &&
+			   name != "EXT_texture_webp" {
 				return {}, .UnsupportedGltf
 			}
 		}

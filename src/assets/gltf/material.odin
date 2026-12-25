@@ -377,25 +377,32 @@ load_texture :: proc(
 		return {}, tex_obj_err
 	}
 
-	source_index, source_err := int_field(texture_obj, "source", -1)
-	if source_err != .None || source_index < 0 {
-		return {}, .MalformedGltf
+	source_index, source_err := texture_source_index(texture_obj)
+	if source_err != .None {
+		return {}, source_err
 	}
 
 	sampler_state, sampler_resolve_err := resolve_texture_sampler(doc, texture_obj)
 	if sampler_resolve_err != .None {
 		return {}, sampler_resolve_err
 	}
-	wrap_s, wrap_t := sampler_state.wrap_s, sampler_state.wrap_t
-	mag_filter := sampler_state.mag_filter
-	min_filter := sampler_state.min_filter
-	anisotropy := sampler_state.anisotropy
 
 	data, owned, bytes_err := image_bytes(doc, source_index)
 	if bytes_err != .None {
 		return {}, bytes_err
 	}
 	defer if owned { delete(data, doc.allocator) }
+
+	if is_webp(data) {
+		pixels, width, height, webp_err := decode_webp(data, doc.allocator)
+		if webp_err != .None {
+			return {}, webp_err
+		}
+		defer delete(pixels, doc.allocator)
+		return texture_from_pixels(
+			doc, pixels, width, height, 4, 8, color_space, sampler_state,
+		)
+	}
 
 	is_png :=
 		len(data) >= 4 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
@@ -458,12 +465,53 @@ load_texture :: proc(
 		}
 	}
 
+	return texture_from_pixels(
+		doc, img.pixels[:], width, height, img.channels, img.depth, color_space, sampler_state,
+	)
+}
+
+// EXT_texture_webp's source replaces the plain one when present.
+@(private = "file")
+texture_source_index :: proc(texture_obj: json.Object) -> (int, assets.Asset_Error) {
+	source_obj := texture_obj
+	if extensions_value, has_extensions := field(texture_obj, "extensions"); has_extensions {
+		extensions, extensions_ok := as_object(extensions_value)
+		if !extensions_ok {
+			return 0, .MalformedGltf
+		}
+		if webp_value, has_webp := field(extensions, "EXT_texture_webp"); has_webp {
+			webp, webp_ok := as_object(webp_value)
+			if !webp_ok {
+				return 0, .MalformedGltf
+			}
+			source_obj = webp
+		}
+	}
+	index, err := int_field(source_obj, "source", -1)
+	if err != .None || index < 0 {
+		return 0, .MalformedGltf
+	}
+	return index, .None
+}
+
+// Decoded image bytes to a tiled texture with the glTF sampler applied.
+@(private = "file")
+texture_from_pixels :: proc(
+	doc: ^Doc,
+	image_pixels: []byte,
+	width, height, channels, depth: int,
+	color_space: texture.Color_Space,
+	sampler: Texture_Sampler_State,
+) -> (
+	texture.Texture2D,
+	assets.Asset_Error,
+) {
 	pixels, pixels_err := image_pixels_to_u32(
-		img.pixels[:],
+		image_pixels,
 		width,
 		height,
-		img.channels,
-		img.depth,
+		channels,
+		depth,
 		doc.allocator,
 	)
 	if pixels_err != .None {
@@ -476,11 +524,11 @@ load_texture :: proc(
 		return {}, assets.map_authored_error(tex_err)
 	}
 
-	tex.wrap_s = wrap_s
-	tex.wrap_t = wrap_t
-	tex.mag_filter = mag_filter
-	tex.min_filter = min_filter
-	tex.anisotropy = anisotropy
+	tex.wrap_s = sampler.wrap_s
+	tex.wrap_t = sampler.wrap_t
+	tex.mag_filter = sampler.mag_filter
+	tex.min_filter = sampler.min_filter
+	tex.anisotropy = sampler.anisotropy
 	return tex, .None
 }
 
