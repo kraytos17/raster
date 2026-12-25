@@ -108,7 +108,7 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	mx := vec4(m[0].x, m[1].x, m[2].x, m[3].x)
 	my := vec4(m[0].y, m[1].y, m[2].y, m[3].y)
 	mz := vec4(m[0].z, m[1].z, m[2].z, m[3].z)
-	ox, oy, oz := perturb_normals4(nx, ny, nz, tx, ty, tz, tw, mx, my, mz)
+	ox, oy, oz := perturb_normals(nx, ny, nz, tx, ty, tz, tw, mx, my, mz)
 
 	for lane in 0 ..< 4 {
 		a := vmath.normalize(axis[lane])
@@ -147,7 +147,7 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 		vmath.dot(n[2], d[2]),
 		vmath.dot(n[3], d[3]),
 	)
-	rnx, rny, rnz := reflection4(nx, ny, nz, dx, dy, dz, vd)
+	rnx, rny, rnz := reflection(nx, ny, nz, dx, dy, dz, vd)
 	grx := simd.to_array(rnx)
 	gry := simd.to_array(rny)
 	grz := simd.to_array(rnz)
@@ -158,7 +158,7 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 		testing.expect_value(t, grz[lane], n[lane].z * twice - d[lane].z)
 	}
 
-	eu, ev := octahedral_encode4(nx, ny, nz)
+	eu, ev := octahedral_encode(nx, ny, nz)
 	gu := simd.to_array(eu)
 	gv := simd.to_array(ev)
 	for lane in 0 ..< 4 {
@@ -172,7 +172,7 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 test_dfg_matches_scalar_fit :: proc(t: ^testing.T) {
 	vd := vec4(0.0, 0.25, 0.7, 1.0)
 	rough := vec4(0.0, 0.3, 0.65, 1.0)
-	gx, gy := brdf_dfg4(vd, rough)
+	gx, gy := brdf_dfg(vd, rough)
 	agx := simd.to_array(gx)
 	agy := simd.to_array(gy)
 	avd := simd.to_array(vd)
@@ -219,5 +219,25 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 		shift_b := quantize(alb[lane])
 		want := 0xFF000000 | shift_r | shift_g | shift_b
 		testing.expect_value(t, packed[lane], want)
+	}
+}
+
+@(test)
+test_exp_matches_the_scalar_one :: proc(t: ^testing.T) {
+	// Every 4096th float from -0 to -6.5, the range brdf_dfg asks for.
+	last := transmute(u32)f32(-6.5)
+	for bits := u32(0x8000_0000); bits <= last; bits += 8 * 4096 {
+		x: [8]f32
+		for &value, lane in x {
+			value = transmute(f32)(bits + u32(lane) * 4096)
+		}
+		eight := simd.to_array(exp(simd.from_array(x)))
+		four := simd.to_array(exp(vec4(x[0], x[1], x[2], x[3])))
+		for value, lane in x {
+			testing.expect_value(t, eight[lane], math.exp(value))
+			if lane < 4 {
+				testing.expect_value(t, four[lane], eight[lane])
+			}
+		}
 	}
 }

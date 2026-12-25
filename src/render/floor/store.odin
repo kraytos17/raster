@@ -87,7 +87,7 @@ quad_perturb_normals :: proc(
 			pmz[lane] = decoded.z * 2 - 1
 		}
 
-		pox, poy, poz := wide.perturb_normals4(
+		pox, poy, poz := wide.perturb_normals(
 			simd.from_array(pnx),
 			simd.from_array(pny),
 			simd.from_array(pnz),
@@ -303,8 +303,8 @@ gather_ibl_environment :: proc(
 			vdx[lane], vdy[lane], vdz[lane] = vd.x, vd.y, vd.z
 		}
 
-		dfg_x, dfg_y := wide.brdf_dfg4(simd.from_array(view_dot), simd.from_array(rough))
-		rnx, rny, rnz := wide.reflection4(
+		dfg_x, dfg_y := wide.brdf_dfg(simd.from_array(view_dot), simd.from_array(rough))
+		rnx, rny, rnz := wide.reflection(
 			simd.from_array(snx),
 			simd.from_array(sny),
 			simd.from_array(snz),
@@ -313,13 +313,13 @@ gather_ibl_environment :: proc(
 			simd.from_array(vdz),
 			simd.from_array(view_dot),
 		)
-		eu, ev := wide.octahedral_encode4(
+		eu, ev := wide.octahedral_encode(
 			simd.from_array(snx),
 			simd.from_array(sny),
 			simd.from_array(snz),
 		)
 
-		su, sv := wide.octahedral_encode4(rnx, rny, rnz)
+		su, sv := wide.octahedral_encode(rnx, rny, rnz)
 		ax := simd.to_array(dfg_x)
 		ay := simd.to_array(dfg_y)
 		eu_arr := simd.to_array(eu)
@@ -388,7 +388,7 @@ gather_ibl_environment :: proc(
 					spec_v1,
 					coat_lods,
 				)
-				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg(
 					simd.from_array(view_dot),
 					simd.from_array(coat_roughs),
 				)
@@ -418,7 +418,7 @@ gather_ibl_environment :: proc(
 
 				coat_vdot := simd.from_array(view_dot)
 				coat_rough := simd.f32x4(coat_roughness)
-				coat_dfg_x, coat_dfg_y := wide.brdf_dfg4(coat_vdot, coat_rough)
+				coat_dfg_x, coat_dfg_y := wide.brdf_dfg(coat_vdot, coat_rough)
 				coat_xx := simd.to_array(coat_dfg_x)
 				coat_xy := simd.to_array(coat_dfg_y)
 				for lane in 0 ..< 4 {

@@ -46,7 +46,7 @@ dot4 :: #force_inline proc(a, b: Vec4x3) -> simd.f32x4 {
 
 @(private = "file")
 normalize3 :: #force_inline proc(v: Vec4x3) -> Vec4x3 {
-	x, y, z := wide.normalize4(v.x, v.y, v.z)
+	x, y, z := wide.normalize(v.x, v.y, v.z)
 	return {x, y, z}
 }
 
@@ -73,7 +73,7 @@ max3 :: #force_inline proc(v: Vec4x3) -> simd.f32x4 {
 // pbr.sheen_energy.
 @(private = "file")
 sheen_energy4 :: proc(cosine, roughness: simd.f32x4) -> simd.f32x4 {
-	x, y := wide.brdf_dfg4(cosine, roughness)
+	x, y := wide.brdf_dfg(cosine, roughness)
 	return sat4(x + y)
 }
 
@@ -306,7 +306,7 @@ mapped_normal4 :: proc(
 	mapped: Vec4x3,
 ) {
 	one, two := simd.f32x4(1), simd.f32x4(2)
-	mapped.x, mapped.y, mapped.z = wide.perturb_normals4(
+	mapped.x, mapped.y, mapped.z = wide.perturb_normals(
 		normal.x,
 		normal.y,
 		normal.z,
@@ -589,20 +589,20 @@ store_pbr_quad4 :: proc(
 	specular, coat_light: Vec4x3
 	if ibl := shader.environment; ibl != nil {
 		n, v := lobe.normal, lobe.view
-		normal_u, normal_v := wide.octahedral_encode4(n.x, n.y, n.z)
+		normal_u, normal_v := wide.octahedral_encode(n.x, n.y, n.z)
 		irradiance = texture.sample_environment_base4(&ibl.irradiance, normal_u, normal_v)
 		if factors.env_specular_scale != 0 {
 			scale := simd.f32x4(factors.env_specular_scale)
 			top := simd.f32x4(f32(len(ibl.specular.levels) - 1))
-			x, y, z := wide.reflection4(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
-			mirror_u, mirror_v := wide.octahedral_encode4(x, y, z)
+			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
+			mirror_u, mirror_v := wide.octahedral_encode(x, y, z)
 			environment := texture.sample_environment4(
 				&ibl.specular,
 				mirror_u,
 				mirror_v,
 				roughness * top,
 			)
-			dfg_x, dfg_y := wide.brdf_dfg4(view_dot, roughness)
+			dfg_x, dfg_y := wide.brdf_dfg(view_dot, roughness)
 			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
 			specular = split_sum4(environment, lobe.f0, dfg_x, dfg_y, ambient_scale)
 			if lobe.has_coat {
@@ -612,7 +612,7 @@ store_pbr_quad4 :: proc(
 					mirror_v,
 					coat_roughness * top,
 				)
-				dfg_x, dfg_y = wide.brdf_dfg4(view_dot, coat_roughness)
+				dfg_x, dfg_y = wide.brdf_dfg(view_dot, coat_roughness)
 				coat_f0 := splat3({0.04, 0.04, 0.04})
 				coat_light = split_sum4(environment, coat_f0, dfg_x, dfg_y, scale)
 				for c in 0 ..< 3 {

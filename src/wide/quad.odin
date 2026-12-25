@@ -3,7 +3,7 @@ package wide
 import "core:math/linalg"
 import simd "core:simd"
 
-// Four-lane quad math with the exact scalar operation order per lane, so
+// Quad math in SIMD lanes with the exact scalar operation order per lane, so
 // output is bit-identical to the scalar lane loops. x86-64 baseline has no
 // FMA instructions, so the compiler cannot fuse mul+add pairs and drift.
 bilinear_blend4 :: proc(v00, v10, v01, v11, fx, fy: simd.f32x4) -> simd.f32x4 {
@@ -44,16 +44,16 @@ bilinear_coordinates4 :: proc(
 	return base_x, base_y, fraction_x, fraction_y
 }
 
-// Four-lane tangent-space perturb: axis normalize (zero-guarded),
+// Tangent-space perturb: axis normalize (zero-guarded),
 // bitangent = cross(normal, axis) * handedness, combination normalize
 // (zero-guarded). Guards select 0 after computing, matching the scalar
 // `len == 0 ? 0 : x / len` bit-for-bit.
-perturb_normals4 :: proc(
-	nx, ny, nz, tx, ty, tz, tw, mx, my, mz: simd.f32x4,
+perturb_normals :: proc(
+	nx, ny, nz, tx, ty, tz, tw, mx, my, mz: $T/#simd[$N]f32,
 ) -> (
-	ox, oy, oz: simd.f32x4,
+	ox, oy, oz: T,
 ) {
-	ax, ay, az := normalize4(tx, ty, tz)
+	ax, ay, az := normalize(tx, ty, tz)
 	in_x, in_y, in_z := nx, ny, nz
 	bit_x := (in_y * az - in_z * ay) * tw
 	bit_y := (in_z * ax - in_x * az) * tw
@@ -61,12 +61,12 @@ perturb_normals4 :: proc(
 	comb_x := ax * mx + bit_x * my + in_x * mz
 	comb_y := ay * mx + bit_y * my + in_y * mz
 	comb_z := az * mx + bit_z * my + in_z * mz
-	return normalize4(comb_x, comb_y, comb_z)
+	return normalize(comb_x, comb_y, comb_z)
 }
 
 // Zero-guarding normalize: 0 / 0 is NaN, so select 0 where the length is 0.
-normalize4 :: proc(vx, vy, vz: simd.f32x4) -> (ox, oy, oz: simd.f32x4) {
-	zero := simd.f32x4(0)
+normalize :: proc(vx, vy, vz: $T/#simd[$N]f32) -> (ox, oy, oz: T) {
+	zero := T(0)
 	len_sq := vx * vx + vy * vy + vz * vz
 	len := simd.sqrt(len_sq)
 	nonzero := simd.lanes_ne(len, 0)
@@ -76,11 +76,11 @@ normalize4 :: proc(vx, vy, vz: simd.f32x4) -> (ox, oy, oz: simd.f32x4) {
 	return ox, oy, oz
 }
 
-// Four-lane IBL reflection: r = n * (2 * view_dot) - view.
-reflection4 :: proc(
-	nx, ny, nz, vdx, vdy, vdz, view_dot: simd.f32x4,
+// IBL reflection: r = n * (2 * view_dot) - view.
+reflection :: proc(
+	nx, ny, nz, vdx, vdy, vdz, view_dot: $T/#simd[$N]f32,
 ) -> (
-	rnx, rny, rnz: simd.f32x4,
+	rnx, rny, rnz: T,
 ) {
 	twice := 2 * view_dot
 	rnx = nx * twice - vdx
@@ -89,9 +89,9 @@ reflection4 :: proc(
 	return rnx, rny, rnz
 }
 
-// Four-lane octahedral encode to [0, 1]^2 with lower-hemisphere fold.
+// Octahedral encode to [0, 1]^2 with lower-hemisphere fold.
 // sign(0) is +1; the zero vector maps to the center.
-octahedral_encode4 :: proc(dx, dy, dz: simd.f32x4) -> (out_u, out_v: simd.f32x4) {
+octahedral_encode :: proc(dx, dy, dz: $T/#simd[$N]f32) -> (out_u, out_v: T) {
 	abs_x := simd.abs(dx)
 	abs_y := simd.abs(dy)
 	abs_z := simd.abs(dz)
@@ -103,8 +103,8 @@ octahedral_encode4 :: proc(dx, dy, dz: simd.f32x4) -> (out_u, out_v: simd.f32x4)
 	folded_z := dz * scale
 	neg_x := simd.lanes_lt(folded_x, 0)
 	neg_y := simd.lanes_lt(folded_y, 0)
-	sign_x := simd.select(neg_x, simd.f32x4(-1), simd.f32x4(1))
-	sign_y := simd.select(neg_y, simd.f32x4(-1), simd.f32x4(1))
+	sign_x := simd.select(neg_x, T(-1), T(1))
+	sign_y := simd.select(neg_y, T(-1), T(1))
 	upper := simd.lanes_ge(folded_z, 0)
 	top_u := folded_x * 0.5 + 0.5
 	top_v := folded_y * 0.5 + 0.5
@@ -116,23 +116,77 @@ octahedral_encode4 :: proc(dx, dy, dz: simd.f32x4) -> (out_u, out_v: simd.f32x4)
 	return out_u, out_v
 }
 
-// Four-lane split-sum DFG fit matching integrate_brdf_approx: saturate
-// inputs, linear head, one scalar exp2 per lane (same libm call on the same
-// input bits), then the min/max tail in the same order.
-brdf_dfg4 :: proc(view_dot, roughness: simd.f32x4) -> (dfg_x, dfg_y: simd.f32x4) {
+// 2^(i/32) as double bits, less i in the bits that count steps of 1/32.
+@(private = "file", rodata)
+exp_table := [32]u64 {
+	0x3ff0000000000000,
+	0x3fefd9b0d3158574,
+	0x3fefb5586cf9890f,
+	0x3fef9301d0125b51,
+	0x3fef72b83c7d517b,
+	0x3fef54873168b9aa,
+	0x3fef387a6e756238,
+	0x3fef1e9df51fdee1,
+	0x3fef06fe0a31b715,
+	0x3feef1a7373aa9cb,
+	0x3feedea64c123422,
+	0x3feece086061892d,
+	0x3feebfdad5362a27,
+	0x3feeb42b569d4f82,
+	0x3feeab07dd485429,
+	0x3feea47eb03a5585,
+	0x3feea09e667f3bcd,
+	0x3fee9f75e8ec5f74,
+	0x3feea11473eb0187,
+	0x3feea589994cce13,
+	0x3feeace5422aa0db,
+	0x3feeb737b0cdc5e5,
+	0x3feec49182a3f090,
+	0x3feed503b23e255d,
+	0x3feee89f995ad3ad,
+	0x3feeff76f2fb5e47,
+	0x3fef199bdd85529c,
+	0x3fef3720dcef9069,
+	0x3fef5818dcfba487,
+	0x3fef7c97337b9b5f,
+	0x3fefa4afa2a490da,
+	0x3fefd0765b6e4540,
+}
+
+// e^x in every lane, bit for bit what glibc's expf returns (checked for every
+// x from -6.5 to 0): 2^(steps/32) from the table times a cubic for the rest.
+exp :: #force_inline proc "contextless" (x: $T/#simd[$N]f32) -> T {
+	F64 :: #simd[N]f64
+	U64 :: #simd[N]u64
+	STEPS :: 32.0
+	SHIFT :: 6755399441055744.0 // 1.5 * 2^52: adding it rounds to an integer
+	C1 :: f64(0h3FE62E42FF0C52D6) / STEPS
+	C2 :: f64(0h3FCEBFCE50FAC4F3) / STEPS / STEPS
+	C3 :: f64(0h3FAC6AF84B912394) / STEPS / STEPS / STEPS
+
+	scaled := F64(x) * F64(f64(0h3FF71547652B82FE) * STEPS)
+	shifted := scaled + F64(SHIFT)
+	steps := transmute(U64)shifted
+	rest := scaled - (shifted - F64(SHIFT))
+	entries: [N]u64
+	for step, lane in simd.to_array(steps & U64(31)) {
+		entries[lane] = exp_table[step]
+	}
+	power := transmute(F64)(simd.from_array(entries) + simd.shl(steps, U64(47)))
+	cubic := (F64(C3) * rest + F64(C2)) * (rest * rest) + (F64(C1) * rest + F64(1))
+	return T(cubic * power)
+}
+
+// Split-sum DFG fit matching integrate_brdf_approx: saturate inputs, linear head,
+// then the exp of LN2 * x that linalg.exp2 takes.
+brdf_dfg :: proc(view_dot, roughness: $T/#simd[$N]f32) -> (dfg_x, dfg_y: T) {
 	nv := simd.clamp(view_dot, 0, 1)
 	rough := simd.clamp(roughness, 0, 1)
 	r_x := 1 - rough
 	r_y := 0.0425 - 0.0275 * rough
 	r_z := 1.04 - 0.572 * rough
 	r_w := -0.04 + 0.022 * rough
-	exponent := simd.to_array((-9.28 * nv))
-	fitted: [4]f32
-	for lane in 0 ..< 4 {
-		fitted[lane] = linalg.exp2(exponent[lane])
-	}
-
-	exp_fit := simd.from_array(fitted)
+	exp_fit := exp(T(linalg.LN2) * (-9.28 * nv))
 	r_x_sq := r_x * r_x
 	a004 := simd.min(r_x_sq, exp_fit) * r_x + r_y
 	dfg_x = simd.max(-1.04 * a004 + r_z, 0)

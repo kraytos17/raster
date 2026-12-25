@@ -16,7 +16,7 @@ acceptance gate.
 
 The Odin port includes vector/matrix math, TGA/OBJ/material assets, textured
 memory, homogeneous clipping and quad rasterization, PBR shading, serial and
-tiled rendering with chunk culling, four-lane SIMD helpers, and benchmark
+tiled rendering with chunk culling, SIMD lane helpers, and benchmark
 modes. `docs/perf-history.md` records the port trajectory and measurements.
 Rendered output remains gated by the pinned `pbr-profile` framebuffer
 checksums.
@@ -73,7 +73,7 @@ src/
   raster/   homogeneous clipping, triangle setup and quad traversal
   render/   serial/tiled scene rendering, shadows, chunks and executor
   pbr/      PBR material and shading math
-  wide/     four-lane SIMD helpers
+  wide/     SIMD lane helpers
   bench/    PBR, raster-stage, fetch and scene benchmarks
 assets/     shared textures, models, materials (also used by legacy-impl)
 scripts/    shared tooling (also used by legacy-impl)

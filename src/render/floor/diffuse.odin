@@ -38,7 +38,7 @@ store_diffuse_quad :: proc(
 	}
 
 	normal: [3]simd.f32x4
-	normal.x, normal.y, normal.z = wide.normalize4(
+	normal.x, normal.y, normal.z = wide.normalize(
 		samples.normal.x,
 		samples.normal.y,
 		samples.normal.z,
