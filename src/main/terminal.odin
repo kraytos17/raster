@@ -37,9 +37,10 @@ run_terminal :: proc(
 	output: Terminal_Output
 	raw_mode := terminal_raw_enter()
 	// Deferred before the leave so that it runs after it: the alternate screen
-	// would take the message with it.
+	// would take the messages with it.
 	failure: View_Failure
-	defer report_failure(failure)
+	summary: Terminal_Summary
+	defer report_terminal_run(failure, summary, options.supersample)
 	defer terminal_raw_leave(&raw_mode, output.protocol)
 
 	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(options.term_protocol)
@@ -207,16 +208,34 @@ run_terminal :: proc(
 		}
 	}
 
-	seconds := time.duration_seconds(time.tick_since(loop_start))
-	fmt.eprintfln(
-		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
-		presented,
-		f64(presented) / max(seconds, 1e-9),
-		lowest.x,
-		lowest.y,
-	)
-	if options.supersample {
-		fmt.eprintfln("raster-odin: %d frames supersampled", supersampled_frames)
+	summary = {
+		presented    = presented,
+		supersampled = supersampled_frames,
+		seconds      = time.duration_seconds(time.tick_since(loop_start)),
+		lowest       = lowest,
 	}
 	return failure.what == ""
+}
+
+// What a terminal run did, kept until it can be printed.
+@(private = "file")
+Terminal_Summary :: struct {
+	presented, supersampled: int,
+	seconds:                 f64,
+	lowest:                  [2]int, // smallest render size
+}
+
+@(private = "file")
+report_terminal_run :: proc(failure: View_Failure, summary: Terminal_Summary, supersample: bool) {
+	report_failure(failure)
+	fmt.eprintfln(
+		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
+		summary.presented,
+		f64(summary.presented) / max(summary.seconds, 1e-9),
+		summary.lowest.x,
+		summary.lowest.y,
+	)
+	if supersample {
+		fmt.eprintfln("raster-odin: %d frames supersampled", summary.supersampled)
+	}
 }
