@@ -86,3 +86,106 @@ test_single_texel_texture_is_its_colour_everywhere :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Textures that differ in one property only must not take each other's lookup.
+@(test)
+test_footprint_cache_tells_every_shape_apart :: proc(t: ^testing.T) {
+	pixels: [32 * 32]u32
+	state := u32(7)
+	for &pixel in pixels {
+		state = state * 1664525 + 1013904223
+		pixel = state
+	}
+	make_texture :: proc(
+		t: ^testing.T,
+		width, height: int,
+		pixels: []u32,
+		layout: Layout,
+	) -> Texture2D {
+		tex, err := init(width, height, pixels[:width * height], layout, .Srgb)
+		testing.expect_value(t, err, Error.None)
+		tex.mag_filter, tex.min_filter = .Linear, .Linear_Mipmap_Linear
+		return tex
+	}
+	textures: [10]Texture2D
+	for &tex, i in textures {
+		width, height := 8 if i == 1 else 32, 16 if i == 2 else 32
+		tex = make_texture(t, width, height, pixels[:], .Row_Major if i == 3 else .Tiled_4x4)
+	}
+	defer for &tex in textures {
+		destroy(&tex)
+	}
+	textures[4].wrap_s = .Clamp_To_Edge
+	textures[5].wrap_t = .Mirrored_Repeat
+	textures[6].min_filter = .Linear_Mipmap_Nearest
+	textures[7].min_filter = .Nearest_Mipmap_Linear
+	textures[8].mag_filter = .Nearest
+	textures[9].min_filter = .Nearest
+
+	cache: Footprint_Cache
+	coordinates := [3][4]f32 {
+		{0.01, 0.99, -0.3, 1.7},
+		{0.4, 0.45, 0.4, 0.45},
+		{0.4, 0.45, 0.6, 0.65},
+	}
+	for lod in ([]f32{0, 0.4, 1.7}) {
+		for &tex in textures {
+			// One coordinate changes at a time.
+			for pick in ([][2]int{{0, 0}, {1, 0}, {1, 1}, {2, 1}, {2, 2}, {0, 2}}) {
+				u, v := coordinates[pick.x], coordinates[pick.y]
+				for other in ([]^Texture2D{&textures[0], &tex}) {
+					testing.expect_value(
+						t,
+						sample_trilinear_rgb_quad4_lod(other, u, v, lod, &cache),
+						sample_trilinear_rgb_quad4_lod(other, u, v, lod),
+					)
+					testing.expect_value(
+						t,
+						sample_trilinear_quad4_lod(other, u, v, lod, &cache),
+						sample_trilinear_quad4_lod(other, u, v, lod),
+					)
+				}
+			}
+		}
+	}
+}
+
+// Every filter gives a lane exactly what the one-pixel lookup gives.
+@(test)
+test_quad_lookup_matches_the_scalar_one_for_every_filter :: proc(t: ^testing.T) {
+	tex := noise_texture(t, 32, 5)
+	defer destroy(&tex)
+	u, v := [4]f32{0.01, 0.99, -0.3, 1.7}, [4]f32{0.4, 0.45, 0.6, 0.65}
+	for space in Color_Space {
+		for mag in Filter {
+			for min in Min_Filter {
+				tex.color_space, tex.mag_filter, tex.min_filter = space, mag, min
+				for lod in ([]f32{0, 0.4, 1.7, 9}) {
+					quad := sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
+					for color, lane in quad {
+						want := sample_trilinear_rgb(&tex, u[lane], v[lane], lod)
+						testing.expect_value(t, color, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+@(test)
+test_quad_lookup_divides_every_byte_by_255_exactly :: proc(t: ^testing.T) {
+	pixels: [256]u32
+	for &pixel, i in pixels {
+		pixel = u32(i) * 0x01010101
+	}
+	tex, err := init(16, 16, pixels[:], .Tiled_4x4, .Encoded_Bytes)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(&tex)
+	for byte in 0 ..< 256 {
+		// At the centre of a texel only that texel counts.
+		u, v := (f32(byte % 16) + 0.5) / 16, (f32(byte / 16) + 0.5) / 16
+		for color in sample_trilinear_rgb_quad4_lod(&tex, u, v, 0) {
+			testing.expect_value(t, color, f32(byte) / 255)
+		}
+	}
+}

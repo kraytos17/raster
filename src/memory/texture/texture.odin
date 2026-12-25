@@ -65,7 +65,7 @@ sample_nearest_channels :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [
 }
 
 // Nearest in linear units for sRGB textures (RGB decoded, alpha /255).
-@(private = "file")
+@(private)
 sample_nearest_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4]f32 {
 	mip := tex.levels[clamp_level(tex, mip_level)]
 	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
