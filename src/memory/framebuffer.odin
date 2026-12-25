@@ -297,6 +297,8 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 F32x8 :: #simd[8]f32
 @(private = "file")
 U32x8 :: #simd[8]u32
+@(private = "file")
+U32x4 :: #simd[4]u32
 
 // ACES fitted curve. Non-finite channels become 0 and inputs are clamped to
 // [0, 65504] first, so huge finite values cannot overflow into NaN.
@@ -309,16 +311,23 @@ tonemap_lanes :: #force_inline proc "contextless" (v: F32x8) -> F32x8 {
 	return simd.clamp(numerator / denominator, F32x8(0), F32x8(1))
 }
 
+// The three channels of eight interleaved pixels.
+@(private = "file")
+gather_channels :: #force_inline proc "contextless" (a, b, c: F32x8) -> (red, green, blue: F32x8) {
+	low := simd.shuffle(a, b, 0, 3, 6, 9, 12, 15, 0, 0)
+	red = simd.shuffle(low, c, 0, 1, 2, 3, 4, 5, 10, 13)
+	low = simd.shuffle(a, b, 1, 4, 7, 10, 13, 0, 0, 0)
+	green = simd.shuffle(low, c, 0, 1, 2, 3, 4, 8, 11, 14)
+	low = simd.shuffle(a, b, 2, 5, 8, 11, 14, 0, 0, 0)
+	blue = simd.shuffle(low, c, 0, 1, 2, 3, 4, 9, 12, 15)
+	return
+}
+
 // pack_display of eight interleaved pixels.
 @(private = "file")
 pack_display_lanes :: #force_inline proc(a, b, c: F32x8) -> U32x8 {
 	// Gather each channel, then tonemap and encode it in its lanes.
-	low := simd.shuffle(a, b, 0, 3, 6, 9, 12, 15, 0, 0)
-	red := simd.shuffle(low, c, 0, 1, 2, 3, 4, 5, 10, 13)
-	low = simd.shuffle(a, b, 1, 4, 7, 10, 13, 0, 0, 0)
-	green := simd.shuffle(low, c, 0, 1, 2, 3, 4, 8, 11, 14)
-	low = simd.shuffle(a, b, 2, 5, 8, 11, 14, 0, 0, 0)
-	blue := simd.shuffle(low, c, 0, 1, 2, 3, 4, 9, 12, 15)
+	red, green, blue := gather_channels(a, b, c)
 	encode :: #force_inline proc(v: F32x8) -> U32x8 {
 		return U32x8((#simd[8]i32)(texture.encode_srgb_lanes(tonemap_lanes(v))))
 	}
@@ -388,4 +397,84 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 
 present_tonemap :: proc(fb: ^Framebuffer) {
 	present_tonemap_rows(fb, 0, fb.height)
+}
+
+// Largest image drawn with four samples per pixel: the sample planes take
+// sixteen times its own colour plane.
+SUPERSAMPLE_MAX_PIXELS :: 3840 * 2160
+
+// Makes `samples` an HDR framebuffer of twice `width` and `height`, keeping it
+// if it already is one. Start from a zero Framebuffer.
+framebuffer_fit_samples :: proc(
+	samples: ^Framebuffer,
+	width, height: int,
+	allocator := context.allocator,
+) -> Framebuffer_Error {
+	if samples.color == nil {
+		created, err := framebuffer_init_ex(2 * width, 2 * height, true, allocator)
+		if err == .None {
+			samples^ = created
+		}
+		return err
+	}
+	if samples.width == 2 * width && samples.height == 2 * height {
+		return .None
+	}
+	return framebuffer_resize(samples, 2 * width, 2 * height)
+}
+
+// Tonemaps rows [y_begin, y_end) of `out`, an image half the width and height
+// of `fb`, from the HDR plane of `fb`. Each pixel is the mean of its four
+// samples after the curve, so in the light the display emits. Disjoint row
+// ranges may run concurrently.
+present_supersampled_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: int) {
+	// The means of the four samples of four pixels, from their eight column
+	// sums, encoded.
+	encode :: #force_inline proc(sums: F32x8) -> U32x4 {
+		pairs := simd.shuffle(sums, sums, 0, 2, 4, 6) + simd.shuffle(sums, sums, 1, 3, 5, 7)
+		return U32x4((#simd[4]i32)(texture.encode_srgb_lanes(pairs * simd.f32x4(0.25))))
+	}
+
+	width := fb.width / 2
+	for y in y_begin ..< y_end {
+		top := fb.hdr[2 * y * fb.width * 3:][:fb.width * 3]
+		bottom := fb.hdr[(2 * y + 1) * fb.width * 3:][:fb.width * 3]
+		row := out[y * width:][:width]
+		x := 0
+		for ; x + 4 <= width; x += 4 {
+			upper := raw_data(top[x * 6:][:24])
+			lower := raw_data(bottom[x * 6:][:24])
+			sums: [3]F32x8
+			for k in 0 ..< 3 {
+				sums[k] =
+					tonemap_lanes(intrinsics.unaligned_load((^F32x8)(&upper[k * 8]))) +
+					tonemap_lanes(intrinsics.unaligned_load((^F32x8)(&lower[k * 8])))
+			}
+			red, green, blue := gather_channels(sums[0], sums[1], sums[2])
+			pixels :=
+				U32x4(0xFF000000) |
+				simd.shl(encode(red), U32x4(16)) |
+				simd.shl(encode(green), U32x4(8)) |
+				encode(blue)
+			intrinsics.unaligned_store((^U32x4)(raw_data(row[x:][:4])), pixels)
+		}
+		for ; x < width; x += 1 {
+			upper, lower := top[x * 6:][:6], bottom[x * 6:][:6]
+			a := simd.to_array(
+				tonemap_lanes(
+					F32x8{upper[0], upper[1], upper[2], upper[3], upper[4], upper[5], 0, 0},
+				),
+			)
+			b := simd.to_array(
+				tonemap_lanes(
+					F32x8{lower[0], lower[1], lower[2], lower[3], lower[4], lower[5], 0, 0},
+				),
+			)
+			mean: [3]f32
+			for c in 0 ..< 3 {
+				mean[c] = ((a[c] + b[c]) + (a[c + 3] + b[c + 3])) * 0.25
+			}
+			row[x] = pack_display(mean[0], mean[1], mean[2])
+		}
+	}
 }

@@ -247,3 +247,49 @@ test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, differing, 0)
 }
+
+// Black and overexposed samples average to half the light, not half the code.
+@(test)
+test_present_supersampled_averages_light :: proc(t: ^testing.T) {
+	samples: Framebuffer
+	testing.expect_value(t, framebuffer_fit_samples(&samples, 5, 1), Framebuffer_Error.None)
+	defer framebuffer_destroy(&samples)
+	for &value, i in samples.hdr {
+		value = 0 if i / 3 % 2 == 0 else 1000
+	}
+	out: [5]u32
+	present_supersampled_rows(&samples, out[:], 0, 1)
+	half := texture.encode_srgb_byte(0.5)
+	for color in out {
+		testing.expect_value(t, color, 0xFF000000 | half << 16 | half << 8 | half)
+	}
+}
+
+// Four pixels at a time or one, every pixel averages its own samples.
+@(test)
+test_present_supersampled_matches_single_pixels :: proc(t: ^testing.T) {
+	state := rand.create(11)
+	context.random_generator = rand.default_random_generator(&state)
+	samples, single: Framebuffer
+	testing.expect_value(t, framebuffer_fit_samples(&samples, 13, 3), Framebuffer_Error.None)
+	testing.expect_value(t, framebuffer_fit_samples(&single, 1, 1), Framebuffer_Error.None)
+	defer framebuffer_destroy(&samples)
+	defer framebuffer_destroy(&single)
+	for &value in samples.hdr {
+		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
+	}
+	out: [13 * 3]u32
+	present_supersampled_rows(&samples, out[:], 0, 3)
+
+	differing := 0
+	for color, i in out {
+		x, y := i % 13, i / 13
+		for row in 0 ..< 2 {
+			copy(single.hdr[row * 6:][:6], samples.hdr[((2 * y + row) * 26 + 2 * x) * 3:][:6])
+		}
+		one: [1]u32
+		present_supersampled_rows(&single, one[:], 0, 1)
+		differing += 1 if color != one[0] else 0
+	}
+	testing.expect_value(t, differing, 0)
+}
