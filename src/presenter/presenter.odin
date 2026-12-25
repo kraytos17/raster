@@ -103,6 +103,7 @@ Downsample_Ctx :: struct {
 	sw:                                 int,
 	origin_x, origin_y, used_w, used_h: int,
 	bar:                                u32,
+	box_x, box_y:                       int, // whole pixels per subpixel, 0 = fractional
 }
 
 @(private = "file")
@@ -118,6 +119,12 @@ downsample_row :: proc(c: ^Downsample_Ctx, gy: int) {
 
 		rel_x := gx - c.origin_x
 		rel_y := gy - c.origin_y
+		if c.box_x > 0 && c.box_y > 0 {
+			c.p.sub[gy * c.sw + gx] = box_average_whole(
+				c.fb, rel_x * c.box_x, rel_y * c.box_y, c.box_x, c.box_y,
+			)
+			continue
+		}
 		fx0 := f32(rel_x) * f32(c.fb.width) / f32(c.used_w)
 		fx1 := f32(rel_x + 1) * f32(c.fb.width) / f32(c.used_w)
 		fy0 := f32(rel_y) * f32(c.fb.height) / f32(c.used_h)
@@ -397,6 +404,27 @@ choose_cell :: proc(
 	return best_mask, pack_rgb(best_fg), pack_rgb(best_bg)
 }
 
+// box_average_frac for a rectangle of whole pixels: every weight is 1, and
+// the sums accumulate in the same row-major order.
+@(private = "file")
+box_average_whole :: proc(fb: ^memory.Framebuffer, x0, y0, box_x, box_y: int) -> u32 {
+	sum_r, sum_g, sum_b: f32
+	for sy in y0 ..< y0 + box_y {
+		base := sy * fb.width
+		for sx in x0 ..< x0 + box_x {
+			pixel := fb.color[base + sx]
+			sum_r += texture.srgb_byte_to_linear((pixel >> 16) & 0xFF)
+			sum_g += texture.srgb_byte_to_linear((pixel >> 8) & 0xFF)
+			sum_b += texture.srgb_byte_to_linear(pixel & 0xFF)
+		}
+	}
+	inv := 1 / f32(box_x * box_y)
+	r := texture.encode_srgb_byte(sum_r * inv)
+	g := texture.encode_srgb_byte(sum_g * inv)
+	b := texture.encode_srgb_byte(sum_b * inv)
+	return (min(r, 255) << 16) | (min(g, 255) << 8) | min(b, 255)
+}
+
 // Averages the source rectangle in linear light (gamma-correct) with exact
 // fractional pixel coverage weights, returning the sRGB byte triple packed
 // as 0x00RRGGBB. Rectangles are clamped to the framebuffer; empty results
@@ -501,6 +529,11 @@ encode_frame :: proc(
 		sub_h,
 	)
 
+	// Whole source pixels per subpixel, when the fit divides evenly. The
+	// fractional weights then are all exactly 1, so the whole-pixel average
+	// below reproduces box_average_frac bit for bit.
+	box_x := fb.width / used_w if used_w > 0 && fb.width % used_w == 0 else 0
+	box_y := fb.height / used_h if used_h > 0 && fb.height % used_h == 0 else 0
 	downsample := Downsample_Ctx {
 		p        = p,
 		fb       = fb,
@@ -510,6 +543,8 @@ encode_frame :: proc(
 		used_w   = used_w,
 		used_h   = used_h,
 		bar      = fb.color[0] & 0x00FF_FFFF,
+		box_x    = box_x,
+		box_y    = box_y,
 	}
 	presenter_dispatch(Downsample_Ctx, executor, sh, &downsample, downsample_row)
 
