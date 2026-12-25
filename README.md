@@ -28,7 +28,9 @@ remaining C++ gaps: none.
 ## Requirements
 
 - **Build:** `odin` on `PATH` (developed against the bundled nightly).
-- **CPU:** x86-64-v3 (AVX2; Haswell or newer).
+- **CPU:** x86-64-v3 (AVX2; Haswell or newer). On an AVX-512 CPU,
+  `just build x86-64-v4` (same for `bench`) is a few percent faster
+  on some scenes; that binary faults on older CPUs, so it stays opt-in.
 - **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
   `--fps N` (default 60, `0` = uncapped).
 - **Render size:** `--size WIDTHxHEIGHT` sets the window size (default 640x480).

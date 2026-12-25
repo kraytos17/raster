@@ -10,10 +10,10 @@ doctor:
 	@ldconfig -p | grep -m1 libSDL3.so || (echo "missing libSDL3 runtime" >&2 && exit 1)
 	@echo "SDL3 runtime OK"
 
-# Build the SDL shell.
-build:
+# Build the SDL shell. Pass x86-64-v4 (just build x86-64-v4) on an AVX-512 CPU.
+build microarch="x86-64-v3":
 	mkdir -p bin
-	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed -microarch:x86-64-v3
+	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed -microarch:{{ microarch }}
 
 # Parse, type-check, and vet every package (examples-repo CI flags).
 check:
@@ -61,10 +61,11 @@ test-one pkg:
 # Full verification: type-check, all tests, app build, bench build.
 verify: check test build bench
 
-# Build the pbr-profile benchmark. Both builds need x86-64-v3 (Haswell or newer).
-bench:
+# Build the pbr-profile benchmark. Builds need x86-64-v3 (Haswell or newer)
+# unless x86-64-v4 is passed on an AVX-512 CPU.
+bench microarch="x86-64-v3":
 	mkdir -p bin
-	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed -microarch:x86-64-v3
+	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed -microarch:{{ microarch }}
 
 # Run the app (SDL): `just run`, `just run -- --frames 2`.
 run *args: build
