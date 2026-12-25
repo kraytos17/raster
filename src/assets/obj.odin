@@ -5,6 +5,7 @@ import vmem "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "src:pbr"
 import "src:vmath"
 
 // What each index triple draws. Lines store a segment as (a, b, b) and points
@@ -321,7 +322,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 	}
 
 	rest := content
-	for line, ok := next_text_line(&rest); ok; line, ok = next_text_line(&rest) {
+	for line, ok := pbr.next_text_line(&rest); ok; line, ok = pbr.next_text_line(&rest) {
 		tokens := strings.fields_proc(line, is_obj_space, context.temp_allocator)
 		keyword := tokens[0]
 		args := tokens[1:]

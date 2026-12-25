@@ -1,6 +1,7 @@
 #+build linux
 package tiled
 
+import "base:intrinsics"
 import sys "core:sys/linux"
 
 // CPUs visible to this process, from the affinity mask. Zero on failure,
@@ -14,11 +15,7 @@ linux_hardware_concurrency :: proc() -> int {
 
 	count := 0
 	for word in mask {
-		remaining := word
-		for remaining != 0 {
-			count += int(remaining & 1)
-			remaining >>= 1
-		}
+		count += int(intrinsics.count_ones(word))
 	}
 	return count
 }

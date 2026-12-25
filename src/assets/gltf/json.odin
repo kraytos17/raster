@@ -2,6 +2,7 @@ package gltf
 
 import "base:runtime"
 import "core:encoding/base64"
+import "core:encoding/endian"
 import json "core:encoding/json"
 import "core:path/filepath"
 import "core:strings"
@@ -99,12 +100,12 @@ object_at :: proc(arr: json.Array, index: int) -> (json.Object, assets.Asset_Err
 
 @(private)
 read_u16 :: proc(data: []byte, offset: int) -> u16 {
-	return u16(data[offset]) | u16(data[offset + 1]) << 8
+	return endian.unchecked_get_u16le(data[offset:][:2])
 }
 
 @(private)
 read_u32 :: proc(data: []byte, offset: int) -> u32 {
-	return u32(read_u16(data, offset)) | u32(read_u16(data, offset + 2)) << 16
+	return endian.unchecked_get_u32le(data[offset:][:4])
 }
 
 @(private)

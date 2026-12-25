@@ -117,34 +117,6 @@ loaded_pbr_material_destroy :: proc(material: ^Loaded_Pbr_Material) {
 	material^ = {}
 }
 
-@(private)
-trim_text_line :: proc(text: string) -> string {
-	return strings.trim(text, " \t\r\n")
-}
-
-// Next non-empty, comment-stripped line from `rest` (advanced in place), or
-// ok=false at end of input. Shared by the .rmat and OBJ parsers.
-@(private)
-next_text_line :: proc(rest: ^string) -> (line: string, ok: bool) {
-	for len(rest^) > 0 {
-		newline := strings.index_byte(rest^, '\n')
-		line_raw := rest^ if newline < 0 else rest^[:newline]
-		rest^ = "" if newline < 0 else rest^[newline + 1:]
-		line = trim_text_line(line_raw)
-		if len(line) == 0 || line[0] == '#' {
-			continue
-		}
-		if comment := strings.index_byte(line, '#'); comment >= 0 {
-			line = trim_text_line(line[:comment])
-		}
-		if len(line) == 0 {
-			continue
-		}
-		return line, true
-	}
-	return "", false
-}
-
 @(private = "file")
 has_material_separator :: proc(text: string) -> bool {
 	return strings.index_any(text, " \t") >= 0
@@ -218,14 +190,14 @@ load_ibl_environment_buffer :: proc(
 	defer release_images(&images)
 
 	rest := source
-	for line, ok := next_text_line(&rest); ok; line, ok = next_text_line(&rest) {
+	for line, ok := pbr.next_text_line(&rest); ok; line, ok = pbr.next_text_line(&rest) {
 		separator := strings.index_any(line, " \t")
 		if separator < 0 {
 			return {}, fail_ibl(&irradiance, .MalformedMaterial)
 		}
 
 		key := line[:separator]
-		relative := trim_text_line(line[separator + 1:])
+		relative := pbr.trim_text_line(line[separator + 1:])
 		if len(relative) == 0 || has_material_separator(relative) {
 			return {}, fail_ibl(&irradiance, .MalformedMaterial)
 		}
@@ -343,7 +315,7 @@ load_pbr_material_buffer :: proc(
 	}
 
 	rest := source
-	for line, ok := next_text_line(&rest); ok; line, ok = next_text_line(&rest) {
+	for line, ok := pbr.next_text_line(&rest); ok; line, ok = pbr.next_text_line(&rest) {
 		separator := strings.index_any(line, " \t")
 		if separator < 0 {
 			loaded_pbr_material_destroy(&material)
@@ -351,7 +323,7 @@ load_pbr_material_buffer :: proc(
 		}
 
 		key := line[:separator]
-		payload := trim_text_line(line[separator + 1:])
+		payload := pbr.trim_text_line(line[separator + 1:])
 		switch key {
 		case "base_color":
 			channels: [3]f32
@@ -371,7 +343,7 @@ load_pbr_material_buffer :: proc(
 				}
 
 				channels[index] = vmath.saturate(value)
-				remaining = "" if token_end < 0 else trim_text_line(remaining[token_end + 1:])
+				remaining = "" if token_end < 0 else pbr.trim_text_line(remaining[token_end + 1:])
 			}
 			if len(remaining) != 0 {
 				loaded_pbr_material_destroy(&material)

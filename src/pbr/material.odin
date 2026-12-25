@@ -11,16 +11,11 @@ Material_Parse_Error :: enum {
 	Malformed,
 }
 
-@(private = "file")
-trim_material :: proc(text: string) -> string {
-	return strings.trim(text, " \t\r\n")
-}
-
 // Splits off the first space/tab-delimited token; `rest` is trimmed.
 @(private = "file")
 split_token :: proc(text: string) -> (token: string, rest: string) {
 	if index := strings.index_any(text, " \t"); index >= 0 {
-		return text[:index], trim_material(text[index + 1:])
+		return text[:index], trim_text_line(text[index + 1:])
 	}
 	return text, ""
 }
@@ -41,21 +36,7 @@ parse_material_buffer :: proc(source: string) -> (material: Material, err: Mater
 	material = material_default()
 	saw_any := false
 	rest := source
-	for len(rest) > 0 {
-		newline := strings.index_byte(rest, '\n')
-		line_raw := rest if newline < 0 else rest[:newline]
-		rest = "" if newline < 0 else rest[newline + 1:]
-		line := trim_material(line_raw)
-		if len(line) == 0 || line[0] == '#' {
-			continue
-		}
-		if comment := strings.index_byte(line, '#'); comment >= 0 {
-			line = trim_material(line[:comment])
-			if len(line) == 0 {
-				continue
-			}
-		}
-
+	for line, ok := next_text_line(&rest); ok; line, ok = next_text_line(&rest) {
 		keyword, payload := split_token(line)
 		switch keyword {
 		case "base_color":

@@ -2,6 +2,7 @@ package pbr
 
 import "core:math"
 import "core:math/linalg"
+import "core:slice"
 import "src:vmath"
 
 MINIMUM_ALPHA :: f32(0.045)
@@ -102,12 +103,7 @@ uses_texcoord1 :: proc(material: Material) -> bool {
 		material.iridescence_thickness_texcoord,
 		material.transmission_texcoord,
 	}
-	for coord in coords {
-		if coord == 1 {
-			return true
-		}
-	}
-	return false
+	return slice.contains(coords[:], 1)
 }
 
 @(private = "file")

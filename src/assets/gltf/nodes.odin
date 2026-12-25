@@ -1,5 +1,6 @@
 package gltf
 
+import "core:slice"
 import "src:assets"
 import "src:vmath"
 
@@ -13,10 +14,8 @@ visit_node :: proc(
 	if depth > 128 {
 		return .MalformedGltf
 	}
-	for ancestor in state.path {
-		if ancestor == node_index {
-			return .MalformedGltf
-		}
+	if slice.contains(state.path[:], node_index) {
+		return .MalformedGltf
 	}
 
 	append(&state.path, node_index)
