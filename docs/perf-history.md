@@ -916,3 +916,35 @@ at a time and lose 1.5-2%, measured by forcing every material onto that path.
 
 No gain from separate procedures for materials with and without coat and sheen,
 or from inlining the direct light.
+
+## Diffuse pixels shaded two quads at a time
+
+Output-preserving. `e6e37dc` keeps filtered texels in lanes and encodes them to
+sRGB there, instead of packing each pixel and unpacking it again. `918109c`
+shades two diffuse quads per call, through the same batch as PBR, and tests the
+hard shadow map in lanes for both shaders. Medians of alternating `bench frame`
+runs over both commits with 8 workers, 11 runs for `obj` and 9 for the others,
+in ms:
+
+| Scene | Soft shadows before | after | Hard shadows before | after |
+|---|---|---|---|---|
+| obj 640x480 | 4.07 | 3.31 | 3.94 | 2.95 |
+| obj 1920x1080 | 19.34 | 15.70 | 18.75 | 13.98 |
+| Duck 1920x1080 | 4.57 | 4.67 | 4.75 | 4.70 |
+| Lantern 1920x1080 | 6.62 | 6.67 | 6.88 | 6.65 |
+| Avocado 1920x1080 | 13.07 | 12.99 | 13.20 | 12.47 |
+| BoomBox 1920x1080 | 14.62 | 14.67 | 14.70 | 14.05 |
+| DamagedHelmet 1920x1080 | 16.95 | 16.92 | 17.01 | 16.22 |
+| BrainStem 1920x1080 | 14.26 | 14.47 | 13.85 | 12.99 |
+| VertexColorTest 1920x1080 | 21.18 | 21.09 | 21.00 | 18.79 |
+
+Only `obj` uses diffuse shading; the others gain from the shadow test. With soft
+shadows Duck loses about 1.5%: 4.21 to 4.28 over 41 runs, 1.3% more CPU cycles.
+BrainStem's cycles are unchanged.
+
+Serial `pbr-profile` at 640x480, medians of 5: `diffuse` 12.27 to 10.07,
+`diffuse-srgb` 14.09 to 11.34. Forward drawing gains the same.
+
+No gain from wrapping texel offsets in lanes, or from one square root instead of
+two in `mip_lod`. Skipping the alpha channel for opaque draws gives 1%, too
+little for a second filter path.
