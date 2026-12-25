@@ -62,11 +62,11 @@ just gltf assets/models/Lantern.glb
 ```
 
 Captured terminal frames can be decoded back to PNG for inspection
-(80×24 fallback grid when stdout is piped; quadrant glyphs, cursor
-moves, and clears are understood):
+(80×24 fallback grid when stdout is piped; quadrant, half-block and
+braille glyphs, cursor moves, and clears are understood):
 
 ```sh
-python3 scripts/ansi_to_png.py /tmp/helmet.ansi /tmp/helmet.png 4
+just tools ansi-to-png /tmp/helmet.ansi /tmp/helmet.png 4
 ```
 
 ## Visual verification notes (2026-12-19 session)
@@ -143,8 +143,8 @@ itself on resize until you move the camera. Scrolling in the alternate
 screen must never quit: wheel input arrives as SGR mouse events or
 arrow keys (`ESC [ A` / `ESC O A`) and all are handled; only a lone
 ESC, Ctrl-C quits. Automated regression: `just terminal-check` (pty
-wheel/arrow storm, split sequences, resize, idle, ESC quit, torn-frame
-check) or `just terminal-check assets/models/DamagedHelmet.glb`.
+wheel/arrow storm, split sequences, resize, idle or running animation,
+ESC quit) or `just terminal-check assets/models/DamagedHelmet.glb`.
 
 Terminal resize exercise (any model, interactive terminal):
 

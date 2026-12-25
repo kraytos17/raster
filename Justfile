@@ -34,6 +34,7 @@ check:
 	{{ odin }} check src/pbr {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 	{{ odin }} check src/wide {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
 	{{ odin }} check src/presenter {{ collection }} -strict-style -vet -warnings-as-errors -no-entry-point
+	{{ odin }} check src/tools {{ collection }} -strict-style -vet -warnings-as-errors
 
 # Run all package tests.
 # Build and test one package at a time; lib packages are verified through
@@ -54,13 +55,14 @@ test:
 	{{ odin }} test src/wide {{ collection }}
 	{{ odin }} test src/presenter {{ collection }}
 	{{ odin }} test src/main {{ collection }}
+	{{ odin }} test src/tools {{ collection }}
 
 # Run one package's tests: `just test-one render`, `just test-one assets`.
 test-one pkg:
 	{{ odin }} test src/{{ pkg }} {{ collection }}
 
-# Full verification: type-check, all tests, app build, bench build.
-verify: check test build bench
+# Full verification: type-check, all tests, app, bench and tools builds.
+verify: check test build bench build-tools
 
 # Build the pbr-profile benchmark. Builds need x86-64-v3 (Haswell or newer)
 # unless x86-64-v4 is passed on an AVX-512 CPU.
@@ -85,10 +87,25 @@ run-gltf path *args: build
 run-terminal-gltf path *args: build
 	./bin/raster --terminal --gltf {{ path }} {{ args }}
 
+# Build the development tools (asset generators, ANSI decoder, terminal check).
+build-tools microarch="x86-64-v3":
+	mkdir -p bin
+	{{ odin }} build src/tools {{ collection }} -out:bin/tools -o:speed -microarch:{{ microarch }}
+
+# Run a development tool: `just tools ansi-to-png frame.ansi frame.png`.
+tools *args: build-tools
+	./bin/tools {{ args }}
+
+# Regenerate the committed prop models and PBR textures.
+gen-assets: build-tools
+	./bin/tools env-map
+	./bin/tools normal-map
+	./bin/tools props
+
 # Terminal presenter pty regression (wheel/arrow storms, resize, idle, ESC quit):
 # `just terminal-check`, `just terminal-check assets/models/Duck.glb`.
-terminal-check *args: build
-	python3 scripts/terminal_pty_check.py {{ args }}
+terminal-check *args: build build-tools
+	./bin/tools terminal-check {{ args }}
 
 # Quick headless smoke check: OBJ + glTF terminal frames and bench glTF.
 smoke: build bench
@@ -141,8 +158,8 @@ heap-aging *args: bench
 gltf *args: bench
 	./bin/bench gltf {{ args }}
 
-# Download sample glTF models into assets/models/samples (gitignored,
-# SHA-256 verified; see docs/sample-models.md).
+# Download sample glTF models into assets/models (gitignored, SHA-256 verified;
+# see docs/sample-models.md).
 fetch-models:
 	sh scripts/fetch-sample-models.sh
 
@@ -152,5 +169,4 @@ clean:
 
 # Install the git pre-commit hook.
 hooks-install:
-	git config core.hooksPath .githooks
-	@echo "hooks installed"
+	bash scripts/hooks-install.sh

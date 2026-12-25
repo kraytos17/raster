@@ -1,0 +1,65 @@
+// Offline development tools: asset generators, an ANSI output decoder and the
+// terminal presenter regression check. Run from the repository root.
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+
+USAGE :: `usage: tools COMMAND [ARGS]
+
+  env-map [DIR]                    PBR environment maps (default assets/textures)
+  normal-map [DIR]                 PBR demo normal map (default assets/textures)
+  props [DIR]                      prop OBJ models (default assets/models)
+  ansi-to-png INPUT OUTPUT [SCALE] draw captured terminal output (default scale 4)
+  terminal-check [MODEL]           pty regression check of ./bin/raster --terminal`
+
+main :: proc() {
+	if !run(os.args[1:]) {
+		os.exit(1)
+	}
+}
+
+@(private = "file")
+run :: proc(args: []string) -> bool {
+	if len(args) == 0 {
+		fmt.eprintln(USAGE)
+		return false
+	}
+
+	command, rest := args[0], args[1:]
+	switch command {
+	case "env-map":
+		if len(rest) <= 1 {
+			return generate_env_map(rest[0] if len(rest) == 1 else "assets/textures")
+		}
+	case "normal-map":
+		if len(rest) <= 1 {
+			return generate_normal_map(rest[0] if len(rest) == 1 else "assets/textures")
+		}
+	case "props":
+		if len(rest) <= 1 {
+			return generate_props(rest[0] if len(rest) == 1 else "assets/models")
+		}
+	case "ansi-to-png":
+		if len(rest) == 2 {
+			return ansi_to_png(rest[0], rest[1], 4)
+		}
+		if len(rest) == 3 {
+			scale, ok := strconv.parse_int(rest[2], 10)
+			if ok && scale >= 1 && scale <= MAX_PNG_SCALE {
+				return ansi_to_png(rest[0], rest[1], scale)
+			}
+
+			fmt.eprintfln("tools: SCALE must be from 1 to %d", MAX_PNG_SCALE)
+			return false
+		}
+	case "terminal-check":
+		if len(rest) <= 1 {
+			return terminal_check(rest[0] if len(rest) == 1 else "")
+		}
+	}
+
+	fmt.eprintln(USAGE)
+	return false
+}

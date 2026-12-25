@@ -65,6 +65,9 @@ just scene
 just scene-threads
 just scene-stress 8 64 48
 just scene-cull 8 64 48 4
+just terminal-check
+just gen-assets
+just tools ansi-to-png frame.ansi frame.png
 just clean
 ```
 
@@ -84,8 +87,9 @@ src/
   pbr/      PBR material and shading math
   wide/     SIMD lane helpers
   bench/    PBR, raster-stage, fetch and scene benchmarks
+  tools/    asset generators, ANSI-to-PNG decoder, terminal pty check
 assets/     shared textures, models, materials (also used by legacy-impl)
-scripts/    shared tooling (also used by legacy-impl)
+scripts/    sample model download and git hook setup
 docs/       port/performance history; pinned framebuffer checksums
 ```
 

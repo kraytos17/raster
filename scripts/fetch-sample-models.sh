@@ -1,35 +1,44 @@
 #!/bin/sh
-# Download Khronos glTF sample models into assets/models/samples/ with
-# SHA-256 verification. Binaries are gitignored (see .gitignore); this
-# script is the reproducible way to materialize the collection catalogued
-# in docs/sample-models.md.
+# Download the Khronos glTF sample models into DIR (default assets/models) with
+# SHA-256 verification. The binaries are gitignored; this script is the
+# reproducible way to materialize the collection in docs/sample-models.md.
+#
+# usage: fetch-sample-models.sh [DIR]
 set -eu
 
 dir=${1:-assets/models}
 mkdir -p "$dir"
 base="https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0"
 
+# A failed or interrupted download leaves nothing behind.
+partial=
+trap 'rm -f "$partial"' EXIT
+trap 'exit 1' HUP INT TERM
+
+digest() {
+	sha256sum "$1" | cut -d' ' -f1
+}
+
 fetch() {
 	name=$1
 	sha=$2
 	file="$dir/$name.glb"
 	if [ -f "$file" ]; then
-		actual=$(sha256sum "$file" | cut -d' ' -f1)
-		if [ "$actual" = "$sha" ]; then
+		if [ "$(digest "$file")" = "$sha" ]; then
 			echo "ok $name (cached)"
 			return
 		fi
 		echo "refresh $name (checksum mismatch)"
 	fi
 	echo "fetch $name"
-	curl -fsSL --max-time 300 -o "$file.tmp" "$base/$name/glTF-Binary/$name.glb"
-	actual=$(sha256sum "$file.tmp" | cut -d' ' -f1)
+	partial="$file.tmp"
+	curl -fsSL --max-time 300 -o "$partial" "$base/$name/glTF-Binary/$name.glb"
+	actual=$(digest "$partial")
 	if [ "$actual" != "$sha" ]; then
 		echo "checksum mismatch for $name: got $actual want $sha" >&2
-		rm -f "$file.tmp"
 		exit 1
 	fi
-	mv "$file.tmp" "$file"
+	mv "$partial" "$file"
 	echo "ok $name"
 }
 
