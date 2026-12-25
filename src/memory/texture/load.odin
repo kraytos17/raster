@@ -257,7 +257,24 @@ init :: proc(
 	switch layout {
 	case .Row_Major:
 		copy(base.texels, pixels)
-	case .Tiled_4x4, .Morton:
+	case .Tiled_4x4:
+		// One tile row of four texels is contiguous on both sides.
+		tiles_x := (width + 3) / 4
+		for tile_y in 0 ..< (height + 3) / 4 {
+			for tile_x in 0 ..< tiles_x {
+				tile := tile_y * tiles_x + tile_x
+				cols := min(4, width - tile_x * 4)
+				for ty in 0 ..< 4 {
+					row := tile_y * 4 + ty
+					if row >= height {
+						break
+					}
+					src := pixels[row * width + tile_x * 4:][:cols]
+					copy(base.texels[tile * 16 + ty * 4:][:cols], src)
+				}
+			}
+		}
+	case .Morton:
 		for row in 0 ..< height {
 			row_part := layout_row_part(layout, width, row)
 			for col in 0 ..< width {
