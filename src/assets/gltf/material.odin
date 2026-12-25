@@ -402,6 +402,26 @@ load_texture :: proc(
 		return {}, .MalformedGltf
 	}
 
+	for &job in doc.prebuilt {
+		if !job.taken && job.texture_index == texture_index && job.color_space == color_space {
+			job.taken = true
+			return job.tex, job.err
+		}
+	}
+	return build_texture(doc, texture_index, color_space)
+}
+
+// Decodes and mip-builds one entry of `textures`. Only reads `doc`, so calls
+// may run at the same time.
+@(private)
+build_texture :: proc(
+	doc: ^Doc,
+	texture_index: int,
+	color_space: texture.Color_Space,
+) -> (
+	texture.Texture2D,
+	assets.Asset_Error,
+) {
 	textures, textures_err := array_field(doc.root, "textures")
 	if textures_err != .None {
 		return {}, textures_err

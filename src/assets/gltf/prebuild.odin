@@ -1,0 +1,166 @@
+package gltf
+
+import json "core:encoding/json"
+import "core:sync"
+import "core:thread"
+import "src:assets"
+import "src:memory/texture"
+
+// Decoding and mip-building textures is most of a load, and each texture is
+// independent. They are built ahead on several threads; the material decoder
+// then takes them in its own order, with its own error handling.
+
+@(private = "file")
+MAX_BUILD_THREADS :: 8
+
+@(private)
+Texture_Job :: struct {
+	texture_index: int,
+	color_space:   texture.Color_Space,
+	taken:         bool,
+	tex:           texture.Texture2D,
+	err:           assets.Asset_Error,
+}
+
+// A material object's texture slot: the extension that holds it ("" for the
+// core material) and its key there.
+@(private = "file")
+Texture_Slot :: struct {
+	extension, key: string,
+	color_space:    texture.Color_Space,
+}
+
+@(private = "file")
+TEXTURE_SLOTS := [?]Texture_Slot {
+	{"pbrMetallicRoughness", "baseColorTexture", .Srgb},
+	{"pbrMetallicRoughness", "metallicRoughnessTexture", .Encoded_Bytes},
+	{"", "emissiveTexture", .Srgb},
+	{"", "normalTexture", .Encoded_Bytes},
+	{"", "occlusionTexture", .Encoded_Bytes},
+	{"KHR_materials_clearcoat", "clearcoatTexture", .Encoded_Bytes},
+	{"KHR_materials_clearcoat", "clearcoatRoughnessTexture", .Encoded_Bytes},
+	{"KHR_materials_specular", "specularTexture", .Encoded_Bytes},
+	{"KHR_materials_specular", "specularColorTexture", .Encoded_Bytes},
+	{"KHR_materials_sheen", "sheenColorTexture", .Encoded_Bytes},
+	{"KHR_materials_sheen", "sheenRoughnessTexture", .Encoded_Bytes},
+	{"KHR_materials_anisotropy", "anisotropyTexture", .Encoded_Bytes},
+	{"KHR_materials_iridescence", "iridescenceTexture", .Encoded_Bytes},
+	{"KHR_materials_iridescence", "iridescenceThicknessTexture", .Encoded_Bytes},
+	{"KHR_materials_transmission", "transmissionTexture", .Encoded_Bytes},
+}
+
+// The object holding a slot of `material`, if the material has it.
+@(private = "file")
+slot_parent :: proc(material: json.Object, extension: string) -> (parent: json.Object, ok: bool) {
+	if extension == "" {
+		return material, true
+	}
+
+	parent = material
+	if extension != "pbrMetallicRoughness" {
+		extensions := field(material, "extensions") or_return
+		parent = as_object(extensions) or_return
+	}
+
+	value := field(parent, extension) or_return
+	return as_object(value)
+}
+
+// One job per texture slot of each listed material, repeats included.
+// Malformed entries are skipped: the decoder reports them.
+@(private = "file")
+collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
+	materials, materials_err := array_field(doc.root, "materials")
+	if materials_err != .None {
+		return nil
+	}
+
+	jobs := make([dynamic]Texture_Job, doc_scratch_allocator(doc))
+	for material_index in material_indices {
+		if material_index < 0 {
+			continue
+		}
+
+		material, material_err := object_at(materials, material_index)
+		if material_err != .None {
+			continue
+		}
+		for slot in TEXTURE_SLOTS {
+			parent := slot_parent(material, slot.extension) or_continue
+			value := field(parent, slot.key) or_continue
+			info := as_object(value) or_continue
+			index, index_err := int_field(info, "index", -1)
+			if index_err != .None || index < 0 {
+				continue
+			}
+			append(&jobs, Texture_Job{texture_index = index, color_space = slot.color_space})
+		}
+	}
+	return jobs[:]
+}
+
+@(private = "file")
+Build_Queue :: struct {
+	doc:  ^Doc,
+	next: int, // atomic
+}
+
+@(private = "file")
+run_jobs :: proc(queue: ^Build_Queue) {
+	for {
+		index := sync.atomic_add(&queue.next, 1)
+		if index >= len(queue.doc.prebuilt) {
+			return
+		}
+
+		job := &queue.doc.prebuilt[index]
+		job.tex, job.err = build_texture(queue.doc, job.texture_index, job.color_space)
+	}
+}
+
+@(private = "file")
+build_worker :: proc(data: rawptr) {
+	queue := (^Build_Queue)(data)
+	context.allocator = queue.doc.allocator
+	run_jobs(queue)
+}
+
+// Builds the textures of the listed materials ahead of decoding them. The
+// threads only read `doc`; its allocator must be safe to share between them.
+@(private)
+prebuild_textures :: proc(doc: ^Doc, material_indices: []int) {
+	jobs := collect_jobs(doc, material_indices)
+	if len(jobs) < 2 {
+		return
+	}
+
+	doc.prebuilt = jobs
+	queue := Build_Queue {
+		doc = doc,
+	}
+
+	workers: [MAX_BUILD_THREADS - 1]^thread.Thread
+	for &worker in workers[:min(len(jobs), MAX_BUILD_THREADS) - 1] {
+		// A thread that fails to start leaves its share to the others.
+		worker = thread.create_and_start_with_data(&queue, build_worker)
+	}
+
+	run_jobs(&queue)
+	for worker in workers {
+		if worker != nil {
+			thread.join(worker)
+			thread.destroy(worker)
+		}
+	}
+}
+
+// Frees the textures no material took.
+@(private)
+destroy_prebuilt :: proc(doc: ^Doc) {
+	for &job in doc.prebuilt {
+		if job.err == .None && !job.taken {
+			texture.destroy(&job.tex)
+		}
+	}
+	doc.prebuilt = nil
+}

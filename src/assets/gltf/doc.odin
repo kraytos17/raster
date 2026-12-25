@@ -25,6 +25,8 @@ Doc :: struct {
 	buffers:        [dynamic]Buffer_Data,
 	// bufferView index to the `buffers` entry holding its decompressed bytes.
 	decoded_views:  map[int]int,
+	// Textures built ahead of material decoding.
+	prebuilt:       []Texture_Job,
 	base_directory: string,
 	allocator:      runtime.Allocator,
 	is_glb:         bool,

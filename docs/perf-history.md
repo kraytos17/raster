@@ -1096,3 +1096,18 @@ Prefetching the paired second quad's texel lines while shading the first
 made draw 8-21% slower at 1 and 8 workers: the latency window is one slot
 sample, and the hardware prefetcher already covers the tiled texel runs.
 Dropped; it lived only in scratch.
+
+## Parallel texture build
+
+The glTF loader decodes and mip-builds textures on up to eight threads before
+the material decoder takes them, so material error handling is unchanged.
+Loaded texels are unchanged (`bench gltf` checksums). `bench gltf` wall time on
+8 cores, medians of 7 alternating runs:
+
+| Model | serial | parallel |
+|---|---|---|
+| DamagedHelmet | 254 ms | 110 ms |
+| BoomBox | 291 ms | 115 ms |
+| Lantern | 307 ms | 116 ms |
+| Avocado | 170 ms | 78 ms |
+| Duck (one texture) | 15 ms | 15 ms |

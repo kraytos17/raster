@@ -323,6 +323,19 @@ build_submeshes :: proc(
 	)
 
 	defer delete(bucket_variant_sigs)
+
+	// In the order the loop below decodes them.
+	decoded_materials := make([dynamic]int, context.temp_allocator)
+	for key, bi in bucket_keys {
+		append(&decoded_materials, key.material)
+		for v in 0 ..< variant_count {
+			if bucket_variant_sigs[bi][v] >= 0 {
+				append(&decoded_materials, bucket_variant_sigs[bi][v])
+			}
+		}
+	}
+	prebuild_textures(doc, decoded_materials[:])
+	defer destroy_prebuilt(doc)
 	for bi in 0 ..< len(sub_list) {
 		decoded, material_err := decode_material(doc, bucket_keys[bi].material)
 		if material_err != .None {
@@ -633,6 +646,8 @@ parse_bytes :: proc(
 	return sub_list, .None
 }
 
+// Textures are built on several threads that share `allocator`, so it must be
+// thread safe, as the default heap is.
 load :: proc(
 	path: string,
 	allocator := context.allocator,
