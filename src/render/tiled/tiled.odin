@@ -75,6 +75,11 @@ tile_render_state_init :: proc(
 		floor.SOFT_SHADOW_SIZE * floor.SOFT_SHADOW_SIZE,
 		allocator,
 	)
+	state.soft_shadow.blocks = make(
+		[]floor.Soft_Shadow_Block,
+		floor.SOFT_SHADOW_BLOCKS * floor.SOFT_SHADOW_BLOCKS,
+		allocator,
+	)
 	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
 	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Shadow_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
@@ -102,6 +107,7 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 	delete(state.work_ranges)
 	floor.shadow_map_destroy(&state.shadow_map, allocator)
 	delete(state.soft_shadow.depth, allocator)
+	delete(state.soft_shadow.blocks, allocator)
 	state^ = Tile_Render_State {
 		allocator = allocator,
 	}

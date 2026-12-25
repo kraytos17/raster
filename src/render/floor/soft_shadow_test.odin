@@ -194,3 +194,79 @@ test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, partial > 2000, "most lookups are partly shadowed")
 }
+
+// Skipping the filter for points their block shows to be lit must not change
+// any result. Receivers lie close to the surface, where a wrong answer shows.
+@(test)
+test_soft_shadow_blocks_do_not_change_the_filter :: proc(t: ^testing.T) {
+	state := rand.create(13)
+	context.random_generator = rand.default_random_generator(&state)
+	depth := make([]f32, SOFT_SHADOW_SIZE * SOFT_SHADOW_SIZE)
+	defer delete(depth)
+	blocks := make([]Soft_Shadow_Block, SOFT_SHADOW_BLOCKS * SOFT_SHADOW_BLOCKS)
+	defer delete(blocks)
+	shadow := test_shadow(depth)
+	differing, lit, shaded := 0, 0, 0
+	for _ in 0 ..< 8 {
+		// A tilted plane with rough patches, spikes and holes.
+		slope := vmath.Vec2 {
+			rand.float32_range(-1, 1) / SOFT_SHADOW_SIZE,
+			rand.float32_range(-1, 1) / SOFT_SHADOW_SIZE,
+		}
+		surface :: proc(slope: vmath.Vec2, x, y: f32) -> f32 {
+			return 0.5 + slope.x * (x - 256) + slope.y * (y - 256)
+		}
+		for &value, i in depth {
+			x, y := i % SOFT_SHADOW_SIZE, i / SOFT_SHADOW_SIZE
+			value = surface(slope, f32(x) + 0.5, f32(y) + 0.5)
+			pick := rand.float32()
+			if pick < 0.002 {
+				value += rand.float32_range(0, 0.05)
+			} else if pick < 0.004 {
+				value = 0
+			} else if (x / 40 + y / 40) % 4 == 0 {
+				value += rand.float32_range(-0.004, 0.004)
+			}
+		}
+		for row in 0 ..< SOFT_SHADOW_BLOCKS {
+			shadow.blocks = blocks
+			soft_shadow_update_blocks(&shadow, row)
+		}
+
+		for _ in 0 ..< 4000 {
+			light: [4][8]f32
+			normals: [3][8]f32
+			corner := vmath.Vec2{rand.float32_range(-1, 1), rand.float32_range(-1, 1)}
+			for lane in 0 ..< 8 {
+				clip := corner + {rand.float32(), rand.float32()} * 0.02
+				x := (clip.x + 1) * SOFT_SHADOW_SIZE / 2
+				y := (1 - clip.y) * SOFT_SHADOW_SIZE / 2
+				normal := vmath.normalize(
+					vmath.Vec3 {
+						rand.float32_range(-0.6, 0.6),
+						rand.float32_range(-0.6, 0.6),
+						1,
+					},
+				)
+				light[0][lane], light[1][lane] = clip.x, clip.y
+				light[2][lane] = surface(slope, x, y) + rand.float32_range(-0.008, 0.012)
+				light[3][lane] = 1
+				normals[0][lane], normals[1][lane], normals[2][lane] = normal.x, normal.y, normal.z
+			}
+			wanted := u32(rand.int_max(256))
+			clips := transmute([4]#simd[8]f32)light
+			facing := transmute([3]#simd[8]f32)normals
+			bare := shadow
+			bare.blocks = nil
+			want := soft_shadow_visibility_lanes(&bare, clips, facing, TOWARD, wanted)
+			got := soft_shadow_visibility_lanes(&shadow, clips, facing, TOWARD, wanted)
+			differing += 1 if got != want else 0
+			for value in want {
+				lit += 1 if value == 1 else 0
+				shaded += 1 if value > 0 && value < 1 else 0
+			}
+		}
+	}
+	testing.expect_value(t, differing, 0)
+	testing.expect(t, lit > 1000 && shaded > 1000, "both outcomes occur")
+}

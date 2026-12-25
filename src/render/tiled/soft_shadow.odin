@@ -66,12 +66,13 @@ soft_shadow_map_tiled :: proc(
 	soft := &state.soft_shadow
 	soft.view, soft.texel = soft_shadow_view(vmath.normalize(sun), casters)
 	state.use_soft_shadow = true
-	return shadow_pass(
-		soft.depth,
-		floor.SOFT_SHADOW_SIZE,
-		soft.view,
-		casters,
-		state,
-		true,
+	shadow_pass(soft.depth, floor.SOFT_SHADOW_SIZE, soft.view, casters, state, true) or_return
+	executor_execute(
+		floor.Soft_Shadow,
+		&state.executor,
+		floor.SOFT_SHADOW_BLOCKS,
+		soft,
+		floor.soft_shadow_update_blocks,
 	)
+	return true
 }
