@@ -165,6 +165,8 @@ visit_scene_roots :: proc(state: ^Build_State, roots: json.Array) -> assets.Asse
 	return .None
 }
 
+// Everything returned is allocated with `allocator`; free it with
+// destroy_submeshes and the same allocator.
 parse_bytes :: proc(
 	data: []byte,
 	base_directory: string,
@@ -176,6 +178,8 @@ parse_bytes :: proc(
 	submeshes: [dynamic]Submesh,
 	err: assets.Asset_Error,
 ) {
+	// Helpers here and below allocate and free with context.allocator.
+	context.allocator = allocator
 	doc, root_value, bin_data, container_err := parse_container(data, base_directory, allocator)
 	if container_err != .None {
 		return {}, container_err

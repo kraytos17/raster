@@ -56,7 +56,10 @@ submesh_variant_material :: proc(
 	return &sub.variant_materials[variant_index], true
 }
 
-destroy_submeshes :: proc(submeshes: ^[dynamic]Submesh) {
+// Frees what `load` or `parse_bytes` returned. `allocator` must be the one they
+// were given.
+destroy_submeshes :: proc(submeshes: ^[dynamic]Submesh, allocator := context.allocator) {
+	context.allocator = allocator
 	for i in 0 ..< len(submeshes^) {
 		assets.mesh_destroy(&submeshes^[i].mesh)
 		assets.loaded_pbr_material_destroy(&submeshes^[i].material)

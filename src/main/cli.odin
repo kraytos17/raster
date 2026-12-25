@@ -43,8 +43,9 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		width  = WIDTH,
 		height = HEIGHT,
 	}
+
 	gltf_missing, variant_missing, glyphs_invalid: bool
-	term_protocol_missing, fps_invalid, size_invalid: bool
+	term_protocol_missing, fps_invalid, size_invalid, frames_invalid: bool
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -120,11 +121,17 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 				term_protocol_missing = true
 			}
 		}
-		if args[index] == "--frames" && index + 1 < len(args) {
-			if parsed, ok := strconv.parse_int(args[index + 1]); ok {
-				options.frame_limit = parsed
+		if args[index] == "--frames" {
+			parsed, ok := -1, false
+			if index + 1 < len(args) {
+				parsed, ok = strconv.parse_int(args[index + 1])
+				index += 1
 			}
-			index += 1
+			if ok && parsed >= 0 {
+				options.frame_limit = parsed
+			} else {
+				frames_invalid = true
+			}
 		}
 	}
 	if gltf_missing {
@@ -136,7 +143,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		return {}, false
 	}
 	if glyphs_invalid {
-		fmt.eprintln("raster-odin: --options.glyphs requires 'quad', 'half', or 'braille'")
+		fmt.eprintln("raster-odin: --glyphs requires 'quad', 'half', or 'braille'")
 		return {}, false
 	}
 	if term_protocol_missing {
@@ -153,6 +160,10 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			MIN_EXTENT,
 			MAX_EXTENT,
 		)
+		return {}, false
+	}
+	if frames_invalid {
+		fmt.eprintln("raster-odin: --frames requires a frame count (0 = unlimited)")
 		return {}, false
 	}
 	return options, true

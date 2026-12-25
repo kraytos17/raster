@@ -41,6 +41,18 @@ test_quality_options :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_frames_flag_needs_a_count :: proc(t: ^testing.T) {
+	options, ok := parse_cli_args({"--frames", "3"})
+	testing.expect(t, ok, "count parses")
+	testing.expect_value(t, options.frame_limit, 3)
+
+	for args in ([][]string{{"--frames"}, {"--frames", "x"}, {"--frames", "-1"}}) {
+		_, bad_ok := parse_cli_args(args)
+		testing.expectf(t, !bad_ok, "%v is rejected", args)
+	}
+}
+
+@(test)
 test_resolve_variant_arg :: proc(t: ^testing.T) {
 	names := []string{"Alpha", "Beta"}
 

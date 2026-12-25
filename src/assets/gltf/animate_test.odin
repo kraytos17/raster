@@ -166,6 +166,27 @@ test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
 }
 
+// Everything a load returns lives in the allocator it was given, whatever
+// context.allocator is, including what rigs share.
+@(test)
+test_gltf_load_honors_its_allocator :: proc(t: ^testing.T) {
+	bin := skin_anim_bin()
+	defer delete(bin)
+	glb := build_glb(skin_anim_json(), bin)
+	defer delete(glb)
+
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	allocator := mem.tracking_allocator(&track)
+
+	submeshes, err := parse_bytes(glb, ".", allocator)
+	testing.expect_value(t, err, assets.Asset_Error.None)
+	destroy_submeshes(&submeshes, allocator)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
+}
+
 @(test)
 test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
 	bin := skin_anim_bin()
