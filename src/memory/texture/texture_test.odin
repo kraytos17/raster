@@ -373,6 +373,127 @@ test_srgb_transfer_functions_pin_reference_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, linear_to_srgb(2), f32(1))
 }
 
+// Reference mip chain: layout_index addressing and the pow-based encode.
+// init + build_mips must reproduce it byte for byte on odd sizes.
+@(private = "file")
+reference_mip_level :: proc(
+	texels: []u32,
+	width, height: int,
+	layout: Layout,
+	srgb: bool,
+) -> []u32 {
+	next_w := max((width + 1) / 2, 1)
+	next_h := max((height + 1) / 2, 1)
+	out := make([]u32, layout_span(layout, next_w, next_h))
+	for y in 0 ..< next_h {
+		for x in 0 ..< next_w {
+			sums: [4]u32
+			linear_sums: [4]f32
+			count: u32 = 0
+			for dy in 0 ..< 2 {
+				for dx in 0 ..< 2 {
+					sx := min(x * 2 + dx, width - 1)
+					sy := min(y * 2 + dy, height - 1)
+					texel := texels[layout_index(layout, width, height, sy, sx)]
+					for channel in 0 ..< 4 {
+						shift := u32(channel * 8)
+						byte := (texel >> shift) & 0xFF
+						sums[channel] += byte
+						value := f32(byte)
+						if srgb && channel < 3 {
+							value = srgb_byte_to_linear(byte)
+						}
+						linear_sums[channel] += value
+					}
+					count += 1
+				}
+			}
+			result: u32
+			if srgb {
+				averaged: [4]f32
+				for channel in 0 ..< 4 {
+					if channel < 3 {
+						averaged[channel] = linear_sums[channel] / f32(count)
+					} else {
+						averaged[channel] = f32(sums[channel]) / f32(count) / 255
+					}
+				}
+				for channel in 0 ..< 3 {
+					averaged[channel] = linear_to_srgb(averaged[channel]) * 255
+				}
+				averaged[3] *= 255
+				result = pack_channels(averaged)
+			} else {
+				for channel in 0 ..< 4 {
+					result |= ((sums[channel] / count) & 0xFF) << u32(channel * 8)
+				}
+			}
+			out[layout_index(layout, next_w, next_h, y, x)] = result
+		}
+	}
+	return out
+}
+
+@(test)
+test_init_mip_levels_match_reference :: proc(t: ^testing.T) {
+	for size in ([][2]int{{1, 1}, {1, 7}, {5, 3}, {16, 16}, {17, 9}}) {
+		width, height := size[0], size[1]
+		pixels := make([]u32, width * height)
+		defer delete(pixels)
+		for &pixel, i in pixels {
+			pixel = u32(i * 2654435761 >> 24) << 24 |
+				u32(i * 40503 + 11 & 0xFF) << 16 |
+				u32(i * 97 + 5 & 0xFF) << 8 |
+				u32(i * 13 + 3 & 0xFF)
+		}
+		for layout in ([]Layout{.Row_Major, .Tiled_4x4, .Morton}) {
+			for srgb in ([2]bool{false, true}) {
+				space: Color_Space = .Srgb if srgb else .Encoded_Bytes
+				tex, err := init(width, height, pixels, layout, space)
+				testing.expect_value(t, err, Error.None)
+				if err != .None {
+					continue
+				}
+				defer destroy(&tex)
+
+				base := make([]u32, layout_span(layout, width, height))
+				defer delete(base)
+				for row in 0 ..< height {
+					for col in 0 ..< width {
+						base[layout_index(layout, width, height, row, col)] =
+							pixels[row * width + col]
+					}
+				}
+				differing := 0
+				for got, i in tex.levels[0].texels {
+					differing += 1 if got != base[i] else 0
+				}
+				testing.expect_value(t, differing, 0)
+
+				source := base
+				source_w, source_h := width, height
+				for level in 1 ..< len(tex.levels) {
+					expected := reference_mip_level(source, source_w, source_h, layout, srgb)
+					differing = 0
+					for got, i in tex.levels[level].texels {
+						differing += 1 if got != expected[i] else 0
+					}
+					testing.expectf(t, differing == 0, "%dx%d %v srgb=%v level %d differing %d", width, height, layout, srgb, level, differing)
+					if level > 1 {
+						delete(source)
+					}
+					source = expected
+					source_w = tex.levels[level].width
+					source_h = tex.levels[level].height
+				}
+				if len(tex.levels) > 1 {
+					delete(source)
+				}
+			}
+		}
+	}
+}
+
 @(test)
 test_srgb_byte_lookup_matches_transfer_function :: proc(t: ^testing.T) {
 	for byte in u32(0) ..< 256 {

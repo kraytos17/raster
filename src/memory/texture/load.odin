@@ -307,7 +307,12 @@ build_mips :: proc(tex: ^Texture2D) -> Error {
 		}
 		for y in 0 ..< next_height {
 			srow0 := layout_row_part(source.layout, source.width, min(y * 2, source.height - 1))
-			srow1 := layout_row_part(source.layout, source.width, min(y * 2 + 1, source.height - 1))
+			srow1 := layout_row_part(
+				source.layout,
+				source.width,
+				min(y * 2 + 1, source.height - 1),
+			)
+
 			drow := layout_row_part(dst.layout, next_width, y)
 			for x in 0 ..< next_width {
 				sums: [4]u32
@@ -334,20 +339,17 @@ build_mips :: proc(tex: ^Texture2D) -> Error {
 
 				result: u32
 				if srgb {
-					averaged: [4]f32
-					for channel in 0 ..< 4 {
-						if channel < 3 {
-							averaged[channel] = linear_sums[channel] / f32(sample_count)
-						} else {
-							averaged[channel] = f32(sums[channel]) / f32(sample_count) / 255
-						}
-					}
+					// encode_srgb_byte is the table form of
+					// quantize_channel(linear_to_srgb(x) * 255) on [0, 1],
+					// which the average of decoded bytes stays within.
 					for channel in 0 ..< 3 {
-						averaged[channel] = linear_to_srgb(averaged[channel]) * 255
+						shift := u32(channel * 8)
+						average := linear_sums[channel] / f32(sample_count)
+						result |= encode_srgb_byte(average) << shift
 					}
 
-					averaged[3] *= 255
-					result = pack_channels(averaged)
+					alpha := quantize_channel(f32(sums[3]) / f32(sample_count) / 255 * 255)
+					result |= (alpha & 0xFF) << 24
 				} else {
 					for channel in 0 ..< 4 {
 						shift := u32(channel * 8)
