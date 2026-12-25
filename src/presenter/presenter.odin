@@ -286,12 +286,52 @@ mean_rgb :: proc(colors: [8][3]int, n: int, mask: int, want: bool) -> ([3]int, i
 		count
 }
 
+// The candidate mask with the least weighted squared error against its two
+// rounded means, from per-mask subset sums and sums of squares. For one
+// channel sum (x - m)^2 over a subset is sumsq - 2*m*sum + count*m*m, exact
+// in integers, so each candidate costs O(1) after the tables above.
 @(private = "file")
-square_error :: proc(a, b: [3]int) -> int {
-	dr := a[0] - b[0]
-	dg := a[1] - b[1]
-	db := a[2] - b[2]
-	return 30 * dr * dr + 59 * dg * dg + 11 * db * db
+best_partition :: proc(
+	sums, squares: [16][3]int,
+	counts: [16]int,
+	total_mask: int,
+	candidates: []int,
+) -> (
+	mask: int,
+	fg, bg: [3]int,
+) {
+	weights := [3]int{30, 59, 11}
+	best_error := max(int)
+	for candidate in candidates {
+		fg_count := counts[candidate]
+		bg_count := counts[total_mask] - fg_count
+		fg_mean, bg_mean: [3]int
+		total := 0
+		for ch in 0 ..< 3 {
+			fg_sum := sums[candidate][ch]
+			bg_sum := sums[total_mask][ch] - fg_sum
+			if fg_count > 0 {
+				fg_mean[ch] = (fg_sum + fg_count / 2) / fg_count
+			}
+			if bg_count > 0 {
+				bg_mean[ch] = (bg_sum + bg_count / 2) / bg_count
+			}
+			error :=
+				squares[candidate][ch] - 2 * fg_mean[ch] * fg_sum +
+					fg_count * fg_mean[ch] * fg_mean[ch] +
+					(squares[total_mask][ch] - squares[candidate][ch]) -
+					2 * bg_mean[ch] * bg_sum +
+					bg_count * bg_mean[ch] * bg_mean[ch]
+			total += weights[ch] * error
+		}
+		if total < best_error {
+			best_error = total
+			mask = candidate
+			fg = fg_mean
+			bg = bg_mean
+		}
+	}
+	return
 }
 
 // Picks the glyph mask and fg/bg colors minimizing weighted squared error
@@ -342,62 +382,40 @@ choose_cell :: proc(
 		return dot_bits, pack_rgb(fg_mean), pack_rgb(bg_mean)
 	}
 
-	candidates := CANDIDATE_MASKS[:]
-	candidate_count := len(candidates)
+	// Subset sums over the n subpixels, built from the lowest set bit.
+	sums, squares: [16][3]int
+	counts: [16]int
+	for mask in 1 ..< 1 << uint(n) {
+		bit := 0
+		for (1 << uint(bit)) != mask & -mask {
+			bit += 1
+		}
+		prev := mask - (1 << uint(bit))
+		counts[mask] = counts[prev] + 1
+		for ch in 0 ..< 3 {
+			value := colors[bit][ch]
+			sums[mask][ch] = sums[prev][ch] + value
+			squares[mask][ch] = squares[prev][ch] + value * value
+		}
+	}
+	total_mask := (1 << uint(n)) - 1
+
 	if mode == .Half {
 		// Two-subpixel space: uniform (0) and top-only (1), mapped to
 		// quadrant-mask values 0 and 3 for glyph-table indexing.
 		half_candidates := [2]int{0, 1}
-		best_error := max(int)
-		best_bit := 0
-		best_fg: [3]int
-		best_bg: [3]int
-		for candidate in half_candidates {
-			fg_mean, _ := mean_rgb(colors, n, candidate, true)
-			bg_mean, _ := mean_rgb(colors, n, candidate, false)
-			total := 0
-			for i in 0 ..< n {
-				if (candidate >> uint(i)) & 1 == 1 {
-					total += square_error(colors[i], fg_mean)
-				} else {
-					total += square_error(colors[i], bg_mean)
-				}
-			}
-			if total < best_error {
-				best_error = total
-				best_bit = candidate
-				best_fg = fg_mean
-				best_bg = bg_mean
-			}
-		}
+		best_bit, best_fg, best_bg := best_partition(
+			sums, squares, counts, total_mask, half_candidates[:],
+		)
 		if best_bit == 0 {
 			return 0, 0, pack_rgb(best_bg)
 		}
 		return 3, pack_rgb(best_fg), pack_rgb(best_bg)
 	}
 
-	best_error := max(int)
-	best_mask := 0
-	best_fg: [3]int
-	best_bg: [3]int
-	for candidate in candidates[:candidate_count] {
-		fg_mean, _ := mean_rgb(colors, n, candidate, true)
-		bg_mean, _ := mean_rgb(colors, n, candidate, false)
-		total := 0
-		for i in 0 ..< n {
-			if (candidate >> uint(i)) & 1 == 1 {
-				total += square_error(colors[i], fg_mean)
-			} else {
-				total += square_error(colors[i], bg_mean)
-			}
-		}
-		if total < best_error {
-			best_error = total
-			best_mask = candidate
-			best_fg = fg_mean
-			best_bg = bg_mean
-		}
-	}
+	best_mask, best_fg, best_bg := best_partition(
+		sums, squares, counts, total_mask, CANDIDATE_MASKS[:],
+	)
 	if best_mask == 0 {
 		return 0, 0, pack_rgb(best_bg)
 	}
