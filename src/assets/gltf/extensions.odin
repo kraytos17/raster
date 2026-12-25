@@ -31,41 +31,35 @@ decode_ext_clearcoat :: proc(
 		}
 
 		material.factors.clearcoat_roughness = vmath.saturate(f32(coat_rough))
-		if info_value, has_info := field(coat, "clearcoatTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.clearcoat_texture = tex
-			material.has_clearcoat_texture = true
-			material.factors.clearcoat_texcoord = coord
-			if tf_present {
-				material.factors.clearcoat_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			coat,
+			"clearcoatTexture",
+			.Encoded_Bytes,
+			{
+				&material.clearcoat_texture,
+				&material.has_clearcoat_texture,
+				&material.factors.clearcoat_texcoord,
+				&material.factors.clearcoat_transform,
+			},
+		); err != .None {
+			return err
 		}
-		if info_value, has_info := field(coat, "clearcoatRoughnessTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.clearcoat_roughness_texture = tex
-			material.has_clearcoat_roughness_texture = true
-			material.factors.coat_rough_texcoord = coord
-			if tf_present {
-				material.factors.coat_rough_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			coat,
+			"clearcoatRoughnessTexture",
+			.Encoded_Bytes,
+			{
+				&material.clearcoat_roughness_texture,
+				&material.has_clearcoat_roughness_texture,
+				&material.factors.coat_rough_texcoord,
+				&material.factors.coat_rough_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None
@@ -113,41 +107,35 @@ decode_ext_specular :: proc(
 				vmath.saturate(f32(channels[2])),
 			}
 		}
-		if info_value, has_info := field(spec, "specularTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.specular_texture = tex
-			material.has_specular_texture = true
-			material.factors.specular_texcoord = coord
-			if tf_present {
-				material.factors.specular_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			spec,
+			"specularTexture",
+			.Encoded_Bytes,
+			{
+				&material.specular_texture,
+				&material.has_specular_texture,
+				&material.factors.specular_texcoord,
+				&material.factors.specular_transform,
+			},
+		); err != .None {
+			return err
 		}
-		if info_value, has_info := field(spec, "specularColorTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.specular_color_texture = tex
-			material.has_specular_color_texture = true
-			material.factors.specular_color_texcoord = coord
-			if tf_present {
-				material.factors.specular_color_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			spec,
+			"specularColorTexture",
+			.Encoded_Bytes,
+			{
+				&material.specular_color_texture,
+				&material.has_specular_color_texture,
+				&material.factors.specular_color_texcoord,
+				&material.factors.specular_color_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None
@@ -195,41 +183,35 @@ decode_ext_sheen :: proc(
 		}
 
 		material.factors.sheen_roughness_factor = vmath.saturate(f32(sheen_rough))
-		if info_value, has_info := field(sheen, "sheenColorTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.sheen_color_texture = tex
-			material.has_sheen_color_texture = true
-			material.factors.sheen_color_texcoord = coord
-			if tf_present {
-				material.factors.sheen_color_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			sheen,
+			"sheenColorTexture",
+			.Encoded_Bytes,
+			{
+				&material.sheen_color_texture,
+				&material.has_sheen_color_texture,
+				&material.factors.sheen_color_texcoord,
+				&material.factors.sheen_color_transform,
+			},
+		); err != .None {
+			return err
 		}
-		if info_value, has_info := field(sheen, "sheenRoughnessTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.sheen_roughness_texture = tex
-			material.has_sheen_roughness_texture = true
-			material.factors.sheen_roughness_texcoord = coord
-			if tf_present {
-				material.factors.sheen_roughness_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			sheen,
+			"sheenRoughnessTexture",
+			.Encoded_Bytes,
+			{
+				&material.sheen_roughness_texture,
+				&material.has_sheen_roughness_texture,
+				&material.factors.sheen_roughness_texcoord,
+				&material.factors.sheen_roughness_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None
@@ -262,23 +244,20 @@ decode_ext_anisotropy :: proc(
 		}
 
 		material.factors.anisotropy_rotation = f32(rotation)
-		if info_value, has_info := field(aniso, "anisotropyTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.anisotropy_texture = tex
-			material.has_anisotropy_texture = true
-			material.factors.anisotropy_texcoord = coord
-			if tf_present {
-				material.factors.anisotropy_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			aniso,
+			"anisotropyTexture",
+			.Encoded_Bytes,
+			{
+				&material.anisotropy_texture,
+				&material.has_anisotropy_texture,
+				&material.factors.anisotropy_texcoord,
+				&material.factors.anisotropy_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None
@@ -337,41 +316,35 @@ decode_ext_iridescence :: proc(
 		}
 
 		material.factors.iridescence_thickness_maximum = f32(thickness_max)
-		if info_value, has_info := field(irid, "iridescenceTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.iridescence_texture = tex
-			material.has_iridescence_texture = true
-			material.factors.iridescence_texcoord = coord
-			if tf_present {
-				material.factors.iridescence_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			irid,
+			"iridescenceTexture",
+			.Encoded_Bytes,
+			{
+				&material.iridescence_texture,
+				&material.has_iridescence_texture,
+				&material.factors.iridescence_texcoord,
+				&material.factors.iridescence_transform,
+			},
+		); err != .None {
+			return err
 		}
-		if info_value, has_info := field(irid, "iridescenceThicknessTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.iridescence_thickness_texture = tex
-			material.has_iridescence_thickness_texture = true
-			material.factors.iridescence_thickness_texcoord = coord
-			if tf_present {
-				material.factors.iridescence_thickness_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			irid,
+			"iridescenceThicknessTexture",
+			.Encoded_Bytes,
+			{
+				&material.iridescence_thickness_texture,
+				&material.has_iridescence_thickness_texture,
+				&material.factors.iridescence_thickness_texcoord,
+				&material.factors.iridescence_thickness_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None
@@ -397,23 +370,20 @@ decode_ext_transmission :: proc(
 		}
 
 		material.factors.transmission = vmath.saturate(f32(trans_factor))
-		if info_value, has_info := field(trans, "transmissionTexture"); has_info {
-			tex, coord, tf, tf_present, tex_err := decode_material_texture(
-				doc,
-				info_value,
-				.Encoded_Bytes,
-			)
-			if tex_err != .None {
-				assets.loaded_pbr_material_destroy(material)
-				return tex_err
-			}
-
-			material.transmission_texture = tex
-			material.has_transmission_texture = true
-			material.factors.transmission_texcoord = coord
-			if tf_present {
-				material.factors.transmission_transform = tf
-			}
+		if err := decode_texture_slot(
+			doc,
+			material,
+			trans,
+			"transmissionTexture",
+			.Encoded_Bytes,
+			{
+				&material.transmission_texture,
+				&material.has_transmission_texture,
+				&material.factors.transmission_texcoord,
+				&material.factors.transmission_transform,
+			},
+		); err != .None {
+			return err
 		}
 	}
 	return .None

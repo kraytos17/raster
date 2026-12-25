@@ -729,46 +729,71 @@ decode_pbr_core :: proc(
 
 	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
 
-	Texture_Slot :: struct {
-		key:         string,
-		color_space: texture.Color_Space,
+	if err := decode_texture_slot(
+		doc,
+		material,
+		pbr_obj,
+		"baseColorTexture",
+		.Srgb,
+		{
+			&material.base_color_texture,
+			&material.has_base_color_texture,
+			&material.factors.base_texcoord,
+			&material.factors.base_transform,
+		},
+	); err != .None {
+		return err
+	}
+	return decode_texture_slot(
+		doc,
+		material,
+		pbr_obj,
+		"metallicRoughnessTexture",
+		.Encoded_Bytes,
+		{
+			&material.metallic_roughness_texture,
+			&material.has_metallic_roughness_texture,
+			&material.factors.mr_texcoord,
+			&material.factors.mr_transform,
+		},
+	)
+}
+
+// Where one material texture slot stores what it decodes.
+@(private)
+Texture_Dest :: struct {
+	tex:       ^texture.Texture2D,
+	has:       ^bool,
+	texcoord:  ^int,
+	transform: ^pbr.Uv_Transform,
+}
+
+// Decodes `key` of `parent` into `dest` if present. Destroys `material` on error.
+@(private)
+decode_texture_slot :: proc(
+	doc: ^Doc,
+	material: ^assets.Loaded_Pbr_Material,
+	parent: json.Object,
+	key: string,
+	color_space: texture.Color_Space,
+	dest: Texture_Dest,
+) -> assets.Asset_Error {
+	info_value, present := field(parent, key)
+	if !present {
+		return .None
 	}
 
-	slots := [2]Texture_Slot {
-		{"baseColorTexture", .Srgb},
-		{"metallicRoughnessTexture", .Encoded_Bytes},
+	tex, coord, tf, tf_present, err := decode_material_texture(doc, info_value, color_space)
+	if err != .None {
+		assets.loaded_pbr_material_destroy(material)
+		return err
 	}
-	for slot, slot_index in slots {
-		info_value, present := field(pbr_obj, slot.key)
-		if !present {
-			continue
-		}
 
-		tex, coord, tf, tf_present, tex_err := decode_material_texture(
-			doc,
-			info_value,
-			slot.color_space,
-		)
-		if tex_err != .None {
-			assets.loaded_pbr_material_destroy(material)
-			return tex_err
-		}
-		switch slot_index {
-		case 0:
-			material.base_color_texture = tex
-			material.has_base_color_texture = true
-			material.factors.base_texcoord = coord
-			if tf_present {
-				material.factors.base_transform = tf
-			}
-		case 1:
-			material.metallic_roughness_texture = tex
-			material.has_metallic_roughness_texture = true
-			material.factors.mr_texcoord = coord
-			if tf_present {
-				material.factors.mr_transform = tf
-			}
-		}
+	dest.tex^ = tex
+	dest.has^ = true
+	dest.texcoord^ = coord
+	if tf_present {
+		dest.transform^ = tf
 	}
 	return .None
 }
@@ -811,37 +836,35 @@ decode_material :: proc(
 		// No saturate: emissiveFactor minimum is 0 with no maximum (HDR).
 		material.factors.emissive = {f32(channels[0]), f32(channels[1]), f32(channels[2])}
 	}
-	if info_value, present := field(mat_obj, "emissiveTexture"); present {
-		tex, coord, tf, tf_present, tex_err := decode_material_texture(doc, info_value, .Srgb)
-		if tex_err != .None {
-			assets.loaded_pbr_material_destroy(&material)
-			return {}, tex_err
-		}
-
-		material.emissive_texture = tex
-		material.has_emissive_texture = true
-		material.factors.emissive_texcoord = coord
-		if tf_present {
-			material.factors.emissive_transform = tf
-		}
+	if slot_err := decode_texture_slot(
+		doc,
+		&material,
+		mat_obj,
+		"emissiveTexture",
+		.Srgb,
+		{
+			&material.emissive_texture,
+			&material.has_emissive_texture,
+			&material.factors.emissive_texcoord,
+			&material.factors.emissive_transform,
+		},
+	); slot_err != .None {
+		return {}, slot_err
 	}
-	if info_value, present := field(mat_obj, "normalTexture"); present {
-		tex, coord, tf, tf_present, tex_err := decode_material_texture(
-			doc,
-			info_value,
-			.Encoded_Bytes,
-		)
-		if tex_err != .None {
-			assets.loaded_pbr_material_destroy(&material)
-			return {}, tex_err
-		}
-
-		material.normal_map_texture = tex
-		material.has_normal_map_texture = true
-		material.factors.normal_texcoord = coord
-		if tf_present {
-			material.factors.normal_transform = tf
-		}
+	if slot_err := decode_texture_slot(
+		doc,
+		&material,
+		mat_obj,
+		"normalTexture",
+		.Encoded_Bytes,
+		{
+			&material.normal_map_texture,
+			&material.has_normal_map_texture,
+			&material.factors.normal_texcoord,
+			&material.factors.normal_transform,
+		},
+	); slot_err != .None {
+		return {}, slot_err
 	}
 	if info_value, present := field(mat_obj, "occlusionTexture"); present {
 		info, info_ok := as_object(info_value)
@@ -857,21 +880,20 @@ decode_material :: proc(
 		}
 
 		material.factors.occlusion_strength = vmath.saturate(f32(strength))
-		tex, coord, tf, tf_present, tex_err := decode_material_texture(
+		if slot_err := decode_texture_slot(
 			doc,
-			info_value,
+			&material,
+			mat_obj,
+			"occlusionTexture",
 			.Encoded_Bytes,
-		)
-		if tex_err != .None {
-			assets.loaded_pbr_material_destroy(&material)
-			return {}, tex_err
-		}
-
-		material.occlusion_texture = tex
-		material.has_occlusion_texture = true
-		material.factors.occlusion_texcoord = coord
-		if tf_present {
-			material.factors.occlusion_transform = tf
+			{
+				&material.occlusion_texture,
+				&material.has_occlusion_texture,
+				&material.factors.occlusion_texcoord,
+				&material.factors.occlusion_transform,
+			},
+		); slot_err != .None {
+			return {}, slot_err
 		}
 	}
 	if ds_value, present := field(mat_obj, "doubleSided"); present {
