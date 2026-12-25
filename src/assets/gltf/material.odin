@@ -1,9 +1,11 @@
 package gltf
 
+import "base:intrinsics"
 import json "core:encoding/json"
 import "core:image"
 import "core:image/jpeg"
 import "core:image/png"
+import "core:simd"
 import "core:os"
 import "core:strings"
 import "src:assets"
@@ -204,7 +206,42 @@ image_pixels_to_u32 :: proc(
 	}
 
 	result = make([]u32, width * height, allocator)
-	for index in 0 ..< width * height {
+
+	// Four pixels at a time for 8-bit RGB(A): shuffle decoded bytes into
+	// 0xAARRGGBB lanes. The scalar loop below finishes the remainder.
+	packed := 0
+	if depth == 8 && channels == 4 {
+		for ; packed + 4 <= width * height; packed += 4 {
+			src := raw_data(pixels[packed * 4:][:16])
+			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
+			shuffled := simd.shuffle(
+				bytes, bytes,
+				2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+			)
+			intrinsics.unaligned_store(
+				(^#simd[4]u32)(raw_data(result[packed:][:4])),
+				transmute(#simd[4]u32)shuffled,
+			)
+		}
+	} else if depth == 8 && channels == 3 {
+		// The 16-byte load may read past this group of four pixels, so the
+		// last pixels stay on the scalar path.
+		for ; packed + 4 <= width * height && packed * 3 + 16 <= len(pixels); packed += 4 {
+			src := raw_data(pixels[packed * 3:][:16])
+			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
+			ones := simd.from_array([16]u8{0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF})
+			shuffled := simd.shuffle(
+				bytes, ones,
+				2, 1, 0, 19, 5, 4, 3, 23, 8, 7, 6, 27, 11, 10, 9, 31,
+			)
+			intrinsics.unaligned_store(
+				(^#simd[4]u32)(raw_data(result[packed:][:4])),
+				transmute(#simd[4]u32)shuffled,
+			)
+		}
+	}
+
+	for index in packed ..< width * height {
 		src := index * channels * bytes_per_channel
 		hi := bytes_per_channel - 1
 		gray := pixels[src + hi]
