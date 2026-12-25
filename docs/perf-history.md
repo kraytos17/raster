@@ -851,3 +851,34 @@ DamagedHelmet -1.7%, BrainStem -3.7%.
 No gain from loading two neighbouring texels as one 256-bit row, clamping the
 coordinates once for both levels, `simd.floor` for the first texel, or applying
 the row weight after the depth comparison.
+
+## One texture lookup shared by the textures of a quad
+
+Output-preserving. `a128484` plans the mip levels and finds the texel offsets of
+a quad once for all textures of the same shape, instead of once per texture. It
+also divides bytes by 255 without a division, and plans nearest filtering once
+per quad. Medians of 15 alternating `bench frame` runs with 8 workers and soft
+shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 15.99 | 15.96 | 4.12 | 4.11 |
+| Duck | 4.56 | 4.47 | 1.24 | 1.21 |
+| Lantern | 6.74 | 6.49 | 1.60 | 1.52 |
+| Avocado | 13.56 | 12.98 | 2.98 | 2.86 |
+| BoomBox | 15.27 | 14.61 | 3.98 | 3.76 |
+| DamagedHelmet | 17.50 | 16.71 | 4.68 | 4.44 |
+| BrainStem | 14.46 | 14.56 | 7.21 | 7.20 |
+| VertexColorTest | 24.09 | 24.02 | 5.04 | 4.98 |
+
+`obj`, BrainStem and VertexColorTest have at most one filtered texture per
+material, so nothing is shared there.
+
+CPU cycles of one worker at 1280x720, loading included, medians of 5:
+DamagedHelmet -9.4%, BoomBox -9.0%, Duck -7.2%, Avocado -7.0%, Lantern -4.9%,
+BrainStem -2.5%, VertexColorTest -2.0%, `obj` -1.5%.
+
+No consistent gain from loading two neighbouring texels at once, decoding sRGB
+from scalar texels, blending both mip levels in one 256-bit vector, or a
+separate filter per color space. Storing the four blend weights instead of the
+two fractions makes `obj` 2% slower with 8 workers.
