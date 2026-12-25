@@ -131,24 +131,14 @@ parse_size_arg :: proc(arg: string) -> (width, height: int, ok: bool) {
 
 @(private)
 parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
-	frame_limit := 0
-	term_mode := false
-	gltf_path := ""
-	gltf_missing := false
-	variant_arg := ""
-	variant_missing := false
-	glyphs := presenter.Glyph_Mode.Quadrant
-	glyphs_invalid := false
-	term_protocol := ""
-	term_protocol_missing := false
-	fps := DEFAULT_FPS
-	fps_invalid := false
-	width, height := WIDTH, HEIGHT
-	size_invalid := false
-	fixed_size := false
-	no_antialias := false
-	hard_shadows := false
-	supersample := false
+	options := Cli_Options {
+		glyphs = .Quadrant,
+		fps    = DEFAULT_FPS,
+		width  = WIDTH,
+		height = HEIGHT,
+	}
+	gltf_missing, variant_missing, glyphs_invalid: bool
+	term_protocol_missing, fps_invalid, size_invalid: bool
 	for index := 0; index < len(args); index += 1 {
 		if args[index] == "--fps" {
 			parsed, ok := -1, false
@@ -157,7 +147,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 				index += 1
 			}
 			if ok && parsed >= 0 {
-				fps = parsed
+				options.fps = parsed
 			} else {
 				fps_invalid = true
 			}
@@ -166,29 +156,29 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 			size_invalid = true
 			if index + 1 < len(args) {
 				if w, h, ok := parse_size_arg(args[index + 1]); ok {
-					width, height, size_invalid = w, h, false
+					options.width, options.height, size_invalid = w, h, false
 				}
 				index += 1
 			}
 		}
 		if args[index] == "--fixed-resolution" {
-			fixed_size = true
+			options.fixed_size = true
 		}
 		if args[index] == "--no-antialias" {
-			no_antialias = true
+			options.no_antialias = true
 		}
 		if args[index] == "--hard-shadows" {
-			hard_shadows = true
+			options.hard_shadows = true
 		}
 		if args[index] == "--supersample" {
-			supersample = true
+			options.supersample = true
 		}
 		if args[index] == "--terminal" {
-			term_mode = true
+			options.term_mode = true
 		}
 		if args[index] == "--gltf" {
 			if index + 1 < len(args) {
-				gltf_path = args[index + 1]
+				options.gltf_path = args[index + 1]
 				index += 1
 			} else {
 				gltf_missing = true
@@ -196,7 +186,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--variant" {
 			if index + 1 < len(args) {
-				variant_arg = args[index + 1]
+				options.variant_arg = args[index + 1]
 				index += 1
 			} else {
 				variant_missing = true
@@ -204,11 +194,11 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--glyphs" {
 			if index + 1 < len(args) && args[index + 1] == "half" {
-				glyphs = .Half
+				options.glyphs = .Half
 			} else if index + 1 < len(args) && args[index + 1] == "quad" {
-				glyphs = .Quadrant
+				options.glyphs = .Quadrant
 			} else if index + 1 < len(args) && args[index + 1] == "braille" {
-				glyphs = .Braille
+				options.glyphs = .Braille
 			} else {
 				glyphs_invalid = true
 			}
@@ -218,7 +208,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--term-protocol" {
 			if index + 1 < len(args) {
-				term_protocol = args[index + 1]
+				options.term_protocol = args[index + 1]
 				index += 1
 			} else {
 				term_protocol_missing = true
@@ -226,7 +216,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		}
 		if args[index] == "--frames" && index + 1 < len(args) {
 			if parsed, ok := strconv.parse_int(args[index + 1]); ok {
-				frame_limit = parsed
+				options.frame_limit = parsed
 			}
 			index += 1
 		}
@@ -259,22 +249,7 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 		)
 		return {}, false
 	}
-	return Cli_Options {
-			fps = fps,
-			width = width,
-			height = height,
-			fixed_size = fixed_size,
-			no_antialias = no_antialias,
-			hard_shadows = hard_shadows,
-			supersample = supersample,
-			term_mode = term_mode,
-			gltf_path = gltf_path,
-			variant_arg = variant_arg,
-			glyphs = glyphs,
-			term_protocol = term_protocol,
-			frame_limit = frame_limit,
-		},
-		true
+	return options, true
 }
 
 @(private)
