@@ -88,23 +88,43 @@ soft_shadow_visibility4 :: proc(
 	offsets_y := simd.to_array(Lane4(first_y) + half - y)
 	depths := simd.to_array(point.z + Lane4(SOFT_SHADOW_BIAS / SIZE))
 	slopes_x, slopes_y := simd.to_array(slope_x), simd.to_array(slope_y)
+	sums: [4]#simd[8]f32
+	outside: [4]f32
 	for lane in 0 ..< 4 {
 		if wanted & (1 << uint(lane)) == 0 || toward_sun[lane] <= 0 {
 			continue
 		}
 		if inside[lane] == 0 {
-			visibility[lane] = 1
+			outside[lane] = 1
 			continue
 		}
 
-		visibility[lane] = filter_depths(
+		sums[lane] = filter_depths(
 			shadow.depth[int(rows[lane]) * SOFT_SHADOW_SIZE + int(columns[lane]):],
 			{offsets_x[lane], offsets_y[lane]},
 			{slopes_x[lane], slopes_y[lane]},
 			depths[lane],
 		)
 	}
-	return visibility
+
+	// Adds up each lane in the order of simd.reduce_add_pairs.
+	ab := add_pairs(sums[0], sums[1])
+	cd := add_pairs(sums[2], sums[3])
+	halves := add_pairs(ab, cd)
+	total :=
+		simd.shuffle(halves, halves, 0, 1, 2, 3) + simd.shuffle(halves, halves, 4, 5, 6, 7)
+	// The tent weights add up to RADIUS squared along each axis.
+	lit := simd.min(total / Lane4(RADIUS * RADIUS * RADIUS * RADIUS), Lane4(1))
+	return simd.to_array(lit + simd.from_array(outside))
+}
+
+// Sums of neighbouring lanes of `a` and `b`, in the order of vhaddps.
+@(private = "file")
+add_pairs :: #force_inline proc(a, b: #simd[8]f32) -> #simd[8]f32 {
+	return(
+		simd.shuffle(a, b, 0, 2, 8, 10, 4, 6, 12, 14) +
+		simd.shuffle(a, b, 1, 3, 9, 11, 5, 7, 13, 15)
+	)
 }
 
 // Tent-weighted share of the 8x8 texels at the start of `depth` that do not
@@ -114,7 +134,7 @@ filter_depths :: #force_inline proc(
 	depth: []f32,
 	offset, slope: vmath.Vec2,
 	receiver: f32,
-) -> f32 {
+) -> #simd[8]f32 {
 	Lanes :: #simd[8]f32
 	RADIUS :: f32(SOFT_SHADOW_RADIUS)
 	WIDTH :: 2 * SOFT_SHADOW_RADIUS
@@ -131,8 +151,7 @@ filter_depths :: #force_inline proc(
 		lit := simd.lanes_ge(plane + Lanes(rise[row]), occluder)
 		sum += simd.select(lit, weight_x * Lanes(weight_y[row]), Lanes(0))
 	}
-	// The tent weights add up to RADIUS squared along each axis.
-	return min(simd.reduce_add_pairs(sum) / (RADIUS * RADIUS * RADIUS * RADIUS), 1)
+	return sum
 }
 
 // One lookup of soft_shadow_visibility4.
