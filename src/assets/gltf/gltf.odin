@@ -1,5 +1,6 @@
 package gltf
 
+import "base:runtime"
 import json "core:encoding/json"
 import vmem "core:mem/virtual"
 import "core:os"
@@ -112,22 +113,161 @@ Bucket_Key :: struct {
 	unlit:    bool,
 }
 
+// Records grouped into submeshes: entry i of `subs`, `keys` and `variant_sigs`
+// describes the same one.
+@(private)
+Bucket_Result :: struct {
+	subs:          [dynamic]Submesh,
+	keys:          [dynamic]Bucket_Key,
+	variant_sigs:  [dynamic][]int,
+	rig_taken:     []bool, // rigs some submesh part owns
+	variant_count: int,
+}
+
+@(private = "file")
+new_bucket :: proc(
+	key: Bucket_Key,
+	variant_count: int,
+	allocator: runtime.Allocator,
+) -> (
+	sub: Submesh,
+) {
+	new_mesh := &sub.mesh
+	new_mesh.topology = key.topology
+	new_mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	new_mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	new_mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	new_mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	new_mesh.tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	new_mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
+	sub.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	sub.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	sub.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	sub.morph_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	sub.morph_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	sub.morph_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	sub.parts = make([dynamic]Anim_Part, allocator)
+	sub.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	sub.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	sub.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	sub.bind_joints = make([dynamic]u32, 0, 64, allocator)
+	sub.bind_weights = make([dynamic]f32, 0, 64, allocator)
+	sub.morph_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	sub.morph_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	sub.morph_tangents = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	if variant_count > 0 {
+		sub.variant_materials = make([dynamic]assets.Loaded_Pbr_Material, variant_count, allocator)
+		sub.variant_present = make([]bool, variant_count, allocator)
+	}
+	return sub
+}
+
+// Appends the vertices, animation part, morph deltas and indices of one record.
+@(private = "file")
+append_record :: proc(
+	state: ^Build_State,
+	sub: ^Submesh,
+	record: Prim_Record,
+	rig_taken: []bool,
+	has_tangents: bool,
+	allocator: runtime.Allocator,
+) {
+	mesh := &sub.mesh
+	new_base := len(mesh.positions)
+	append(
+		&mesh.positions,
+		..state.mesh.positions[record.vert_start:record.vert_start + record.vert_count],
+	)
+	append(
+		&mesh.normals,
+		..state.mesh.normals[record.vert_start:record.vert_start + record.vert_count],
+	)
+	append(&mesh.uvs, ..state.mesh.uvs[record.vert_start:record.vert_start + record.vert_count])
+	append(&mesh.uv1s, ..state.mesh.uv1s[record.vert_start:record.vert_start + record.vert_count])
+	if has_tangents {
+		append(
+			&mesh.tangents,
+			..state.mesh.tangents[record.vert_start:record.vert_start + record.vert_count],
+		)
+	}
+
+	append(
+		&mesh.colors,
+		..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
+	)
+
+	range_end := record.vert_start + record.vert_count
+	append(&sub.bind_uvs, ..state.bind_uvs[record.vert_start:range_end])
+	append(&sub.bind_uv1s, ..state.bind_uv1s[record.vert_start:range_end])
+	append(&sub.bind_colors, ..state.bind_colors[record.vert_start:range_end])
+	append(&sub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
+	append(&sub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
+	append(&sub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
+	append(&sub.bind_joints, ..state.bind_joints[record.vert_start * 4:range_end * 4])
+	append(&sub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
+	rig_index := -1
+	if record.skinned {
+		if record.skin_index >= 0 && record.skin_index < len(state.rigs) {
+			rig_index = record.skin_index
+		}
+	} else if state.node_rig >= 0 &&
+	   (state.node_moves[record.node_index] ||
+			   (record.morph_count > 0 && state.node_morphs[record.node_index])) {
+		rig_index = state.node_rig
+	}
+	if rig_index >= 0 {
+		part := Anim_Part {
+			first_vertex         = new_base,
+			vertex_count         = record.vert_count,
+			first_index          = len(mesh.indices),
+			index_count          = record.index_count,
+			rig                  = state.rigs[rig_index],
+			rig_owned            = !rig_taken[rig_index],
+			node                 = -1 if record.skinned else record.node_index,
+			normals_valid        = record.has_normals,
+			tangents_valid       = record.has_tangents,
+			morph_node           = record.node_index,
+			morph_start          = len(sub.morph_positions),
+			morph_count          = record.morph_count,
+			morph_normals_valid  = record.morph_normals_complete,
+			morph_tangents_valid = record.morph_tangents_complete,
+			morph_uvs_valid      = record.morph_uvs_complete,
+			morph_uv1s_valid     = record.morph_uv1s_complete,
+			morph_colors_valid   = record.morph_colors_complete,
+		}
+		if record.morph_count > 0 {
+			part.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
+			copy(part.morph_weights_static, record.morph_weights)
+		}
+		rig_taken[rig_index] = true
+		append(&sub.parts, part)
+	}
+	if record.morph_count > 0 {
+		morph_end := record.morph_start + record.morph_count * record.vert_count
+		append(&sub.morph_positions, ..state.morph_pos_deltas[record.morph_start:morph_end])
+		append(&sub.morph_normals, ..state.morph_norm_deltas[record.morph_start:morph_end])
+		append(&sub.morph_tangents, ..state.morph_tan_deltas[record.morph_start:morph_end])
+		append(&sub.morph_uvs, ..state.morph_uv_deltas[record.morph_start:morph_end])
+		append(&sub.morph_uv1s, ..state.morph_uv1_deltas[record.morph_start:morph_end])
+		append(&sub.morph_colors, ..state.morph_color_deltas[record.morph_start:morph_end])
+	}
+	for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
+		append(&mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
+	}
+}
+
 @(private)
 bucket_records :: proc(
 	state: ^Build_State,
 	doc: ^Doc,
 	allocator := context.allocator,
 ) -> (
-	sub_list: [dynamic]Submesh,
-	bucket_keys: [dynamic]Bucket_Key,
-	bucket_variant_sigs: [dynamic][]int,
-	rig_taken: []bool,
-	has_tangents: bool,
-	variant_count: int,
+	result: Bucket_Result,
 ) {
-	sub_list = make([dynamic]Submesh, 0, 4, allocator)
-	bucket_keys = make([dynamic]Bucket_Key, 0, 4, allocator)
-	variant_count = 0
+	result.subs = make([dynamic]Submesh, 0, 4, allocator)
+	result.keys = make([dynamic]Bucket_Key, 0, 4, allocator)
+	result.variant_count = 0
 	if root_ext_value, has_root_ext := field(doc.root, "extensions"); has_root_ext {
 		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
 			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
@@ -136,7 +276,7 @@ bucket_records :: proc(
 					if variants_value, has_variants := field(root_pl_obj, "variants");
 					   has_variants {
 						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
-							variant_count = len(variants_arr)
+							result.variant_count = len(variants_arr)
 						}
 					}
 				}
@@ -144,8 +284,8 @@ bucket_records :: proc(
 		}
 	}
 
-	has_tangents = len(state.mesh.tangents) == len(state.mesh.positions)
-	rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
+	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
+	result.rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
 		key := Bucket_Key {
 			material = record.material_index,
@@ -153,12 +293,12 @@ bucket_records :: proc(
 			unlit    = record.topology != .Triangles && !record.has_normals,
 		}
 		bucket := -1
-		for bi in 0 ..< len(bucket_keys) {
-			if bucket_keys[bi] == key {
+		for bi in 0 ..< len(result.keys) {
+			if result.keys[bi] == key {
 				sig_match := true
-				if variant_count > 0 {
-					for vi in 0 ..< variant_count {
-						if bucket_variant_sigs[bi][vi] != record.variant_materials[vi] {
+				if result.variant_count > 0 {
+					for vi in 0 ..< result.variant_count {
+						if result.variant_sigs[bi][vi] != record.variant_materials[vi] {
 							sig_match = false
 							break
 						}
@@ -171,248 +311,27 @@ bucket_records :: proc(
 			}
 		}
 		if bucket < 0 {
-			bucket = len(bucket_keys)
-			append(&bucket_keys, key)
-			append(&bucket_variant_sigs, record.variant_materials)
-			append(&sub_list, Submesh{})
-
-			new_mesh := &sub_list[bucket].mesh
-			new_mesh.topology = key.topology
-			new_mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			new_mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			new_mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			new_mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			new_mesh.tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
-			new_mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-			new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
-			sub_list[bucket].bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			sub_list[bucket].bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			sub_list[bucket].bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-			sub_list[bucket].morph_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			sub_list[bucket].morph_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-			sub_list[bucket].morph_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-			sub_list[bucket].parts = make([dynamic]Anim_Part, allocator)
-			sub_list[bucket].bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			sub_list[bucket].bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			sub_list[bucket].bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
-			sub_list[bucket].bind_joints = make([dynamic]u32, 0, 64, allocator)
-			sub_list[bucket].bind_weights = make([dynamic]f32, 0, 64, allocator)
-			sub_list[bucket].morph_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			sub_list[bucket].morph_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			sub_list[bucket].morph_tangents = make([dynamic]vmath.Vec3, 0, 64, allocator)
-			if variant_count > 0 {
-				sub_list[bucket].variant_materials = make(
-					[dynamic]assets.Loaded_Pbr_Material,
-					variant_count,
-					allocator,
-				)
-				sub_list[bucket].variant_present = make([]bool, variant_count, allocator)
-			}
+			bucket = len(result.keys)
+			append(&result.keys, key)
+			append(&result.variant_sigs, record.variant_materials)
+			append(&result.subs, new_bucket(key, result.variant_count, allocator))
 		}
-
-		bucket_mesh := &sub_list[bucket].mesh
-		new_base := len(bucket_mesh.positions)
-		append(
-			&bucket_mesh.positions,
-			..state.mesh.positions[record.vert_start:record.vert_start + record.vert_count],
+		append_record(
+			state,
+			&result.subs[bucket],
+			record,
+			result.rig_taken,
+			has_tangents,
+			allocator,
 		)
-		append(
-			&bucket_mesh.normals,
-			..state.mesh.normals[record.vert_start:record.vert_start + record.vert_count],
-		)
-		append(
-			&bucket_mesh.uvs,
-			..state.mesh.uvs[record.vert_start:record.vert_start + record.vert_count],
-		)
-		append(
-			&bucket_mesh.uv1s,
-			..state.mesh.uv1s[record.vert_start:record.vert_start + record.vert_count],
-		)
-		if has_tangents {
-			append(
-				&bucket_mesh.tangents,
-				..state.mesh.tangents[record.vert_start:record.vert_start + record.vert_count],
-			)
-		}
-
-		append(
-			&bucket_mesh.colors,
-			..state.mesh.colors[record.vert_start:record.vert_start + record.vert_count],
-		)
-
-		bsub := &sub_list[bucket]
-		range_end := record.vert_start + record.vert_count
-		append(&bsub.bind_uvs, ..state.bind_uvs[record.vert_start:range_end])
-		append(&bsub.bind_uv1s, ..state.bind_uv1s[record.vert_start:range_end])
-		append(&bsub.bind_colors, ..state.bind_colors[record.vert_start:range_end])
-		append(&bsub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
-		append(&bsub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
-		append(&bsub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
-		append(&bsub.bind_joints, ..state.bind_joints[record.vert_start * 4:range_end * 4])
-		append(&bsub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
-		rig_index := -1
-		if record.skinned {
-			if record.skin_index >= 0 && record.skin_index < len(state.rigs) {
-				rig_index = record.skin_index
-			}
-		} else if state.node_rig >= 0 &&
-		   (state.node_moves[record.node_index] ||
-				   (record.morph_count > 0 && state.node_morphs[record.node_index])) {
-			rig_index = state.node_rig
-		}
-		if rig_index >= 0 {
-			part := Anim_Part {
-				first_vertex         = new_base,
-				vertex_count         = record.vert_count,
-				first_index          = len(bucket_mesh.indices),
-				index_count          = record.index_count,
-				rig                  = state.rigs[rig_index],
-				rig_owned            = !rig_taken[rig_index],
-				node                 = -1 if record.skinned else record.node_index,
-				normals_valid        = record.has_normals,
-				tangents_valid       = record.has_tangents,
-				morph_node           = record.node_index,
-				morph_start          = len(bsub.morph_positions),
-				morph_count          = record.morph_count,
-				morph_normals_valid  = record.morph_normals_complete,
-				morph_tangents_valid = record.morph_tangents_complete,
-				morph_uvs_valid      = record.morph_uvs_complete,
-				morph_uv1s_valid     = record.morph_uv1s_complete,
-				morph_colors_valid   = record.morph_colors_complete,
-			}
-			if record.morph_count > 0 {
-				part.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
-				copy(part.morph_weights_static, record.morph_weights)
-			}
-			rig_taken[rig_index] = true
-			append(&bsub.parts, part)
-		}
-		if record.morph_count > 0 {
-			morph_end := record.morph_start + record.morph_count * record.vert_count
-			append(&bsub.morph_positions, ..state.morph_pos_deltas[record.morph_start:morph_end])
-			append(&bsub.morph_normals, ..state.morph_norm_deltas[record.morph_start:morph_end])
-			append(&bsub.morph_tangents, ..state.morph_tan_deltas[record.morph_start:morph_end])
-			append(&bsub.morph_uvs, ..state.morph_uv_deltas[record.morph_start:morph_end])
-			append(&bsub.morph_uv1s, ..state.morph_uv1_deltas[record.morph_start:morph_end])
-			append(&bsub.morph_colors, ..state.morph_color_deltas[record.morph_start:morph_end])
-		}
-		for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
-			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
-		}
 	}
-	return sub_list, bucket_keys, bucket_variant_sigs, rig_taken, has_tangents, variant_count
+	return result
 }
 
-@(private)
-build_submeshes :: proc(
-	state: ^Build_State,
-	doc: ^Doc,
-	allocator := context.allocator,
-) -> (
-	[dynamic]Submesh,
-	assets.Asset_Error,
-) {
-	sub_list, bucket_keys, bucket_variant_sigs, rig_taken, _, variant_count := bucket_records(
-		state,
-		doc,
-		allocator,
-	)
-
-	defer delete(bucket_variant_sigs)
-
-	// In the order the loop below decodes them.
-	decoded_materials := make([dynamic]int, context.temp_allocator)
-	for key, bi in bucket_keys {
-		append(&decoded_materials, key.material)
-		for v in 0 ..< variant_count {
-			if bucket_variant_sigs[bi][v] >= 0 {
-				append(&decoded_materials, bucket_variant_sigs[bi][v])
-			}
-		}
-	}
-	prebuild_textures(doc, decoded_materials[:])
-	defer destroy_prebuilt(doc)
-	for bi in 0 ..< len(sub_list) {
-		decoded, material_err := decode_material(doc, bucket_keys[bi].material)
-		if material_err != .None {
-			destroy_submeshes(&sub_list)
-			for ri in 0 ..< len(state.rigs) {
-				if !rig_taken[ri] {
-					skin_rig_destroy(state.rigs[ri])
-				}
-			}
-
-			delete(state.rigs)
-			delete(state.bind_positions)
-			delete(state.bind_normals)
-			delete(state.bind_tangents)
-			delete(state.bind_joints)
-			delete(state.bind_weights)
-			delete(state.morph_pos_deltas)
-			delete(state.morph_norm_deltas)
-			delete(state.morph_tan_deltas)
-			delete(state.bind_uvs)
-			delete(state.bind_uv1s)
-			delete(state.bind_colors)
-			delete(state.morph_uv_deltas)
-			delete(state.morph_uv1_deltas)
-			delete(state.morph_color_deltas)
-			delete(state.records)
-			delete(bucket_keys)
-			assets.mesh_destroy(&state.mesh)
-			return nil, material_err
-		}
-
-		decoded.factors.unlit ||= bucket_keys[bi].unlit
-		sub_list[bi].material = decoded
-		{
-			variant_err: assets.Asset_Error = .None
-			for v in 0 ..< variant_count {
-				sig := bucket_variant_sigs[bi]
-				if sig[v] < 0 {
-					continue
-				}
-
-				decoded_v, v_err := decode_material(doc, sig[v])
-				if v_err != .None {
-					variant_err = v_err
-					break
-				}
-
-				decoded_v.factors.unlit ||= bucket_keys[bi].unlit
-				sub_list[bi].variant_materials[v] = decoded_v
-				sub_list[bi].variant_present[v] = true
-			}
-			if variant_err != .None {
-				destroy_submeshes(&sub_list)
-				for ri in 0 ..< len(state.rigs) {
-					if !rig_taken[ri] {
-						skin_rig_destroy(state.rigs[ri])
-					}
-				}
-
-				delete(state.rigs)
-				delete(state.bind_positions)
-				delete(state.bind_normals)
-				delete(state.bind_tangents)
-				delete(state.bind_joints)
-				delete(state.bind_weights)
-				delete(state.morph_pos_deltas)
-				delete(state.morph_norm_deltas)
-				delete(state.morph_tan_deltas)
-				delete(state.bind_uvs)
-				delete(state.bind_uv1s)
-				delete(state.bind_colors)
-				delete(state.morph_uv_deltas)
-				delete(state.morph_uv1_deltas)
-				delete(state.morph_color_deltas)
-				delete(state.records)
-				delete(bucket_keys)
-				assets.mesh_destroy(&state.mesh)
-				return nil, variant_err
-			}
-		}
-	}
+// Frees the build state once its records live in submeshes. Rigs no submesh
+// took are destroyed.
+@(private = "file")
+release_build_state :: proc(state: ^Build_State, rig_taken: []bool, keys: [dynamic]Bucket_Key) {
 	for ri in 0 ..< len(state.rigs) {
 		if !rig_taken[ri] {
 			skin_rig_destroy(state.rigs[ri])
@@ -435,9 +354,72 @@ build_submeshes :: proc(
 	delete(state.morph_uv1_deltas)
 	delete(state.morph_color_deltas)
 	delete(state.records)
-	delete(bucket_keys)
+	delete(keys)
 	assets.mesh_destroy(&state.mesh)
-	return sub_list, .None
+}
+
+// Decodes the materials of one submesh, so that destroying it frees whatever
+// an error leaves behind.
+@(private = "file")
+decode_submesh_materials :: proc(
+	doc: ^Doc,
+	sub: ^Submesh,
+	key: Bucket_Key,
+	variant_sig: []int,
+) -> assets.Asset_Error {
+	sub.material = decode_material(doc, key.material) or_return
+	sub.material.factors.unlit ||= key.unlit
+	for v in 0 ..< len(sub.variant_present) {
+		if variant_sig[v] < 0 {
+			continue
+		}
+
+		sub.variant_materials[v] = decode_material(doc, variant_sig[v]) or_return
+		sub.variant_materials[v].factors.unlit ||= key.unlit
+		sub.variant_present[v] = true
+	}
+	return .None
+}
+
+@(private)
+build_submeshes :: proc(
+	state: ^Build_State,
+	doc: ^Doc,
+	allocator := context.allocator,
+) -> (
+	[dynamic]Submesh,
+	assets.Asset_Error,
+) {
+	result := bucket_records(state, doc, allocator)
+	defer delete(result.variant_sigs)
+
+	// In the order the loop below decodes them.
+	decoded_materials := make([dynamic]int, context.temp_allocator)
+	for key, bi in result.keys {
+		append(&decoded_materials, key.material)
+		for v in 0 ..< result.variant_count {
+			if result.variant_sigs[bi][v] >= 0 {
+				append(&decoded_materials, result.variant_sigs[bi][v])
+			}
+		}
+	}
+	prebuild_textures(doc, decoded_materials[:])
+	defer destroy_prebuilt(doc)
+
+	err: assets.Asset_Error
+	for bi in 0 ..< len(result.subs) {
+		sub, key := &result.subs[bi], result.keys[bi]
+		err = decode_submesh_materials(doc, sub, key, result.variant_sigs[bi])
+		if err != .None {
+			destroy_submeshes(&result.subs)
+			break
+		}
+	}
+	release_build_state(state, result.rig_taken, result.keys)
+	if err != .None {
+		return nil, err
+	}
+	return result.subs, .None
 }
 
 parse_bytes :: proc(
