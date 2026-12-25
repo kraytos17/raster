@@ -3,7 +3,9 @@ package gltf
 // Decoder for the EXT_meshopt_compression bitstreams and filters:
 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/EXT_meshopt_compression
 
+import json "core:encoding/json"
 import "core:math"
+import "src:assets"
 
 @(private)
 Meshopt_Mode :: enum {
@@ -69,6 +71,98 @@ meshopt_decode :: proc(
 		filter_exponential(dst)
 	}
 	return true
+}
+
+// Decompresses every EXT_meshopt_compression bufferView into a buffer of its
+// own, recorded in doc.decoded_views for view_source.
+@(private)
+decode_meshopt_views :: proc(doc: ^Doc) -> assets.Asset_Error {
+	views_value, has_views := field(doc.root, "bufferViews")
+	if !has_views {
+		return .None
+	}
+	views, is_array := as_array(views_value)
+	if !is_array {
+		return .MalformedGltf
+	}
+	scratch := doc_scratch_allocator(doc)
+	doc.decoded_views = make(map[int]int, scratch)
+
+	for index in 0 ..< len(views) {
+		view := object_at(views, index) or_return
+		extensions_value := field(view, "extensions") or_continue
+		extensions, extensions_ok := as_object(extensions_value)
+		if !extensions_ok {
+			return .MalformedGltf
+		}
+		compression_value := field(extensions, "EXT_meshopt_compression") or_continue
+		compression, compression_ok := as_object(compression_value)
+		if !compression_ok {
+			return .MalformedGltf
+		}
+
+		buffer_index := int_field(compression, "buffer", -1) or_return
+		offset := int_field(compression, "byteOffset", 0) or_return
+		length := int_field(compression, "byteLength", -1) or_return
+		stride := int_field(compression, "byteStride", -1) or_return
+		count := int_field(compression, "count", -1) or_return
+		if buffer_index < 0 || buffer_index >= len(doc.buffers) || offset < 0 || length < 0 {
+			return .MalformedGltf
+		}
+		source := doc.buffers[buffer_index].data
+		if offset > len(source) || length > len(source) - offset || stride < 1 || count < 1 {
+			return .MalformedGltf
+		}
+
+		mode_value, _ := field(compression, "mode")
+		mode_name, _ := mode_value.(json.String)
+		mode: Meshopt_Mode
+		switch string(mode_name) {
+		case "ATTRIBUTES":
+			mode = .Attributes
+		case "TRIANGLES":
+			mode = .Triangles
+		case "INDICES":
+			mode = .Indices
+		case:
+			return .MalformedGltf
+		}
+		filter := Meshopt_Filter.None
+		if filter_value, has_filter := field(compression, "filter"); has_filter {
+			filter_name, _ := filter_value.(json.String)
+			switch string(filter_name) {
+			case "NONE":
+			case "OCTAHEDRAL":
+				filter = .Octahedral
+			case "QUATERNION":
+				filter = .Quaternion
+			case "EXPONENTIAL":
+				filter = .Exponential
+			case:
+				return .MalformedGltf
+			}
+		}
+
+		MAX_DECODED :: 1 << 29
+		if stride > MAX_DECODED || count > MAX_DECODED / stride {
+			return .UnsupportedGltf
+		}
+		size := count * stride
+		view_length := int_field(view, "byteLength", -1) or_return
+		view_stride := int_field(view, "byteStride", stride) or_return
+		if view_length != size || view_stride != stride {
+			return .MalformedGltf
+		}
+
+		decoded := make([]byte, size, scratch)
+		packed := source[offset:offset + length]
+		if !meshopt_decode(decoded, packed, count, stride, mode, filter) {
+			return .MalformedGltf
+		}
+		doc.decoded_views[index] = len(doc.buffers)
+		append(&doc.buffers, Buffer_Data{data = decoded, owned = true})
+	}
+	return .None
 }
 
 @(private = "file")

@@ -90,13 +90,9 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 
 	views := array_field(doc.root, "bufferViews") or_return
 	view := object_at(views, view_index) or_return
-	buffer_index := int_field(view, "buffer", -1) or_return
-	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
-		return {}, .MalformedGltf
-	}
+	buffer_index, view_offset := view_source(doc, view_index, view) or_return
 
 	info.buffer_index = buffer_index
-	view_offset, _ := int_field(view, "byteOffset", 0)
 	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	info.offset = view_offset + accessor_offset
 	stride_value, has_stride := field(view, "byteStride")
@@ -428,12 +424,8 @@ accessor_mat4s :: proc(
 
 	views := array_field(doc.root, "bufferViews") or_return
 	view := object_at(views, view_index) or_return
-	buffer_index := int_field(view, "buffer", -1) or_return
-	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
-		return nil, 0, .MalformedGltf
-	}
+	buffer_index, view_offset := view_source(doc, view_index, view) or_return
 
-	view_offset, _ := int_field(view, "byteOffset", 0)
 	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	offset := view_offset + accessor_offset
 	stride := 64

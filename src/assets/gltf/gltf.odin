@@ -456,7 +456,8 @@ parse_bytes :: proc(
 			   name != "KHR_materials_variants" &&
 			   name != "KHR_materials_ior" &&
 			   name != "KHR_materials_emissive_strength" &&
-			   name != "KHR_mesh_quantization" {
+			   name != "KHR_mesh_quantization" &&
+			   name != "EXT_meshopt_compression" {
 				return {}, .UnsupportedGltf
 			}
 		}
@@ -465,6 +466,9 @@ parse_bytes :: proc(
 	buffers_err := resolve_buffers(doc, bin_data)
 	if buffers_err != .None {
 		return {}, buffers_err
+	}
+	if views_err := decode_meshopt_views(doc); views_err != .None {
+		return {}, views_err
 	}
 
 	state := Build_State {

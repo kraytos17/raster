@@ -49,12 +49,10 @@ image_bytes :: proc(
 			return nil, false, view_obj_err
 		}
 
-		buffer_index, buffer_err := int_field(view, "buffer", -1)
-		if buffer_err != .None || buffer_index < 0 || buffer_index >= len(doc.buffers) {
-			return nil, false, .MalformedGltf
+		buffer_index, offset, source_err := view_source(doc, view_index, view)
+		if source_err != .None {
+			return nil, false, source_err
 		}
-
-		offset, _ := int_field(view, "byteOffset", 0)
 		length, length_err := int_field(view, "byteLength", -1)
 		if length_err != .None || length < 0 {
 			return nil, false, .MalformedGltf

@@ -96,15 +96,10 @@ sparse_override_data :: proc(
 			return nil, 0, view_obj_err
 		}
 
-		buffer_index, buffer_err := int_field(view, "buffer", -1)
-		if buffer_err != .None {
-			return nil, 0, buffer_err
+		buffer_index, view_offset, source_err := view_source(doc, view_index, view)
+		if source_err != .None {
+			return nil, 0, source_err
 		}
-		if buffer_index < 0 || buffer_index >= len(doc.buffers) {
-			return nil, 0, .MalformedGltf
-		}
-
-		view_offset, _ := int_field(view, "byteOffset", 0)
 		byte_offset, _ := int_field(obj, "byteOffset", 0)
 		offset = view_offset + byte_offset
 		if offset < 0 {
