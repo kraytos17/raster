@@ -19,7 +19,16 @@ test_encode_srgb_byte_matches_reference :: proc(t: ^testing.T) {
 		}
 	}
 	for b in 1 ..< 256 {
-		edge := transmute(u32)srgb_thresholds[b]
+		// The smallest input encoding to at least `b`.
+		edge, high := u32(0), u32(0x3F800000)
+		for edge < high {
+			middle := (edge + high) / 2
+			if encode_srgb_reference(transmute(f32)middle) >= u32(b) {
+				high = middle
+			} else {
+				edge = middle + 1
+			}
+		}
 		check(transmute(f32)edge, &mismatches)
 		check(transmute(f32)(edge - 1), &mismatches)
 	}
