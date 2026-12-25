@@ -158,6 +158,35 @@ choose_cell_row :: proc(c: ^Cell_Ctx, cy: int) {
 	}
 }
 
+// Zero-padded three-digit strings for 0..999.
+@(private = "file")
+digits3: [1000][3]u8
+
+@(init, private = "file")
+init_digits3 :: proc "contextless" () {
+	context = {}
+	for value in 0 ..< 1000 {
+		digits3[value] = {u8('0' + value / 100), u8('0' + value / 10 % 10), u8('0' + value % 10)}
+	}
+}
+
+// write_uint for values below 1000, without leading zeros.
+@(private = "file")
+write_small_uint :: proc(builder: ^strings.Builder, value: int) {
+	if value >= 1000 {
+		write_uint(builder, value)
+		return
+	}
+	digits := digits3[value][:]
+	if value >= 100 {
+		strings.write_bytes(builder, digits)
+	} else if value >= 10 {
+		strings.write_bytes(builder, digits[1:])
+	} else {
+		strings.write_bytes(builder, digits[2:])
+	}
+}
+
 @(private)
 write_uint :: proc(builder: ^strings.Builder, value: int) {
 	digits: [20]u8
@@ -177,11 +206,11 @@ write_uint :: proc(builder: ^strings.Builder, value: int) {
 @(private = "file")
 write_color :: proc(builder: ^strings.Builder, prefix: string, color: u32) {
 	strings.write_string(builder, prefix)
-	write_uint(builder, int((color >> 16) & 0xFF))
+	write_small_uint(builder, int((color >> 16) & 0xFF))
 	strings.write_byte(builder, ';')
-	write_uint(builder, int((color >> 8) & 0xFF))
+	write_small_uint(builder, int((color >> 8) & 0xFF))
 	strings.write_byte(builder, ';')
-	write_uint(builder, int(color & 0xFF))
+	write_small_uint(builder, int(color & 0xFF))
 	strings.write_byte(builder, 'm')
 }
 
@@ -582,6 +611,13 @@ encode_frame :: proc(
 	}
 	presenter_dispatch(Cell_Ctx, executor, nrows, &cells, choose_cell_row)
 
+	// A full redraw writes a bounded amount per cell; grow once up front
+	// instead of reallocating through the emit loop.
+	needed := strings.builder_len(builder^) + cell_count * 20
+	if strings.builder_cap(builder^) < needed {
+		_ = strings.builder_grow(builder, needed)
+	}
+
 	cur_x, cur_y := -1, -1
 	last_fg: u32 = 0x100_0000
 	last_bg: u32 = 0x100_0000
@@ -599,9 +635,9 @@ encode_frame :: proc(
 			bg := u32(key) & 0xFF_FFFF
 			if cur_x != cx || cur_y != cy {
 				strings.write_string(builder, "\x1b[")
-				write_uint(builder, cy + 1)
+				write_small_uint(builder, cy + 1)
 				strings.write_byte(builder, ';')
-				write_uint(builder, cx + 1)
+				write_small_uint(builder, cx + 1)
 				strings.write_byte(builder, 'H')
 				cur_x, cur_y = cx, cy
 			}
