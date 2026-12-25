@@ -7,7 +7,16 @@ import "core:strconv"
 import "core:strings"
 import "src:vmath"
 
+// What each index triple draws. Lines store a segment as (a, b, b) and points
+// as (a, a, a), so code that walks triples works on every topology.
+Mesh_Topology :: enum {
+	Triangles,
+	Lines,
+	Points,
+}
+
 Mesh :: struct {
+	topology:    Mesh_Topology,
 	arena:       ^vmem.Arena,
 	arena_owned: bool,
 	positions:   [dynamic]vmath.Vec3,

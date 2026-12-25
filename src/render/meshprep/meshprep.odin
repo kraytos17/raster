@@ -1,5 +1,6 @@
 package meshprep
 
+import "core:math"
 import "src:assets"
 import "src:raster"
 import "src:render/floor"
@@ -109,6 +110,134 @@ append_depth_triangle :: proc(
 	}
 }
 
+// How a clipped triangle's winding is treated.
+@(private = "file")
+Winding :: enum {
+	Front_Only,
+	Double_Sided, // back faces turn around, with their normals
+	Either, // lines and points have no facing: normals stay
+}
+
+// Viewport transform and setup of one clipped triangle.
+@(private = "file")
+append_prepared :: proc(
+	vertices: [3]raster.Clip_Vertex,
+	width, height: int,
+	winding: Winding,
+	prepared: ^[dynamic]floor.Prepared_Triangle,
+	local: ^floor.Stats_Local,
+) {
+	vertices := vertices
+	inverse_w: [3]f32
+	reverse_z: [3]f32
+	screen: [3]raster.Screen_Point
+	for corner in 0 ..< 3 {
+		clip := vertices[corner].pos
+		inverse_w[corner] = 1 / clip.w
+		reverse_z[corner] = clip.z * inverse_w[corner]
+		screen[corner] = raster.viewport_to_screen(
+			clip.x * inverse_w[corner],
+			clip.y * inverse_w[corner],
+			width,
+			height,
+		)
+	}
+
+	if winding == .Either {
+		area :=
+			(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
+			(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+		if area > 0 {
+			vertices[1], vertices[2] = vertices[2], vertices[1]
+			screen[1], screen[2] = screen[2], screen[1]
+			inverse_w[1], inverse_w[2] = inverse_w[2], inverse_w[1]
+			reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
+		}
+	} else {
+		floor.fixup_backfacing(
+			&vertices,
+			&screen,
+			&inverse_w,
+			&reverse_z,
+			winding == .Double_Sided,
+		)
+	}
+	setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
+	if setup_err == .None {
+		local.prepared_triangles += 1
+		local.rasterized_triangle_submissions += 1
+		append(prepared, floor.Prepared_Triangle{setup = setup, vertices = vertices})
+	}
+}
+
+// The quad, one pixel wide, that draws a line segment or a point: a segment
+// runs from the first to the second index of its triple. A segment seen end-on
+// draws as a point. Returns false on a clip error.
+@(private = "file")
+prepare_thin_primitive :: proc(
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
+	mesh: ^assets.Mesh,
+	width, height: int,
+	guard_band: f32,
+	index: int,
+	prepared: ^[dynamic]floor.Prepared_Triangle,
+	local: ^floor.Stats_Local,
+) -> bool {
+	a := floor.shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[index * 3]))
+	b := floor.shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[index * 3 + 1]))
+	local.source_triangles += 1
+
+	// The pixel direction from a to b, scaled by both w so that it holds for an
+	// endpoint behind the eye.
+	dx := (b.pos.x * a.pos.w - a.pos.x * b.pos.w) * f32(width)
+	dy := (b.pos.y * a.pos.w - a.pos.y * b.pos.w) * f32(height)
+	length := math.sqrt(dx * dx + dy * dy)
+	quad: [4]raster.Clip_Vertex
+	if mesh.topology == .Lines && length > 0 {
+		// Half a pixel to each side.
+		x, y := -dy / length / f32(width), dx / length / f32(height)
+		quad = {a, b, b, a}
+		for &vertex, corner in quad {
+			side: f32 = -1 if corner < 2 else 1
+			vertex.pos.x += side * x * vertex.pos.w
+			vertex.pos.y += side * y * vertex.pos.w
+		}
+	} else {
+		x, y := a.pos.w / f32(width), a.pos.w / f32(height)
+		quad = {a, a, a, a}
+		for &vertex, corner in quad {
+			vertex.pos.x += x if corner == 1 || corner == 2 else -x
+			vertex.pos.y += y if corner >= 2 else -y
+		}
+	}
+
+	for half in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
+		fan: raster.Clip_Fan = ---
+		err := raster.clip_triangle_into(
+			quad[half[0]],
+			quad[half[1]],
+			quad[half[2]],
+			guard_band,
+			&fan,
+		)
+		if err != .None {
+			return false
+		}
+		for i in 0 ..< fan.count {
+			append_prepared(fan.triangles[i], width, height, .Either, prepared, local)
+		}
+	}
+	return true
+}
+
 // Core prepare with an explicit counter record: no merge happens here.
 // Callers merge `local` into their diagnostics exactly once.
 prepare_mesh_range_tracked :: proc(
@@ -134,6 +263,23 @@ prepare_mesh_range_tracked :: proc(
 		clear(prepared)
 	}
 	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
+		if mesh.topology != .Triangles {
+			if !prepare_thin_primitive(
+				Ctx,
+				vertex_fn,
+				user,
+				mesh,
+				width,
+				height,
+				guard_band,
+				triangle_index,
+				prepared,
+				local,
+			) {
+				return false
+			}
+			continue
+		}
 		fan: raster.Clip_Fan = ---
 		ok := floor.clip_source_triangle(
 			Ctx,
@@ -148,30 +294,16 @@ prepare_mesh_range_tracked :: proc(
 		if !ok {
 			return false
 		}
+		winding: Winding = .Double_Sided if double_sided else .Front_Only
 		for clipped_index in 0 ..< fan.count {
-			vertices := fan.triangles[clipped_index]
-			inverse_w: [3]f32
-			reverse_z: [3]f32
-			screen: [3]raster.Screen_Point
-			for corner in 0 ..< 3 {
-				clip := vertices[corner].pos
-				inverse_w[corner] = 1 / clip.w
-				reverse_z[corner] = clip.z * inverse_w[corner]
-				screen[corner] = raster.viewport_to_screen(
-					clip.x * inverse_w[corner],
-					clip.y * inverse_w[corner],
-					width,
-					height,
-				)
-			}
-
-			floor.fixup_backfacing(&vertices, &screen, &inverse_w, &reverse_z, double_sided)
-			setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
-			if setup_err == .None {
-				local.prepared_triangles += 1
-				local.rasterized_triangle_submissions += 1
-				append(prepared, floor.Prepared_Triangle{setup = setup, vertices = vertices})
-			}
+			append_prepared(
+				fan.triangles[clipped_index],
+				width,
+				height,
+				winding,
+				prepared,
+				local,
+			)
 		}
 	}
 	return true

@@ -251,6 +251,7 @@ Prim_Record :: struct {
 	morph_uv1s_complete:      bool,
 	morph_colors_complete:    bool,
 	variant_materials:        []int,
+	topology:                 assets.Mesh_Topology,
 }
 
 Build_State :: struct {

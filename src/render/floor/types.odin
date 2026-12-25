@@ -57,6 +57,39 @@ color_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4 {
 	return {1, 1, 1, 1}
 }
 
+// Runs the vertex stage for one mesh vertex and fills the attributes it does
+// not take.
+shade_source_vertex :: #force_inline proc(
+	$Ctx: typeid,
+	vertex_fn: proc(
+		user: ^Ctx,
+		position: vmath.Vec3,
+		uv: vmath.Vec2,
+		normal: vmath.Vec3,
+		tangent: vmath.Vec4,
+	) -> raster.Clip_Vertex,
+	user: ^Ctx,
+	mesh: ^assets.Mesh,
+	index: int,
+) -> raster.Clip_Vertex {
+	vertex := vertex_fn(
+		user,
+		mesh.positions[index],
+		mesh.uvs[index],
+		mesh.normals[index],
+		tangent_or_default(mesh, index),
+	)
+	uv1 := uv1_or_default(mesh, index)
+	vertex.attrs[ATTR_UV1] = uv1.x
+	vertex.attrs[ATTR_UV1 + 1] = uv1.y
+	color := color_or_default(mesh, index)
+	vertex.attrs[ATTR_COLOR] = color.x
+	vertex.attrs[ATTR_COLOR + 1] = color.y
+	vertex.attrs[ATTR_COLOR + 2] = color.z
+	vertex.attrs[ATTR_COLOR + 3] = color.w
+	return vertex
+}
+
 // Vertex fetch, finite check, and clip for one source triangle.
 clip_source_triangle :: proc(
 	$Ctx: typeid,
@@ -75,58 +108,9 @@ clip_source_triangle :: proc(
 	stats: ^Stats_Local = nil,
 ) -> bool {
 	base := triangle_index * 3
-	ia := int(mesh.indices[base])
-	ib := int(mesh.indices[base + 1])
-	ic := int(mesh.indices[base + 2])
-	a := vertex_fn(
-		user,
-		mesh.positions[ia],
-		mesh.uvs[ia],
-		mesh.normals[ia],
-		tangent_or_default(mesh, ia),
-	)
-	b := vertex_fn(
-		user,
-		mesh.positions[ib],
-		mesh.uvs[ib],
-		mesh.normals[ib],
-		tangent_or_default(mesh, ib),
-	)
-	c := vertex_fn(
-		user,
-		mesh.positions[ic],
-		mesh.uvs[ic],
-		mesh.normals[ic],
-		tangent_or_default(mesh, ic),
-	)
-
-	ua := uv1_or_default(mesh, ia)
-	a.attrs[ATTR_UV1] = ua.x
-	a.attrs[ATTR_UV1 + 1] = ua.y
-	ub := uv1_or_default(mesh, ib)
-	b.attrs[ATTR_UV1] = ub.x
-	b.attrs[ATTR_UV1 + 1] = ub.y
-	uc := uv1_or_default(mesh, ic)
-	c.attrs[ATTR_UV1] = uc.x
-	c.attrs[ATTR_UV1 + 1] = uc.y
-
-	ca := color_or_default(mesh, ia)
-	a.attrs[ATTR_COLOR] = ca.x
-	a.attrs[ATTR_COLOR + 1] = ca.y
-	a.attrs[ATTR_COLOR + 2] = ca.z
-	a.attrs[ATTR_COLOR + 3] = ca.w
-
-	cb := color_or_default(mesh, ib)
-	b.attrs[ATTR_COLOR] = cb.x
-	b.attrs[ATTR_COLOR + 1] = cb.y
-	b.attrs[ATTR_COLOR + 2] = cb.z
-	b.attrs[ATTR_COLOR + 3] = cb.w
-
-	cc := color_or_default(mesh, ic)
-	c.attrs[ATTR_COLOR] = cc.x
-	c.attrs[ATTR_COLOR + 1] = cc.y
-	c.attrs[ATTR_COLOR + 2] = cc.z
-	c.attrs[ATTR_COLOR + 3] = cc.w
+	a := shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[base]))
+	b := shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[base + 1]))
+	c := shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[base + 2]))
 	if stats != nil {
 		stats.source_triangles += 1
 	}

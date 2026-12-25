@@ -47,6 +47,22 @@ emit_primitive_indices :: proc(
 		}
 	}
 	switch prim_mode {
+	case 0:
+		for index in seq {
+			vertex := u32(base) + index
+			append(&state.mesh.indices, vertex, vertex, vertex)
+		}
+	case 1, 2, 3:
+		// Pairs for LINES, consecutive vertices for strips and loops.
+		step := 2 if prim_mode == 1 else 1
+		for i := 0; i + 1 < len(seq); i += step {
+			end := u32(base) + seq[i + 1]
+			append(&state.mesh.indices, u32(base) + seq[i], end, end)
+		}
+		if prim_mode == 2 && len(seq) >= 2 {
+			first := u32(base) + seq[0]
+			append(&state.mesh.indices, u32(base) + seq[len(seq) - 1], first, first)
+		}
 	case 4:
 		if seq != nil {
 			for index in seq {

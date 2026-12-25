@@ -103,6 +103,15 @@ parse_container :: proc(
 	return doc, root_value, bin_data, .None
 }
 
+// What the records of one submesh share besides their variant materials.
+@(private)
+Bucket_Key :: struct {
+	material: int,
+	topology: assets.Mesh_Topology,
+	// Lines or points without normals.
+	unlit:    bool,
+}
+
 @(private)
 bucket_records :: proc(
 	state: ^Build_State,
@@ -110,14 +119,14 @@ bucket_records :: proc(
 	allocator := context.allocator,
 ) -> (
 	sub_list: [dynamic]Submesh,
-	bucket_materials: [dynamic]int,
+	bucket_keys: [dynamic]Bucket_Key,
 	bucket_variant_sigs: [dynamic][]int,
 	rig_taken: []bool,
 	has_tangents: bool,
 	variant_count: int,
 ) {
 	sub_list = make([dynamic]Submesh, 0, 4, allocator)
-	bucket_materials = make([dynamic]int, 0, 4, allocator)
+	bucket_keys = make([dynamic]Bucket_Key, 0, 4, allocator)
 	variant_count = 0
 	if root_ext_value, has_root_ext := field(doc.root, "extensions"); has_root_ext {
 		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
@@ -138,9 +147,14 @@ bucket_records :: proc(
 	has_tangents = len(state.mesh.tangents) == len(state.mesh.positions)
 	rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
+		key := Bucket_Key {
+			material = record.material_index,
+			topology = record.topology,
+			unlit    = record.topology != .Triangles && !record.has_normals,
+		}
 		bucket := -1
-		for bi in 0 ..< len(bucket_materials) {
-			if bucket_materials[bi] == record.material_index {
+		for bi in 0 ..< len(bucket_keys) {
+			if bucket_keys[bi] == key {
 				sig_match := true
 				if variant_count > 0 {
 					for vi in 0 ..< variant_count {
@@ -157,12 +171,13 @@ bucket_records :: proc(
 			}
 		}
 		if bucket < 0 {
-			bucket = len(bucket_materials)
-			append(&bucket_materials, record.material_index)
+			bucket = len(bucket_keys)
+			append(&bucket_keys, key)
 			append(&bucket_variant_sigs, record.variant_materials)
 			append(&sub_list, Submesh{})
 
 			new_mesh := &sub_list[bucket].mesh
+			new_mesh.topology = key.topology
 			new_mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
 			new_mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
 			new_mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
@@ -289,7 +304,7 @@ bucket_records :: proc(
 			append(&bucket_mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
 		}
 	}
-	return sub_list, bucket_materials, bucket_variant_sigs, rig_taken, has_tangents, variant_count
+	return sub_list, bucket_keys, bucket_variant_sigs, rig_taken, has_tangents, variant_count
 }
 
 @(private)
@@ -301,7 +316,7 @@ build_submeshes :: proc(
 	[dynamic]Submesh,
 	assets.Asset_Error,
 ) {
-	sub_list, bucket_materials, bucket_variant_sigs, rig_taken, _, variant_count := bucket_records(
+	sub_list, bucket_keys, bucket_variant_sigs, rig_taken, _, variant_count := bucket_records(
 		state,
 		doc,
 		allocator,
@@ -309,7 +324,7 @@ build_submeshes :: proc(
 
 	defer delete(bucket_variant_sigs)
 	for bi in 0 ..< len(sub_list) {
-		decoded, material_err := decode_material(doc, bucket_materials[bi])
+		decoded, material_err := decode_material(doc, bucket_keys[bi].material)
 		if material_err != .None {
 			destroy_submeshes(&sub_list)
 			for ri in 0 ..< len(state.rigs) {
@@ -334,11 +349,12 @@ build_submeshes :: proc(
 			delete(state.morph_uv1_deltas)
 			delete(state.morph_color_deltas)
 			delete(state.records)
-			delete(bucket_materials)
+			delete(bucket_keys)
 			assets.mesh_destroy(&state.mesh)
 			return nil, material_err
 		}
 
+		decoded.factors.unlit ||= bucket_keys[bi].unlit
 		sub_list[bi].material = decoded
 		{
 			variant_err: assets.Asset_Error = .None
@@ -354,6 +370,7 @@ build_submeshes :: proc(
 					break
 				}
 
+				decoded_v.factors.unlit ||= bucket_keys[bi].unlit
 				sub_list[bi].variant_materials[v] = decoded_v
 				sub_list[bi].variant_present[v] = true
 			}
@@ -381,7 +398,7 @@ build_submeshes :: proc(
 				delete(state.morph_uv1_deltas)
 				delete(state.morph_color_deltas)
 				delete(state.records)
-				delete(bucket_materials)
+				delete(bucket_keys)
 				assets.mesh_destroy(&state.mesh)
 				return nil, variant_err
 			}
@@ -409,7 +426,7 @@ build_submeshes :: proc(
 	delete(state.morph_uv1_deltas)
 	delete(state.morph_color_deltas)
 	delete(state.records)
-	delete(bucket_materials)
+	delete(bucket_keys)
 	assets.mesh_destroy(&state.mesh)
 	return sub_list, .None
 }

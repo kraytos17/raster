@@ -70,9 +70,9 @@ test_gltf_error_cases :: proc(t: ^testing.T) {
 		t,
 		bin,
 		len(png),
-		triangle_json(len(bin), len(png), "", `,"mode":1`),
+		triangle_json(len(bin), len(png), "", `,"mode":7`),
 		.UnsupportedGltf,
-		"line primitive mode",
+		"unknown primitive mode",
 	)
 	mutated(
 		t,

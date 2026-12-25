@@ -542,7 +542,7 @@ append_primitive :: proc(
 		if !mode_ok {
 			return .MalformedGltf
 		}
-		if mode != 4 && mode != 5 && mode != 6 {
+		if mode < 0 || mode > 6 {
 			return .UnsupportedGltf
 		}
 		prim_mode = mode
@@ -680,7 +680,14 @@ append_primitive :: proc(
 	if vert_err := append_primitive_vertices(&vert_ctx); vert_err != .None {
 		return vert_err
 	}
-	if !attrs.has_normals {
+	topology: assets.Mesh_Topology = .Triangles
+	if prim_mode == 0 {
+		topology = .Points
+	} else if prim_mode < 4 {
+		topology = .Lines
+	}
+	// Lines and points without normals are drawn unlit and keep the default.
+	if !attrs.has_normals && topology == .Triangles {
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
 	}
 	if !attrs.has_tangents {
@@ -715,6 +722,7 @@ append_primitive :: proc(
 			vert_count = vertex_count,
 			index_start = index_start,
 			index_count = len(state.mesh.indices) - index_start,
+			topology = topology,
 			material_index = material_index,
 			skin_index = skin_index,
 			skinned = skin_mats != nil,
