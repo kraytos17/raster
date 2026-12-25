@@ -22,12 +22,6 @@ translation4f :: proc(offset: Vec3) -> Mat4 {
 	return result
 }
 
-rotation_y4f :: proc(angle: f32) -> Mat4 {
-	sine := cm.sin(angle)
-	cosine := cm.cos(angle)
-	return Mat4{{cosine, 0, -sine, 0}, {0, 1, 0, 0}, {sine, 0, cosine, 0}, {0, 0, 0, 1}}
-}
-
 // Right-handed world/view space (+X right, +Y up, -Z forward into the
 // screen): a point in front of the camera gets a negative view z.
 look_at :: proc(eye, target, up: Vec3) -> Mat4 {

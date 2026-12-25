@@ -6,14 +6,6 @@ import simd "core:simd"
 // Quad math in SIMD lanes with the exact scalar operation order per lane, so
 // output is bit-identical to the scalar lane loops. x86-64 baseline has no
 // FMA instructions, so the compiler cannot fuse mul+add pairs and drift.
-bilinear_blend4 :: proc(v00, v10, v01, v11, fx, fy: simd.f32x4) -> simd.f32x4 {
-	wx0 := 1 - fx
-	wy0 := 1 - fy
-	top := v00 * wx0 + v10 * fx
-	bottom := v01 * wx0 + v11 * fx
-	return top * wy0 + bottom * fy
-}
-
 trilinear_mix4 :: proc(low, high: simd.f32x4, fraction: f32) -> simd.f32x4 {
 	return low + (high - low) * fraction
 }
@@ -207,8 +199,8 @@ apply_light_dot :: proc(
 	return out_red, out_green, out_blue
 }
 
-// Pack matching to_argb exactly: clamp to [0, 1], scale by 255, round half up
-// (truncating conversion), pack 0xFFRRGGBB.
+// Clamp each channel to [0, 1], scale by 255, round half up (truncating
+// conversion), pack 0xFFRRGGBB.
 quantize_pack :: proc(red, green, blue: $T/#simd[$N]f32) -> [N]u32 {
 	Bytes :: #simd[N]u32
 	quantize :: #force_inline proc(value: $T/#simd[$N]f32) -> #simd[N]u32 {

@@ -29,33 +29,6 @@ expect_vec4 :: proc(t: ^testing.T, got, want: simd.f32x4, what: string) {
 }
 
 @(test)
-test_bilinear_blend_matches_scalar :: proc(t: ^testing.T) {
-	v00 := vec4(0.1, 0.5, 0.0, 1.0)
-	v10 := vec4(0.9, 0.2, 0.7, 0.3)
-	v01 := vec4(0.4, 0.8, 0.1, 0.6)
-	v11 := vec4(0.0, 1.0, 0.5, 0.9)
-	fx := vec4(0.0, 0.25, 0.75, 1.0)
-	fy := vec4(1.0, 0.5, 0.33, 0.0)
-	got := bilinear_blend4(v00, v10, v01, v11, fx, fy)
-
-	a00 := simd.to_array(v00)
-	a10 := simd.to_array(v10)
-	a01 := simd.to_array(v01)
-	a11 := simd.to_array(v11)
-	afx := simd.to_array(fx)
-	afy := simd.to_array(fy)
-	want: [4]f32
-	for lane in 0 ..< 4 {
-		wx0 := 1 - afx[lane]
-		wy0 := 1 - afy[lane]
-		top := a00[lane] * wx0 + a10[lane] * afx[lane]
-		bottom := a01[lane] * wx0 + a11[lane] * afx[lane]
-		want[lane] = top * wy0 + bottom * afy[lane]
-	}
-	expect_vec4(t, got, simd.from_array(want), "blend")
-}
-
-@(test)
 test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
 	low := vec4(0.1, 0.5, 0.0, 1.0)
 	high := vec4(0.9, 0.2, 0.7, 0.3)

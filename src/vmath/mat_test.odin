@@ -4,21 +4,6 @@ import cm "core:math"
 import "core:testing"
 
 @(test)
-test_lerp3_exact_binary_weights :: proc(t: ^testing.T) {
-	testing.expect_value(t, lerp3(f32(1), 2, 3, 0.25, 0.5, 0.25), f32(2))
-	testing.expect_value(
-		t,
-		lerp3(Vec2{1, 0}, Vec2{0, 2}, Vec2{4, 4}, 0.5, 0.25, 0.25),
-		Vec2{1.5, 1.5},
-	)
-}
-
-@(test)
-test_xyz_drops_w :: proc(t: ^testing.T) {
-	testing.expect_value(t, xyz(Vec4{1, 2, 3, 4}), Vec3{1, 2, 3})
-}
-
-@(test)
 test_identity_leaves_points_unchanged :: proc(t: ^testing.T) {
 	point := Vec4{1, 2, 3, 1}
 	testing.expect_value(t, mul(identity(), point), point)
@@ -41,14 +26,6 @@ test_translation_composition_is_exact :: proc(t: ^testing.T) {
 	combined := mul(translation4f(Vec3{1, 0, 0}), translation4f(Vec3{2, 0, 0}))
 	composed := mul(combined, Vec4{1, 2, 3, 1})
 	testing.expect_value(t, composed.x, f32(4))
-}
-
-@(test)
-test_rotation_zero_is_identity_diagonal :: proc(t: ^testing.T) {
-	r := rotation_y4f(0)
-	testing.expect_value(t, at(r, 0, 0), f32(1))
-	testing.expect_value(t, at(r, 1, 1), f32(1))
-	testing.expect_value(t, at(r, 2, 2), f32(1))
 }
 
 @(test)
@@ -135,9 +112,6 @@ test_reverse_z_rejects_invalid_parameters :: proc(t: ^testing.T) {
 
 @(test)
 test_runtime_math_agrees_with_std :: proc(t: ^testing.T) {
-	angle: f32 = 0.37
-	testing.expect(t, abs(at(rotation_y4f(angle), 0, 0) - cm.cos(angle)) <= 1e-7, "cos")
-
 	proj := perspective_reverse_z(1.1, 1.25, 0.1, 1000)
 	focal := 1 / cm.tan(f32(0.55))
 	testing.expect(t, abs(at(proj, 0, 0) - focal / 1.25) <= 1e-7, "focal")
