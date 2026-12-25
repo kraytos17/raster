@@ -799,3 +799,29 @@ BrainStem's shadow stage: 4.05 to 2.33 at 1920x1080. Serial `pbr-profile` at
 No gain from rejecting triangles that miss a tile before walking it, writing the
 depth of fully covered quads as a block, or converting vertices to fixed point
 in lanes.
+
+## Attributes blended once per visible pixel
+
+Output-preserving. `eadd201` makes the deferred pass record which triangle won
+each pixel and its weights, and blends vertex attributes in SIMD lanes when the
+tile is shaded, so covered triangles are never blended. Medians of 11
+alternating `bench frame` runs with 8 workers and soft shadows, in ms. Both
+builds use Odin `dev-2026-12-nightly:0cb00f8`, so the "before" times are not
+comparable with the tables above:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 18.89 | 15.73 | 4.10 | 3.41 |
+| Duck | 5.03 | 4.54 | 1.19 | 1.08 |
+| Lantern | 7.37 | 6.84 | 1.68 | 1.46 |
+| Avocado | 14.73 | 13.59 | 3.19 | 2.88 |
+| BoomBox | 17.22 | 15.63 | 4.49 | 4.18 |
+| DamagedHelmet | 19.94 | 18.73 | 5.09 | 4.71 |
+| BrainStem | 16.26 | 14.64 | 7.67 | 7.25 |
+| VertexColorTest | 30.69 | 26.59 | 6.29 | 5.51 |
+
+Serial `pbr-profile` at 640x480, medians of 3 runs: `full` 28.30 to 25.27,
+`clearcoat` 31.86 to 28.85, `sheen` 38.23 to 35.83, `punctual` 32.39 to 30.02.
+
+No consistent gain from blending two attributes per 256-bit vector, or from
+skipping tangents for materials without a normal map.
