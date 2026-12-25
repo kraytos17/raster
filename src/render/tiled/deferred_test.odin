@@ -92,7 +92,7 @@ test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T
 	defer memory.framebuffer_destroy(&deferred)
 	most_in_quad := 0
 	for round in 0 ..< 40 {
-		pbr_shading := round % 2 == 0
+		shading: floor.Shading = .Pbr if round % 2 == 0 else .Diffuse
 		// The scalar PBR path as well.
 		shader.material.anisotropy = 0.5 if round % 4 == 0 else 0
 		triangles := random_triangles(400, WIDTH, HEIGHT)
@@ -111,11 +111,7 @@ test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T
 				}
 				buffer := &deferred_buffer
 				for &tri in triangles {
-					if pbr_shading {
-						floor.rasterize_prepared_pbr(&forward, &shader, &tri, region)
-					} else {
-						floor.rasterize_prepared_diffuse(&forward, &shader, &tri, region)
-					}
+					floor.rasterize_prepared(&forward, &shader, &tri, shading, region)
 					rasterize_prepared_deferred(&deferred, &tri, region, nil, buffer)
 				}
 				for won in buffer.won {
@@ -125,7 +121,7 @@ test_deferred_tiles_match_forward_for_any_mix_of_triangles :: proc(t: ^testing.T
 					}
 					most_in_quad = max(most_in_quad, in_quad)
 				}
-				shade_deferred_tile(&deferred, &shader, region, buffer, pbr_shading)
+				shade_deferred_tile(&deferred, &shader, region, buffer, shading)
 			}
 		}
 		testing.expect(t, slice.equal(forward.depth, deferred.depth), "same depth")

@@ -14,26 +14,6 @@ import "src:wide"
 // lane is bit-identical to it. Unlit, anisotropic, iridescent and transmissive
 // draws stay on the scalar path.
 
-@(private = "file")
-F32x8 :: #simd[8]f32
-@(private = "file")
-Vec8x3 :: [3]F32x8
-
-@(private = "file")
-join :: #force_inline proc(a, b: simd.f32x4) -> F32x8 {
-	return simd.shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7)
-}
-
-@(private = "file")
-join3 :: #force_inline proc(a, b: [3]simd.f32x4) -> Vec8x3 {
-	return {join(a.x, b.x), join(a.y, b.y), join(a.z, b.z)}
-}
-
-@(private = "file")
-join4 :: #force_inline proc(a, b: [4]simd.f32x4) -> [4]F32x8 {
-	return {join(a.x, b.x), join(a.y, b.y), join(a.z, b.z), join(a.w, b.w)}
-}
-
 // Whether store_pbr_quads8 covers every term shade_pbr would evaluate for this
 // draw.
 pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
@@ -353,18 +333,19 @@ mapped_normal8 :: proc(
 
 // Sun visibility of the visible lanes whose shading normal faces the sun. The
 // others get no sunlight anyway, so their shadow lookup is skipped. `unit` is
-// `mapped` normalized.
+// the shading normal, `geometric` the one before normal mapping.
 @(private = "file")
 sun_visibility8 :: proc(
 	shader: ^Shader,
 	light: [4]F32x8,
-	geometric, mapped, unit: Vec8x3,
+	geometric, unit: Vec8x3,
 	visible: u32,
 ) -> (
 	visibility: [8]f32,
 	any_lit: bool,
 ) {
-	facing := simd.lanes_gt(dot8(unit, splat3(shader.sun_direction)), F32x8(0))
+	no_l := dot8(unit, splat3(shader.sun_direction))
+	facing := simd.lanes_gt(no_l, F32x8(0))
 	wanted := visible & u32(transmute(u8)simd.extract_msbs(facing))
 	if wanted == 0 {
 		return {}, false
@@ -379,14 +360,9 @@ sun_visibility8 :: proc(
 			wanted,
 		)
 	} else {
-		normals := unload3(mapped)
-		x, y := simd.to_array(light.x), simd.to_array(light.y)
-		z, w := simd.to_array(light.z), simd.to_array(light.w)
-		for normal, lane in normals {
-			if wanted & (1 << uint(lane)) != 0 &&
-			   shadow_lit(shader, {x[lane], y[lane], z[lane], w[lane]}, normal) {
-				visibility[lane] = 1
-			}
+		lit := wanted & u32(transmute(u8)simd.extract_msbs(shadow_lit_lanes(shader, light, no_l)))
+		for &lane, i in visibility {
+			lane = f32((lit >> uint(i)) & 1)
 		}
 	}
 	return visibility, visibility != {}
@@ -423,7 +399,7 @@ store_pbr_quads8 :: proc(
 	width: int,
 	shader: ^Shader,
 	base: ^pbr.Material,
-	quads: []Pbr_Quad,
+	quads: []Shading_Quad,
 ) {
 	zero, one := F32x8(0), F32x8(1)
 	factors := &shader.material
@@ -590,7 +566,6 @@ store_pbr_quads8 :: proc(
 		shader,
 		join4(first.light, second.light),
 		geometric,
-		mapped,
 		lobe.normal,
 		visible,
 	)
@@ -689,34 +664,6 @@ store_pbr_quads8 :: proc(
 
 			pixel := (quad.y + (lane >> 1)) * width + quad.x + (lane & 1)
 			store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded[index], alphas[index])
-		}
-	}
-}
-
-// Two fully visible opaque quads: four rows of two pixels.
-@(private = "file")
-store_hdr_quads8 :: #force_inline proc(
-	hdr: []f32,
-	width: int,
-	quads: []Pbr_Quad,
-	colors: Vec8x3,
-) {
-	upper := simd.to_array(simd.shuffle(colors.x, colors.y, 0, 8, 1, 9, 4, 12, 5, 13))
-	lower := simd.to_array(simd.shuffle(colors.x, colors.y, 2, 10, 3, 11, 6, 14, 7, 15))
-	blue := simd.to_array(colors.z)
-	for quad, i in quads {
-		k := 4 * i
-		for red_green, row in ([2][8]f32{upper, lower}) {
-			first := ((quad.y + row) * width + quad.x) * 3
-			pixels := (^[6]f32)(raw_data(hdr[first:][:6]))
-			pixels^ = {
-				red_green[k],
-				red_green[k + 1],
-				blue[k + 2 * row],
-				red_green[k + 2],
-				red_green[k + 3],
-				blue[k + 2 * row + 1],
-			}
 		}
 	}
 }

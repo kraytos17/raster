@@ -8,179 +8,103 @@ import "src:raster"
 import "src:vmath"
 import "src:wide"
 
-store_diffuse_quad :: proc(
+// Textured diffuse store for one or two quads of a draw: samples the base
+// texture, lights it with the sun and shadow visibility, then writes the visible
+// lanes. Lanes 0 to 3 are the first quad, 4 to 7 the second.
+@(private)
+store_diffuse_quads :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	visible: u32,
-	quad_x, quad_y: int,
-	samples: ^Quad_Samples,
-	derivatives: texture.Quad_Derivatives,
+	quads: []Shading_Quad,
 ) {
-	uv := samples.uv1 if shader.material.base_texcoord == 1 else samples.uv
-	base_u, base_v := simd.to_array(uv.x), simd.to_array(uv.y)
-	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
+	material := &shader.material
 	base := &shader.texture.levels[0]
-	lod := texture.mip_lod(derivatives, base.width, base.height)
-	bytes := texture.sample_trilinear_bytes4_lod(shader.texture, base_u, base_v, lod)
-	full := simd.f32x4(255)
-	blue, green, red := bytes[0] / full, bytes[1] / full, bytes[2] / full
-	alpha := bytes[3] / full * simd.f32x4(shader.material.alpha)
-	lane_alpha := simd.to_array(alpha)
-	lane_sun: [4]f32
-	discarded: [4]bool
-	if shader.material.alpha_mode == .Mask {
-		for lane in 0 ..< 4 {
-			discarded[lane] = lane_alpha[lane] < shader.material.alpha_cutoff
-		}
+	bytes: [2][4]simd.f32x4
+	visible: u32
+	for quad, i in quads {
+		uv := quad.samples.uv1 if material.base_texcoord == 1 else quad.samples.uv
+		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
+		apply_uv_transform(&u, &v, material.base_transform)
+		lod := texture.mip_lod(quad.derivatives, base.width, base.height)
+		bytes[i] = texture.sample_trilinear_bytes4_lod(shader.texture, u, v, lod)
+		visible |= quad.visible << uint(4 * i)
 	}
+	// A single quad fills both halves; the second has no visible lanes.
+	first, second := quads[0].samples, quads[len(quads) - 1].samples
+	texel := join4(bytes[0], bytes[1])
+	normal := join3(first.normal, second.normal)
+	light := join4(first.light, second.light)
+	vertex_color := join4(first.color, second.color)
 
-	normal: [3]simd.f32x4
-	normal.x, normal.y, normal.z = wide.normalize(
-		samples.normal.x,
-		samples.normal.y,
-		samples.normal.z,
-	)
+	normal.x, normal.y, normal.z = wide.normalize(normal.x, normal.y, normal.z)
 	sun := shader.sun_direction
-	ndotl :=
-		normal.x * simd.f32x4(sun.x) + normal.y * simd.f32x4(sun.y) + normal.z * simd.f32x4(sun.z)
+	ndotl := normal.x * F32x8(sun.x) + normal.y * F32x8(sun.y) + normal.z * F32x8(sun.z)
+	sunlight := F32x8(shader.sun_scale)
 	if shader.soft_shadow != nil {
-		visibility := soft_shadow_visibility_lanes(
-			shader.soft_shadow,
-			samples.light,
-			normal,
-			sun,
-			visible,
+		sunlight *= simd.from_array(
+			soft_shadow_visibility_lanes(shader.soft_shadow, light, normal, sun, visible),
 		)
-		lane_sun = shader.sun_scale * visibility
 	} else {
-		lights := unload4(samples.light)
-		for dot, lane in simd.to_array(ndotl) {
-			if visible & (1 << uint(lane)) != 0 && shadow_lit_dot(shader, lights[lane], dot) {
-				lane_sun[lane] = shader.sun_scale
-			}
-		}
+		sunlight = simd.select(shadow_lit_lanes(shader, light, ndotl), sunlight, F32x8(0))
 	}
 
-	// One normalize + dot per lane shared by the shadow slope and the
-	// diffuse term; the light application and packing run wide.
-	lit_red, lit_green, lit_blue := wide.apply_light_dot4(
-		red,
-		green,
-		blue,
+	full := F32x8(255)
+	lit: Vec8x3
+	lit.r, lit.g, lit.b = wide.apply_light_dot(
+		texel[2] / full,
+		texel[1] / full,
+		texel[0] / full,
 		ndotl,
 		shader.ambient,
-		simd.from_array(lane_sun),
+		sunlight,
 	)
-	lit_red *= samples.color.r
-	lit_green *= samples.color.g
-	lit_blue *= samples.color.b
-	if hdr != nil {
-		lit_r := simd.to_array(lit_red)
-		lit_g := simd.to_array(lit_green)
-		lit_b := simd.to_array(lit_blue)
-		for lane in 0 ..< 4 {
-			if visible & (1 << uint(lane)) == 0 || discarded[lane] {
-				continue
-			}
-
-			index := ((quad_y + (lane >> 1)) * width + quad_x + (lane & 1)) * 3
-			if shader.material.alpha_mode == .Blend {
-				a := lane_alpha[lane]
-				hdr[index] = lit_r[lane] * a + hdr[index] * (1 - a)
-				hdr[index + 1] = lit_g[lane] * a + hdr[index + 1] * (1 - a)
-				hdr[index + 2] = lit_b[lane] * a + hdr[index + 2] * (1 - a)
-			} else {
-				hdr[index] = lit_r[lane]
-				hdr[index + 1] = lit_g[lane]
-				hdr[index + 2] = lit_b[lane]
-			}
-		}
+	lit.r *= vertex_color.r
+	lit.g *= vertex_color.g
+	lit.b *= vertex_color.b
+	if hdr != nil && material.alpha_mode == .Opaque && visible == 0xFF {
+		store_hdr_quads8(hdr, width, quads, lit)
 		return
 	}
 
-	lit_pixels := wide.quantize_pack4(lit_red, lit_green, lit_blue)
-	for lane in 0 ..< 4 {
-		if visible & (1 << uint(lane)) == 0 || discarded[lane] {
-			continue
-		}
+	alphas := simd.to_array(texel[3] / full * F32x8(material.alpha))
+	red, green, blue := simd.to_array(lit.r), simd.to_array(lit.g), simd.to_array(lit.b)
+	pixels: [8]u32
+	if hdr == nil {
+		pixels = wide.quantize_pack(lit.r, lit.g, lit.b)
+	}
+	for quad, i in quads {
+		for corner in 0 ..< 4 {
+			lane := 4 * i + corner
+			a := alphas[lane]
+			if visible & (1 << uint(lane)) == 0 ||
+			   material.alpha_mode == .Mask && a < material.alpha_cutoff {
+				continue
+			}
 
-		pixel_index := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
-		if shader.material.alpha_mode == .Blend {
-			a := lane_alpha[lane]
-			src := lit_pixels[lane]
-			dst := color[pixel_index]
-			sr := f32((src >> 16) & 0xFF)
-			sg := f32((src >> 8) & 0xFF)
-			sb := f32(src & 0xFF)
-			dr := f32((dst >> 16) & 0xFF)
-			dg := f32((dst >> 8) & 0xFF)
-			db := f32(dst & 0xFF)
-			color[pixel_index] = texture.pack_channels(
-				{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
-			)
-		} else {
-			color[pixel_index] = lit_pixels[lane]
+			pixel := (quad.y + (corner >> 1)) * width + quad.x + (corner & 1)
+			blend := material.alpha_mode == .Blend
+			if hdr != nil {
+				shaded := [3]f32{red[lane], green[lane], blue[lane]}
+				under := (^[3]f32)(raw_data(hdr[3 * pixel:][:3]))
+				under^ = shaded * a + under^ * (1 - a) if blend else shaded
+			} else if blend {
+				src, dst := pixels[lane], color[pixel]
+				sr := f32((src >> 16) & 0xFF)
+				sg := f32((src >> 8) & 0xFF)
+				sb := f32(src & 0xFF)
+				dr := f32((dst >> 16) & 0xFF)
+				dg := f32((dst >> 8) & 0xFF)
+				db := f32(dst & 0xFF)
+				color[pixel] = texture.pack_channels(
+					{sb * a + db * (1 - a), sg * a + dg * (1 - a), sr * a + dr * (1 - a), 255},
+				)
+			} else {
+				color[pixel] = pixels[lane]
+			}
 		}
 	}
-}
-
-// Rasterizer user context for one triangle's quads.
-@(private = "file")
-Draw_Context :: struct {
-	color:    []u32,
-	hdr:      []f32,
-	width:    int,
-	shader:   ^Shader,
-	vertices: ^[3]raster.Clip_Vertex,
-}
-
-@(private = "file")
-draw_quad_emit :: proc(user: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	ctx := user
-	samples: Quad_Samples = ---
-	interpolate_quad(&samples, ctx.vertices, quad.a)
-	store_diffuse_quad(
-		ctx.color,
-		ctx.hdr,
-		ctx.width,
-		ctx.shader,
-		quad.visible_mask,
-		quad_x,
-		quad_y,
-		&samples,
-		texture.quad_derivatives(samples.uv),
-	)
-}
-
-// Rasterizes one prepared triangle with the diffuse shader into the color
-// and depth planes of `fb`, restricted to `region`.
-rasterize_prepared_diffuse :: proc(
-	fb: ^memory.Framebuffer,
-	shader: ^Shader,
-	tri: ^Prepared_Triangle,
-	region: raster.Raster_Region = raster.FULL_REGION,
-	hiz: ^raster.HiZ_Pyramid = nil,
-) {
-	ctx := Draw_Context {
-		color    = fb.color,
-		hdr      = fb.hdr,
-		width    = fb.width,
-		shader   = shader,
-		vertices = &tri.vertices,
-	}
-	raster.rasterize_triangle_quads(
-		Draw_Context,
-		tri.setup,
-		fb.width,
-		fb.height,
-		fb.depth,
-		&ctx,
-		draw_quad_emit,
-		region,
-		hiz,
-	)
 }
 
 // Rasterizes one clipped triangle with the diffuse shader into the color
@@ -220,7 +144,7 @@ draw_floor_triangle :: proc(
 		vertices = verts,
 	}
 
-	rasterize_prepared_diffuse(fb, shader, &tri, raster.FULL_REGION)
+	rasterize_prepared(fb, shader, &tri, .Diffuse)
 	if stats != nil {
 		stats.rasterized_triangle_submissions += 1
 	}
@@ -289,13 +213,4 @@ draw_floor_triangle_indexed :: proc(
 		draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2], stats)
 	}
 	return true
-}
-
-@(private = "file")
-unload4 :: #force_inline proc(v: [4]simd.f32x4) -> (lanes: [4]vmath.Vec4) {
-	x, y, z, w := simd.to_array(v.x), simd.to_array(v.y), simd.to_array(v.z), simd.to_array(v.w)
-	for lane in 0 ..< 4 {
-		lanes[lane] = {x[lane], y[lane], z[lane], w[lane]}
-	}
-	return lanes
 }

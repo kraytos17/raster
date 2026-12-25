@@ -537,14 +537,6 @@ store_pbr_pixel :: #force_inline proc(
 	}
 }
 
-// One 2x2 quad to shade: bit i of `visible` is set if lane i shows.
-Pbr_Quad :: struct {
-	samples:     ^Quad_Samples,
-	derivatives: texture.Quad_Derivatives,
-	visible:     u32,
-	x, y:        int,
-}
-
 // Textured PBR store for one or two quads of a draw, in SIMD lanes where the
 // material allows. Two cost much less than twice one.
 @(private)
@@ -554,7 +546,7 @@ store_pbr_quads :: proc(
 	width: int,
 	shader: ^Shader,
 	base: ^pbr.Material,
-	quads: []Pbr_Quad,
+	quads: []Shading_Quad,
 ) {
 	if pbr_core_eligible(shader, base) {
 		store_pbr_quads8(color, hdr, width, shader, base, quads)
@@ -576,7 +568,7 @@ store_pbr_quad_scalar :: proc(
 	width: int,
 	shader: ^Shader,
 	base: ^pbr.Material,
-	quad: ^Pbr_Quad,
+	quad: ^Shading_Quad,
 ) {
 	samples, derivatives := quad.samples, quad.derivatives
 	// Material textures usually share size and coordinates.

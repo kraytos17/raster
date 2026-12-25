@@ -98,17 +98,17 @@ shade_deferred_tile :: proc(
 	shader: ^floor.Shader,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
-	pbr_shading: bool,
+	shading: floor.Shading,
 ) {
-	batch: floor.Pbr_Batch = ---
-	floor.pbr_batch_init(&batch, fb, shader)
+	batch: floor.Quad_Batch = ---
+	floor.quad_batch_init(&batch, fb, shader, shading)
 	for won, index in buffer.won {
 		if won == {} {
 			continue
 		}
 
 		entry := &buffer.quads[index]
-		samples := floor.pbr_batch_samples(&batch)
+		samples := floor.quad_batch_samples(&batch)
 		added: floor.Quad_Samples = ---
 		group_uvs: [4][2]simd.f32x4 = ---
 		group_pixels: [4]u32
@@ -142,27 +142,13 @@ shade_deferred_tile :: proc(
 		quad_y := region.min_y + index / TILE_QUADS * 2
 		for group in 0 ..< group_count {
 			derivatives := texture.quad_derivatives(group_uvs[group])
-			if pbr_shading {
-				floor.pbr_batch_add(
-					&batch,
-					{samples, derivatives, group_pixels[group], quad_x, quad_y},
-				)
-			} else {
-				floor.store_diffuse_quad(
-					fb.color,
-					fb.hdr,
-					fb.width,
-					shader,
-					group_pixels[group],
-					quad_x,
-					quad_y,
-					samples,
-					derivatives,
-				)
-			}
+			floor.quad_batch_add(
+				&batch,
+				{samples, derivatives, group_pixels[group], quad_x, quad_y},
+			)
 		}
 	}
-	floor.pbr_batch_flush(&batch)
+	floor.quad_batch_flush(&batch)
 	buffer.won = {}
 }
 

@@ -191,7 +191,7 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 	blue := vec4(0.4, 0.8, 0.1, 0.6)
 	dot := vec4(-0.5, 0.0, 0.25, 1.0)
 	sun := vec4(0.6, 0.0, 0.6, 0.6)
-	lr, lg, lb := apply_light_dot4(red, green, blue, dot, 0.4, sun)
+	lr, lg, lb := apply_light_dot(red, green, blue, dot, 0.4, sun)
 	ar := simd.to_array(red)
 	ag := simd.to_array(green)
 	ab := simd.to_array(blue)
@@ -208,7 +208,7 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 		testing.expect_value(t, alb[lane], ab[lane] * gain)
 	}
 
-	packed := quantize_pack4(lr, lg, lb)
+	packed := quantize_pack(lr, lg, lb)
 	for lane in 0 ..< 4 {
 		quantize :: proc(value: f32) -> u32 {
 			clamped := clamp(value, 0, 1)

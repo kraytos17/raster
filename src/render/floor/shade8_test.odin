@@ -209,7 +209,7 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 		}
 
 		all_samples: [2]Quad_Samples
-		quads: [2]Pbr_Quad
+		quads: [2]Shading_Quad
 		for &quad, i in quads {
 			pixels: [4]Pbr_Sample
 			corner := vmath.Vec2{unit(r), unit(r)}

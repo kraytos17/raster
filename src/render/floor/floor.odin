@@ -158,36 +158,43 @@ interpolate_quad :: proc(
 	}
 }
 
-// Single-sample shadow test given dot(normalize(normal), sun). Outside the
-// shadow frustum, or with no shadow map, the point counts as lit.
-shadow_lit_dot :: proc(shader: ^Shader, light_clip: vmath.Vec4, dot: f32) -> bool {
-	if shader.shadow_map == nil || light_clip.w <= 0 {
-		return true
+// Shadow-map test of every lane, as masks, given dot(unit normal, sun). Outside
+// the shadow frustum, or with no shadow map, a point counts as lit.
+@(private)
+shadow_lit_lanes :: proc(
+	shader: ^Shader,
+	light_clip: [4]$T/#simd[$N]f32,
+	dot: T,
+) -> #simd[N]u32 {
+	Index :: #simd[N]i32
+	Mask :: #simd[N]u32
+	if shader.shadow_map == nil {
+		return Mask(max(u32))
 	}
-
-	inv_w := 1 / light_clip.w
-	ndc_x := light_clip.x * inv_w
-	ndc_y := light_clip.y * inv_w
-	ndc_z := light_clip.z * inv_w
-	if !is_finite_f32(ndc_x) || !is_finite_f32(ndc_y) || !is_finite_f32(ndc_z) {
-		return true
+	zero, one, size := T(0), T(1), T(SHADOW_MAP_SIZE)
+	inverse := one / light_clip.w
+	x, y, z := light_clip.x * inverse, light_clip.y * inverse, light_clip.z * inverse
+	column := (x + one) * T(0.5) * size
+	row := (one - y) * T(0.5) * size
+	// False for NaN, so points without a valid position count as lit. The last
+	// two also exclude x of 1 or more and y of -1 or less.
+	inside :=
+		simd.lanes_gt(light_clip.w, zero) &
+		simd.lanes_ge(x, -one) &
+		simd.lanes_le(y, one) &
+		simd.lanes_ge(z, zero) &
+		simd.lanes_le(z, one) &
+		simd.lanes_lt(column, size) &
+		simd.lanes_lt(row, size)
+	index :=
+		Index(simd.select(inside, row, zero)) * Index(SHADOW_MAP_SIZE) +
+		Index(simd.select(inside, column, zero))
+	depths: [N]f32
+	for texel, lane in simd.to_array(index) {
+		depths[lane] = shader.shadow_map.depth[texel]
 	}
-	if ndc_x < -1 || ndc_x > 1 || ndc_y < -1 || ndc_y > 1 || ndc_z < 0 || ndc_z > 1 {
-		return true
-	}
-
-	sample := raster.viewport_to_screen(ndc_x, ndc_y, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
-	size := f32(SHADOW_MAP_SIZE)
-	if sample.x < 0 || sample.y < 0 || sample.x >= size || sample.y >= size {
-		return true
-	}
-
-	ix := int(sample.x)
-	iy := int(sample.y)
-	texel := shader.shadow_map.depth[iy * SHADOW_MAP_SIZE + ix]
-	slope := 1 - max(dot, 0)
-	bias := shader.shadow_bias + shader.shadow_slope * slope
-	return ndc_z + bias >= texel
+	bias := T(shader.shadow_bias) + T(shader.shadow_slope) * (one - simd.max(dot, zero))
+	return ~inside | simd.lanes_ge(z + bias, simd.from_array(depths))
 }
 
 @(private)
@@ -205,10 +212,7 @@ is_inf_f32 :: proc(value: f32) -> bool {
 	return value > max(f32) || value < -max(f32)
 }
 
-// Textured diffuse store for one 2x2 quad: sample the base texture per
-// lane, light with the lane's dot product and shadow visibility, then
-// quantize and write visible lanes. Mirrors the textured diffuse branch of
-// detail::store_shaded_quad.
+// Applies a KHR_texture_transform to the coordinates of a quad.
 @(private)
 apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 	// Zero scale means unset (raw zero-value materials); resolved

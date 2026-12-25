@@ -29,7 +29,8 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 		color  = {1, 1, 1, 1},
 	}
 
-	store_diffuse_quad(color, nil, 2, &shader, 0xF, 0, 0, &samples, {})
+	quads := []Shading_Quad{{samples = &samples, visible = 0xF}}
+	store_diffuse_quads(color, nil, 2, &shader, quads)
 	// 128/255 * 0.88 = 0.44172 -> *255 = 112.64 -> rounds to 113 (0x71).
 	for pixel in color {
 		testing.expect_value(t, pixel, u32(0xFF717171))
@@ -48,18 +49,23 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 	// Light clip (0, 0, 0.5, 1) maps to the map center.
 	light_clip := vmath.Vec4{0, 0, 0.5, 1}
 
+	lit :: proc(shader: ^Shader, light: vmath.Vec4) -> bool {
+		lanes := [4]simd.f32x4{light.x, light.y, light.z, light.w}
+		return simd.reduce_and(shadow_lit_lanes(shader, lanes, simd.f32x4(1))) != 0
+	}
+
 	// Empty map (all 0): the point is in front of every occluder, lit.
-	testing.expect(t, shadow_lit_dot(&shader, light_clip, 1), "empty map is lit")
+	testing.expect(t, lit(&shader, light_clip), "empty map is lit")
 
 	// Occluder at depth 1 covers the center: 0.5 + bias < 1, shadowed.
 	for &value in shadow.depth {
 		value = 1
 	}
-	testing.expect(t, !shadow_lit_dot(&shader, light_clip, 1), "occluder shadows the point")
+	testing.expect(t, !lit(&shader, light_clip), "occluder shadows the point")
 
 	// No shadow map at all: always lit.
 	shader.shadow_map = nil
-	testing.expect(t, shadow_lit_dot(&shader, light_clip, 1), "no map is lit")
+	testing.expect(t, lit(&shader, light_clip), "no map is lit")
 }
 
 @(test)

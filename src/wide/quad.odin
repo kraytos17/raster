@@ -194,13 +194,13 @@ brdf_dfg :: proc(view_dot, roughness: $T/#simd[$N]f32) -> (dfg_x, dfg_y: T) {
 	return dfg_x, dfg_y
 }
 
-// Four-lane diffuse apply: gain = ambient + max(dot, 0) * sun; out = c * gain.
-apply_light_dot4 :: proc(
-	red, green, blue, dot: simd.f32x4,
+// Diffuse apply: gain = ambient + max(dot, 0) * sun; out = c * gain.
+apply_light_dot :: proc(
+	red, green, blue, dot: $T/#simd[$N]f32,
 	ambient: f32,
-	sun: simd.f32x4,
+	sun: T,
 ) -> (
-	out_red, out_green, out_blue: simd.f32x4,
+	out_red, out_green, out_blue: T,
 ) {
 	diffuse := simd.max(dot, 0)
 	gain := ambient + diffuse * sun
@@ -210,25 +210,17 @@ apply_light_dot4 :: proc(
 	return out_red, out_green, out_blue
 }
 
-// Four-lane sRGB pack matching to_argb exactly: clamp to [0, 1], scale by
-// 255, round half up (truncating conversion), pack 0xFFRRGGBB.
-quantize_pack4 :: proc(red, green, blue: simd.f32x4) -> [4]u32 {
-	quantize :: proc(value: simd.f32x4) -> [4]i32 {
+// Pack matching to_argb exactly: clamp to [0, 1], scale by 255, round half up
+// (truncating conversion), pack 0xFFRRGGBB.
+quantize_pack :: proc(red, green, blue: $T/#simd[$N]f32) -> [N]u32 {
+	Bytes :: #simd[N]u32
+	quantize :: #force_inline proc(value: $T/#simd[$N]f32) -> #simd[N]u32 {
 		clamped := simd.clamp(value, 0, 1)
 		// (clamped * 255 + 0.5) truncated == round half up on [0, 255].
-		return transmute([4]i32)(cast(simd.i32x4)(clamped * 255 + 0.5))
+		return transmute(#simd[N]u32)(cast(#simd[N]i32)(clamped * 255 + 0.5))
 	}
 
-	r := quantize(red)
-	g := quantize(green)
-	b := quantize(blue)
-	out: [4]u32
-	for lane in 0 ..< 4 {
-		out[lane] =
-			0xFF000000 |
-			u32((r[lane] & 0xFF) << 16) |
-			u32((g[lane] & 0xFF) << 8) |
-			u32(b[lane] & 0xFF)
-	}
-	return out
+	r, g, b := quantize(red), quantize(green), quantize(blue)
+	packed := Bytes(0xFF000000) | simd.shl(r, Bytes(16)) | simd.shl(g, Bytes(8)) | b
+	return simd.to_array(packed)
 }

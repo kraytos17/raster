@@ -350,30 +350,27 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	prepared := c.state.thread_prepared
 	shaders := c.state.draw_shaders[:]
 	draw := binned_triangle(prepared, bin[0]).draw
+	shading: floor.Shading = .Pbr if c.pbr else .Diffuse
 	if c.state.use_deferred_shading {
 		buffer := &deferred_buffer
 		for packed in bin {
 			tri := binned_triangle(prepared, packed)
 			if tri.draw != draw {
-				shade_deferred_tile(c.fb, &shaders[draw], region, buffer, c.pbr)
+				shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
 				draw = tri.draw
 			}
 			if !hiz_culls(c, hiz_ptr, tri) {
 				rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
 			}
 		}
-		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, c.pbr)
+		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
 	} else {
 		for packed in bin {
 			tri := binned_triangle(prepared, packed)
 			if hiz_culls(c, hiz_ptr, tri) {
 				continue
 			}
-			if c.pbr {
-				floor.rasterize_prepared_pbr(c.fb, &shaders[tri.draw], tri, region, hiz_ptr)
-			} else {
-				floor.rasterize_prepared_diffuse(c.fb, &shaders[tri.draw], tri, region, hiz_ptr)
-			}
+			floor.rasterize_prepared(c.fb, &shaders[tri.draw], tri, shading, region, hiz_ptr)
 		}
 	}
 }
