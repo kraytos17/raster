@@ -590,7 +590,7 @@ store_pbr_quad4 :: proc(
 	if ibl := shader.environment; ibl != nil {
 		n, v := lobe.normal, lobe.view
 		normal_u, normal_v := wide.octahedral_encode4(n.x, n.y, n.z)
-		irradiance = texture.sample_environment4(&ibl.irradiance, normal_u, normal_v, zero)
+		irradiance = texture.sample_environment_base4(&ibl.irradiance, normal_u, normal_v)
 		if factors.env_specular_scale != 0 {
 			scale := simd.f32x4(factors.env_specular_scale)
 			top := simd.f32x4(f32(len(ibl.specular.levels) - 1))

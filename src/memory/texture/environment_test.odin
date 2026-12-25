@@ -1,17 +1,25 @@
 package texture
 
 import cm "core:math"
+import "core:simd"
 import "core:testing"
 import "src:vmath"
 
 @(private = "file")
-numbered_map :: proc(t: ^testing.T, size: int, space: Color_Space) -> (Texture2D, Environment_Map) {
-	pixels := make([]u32, size * size)
+numbered_map :: proc(
+	t: ^testing.T,
+	width, height: int,
+	space: Color_Space,
+) -> (
+	Texture2D,
+	Environment_Map,
+) {
+	pixels := make([]u32, width * height)
 	defer delete(pixels)
 	for &pixel, i in pixels {
 		pixel = 0xFF000000 | u32(i) * 0x00101113
 	}
-	tex, err := init(size, size, pixels, .Tiled_4x4, space)
+	tex, err := init(width, height, pixels, .Tiled_4x4, space)
 	testing.expect_value(t, err, Error.None)
 	environment, environment_err := environment_map_init(&tex)
 	testing.expect_value(t, environment_err, Error.None)
@@ -22,7 +30,7 @@ numbered_map :: proc(t: ^testing.T, size: int, space: Color_Space) -> (Texture2D
 @(test)
 test_environment_map_matches_its_texture_inside :: proc(t: ^testing.T) {
 	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, environment := numbered_map(t, 16, space)
+		tex, environment := numbered_map(t, 16, 16, space)
 		defer destroy(&tex)
 		defer environment_map_destroy(&environment)
 		testing.expect_value(t, len(environment.levels), 5)
@@ -38,12 +46,25 @@ test_environment_map_matches_its_texture_inside :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+test_environment_map_may_be_wider_than_high :: proc(t: ^testing.T) {
+	tex, environment := numbered_map(t, 8, 4, .Encoded_Bytes)
+	defer destroy(&tex)
+	defer environment_map_destroy(&environment)
+	for i in 0 ..< 100 {
+		u := 0.125 + 0.75 * f32(i % 10) / 9
+		v := 0.125 + 0.75 * f32(i / 10) / 9
+		got := sample_environment(&environment, u, v, 0)
+		testing.expect_value(t, got, sample_trilinear_rgb(&tex, u, v, 0))
+	}
+}
+
 // An edge point and its mirror along that edge are the same direction, and no
 // edge reads texels of the opposite one.
 @(test)
 test_environment_map_joins_mirrored_edges :: proc(t: ^testing.T) {
 	for size in ([]int{4, 2, 1}) {
-		tex, environment := numbered_map(t, size, .Encoded_Bytes)
+		tex, environment := numbered_map(t, size, size, .Encoded_Bytes)
 		defer destroy(&tex)
 		defer environment_map_destroy(&environment)
 		look :: proc(environment: ^Environment_Map, u, v: f32) -> vmath.Vec3 {
@@ -84,7 +105,7 @@ test_environment_map_joins_mirrored_edges :: proc(t: ^testing.T) {
 
 @(test)
 test_environment_lookup_stays_inside_the_map :: proc(t: ^testing.T) {
-	tex, environment := numbered_map(t, 4, .Encoded_Bytes)
+	tex, environment := numbered_map(t, 4, 4, .Encoded_Bytes)
 	defer destroy(&tex)
 	defer environment_map_destroy(&environment)
 	corner := sample_environment(&environment, 0, 0, 0)
@@ -94,14 +115,22 @@ test_environment_lookup_stays_inside_the_map :: proc(t: ^testing.T) {
 	far := sample_environment(&environment, 1, 1, 0)
 	testing.expect_value(t, sample_environment(&environment, cm.inf_f32(1), 7, 0), far)
 
-	lods := [4]f32{0, 0.5, 2, 9}
+	lods := [4]f32{0, 0.5, 1, 9}
 	u, v := [4]f32{0.1, 0.4, 0.9, 1}, [4]f32{0.7, 0.2, 0, 0.5}
 	quad := sample_environment_quad4(&environment, u, v, lods)
+	base := rgb4_lanes(
+		sample_environment_base4(&environment, simd.from_array(u), simd.from_array(v)),
+	)
 	for color, lane in quad {
 		testing.expect_value(
 			t,
 			color,
 			sample_environment(&environment, u[lane], v[lane], lods[lane]),
+		)
+		testing.expect_value(
+			t,
+			base[lane],
+			sample_environment(&environment, u[lane], v[lane], 0),
 		)
 	}
 }

@@ -9,13 +9,14 @@ import "src:vmath"
 // level carries a border of one texel, so filtering needs no wrapping: past an
 // edge the map continues at the same edge, mirrored along it.
 Environment_Map :: struct {
-	levels:    [dynamic]Environment_Level,
+	levels:    []Environment_Level,
+	texels:    [][4]f32, // every level in turn, row-major
 	allocator: runtime.Allocator,
 }
 
 Environment_Level :: struct {
-	width, height: int, // without the border
-	texels:        [][4]f32, // (width + 2) * (height + 2), row-major
+	width, height: f32, // without the border
+	stride, first: i32, // texels per row with the border, and the first texel
 }
 
 // Decodes every level of `tex`, which can be destroyed afterwards.
@@ -26,37 +27,42 @@ environment_map_init :: proc(
 	environment: Environment_Map,
 	err: Error,
 ) {
-	environment.allocator = allocator
-	environment.levels = make([dynamic]Environment_Level, 0, len(tex.levels), allocator)
+	count := 0
 	for level in tex.levels {
-		width, height := level.width, level.height
-		stride := width + 2
-		texels, alloc_err := make([][4]f32, stride * (height + 2), allocator)
-		if alloc_err != nil {
-			environment_map_destroy(&environment)
-			return {}, .Out_Of_Memory
-		}
+		count += (level.width + 2) * (level.height + 2)
+	}
+	environment.allocator = allocator
+	alloc_err: runtime.Allocator_Error
+	environment.levels, alloc_err = make([]Environment_Level, len(tex.levels), allocator)
+	if alloc_err == nil {
+		environment.texels, alloc_err = make([][4]f32, count, allocator)
+	}
+	if alloc_err != nil {
+		environment_map_destroy(&environment)
+		return {}, .Out_Of_Memory
+	}
 
+	first := 0
+	for level, i in tex.levels {
+		width, height := level.width, level.height
+		environment.levels[i] = {f32(width), f32(height), i32(width + 2), i32(first)}
 		for y in -1 ..= height {
 			for x in -1 ..= width {
 				column, row := octahedral_fold(x, y, width, height)
 				texel := level.texels[layout_index(level.layout, width, height, row, column)]
 				color := texel_rgb(texel, tex.color_space)
-				texels[(y + 1) * stride + x + 1] = {color.x, color.y, color.z, 0}
+				environment.texels[first] = {color.x, color.y, color.z, 0}
+				first += 1
 			}
 		}
-		append(&environment.levels, Environment_Level{width, height, texels})
 	}
 	return environment, .None
 }
 
 environment_map_destroy :: proc(environment: ^Environment_Map) {
-	for level in environment.levels {
-		delete(level.texels, environment.allocator)
-	}
-
-	delete(environment.levels)
-	environment.levels = nil
+	delete(environment.texels, environment.allocator)
+	delete(environment.levels, environment.allocator)
+	environment.texels, environment.levels = nil, nil
 }
 
 // Texel holding (x, y), which may be one texel outside an octahedral map.
@@ -114,22 +120,37 @@ environment_bilinear4 :: #force_inline proc(
 		return simd.shuffle(low, high, 0, 1, 2, 3, 4, 5, 6, 7)
 	}
 
-	levels: [4]^Environment_Level
-	widths, heights: [4]f32
-	for index, lane in simd.to_array(level) {
-		levels[lane] = &environment.levels[index]
-		widths[lane], heights[lane] = f32(levels[lane].width), f32(levels[lane].height)
-	}
-	first_x, fraction_x := axis(u, simd.from_array(widths))
-	first_y, fraction_y := axis(v, simd.from_array(heights))
-	x, y := simd.to_array(first_x), simd.to_array(first_y)
+	// The records of the four lanes, transposed.
+	indices := simd.to_array(level)
+	r0 := transmute(F32x4)environment.levels[indices[0]]
+	r1 := transmute(F32x4)environment.levels[indices[1]]
+	r2 := transmute(F32x4)environment.levels[indices[2]]
+	r3 := transmute(F32x4)environment.levels[indices[3]]
+	sizes_01 := simd.shuffle(r0, r1, 0, 4, 1, 5)
+	sizes_23 := simd.shuffle(r2, r3, 0, 4, 1, 5)
+	spans_01 := simd.shuffle(r0, r1, 2, 6, 3, 7)
+	spans_23 := simd.shuffle(r2, r3, 2, 6, 3, 7)
+	first_x, fraction_x := axis(u, simd.shuffle(sizes_01, sizes_23, 0, 1, 4, 5))
+	first_y, fraction_y := axis(v, simd.shuffle(sizes_01, sizes_23, 2, 3, 6, 7))
+	stride := transmute(I32x4)simd.shuffle(spans_01, spans_23, 0, 1, 4, 5)
+	start := transmute(I32x4)simd.shuffle(spans_01, spans_23, 2, 3, 6, 7)
+	corner := start + first_y * stride + first_x
+	// One check for all sixteen texels: the last of each lane is a row and a
+	// column past its first.
+	last := corner + stride + I32x4(1)
+	outside :=
+		simd.lanes_lt(corner, I32x4(0)) | simd.lanes_ge(last, I32x4(i32(len(environment.texels))))
+	assert(simd.reduce_or(outside) == 0, "environment lookup outside the map")
+	texels := raw_data(environment.texels)
+	corners := simd.to_array(corner)
+	strides := simd.to_array(stride)
 	right, left := spread(fraction_x), spread(1 - fraction_x)
 	lower, upper := spread(fraction_y), spread(1 - fraction_y)
 	#unroll for pair in 0 ..< 2 {
 		a, b := 2 * pair, 2 * pair + 1
-		stride_a, stride_b := levels[a].width + 2, levels[b].width + 2
-		corners_a := levels[a].texels[int(y[a]) * stride_a + int(x[a]):][:stride_a + 2]
-		corners_b := levels[b].texels[int(y[b]) * stride_b + int(x[b]):][:stride_b + 2]
+		stride_a, stride_b := int(strides[a]), int(strides[b])
+		corners_a := texels[corners[a]:]
+		corners_b := texels[corners[b]:]
 		top :=
 			load2(&corners_a[0], &corners_b[0]) * left[pair] +
 			load2(&corners_a[1], &corners_b[1]) * right[pair]
@@ -163,6 +184,17 @@ sample_environment4 :: proc(environment: ^Environment_Map, u, v, lods: simd.f32x
 		colors[1] +=
 			(coarser[1] - colors[1]) * simd.shuffle(fraction, fraction, 2, 2, 2, 2, 3, 3, 3, 3)
 	}
+	return environment_rgb4(colors)
+}
+
+// Bilinear lookups in the finest level: sample_environment4 with every lod 0.
+sample_environment_base4 :: proc(environment: ^Environment_Map, u, v: simd.f32x4) -> Rgb4 {
+	return environment_rgb4(environment_bilinear4(environment, I32x4(0), u, v))
+}
+
+// The colours of environment_bilinear4, one vector per channel.
+@(private = "file")
+environment_rgb4 :: #force_inline proc(colors: [2]F32x8) -> Rgb4 {
 	return {
 		simd.shuffle(colors[0], colors[1], 0, 4, 8, 12),
 		simd.shuffle(colors[0], colors[1], 1, 5, 9, 13),

@@ -87,7 +87,7 @@ test_material_buffer_resolves_sibling_texture_paths :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(env.specular.levels), 7)
 	widths := [7]int{64, 32, 16, 8, 4, 2, 1}
 	for width, level in widths {
-		testing.expect_value(t, env.specular.levels[level].width, width)
+		testing.expect_value(t, env.specular.levels[level].width, f32(width))
 	}
 	testing.expect_value(t, material.factors.env_specular_scale, f32(0.7))
 }
