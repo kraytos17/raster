@@ -260,35 +260,204 @@ terminal_poll_input :: proc(
 	return !state.running
 }
 
+// The size of the terminal in cells and the height to width ratio of a cell.
+@(private)
+Cell_Grid :: struct {
+	cols, rows: int,
+	aspect:     f32,
+}
+
+@(private)
+query_cell_grid :: proc() -> Cell_Grid {
+	grid := Cell_Grid{80, 24, 2}
+	size := query_terminal_size()
+	if size.ok {
+		grid.cols, grid.rows = size.cols, size.rows
+		if size.xpixel > 0 && size.ypixel > 0 {
+			measured := (f32(size.ypixel) / f32(size.rows)) / (f32(size.xpixel) / f32(size.cols))
+			grid.aspect = clamp(measured, 1.2, 3.5)
+		}
+	}
+	return grid
+}
+
+// The protocol frames are written in and the buffers that encoding reuses.
+@(private)
+Terminal_Output :: struct {
+	protocol:    presenter.Term_Protocol,
+	wrap_tmux:   bool,
+	sync_output: bool,
+	use_shm:     bool,
+	image_sent:  bool,
+	shm:         presenter.Kitty_Shm,
+	sixel:       ^presenter.Sixel_State,
+	pres:        presenter.Presenter,
+	builder:     strings.Builder,
+}
+
+@(private)
+terminal_output_init :: proc(out: ^Terminal_Output) {
+	out.sixel = presenter.sixel_state_init()
+	out.builder = strings.builder_make()
+	out.pres = presenter.presenter_init()
+}
+
+@(private)
+terminal_output_destroy :: proc(out: ^Terminal_Output) {
+	presenter.presenter_destroy(&out.pres)
+	strings.builder_destroy(&out.builder)
+	presenter.sixel_state_destroy(out.sixel)
+	presenter.kitty_shm_destroy(&out.shm)
+}
+
+// Appends the frame to out.builder, falling back to cell glyphs when an image
+// cannot be encoded.
+@(private)
+encode_terminal_frame :: proc(
+	out: ^Terminal_Output,
+	frame: ^memory.Framebuffer,
+	grid: Cell_Grid,
+	glyphs: presenter.Glyph_Mode,
+	executor: ^tiled.Tile_Executor,
+	full_width, full_height: int,
+) {
+	if out.protocol == .Unicode {
+		presenter.encode_frame(
+			&out.pres,
+			frame,
+			grid.cols,
+			grid.rows,
+			grid.aspect,
+			glyphs,
+			&out.builder,
+			executor,
+			full_width,
+			full_height,
+		)
+	} else {
+		origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
+			full_width,
+			full_height,
+			grid.cols,
+			grid.rows,
+			grid.aspect,
+			1,
+			1,
+		)
+
+		encoded_image := false
+		switch out.protocol {
+		case .Kitty:
+			if out.use_shm {
+				if out.image_sent {
+					presenter.kitty_delete_frame(&out.builder, 1)
+				}
+				encoded_image = presenter.kitty_shm_encode_frame(
+					&out.builder,
+					&out.shm,
+					frame.color,
+					frame.width,
+					frame.height,
+					used_c,
+					used_r,
+					origin_c,
+					origin_r,
+				)
+
+				out.image_sent |= encoded_image
+				out.use_shm = encoded_image
+			}
+			if encoded_image {
+				break
+			}
+
+			png_bytes, png_ok := presenter.encode_fb_png(frame, frame.width, frame.height)
+			if png_ok {
+				if out.image_sent {
+					presenter.kitty_delete_frame(&out.builder, 1)
+				}
+
+				presenter.kitty_encode_frame(
+					&out.builder,
+					png_bytes[:],
+					1,
+					frame.width,
+					frame.height,
+					used_c,
+					used_r,
+					origin_c,
+					origin_r,
+				)
+
+				delete(png_bytes)
+				out.image_sent = true
+				encoded_image = true
+			}
+		case .ITerm2:
+			png_bytes, png_ok := presenter.encode_fb_png(frame, frame.width, frame.height)
+			if png_ok {
+				presenter.iterm2_encode_frame(
+					&out.builder,
+					png_bytes[:],
+					used_c,
+					used_r,
+					origin_c,
+					origin_r,
+				)
+
+				delete(png_bytes)
+				encoded_image = true
+			}
+		case .Sixel:
+			fmt.sbprintf(&out.builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
+			encoded_image = presenter.sixel_encode_frame(
+				&out.builder,
+				frame,
+				frame.width,
+				frame.height,
+				out.sixel,
+				executor,
+			)
+		case .Unicode:
+		}
+		if !encoded_image {
+			presenter.encode_frame(
+				&out.pres,
+				frame,
+				grid.cols,
+				grid.rows,
+				grid.aspect,
+				glyphs,
+				&out.builder,
+				executor,
+				full_width,
+				full_height,
+			)
+		}
+	}
+}
+
 run_terminal :: proc(
 	fb: ^memory.Framebuffer,
 	scene: ^App_Scene,
 	initial_camera: cam.FREE_LOOK_CAMERA,
-	frame_limit: int,
-	fps: int,
-	fixed_size: bool,
-	antialias: bool,
-	supersample: bool,
-	initial_glyphs: presenter.Glyph_Mode,
-	protocol_override: string,
+	options: Cli_Options,
 ) {
-	protocol: presenter.Term_Protocol = .Unicode
-	proto_forced := false
 	input_state := Terminal_Input_State {
 		camera  = initial_camera,
-		glyphs  = initial_glyphs,
+		glyphs  = options.glyphs,
 		dirty   = true,
 		running = true,
 	}
 
+	// Declared first so that leaving raw mode runs after the output is torn down.
+	output: Terminal_Output
 	raw_mode := terminal_raw_enter()
-	defer terminal_raw_leave(&raw_mode, protocol)
-	selected_protocol, selected_forced, sync_output, wrap_tmux := select_term_protocol(
-		protocol_override,
-	)
+	defer terminal_raw_leave(&raw_mode, output.protocol)
 
+	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(options.term_protocol)
+	fps := options.fps
 	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
-	protocol, proto_forced = selected_protocol, selected_forced
 	write_all_string(TERMINAL_ENTER)
 	if raw_mode.active {
 		write_all_string(TERMINAL_ENTER_MOUSE)
@@ -299,19 +468,19 @@ run_terminal :: proc(
 		}
 	}
 
-	use_shm :=
+	terminal_output_init(&output)
+	defer terminal_output_destroy(&output)
+
+	output.protocol, output.sync_output, output.wrap_tmux = protocol, sync_output, wrap_tmux
+	output.use_shm =
 		protocol == .Kitty &&
 		!wrap_tmux &&
 		raw_mode.active &&
 		cterm.is_terminal(os.stdin) &&
 		kitty_shm_supported()
 
-	shm: presenter.Kitty_Shm
-	defer presenter.kitty_shm_destroy(&shm)
-	sixel := presenter.sixel_state_init()
-	defer presenter.sixel_state_destroy(sixel)
-
 	// A sixel image is drawn pixel for pixel, so a smaller frame would shrink it.
+	fixed_size := options.fixed_size
 	scaler := render.resolution_scaler_init(fps, !fixed_size && protocol != .Sixel)
 	drawn_size: [2]int
 	lowest: [2]int
@@ -320,19 +489,11 @@ run_terminal :: proc(
 
 	drawn_supersampled := false
 	supersampled_frames := 0
-	image_sent := false
-	builder := strings.builder_make()
-	defer strings.builder_destroy(&builder)
-
-	pres := presenter.presenter_init()
-	defer presenter.presenter_destroy(&pres)
-
 	parser: presenter.Input_Parser
 	keys := make([dynamic]presenter.Key, 0, 32)
 	defer delete(keys)
 
-	cols, rows := -1, -1
-	cell_aspect: f32 = -1
+	grid := Cell_Grid{-1, -1, -1}
 	presented := 0
 	loop_start := time.tick_now()
 	rendered_at := loop_start
@@ -340,31 +501,20 @@ run_terminal :: proc(
 	for input_state.running {
 		// Nothing in temp storage survives an iteration.
 		defer free_all(context.temp_allocator)
-		if frame_limit > 0 && presented >= frame_limit {
+		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
 		}
 
 		frame_start := time.now()
-		if terminal_poll_input(&input_state, scene, &pres, &parser, &keys) {
+		if terminal_poll_input(&input_state, scene, &output.pres, &parser, &keys) {
 			break
 		}
 
-		size := query_terminal_size()
-		new_cols, new_rows := 80, 24
-		new_aspect: f32 = 2
-		if size.ok {
-			new_cols, new_rows = size.cols, size.rows
-			if size.xpixel > 0 && size.ypixel > 0 {
-				measured :=
-					(f32(size.ypixel) / f32(size.rows)) / (f32(size.xpixel) / f32(size.cols))
-				new_aspect = clamp(measured, 1.2, 3.5)
-			}
-		}
-
-		grid_changed := new_cols != cols || new_rows != rows
-		if grid_changed || new_aspect != cell_aspect {
-			cols, rows, cell_aspect = new_cols, new_rows, new_aspect
-			width, height := presenter.presenter_render_size(cols, rows, cell_aspect)
+		new_grid := query_cell_grid()
+		grid_changed := new_grid.cols != grid.cols || new_grid.rows != grid.rows
+		if grid_changed || new_grid.aspect != grid.aspect {
+			grid = new_grid
+			width, height := presenter.presenter_render_size(grid.cols, grid.rows, grid.aspect)
 			if width != fb.width || height != fb.height {
 				if resize_err := memory.framebuffer_resize(fb, width, height);
 				   resize_err != .None {
@@ -379,7 +529,7 @@ run_terminal :: proc(
 			input_state.dirty = true
 			scaler.sample_count = 0
 			if grid_changed {
-				presenter.presenter_reset(&pres)
+				presenter.presenter_reset(&output.pres)
 				write_all_string("\x1b[2J")
 			}
 		}
@@ -390,12 +540,13 @@ run_terminal :: proc(
 			time.tick_since(moved_at) >= render.RESOLUTION_STILL_DELAY
 		// Cells average several pixels each, which already smooths edges.
 		sharpen :=
-			supersample &&
+			options.supersample &&
 			protocol != .Unicode &&
 			fb.width * fb.height <= memory.SUPERSAMPLE_MAX_PIXELS
 
 		refine := still && (drawn_size != {fb.width, fb.height} || sharpen && !drawn_supersampled)
-		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 && !refine {
+		idle := !input_state.dirty && scene.anim_count == 0 && options.frame_limit == 0
+		if idle && !refine {
 			// Poll floor keeps an uncapped idle loop from spinning.
 			idle_interval := max(frame_interval, 4 * time.Millisecond)
 			elapsed := time.since(frame_start)
@@ -421,167 +572,43 @@ run_terminal :: proc(
 		}
 
 		drawn_supersampled = sharpen && still
-		if drawn_supersampled {
-			fit_err := memory.framebuffer_fit_samples(&samples_fb, width, height)
-			if fit_err != .None {
-				fmt.eprintln("raster-odin: supersampling failed:", fit_err)
-				break
-			}
-		}
-
-		target := &samples_fb if drawn_supersampled else &frame
-		if !render_app_scene(scene, target, input_state.camera) {
-			fmt.eprintln("raster-odin: render failed")
+		antialias := !options.no_antialias && output.protocol != .Unicode
+		camera := input_state.camera
+		if !draw_view(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias) {
 			break
 		}
 		if drawn_supersampled {
-			tiled.present_supersampled_tiled(&samples_fb, frame.color, scene.tile_renderer)
 			supersampled_frames += 1
-		} else {
-			tiled.present_tonemap_tiled(&frame, scene.tile_renderer)
-		}
-		if antialias && protocol != .Unicode && !drawn_supersampled {
-			pixels, antialias_ok := tiled.antialias_tiled(&frame, scene.tile_renderer)
-			if !antialias_ok {
-				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
-				break
-			}
-			frame.color = pixels
 		}
 
-		strings.builder_reset(&builder)
-		if sync_output {
-			strings.write_string(&builder, "\x1b[?2026h")
+		strings.builder_reset(&output.builder)
+		if output.sync_output {
+			strings.write_string(&output.builder, "\x1b[?2026h")
 		}
 
-		wrap_start := strings.builder_len(builder)
-		if protocol == .Unicode {
-			presenter.encode_frame(
-				&pres,
-				&frame,
-				cols,
-				rows,
-				cell_aspect,
-				input_state.glyphs,
-				&builder,
-				&scene.tile_renderer.state.executor,
-				fb.width,
-				fb.height,
-			)
-		} else {
-			origin_c, origin_r, used_c, used_r := presenter.presenter_fit(
-				fb.width,
-				fb.height,
-				cols,
-				rows,
-				cell_aspect,
-				1,
-				1,
-			)
-
-			encoded_image := false
-			switch protocol {
-			case .Kitty:
-				if use_shm {
-					if image_sent {
-						presenter.kitty_delete_frame(&builder, 1)
-					}
-					encoded_image = presenter.kitty_shm_encode_frame(
-						&builder,
-						&shm,
-						frame.color,
-						frame.width,
-						frame.height,
-						used_c,
-						used_r,
-						origin_c,
-						origin_r,
-					)
-
-					image_sent |= encoded_image
-					use_shm = encoded_image
-				}
-				if encoded_image {
-					break
-				}
-
-				png_bytes, png_ok := presenter.encode_fb_png(&frame, frame.width, frame.height)
-				if png_ok {
-					if image_sent {
-						presenter.kitty_delete_frame(&builder, 1)
-					}
-
-					presenter.kitty_encode_frame(
-						&builder,
-						png_bytes[:],
-						1,
-						frame.width,
-						frame.height,
-						used_c,
-						used_r,
-						origin_c,
-						origin_r,
-					)
-
-					delete(png_bytes)
-					image_sent = true
-					encoded_image = true
-				}
-			case .ITerm2:
-				png_bytes, png_ok := presenter.encode_fb_png(&frame, frame.width, frame.height)
-				if png_ok {
-					presenter.iterm2_encode_frame(
-						&builder,
-						png_bytes[:],
-						used_c,
-						used_r,
-						origin_c,
-						origin_r,
-					)
-
-					delete(png_bytes)
-					encoded_image = true
-				}
-			case .Sixel:
-				fmt.sbprintf(&builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
-				encoded_image = presenter.sixel_encode_frame(
-					&builder,
-					&frame,
-					frame.width,
-					frame.height,
-					sixel,
-					&scene.tile_renderer.state.executor,
-				)
-			case .Unicode:
-			}
-			if !encoded_image {
-				presenter.encode_frame(
-					&pres,
-					&frame,
-					cols,
-					rows,
-					cell_aspect,
-					input_state.glyphs,
-					&builder,
-					&scene.tile_renderer.state.executor,
-					fb.width,
-					fb.height,
-				)
-			}
-		}
+		wrap_start := strings.builder_len(output.builder)
+		encode_terminal_frame(
+			&output,
+			&frame,
+			grid,
+			input_state.glyphs,
+			&scene.tile_renderer.state.executor,
+			fb.width,
+			fb.height,
+		)
 		// Writing is left out of the cost: a slow terminal is not a slow frame.
 		if !still {
 			cost_ms := time.duration_milliseconds(time.tick_since(now))
 			render.resolution_scaler_record(&scaler, cost_ms)
 		}
-		if wrap_tmux {
-			presenter.tmux_wrap(&builder, wrap_start)
+		if output.wrap_tmux {
+			presenter.tmux_wrap(&output.builder, wrap_start)
 		}
-		if sync_output {
-			strings.write_string(&builder, "\x1b[?2026l")
+		if output.sync_output {
+			strings.write_string(&output.builder, "\x1b[?2026l")
 		}
-		if strings.builder_len(builder) > 0 {
-			write_all_string(strings.to_string(builder))
+		if strings.builder_len(output.builder) > 0 {
+			write_all_string(strings.to_string(output.builder))
 		}
 
 		presented += 1
@@ -600,7 +627,7 @@ run_terminal :: proc(
 		lowest.x,
 		lowest.y,
 	)
-	if supersample {
+	if options.supersample {
 		fmt.eprintfln("raster-odin: %d frames supersampled", supersampled_frames)
 	}
 }

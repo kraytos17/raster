@@ -252,142 +252,36 @@ parse_cli_args :: proc(args: []string) -> (Cli_Options, bool) {
 	return options, true
 }
 
+// Everything the app loads before drawing, for either scene kind.
 @(private)
-load_gltf_scene :: proc(
-	options: Cli_Options,
-	submeshes: ^[dynamic]gltf.Submesh,
-	authored_cam: ^gltf.Authored_Camera,
-	lights: ^[dynamic]gltf.Light,
-	variant_names: ^[dynamic]string,
-	white: ^texture.Texture2D,
-	tile_renderer: ^tiled.Tile_Renderer,
-	camera: ^cam.FREE_LOOK_CAMERA,
-) -> (
-	variant_index: int,
-	ok: bool,
-) {
-	variant_index = -1
-	loaded_subs, load_err := gltf.load(
-		options.gltf_path,
-		authored_camera = authored_cam,
-		lights = lights,
-		variant_names = variant_names,
-	)
-	if load_err != .None {
-		fmt.eprintln(
-			fmt.tprintf("raster-odin: could not load %s: %v", options.gltf_path, load_err),
-		)
-		return -1, false
-	}
-	if options.variant_arg != "" {
-		resolved_index, resolve_result := resolve_variant_arg(
-			options.variant_arg,
-			variant_names[:],
-		)
-		switch resolve_result {
-		case .Index_Out_Of_Range:
-			fmt.eprintln(
-				fmt.tprintf("raster-odin: variant index out of range: %s", options.variant_arg),
-			)
-			return -1, false
-		case .Unknown_Name:
-			fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", options.variant_arg))
-			return -1, false
-		case .Ok:
-			variant_index = resolved_index
-		}
-	}
-
-	submeshes^ = loaded_subs
-	white_tex, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
-	if white_err != .None {
-		fmt.eprintln("raster-odin: texture setup failed:", white_err)
-		return -1, false
-	}
-
-	white^ = white_tex
-	if !render.gltf_scene_shadows(tile_renderer, submeshes, lights[:], !options.hard_shadows) {
-		fmt.eprintln("raster-odin: shadow map setup failed")
-		return -1, false
-	}
-	if authored_cam.fov_y > 0 {
-		camera^ = cam.free_look_camera_from_forward(
-			authored_cam.position,
-			authored_cam.forward,
-			authored_cam.fov_y,
-			authored_cam.near,
-			authored_cam.far,
-		)
-	} else {
-		camera^ = render.gltf_scene_framed_camera(
-			submeshes,
-			f32(options.width) / f32(options.height),
-		)
-	}
-	return variant_index, true
+App_Assets :: struct {
+	mesh:            assets.Mesh,
+	submeshes:       [dynamic]gltf.Submesh,
+	authored_cam:    gltf.Authored_Camera,
+	lights:          [dynamic]gltf.Light,
+	variant_names:   [dynamic]string,
+	variant_index:   int,
+	tex:             texture.Texture2D,
+	white:           texture.Texture2D,
+	environment:     assets.Ibl_Environment,
+	has_environment: bool,
 }
 
-main :: proc() {
-	options, args_ok := parse_cli_args(os.args[1:])
-	if !args_ok {
-		return
-	}
-
-	mesh: assets.Mesh
-	submeshes: [dynamic]gltf.Submesh
-	authored_cam: gltf.Authored_Camera
-	lights: [dynamic]gltf.Light
-	defer delete(lights)
-
-	variant_names: [dynamic]string
-	defer {
-		for name in variant_names {
-			delete(name)
-		}
-		delete(variant_names)
-	}
-
-	variant_index := -1
-	tex: texture.Texture2D
-	white: texture.Texture2D
-	image_pixels: []u32
-	environment: assets.Ibl_Environment
-	has_environment := false
-	defer if has_environment {
-		assets.ibl_environment_destroy(&environment)
-	}
-
-	tile_renderer: tiled.Tile_Renderer
-	camera := cam.FREE_LOOK_CAMERA {
-		position = {0.1, -0.2, 3.5},
-		yaw      = 0.07,
-		pitch    = 0.03,
-	}
-	if !tiled.tile_renderer_init(&tile_renderer, 0) {
-		fmt.eprintln("raster-odin: tile renderer setup failed")
-		return
-	}
-
-	defer tiled.tile_renderer_destroy(&tile_renderer)
+// Loads the glTF scene of `options`, or the default OBJ scene. On failure the
+// message is printed and `loaded` holds what app_assets_destroy frees.
+@(private)
+load_app_assets :: proc(
+	options: Cli_Options,
+	loaded: ^App_Assets,
+	renderer: ^tiled.Tile_Renderer,
+	camera: ^cam.FREE_LOOK_CAMERA,
+) -> bool {
+	loaded.variant_index = -1
 	if options.gltf_path != "" {
-		loaded_variant_index, load_ok := load_gltf_scene(
-			options,
-			&submeshes,
-			&authored_cam,
-			&lights,
-			&variant_names,
-			&white,
-			&tile_renderer,
-			&camera,
-		)
-		if !load_ok {
-			return
-		}
-
-		variant_index = loaded_variant_index
-		loaded_environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
+		load_gltf_scene(options, loaded, renderer, camera) or_return
+		environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
 		if environment_err == .None {
-			environment, has_environment = loaded_environment, true
+			loaded.environment, loaded.has_environment = environment, true
 		} else {
 			fmt.eprintfln(
 				"raster-odin: environment lighting off, could not load %s: %v",
@@ -395,88 +289,169 @@ main :: proc() {
 				environment_err,
 			)
 		}
+		return true
+	}
+
+	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
+	if mesh_err != .None {
+		fmt.eprintln("raster-odin: could not load assets/models/clipping_sphere.obj:", mesh_err)
+		return false
+	}
+
+	loaded.mesh = mesh
+	image, tga_err := assets.load_tga("assets/textures/pbr_base.tga")
+	if tga_err != .None {
+		fmt.eprintln("raster-odin: could not load assets/textures/pbr_base.tga:", tga_err)
+		return false
+	}
+
+	defer delete(image.pixels)
+	tex, tex_err := texture.init(image.width, image.height, image.pixels, .Tiled_4x4, .Srgb)
+	if tex_err != .None {
+		fmt.eprintln("raster-odin: texture setup failed:", tex_err)
+		return false
+	}
+
+	loaded.tex = tex
+	if !render.obj_scene_prepare(renderer, &loaded.mesh, !options.hard_shadows) {
+		fmt.eprintln("raster-odin: shadow map setup failed")
+		return false
+	}
+	return true
+}
+
+@(private)
+app_assets_destroy :: proc(loaded: ^App_Assets) {
+	gltf.destroy_submeshes(&loaded.submeshes)
+	assets.mesh_destroy(&loaded.mesh)
+	texture.destroy(&loaded.tex)
+	texture.destroy(&loaded.white)
+	if loaded.has_environment {
+		assets.ibl_environment_destroy(&loaded.environment)
+	}
+	for name in loaded.variant_names {
+		delete(name)
+	}
+
+	delete(loaded.variant_names)
+	delete(loaded.lights)
+}
+
+// Draws one frame into `frame`: through `samples` when supersampling, else
+// tonemapped and optionally anti-aliased, which replaces frame.color. Prints
+// why it failed.
+@(private)
+draw_view :: proc(
+	scene: ^App_Scene,
+	frame, samples: ^memory.Framebuffer,
+	camera: cam.FREE_LOOK_CAMERA,
+	supersample, antialias: bool,
+) -> bool {
+	if supersample {
+		fit_err := memory.framebuffer_fit_samples(samples, frame.width, frame.height)
+		if fit_err != .None {
+			fmt.eprintln("raster-odin: supersampling failed:", fit_err)
+			return false
+		}
+	}
+	if !render_app_scene(scene, samples if supersample else frame, camera) {
+		fmt.eprintln("raster-odin: render failed")
+		return false
+	}
+	if supersample {
+		tiled.present_supersampled_tiled(samples, frame.color, scene.tile_renderer)
 	} else {
-		loaded_mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
-		if mesh_err != .None {
+		tiled.present_tonemap_tiled(frame, scene.tile_renderer)
+	}
+	if antialias && !supersample {
+		pixels, ok := tiled.antialias_tiled(frame, scene.tile_renderer)
+		if !ok {
+			fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
+			return false
+		}
+		frame.color = pixels
+	}
+	return true
+}
+
+@(private)
+load_gltf_scene :: proc(
+	options: Cli_Options,
+	loaded: ^App_Assets,
+	renderer: ^tiled.Tile_Renderer,
+	camera: ^cam.FREE_LOOK_CAMERA,
+) -> bool {
+	submeshes, load_err := gltf.load(
+		options.gltf_path,
+		authored_camera = &loaded.authored_cam,
+		lights = &loaded.lights,
+		variant_names = &loaded.variant_names,
+	)
+	if load_err != .None {
+		fmt.eprintln(
+			fmt.tprintf("raster-odin: could not load %s: %v", options.gltf_path, load_err),
+		)
+		return false
+	}
+
+	loaded.submeshes = submeshes
+	if options.variant_arg != "" {
+		resolved_index, resolve_result := resolve_variant_arg(
+			options.variant_arg,
+			loaded.variant_names[:],
+		)
+		switch resolve_result {
+		case .Index_Out_Of_Range:
 			fmt.eprintln(
-				"raster-odin: could not load assets/models/clipping_sphere.obj:",
-				mesh_err,
+				fmt.tprintf("raster-odin: variant index out of range: %s", options.variant_arg),
 			)
-			return
+			return false
+		case .Unknown_Name:
+			fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", options.variant_arg))
+			return false
+		case .Ok:
+			loaded.variant_index = resolved_index
 		}
+	}
 
-		mesh = loaded_mesh
-		image, tga_err := assets.load_tga("assets/textures/pbr_base.tga")
-		if tga_err != .None {
-			fmt.eprintln("raster-odin: could not load assets/textures/pbr_base.tga:", tga_err)
-			return
-		}
+	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	if white_err != .None {
+		fmt.eprintln("raster-odin: texture setup failed:", white_err)
+		return false
+	}
 
-		image_pixels = image.pixels
-		loaded_tex, tex_err := texture.init(
-			image.width,
-			image.height,
-			image.pixels,
-			.Tiled_4x4,
-			.Srgb,
+	loaded.white = white
+	soft := !options.hard_shadows
+	if !render.gltf_scene_shadows(renderer, &loaded.submeshes, loaded.lights[:], soft) {
+		fmt.eprintln("raster-odin: shadow map setup failed")
+		return false
+	}
+	if loaded.authored_cam.fov_y > 0 {
+		camera^ = cam.free_look_camera_from_forward(
+			loaded.authored_cam.position,
+			loaded.authored_cam.forward,
+			loaded.authored_cam.fov_y,
+			loaded.authored_cam.near,
+			loaded.authored_cam.far,
 		)
-		if tex_err != .None {
-			fmt.eprintln("raster-odin: texture setup failed:", tex_err)
-			return
-		}
-
-		tex = loaded_tex
-		if !render.obj_scene_prepare(&tile_renderer, &mesh, !options.hard_shadows) {
-			fmt.eprintln("raster-odin: shadow map setup failed")
-			return
-		}
-	}
-	defer if options.gltf_path != "" {
-		gltf.destroy_submeshes(&submeshes)
-	}
-	defer if options.gltf_path == "" {
-		assets.mesh_destroy(&mesh)
-		texture.destroy(&tex)
-	}
-	defer if options.gltf_path != "" {
-		texture.destroy(&white)
-	}
-
-	defer delete(image_pixels)
-	fb, fb_err := memory.framebuffer_init_ex(options.width, options.height, true)
-	if fb_err != .None {
-		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
-		return
-	}
-
-	defer memory.framebuffer_destroy(&fb)
-	scene := App_Scene {
-		mesh          = &mesh,
-		tex           = &tex,
-		submeshes     = &submeshes,
-		white         = &white,
-		tile_renderer = &tile_renderer,
-		environment   = &environment if has_environment else nil,
-		soft_shadows  = !options.hard_shadows,
-		use_gltf      = options.gltf_path != "",
-		lights        = lights,
-		variant_index = variant_index,
-	}
-	if options.term_mode {
-		run_terminal(
-			&fb,
-			&scene,
-			camera,
-			options.frame_limit,
-			options.fps,
-			options.fixed_size,
-			!options.no_antialias,
-			options.supersample,
-			options.glyphs,
-			options.term_protocol,
+	} else {
+		camera^ = render.gltf_scene_framed_camera(
+			&loaded.submeshes,
+			f32(options.width) / f32(options.height),
 		)
-		return
 	}
+	return true
+}
+
+// The SDL window: free-look input, adaptive resolution and presentation.
+@(private)
+run_window :: proc(
+	fb: ^memory.Framebuffer,
+	scene: ^App_Scene,
+	initial_camera: cam.FREE_LOOK_CAMERA,
+	options: Cli_Options,
+) {
+	camera := initial_camera
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
 		return
@@ -582,7 +557,7 @@ main :: proc() {
 		if sdl3.GetWindowSizeInPixels(window, &window_width, &window_height) &&
 		   min(window_width, window_height) > 0 &&
 		   (int(window_width) != fb.width || int(window_height) != fb.height) {
-			resize_err := memory.framebuffer_resize(&fb, int(window_width), int(window_height))
+			resize_err := memory.framebuffer_resize(fb, int(window_width), int(window_height))
 			if resize_err != .None {
 				fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
 				return
@@ -595,7 +570,7 @@ main :: proc() {
 
 		still := scene.anim_count == 0 && now - moved_ns >= u64(render.RESOLUTION_STILL_DELAY)
 		width, height := render.resolution_scaler_extent(&scaler, fb.width, fb.height, still)
-		frame := memory.framebuffer_view(&fb, width, height)
+		frame := memory.framebuffer_view(fb, width, height)
 		if width * height < lowest.x * lowest.y {
 			lowest = {width, height}
 		}
@@ -613,33 +588,14 @@ main :: proc() {
 
 		supersample :=
 			options.supersample && still && width * height <= memory.SUPERSAMPLE_MAX_PIXELS
-		if supersample {
-			fit_err := memory.framebuffer_fit_samples(&samples_fb, width, height)
-			if fit_err != .None {
-				fmt.eprintln("raster-odin: supersampling failed:", fit_err)
-				return
-			}
-		}
-
 		// Presenting is left out of the cost: it can block on the display.
 		draw_start := sdl3.GetTicksNS()
-		if !render_app_scene(&scene, &samples_fb if supersample else &frame, camera) {
-			fmt.eprintln("raster-odin: render failed")
+		antialias := !options.no_antialias
+		if !draw_view(scene, &frame, &samples_fb, camera, supersample, antialias) {
 			return
 		}
 		if supersample {
-			tiled.present_supersampled_tiled(&samples_fb, frame.color, &tile_renderer)
 			supersampled_frames += 1
-		} else {
-			tiled.present_tonemap_tiled(&frame, &tile_renderer)
-		}
-		if !supersample && !options.no_antialias {
-			pixels, antialias_ok := tiled.antialias_tiled(&frame, &tile_renderer)
-			if !antialias_ok {
-				fmt.eprintln("raster-odin: anti-aliasing failed: out of memory")
-				return
-			}
-			frame.color = pixels
 		}
 
 		sdl3.UpdateTexture(target, nil, raw_data(frame.color), i32(width * 4))
@@ -674,4 +630,55 @@ main :: proc() {
 	if options.supersample {
 		fmt.printfln("raster-odin: %d frames supersampled", supersampled_frames)
 	}
+}
+
+main :: proc() {
+	options, args_ok := parse_cli_args(os.args[1:])
+	if !args_ok {
+		return
+	}
+
+	loaded: App_Assets
+	defer app_assets_destroy(&loaded)
+
+	tile_renderer: tiled.Tile_Renderer
+	camera := cam.FREE_LOOK_CAMERA {
+		position = {0.1, -0.2, 3.5},
+		yaw      = 0.07,
+		pitch    = 0.03,
+	}
+	if !tiled.tile_renderer_init(&tile_renderer, 0) {
+		fmt.eprintln("raster-odin: tile renderer setup failed")
+		return
+	}
+
+	defer tiled.tile_renderer_destroy(&tile_renderer)
+	if !load_app_assets(options, &loaded, &tile_renderer, &camera) {
+		return
+	}
+
+	fb, fb_err := memory.framebuffer_init_ex(options.width, options.height, true)
+	if fb_err != .None {
+		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
+		return
+	}
+
+	defer memory.framebuffer_destroy(&fb)
+	scene := App_Scene {
+		mesh          = &loaded.mesh,
+		tex           = &loaded.tex,
+		submeshes     = &loaded.submeshes,
+		white         = &loaded.white,
+		tile_renderer = &tile_renderer,
+		environment   = &loaded.environment if loaded.has_environment else nil,
+		soft_shadows  = !options.hard_shadows,
+		use_gltf      = options.gltf_path != "",
+		lights        = loaded.lights,
+		variant_index = loaded.variant_index,
+	}
+	if options.term_mode {
+		run_terminal(&fb, &scene, camera, options)
+		return
+	}
+	run_window(&fb, &scene, camera, options)
 }
