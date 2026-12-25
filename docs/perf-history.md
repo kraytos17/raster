@@ -825,3 +825,29 @@ Serial `pbr-profile` at 640x480, medians of 3 runs: `full` 28.30 to 25.27,
 
 No consistent gain from blending two attributes per 256-bit vector, or from
 skipping tangents for materials without a normal map.
+
+## Environment levels looked up in lanes, shadow sums reduced together
+
+Output-preserving. `718f63e` adds up the soft-shadow filters of a quad's four
+pixels together. `19be14d` keeps all levels of an environment map in one slice,
+loads the four level records of a quad as vectors, checks bounds once per
+lookup, and reads irradiance without mip selection. Medians of 11 alternating
+`bench frame` runs over both commits, with 8 workers and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 20.96 | 19.87 | 4.67 | 4.53 |
+| Duck | 5.70 | 5.32 | 1.39 | 1.33 |
+| Lantern | 8.35 | 7.77 | 1.81 | 1.75 |
+| Avocado | 16.72 | 15.61 | 3.52 | 3.24 |
+| BoomBox | 18.33 | 17.24 | 4.62 | 4.45 |
+| DamagedHelmet | 20.47 | 19.61 | 5.38 | 5.20 |
+| BrainStem | 16.75 | 16.19 | 8.11 | 8.09 |
+| VertexColorTest | 29.27 | 26.03 | 5.87 | 5.37 |
+
+CPU cycles of one worker at 1280x720, medians of 5: VertexColorTest -9.3%,
+DamagedHelmet -1.7%, BrainStem -3.7%.
+
+No gain from loading two neighbouring texels as one 256-bit row, clamping the
+coordinates once for both levels, `simd.floor` for the first texel, or applying
+the row weight after the depth comparison.
