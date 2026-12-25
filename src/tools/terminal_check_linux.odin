@@ -4,8 +4,8 @@ package main
 // Pty regression check of the terminal presenter. Runs ./bin/raster --terminal
 // in a real pty once per protocol (forced through RASTER_TERM_PROTOCOL) and
 // checks the protocol framing, that wheel and arrow storms never quit, that a
-// resize redraws, that idle frames emit nothing (or keep coming for an animated
-// model), and that a lone ESC quits and restores the terminal.
+// resize redraws, that idle frames of a still scene emit nothing, and that a
+// lone ESC quits and restores the terminal.
 
 import "core:bytes"
 import "core:c"
@@ -178,9 +178,12 @@ check_drawn :: proc(s: ^Session, output: []byte, cols, rows: int, what: string) 
 	case "iterm2":
 		image_start = "\x1b]1337;File="
 	}
-
 	if image_start != "" {
 		check(s, contains(output, image_start), "%s emits an image", what)
+		if s.protocol == "sixel" {
+			check(s, contains(output, ";2;"), "%s defines a palette", what)
+		}
+
 		no_glyphs := !contains(output, "▀") && !contains(output, "▘")
 		check(s, no_glyphs, "%s has no cell glyphs", what)
 		return
@@ -216,12 +219,14 @@ run_scenario :: proc(protocol, model: string, animated: bool, failures: ^int) {
 
 	os.set_env("RASTER_TERM_PROTOCOL", protocol)
 	defer os.unset_env("RASTER_TERM_PROTOCOL")
+	// spawn sets s.master whether or not it succeeds.
+	defer if s.master >= 0 {
+		posix.close(s.master)
+	}
 	if !spawn(&s, model) {
 		check(&s, false, "start %s in a pty", RASTER)
 		return
 	}
-
-	defer posix.close(s.master)
 	defer if alive(&s) {
 		posix.kill(s.pid, .SIGKILL)
 		posix.waitpid(s.pid, &s.status, {})
@@ -260,10 +265,10 @@ run_scenario :: proc(protocol, model: string, animated: bool, failures: ^int) {
 	check(&s, contains(resized, "\x1b[2J"), "resize clears the screen")
 	check_drawn(&s, resized, 80, 29, "resize")
 	check(&s, alive(&s), "alive after resize")
-	idle := drain(&s, time.Second)
-	if animated {
-		check(&s, len(idle) > 0, "animation keeps redrawing")
-	} else {
+	// An animation may or may not change any pixel, so only a still scene has
+	// a known idle output.
+	if !animated {
+		idle := drain(&s, time.Second)
 		check(&s, len(idle) == 0, "idle emits nothing (got %d bytes)", len(idle))
 	}
 

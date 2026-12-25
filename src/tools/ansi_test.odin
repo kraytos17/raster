@@ -5,6 +5,17 @@ import "core:testing"
 import "src:memory"
 import "src:presenter"
 
+// Out-of-range cursor positions land on the screen edges instead of producing
+// cells that cannot be drawn.
+@(test)
+test_decoder_clamps_cursor_positions :: proc(t: ^testing.T) {
+	screen := parse_ansi("\x1b[0;0H█\x1b[999999999;999999999H█")
+	defer screen_destroy(&screen)
+	testing.expect(t, [2]int{0, 0} in screen.cells)
+	testing.expect(t, [2]int{MAX_SCREEN_AXIS - 1, MAX_SCREEN_AXIS - 1} in screen.cells)
+	testing.expect_value(t, len(screen.cells), 2)
+}
+
 // What the presenter encodes must decode to the source pixels, in every glyph
 // mode. The frame has one framebuffer pixel per subpixel and two colors per
 // cell, so the encoding is lossless.

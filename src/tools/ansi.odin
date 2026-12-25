@@ -15,6 +15,15 @@ import "src:presenter"
 
 MAX_PNG_SCALE :: 64
 
+// Cursor positions are clamped to this many cells per axis, as a terminal
+// clamps them to its edge.
+@(private)
+MAX_SCREEN_AXIS :: 4096
+
+// Largest image ansi_to_png writes.
+@(private = "file")
+MAX_PNG_PIXELS :: 1 << 26
+
 @(private)
 Cell :: struct {
 	mask:    u8, // foreground subpixels
@@ -87,7 +96,9 @@ parse_ansi :: proc(text: string, allocator := context.allocator) -> (screen: Scr
 				row_text, _, col_text := strings.partition(params, ";")
 				r, r_ok := strconv.parse_int(row_text, 10)
 				c, c_ok := strconv.parse_int(col_text, 10)
-				row, col = r - 1, c - 1
+				// Positions count from 1, and 0 means 1.
+				row = clamp(r, 1, MAX_SCREEN_AXIS) - 1
+				col = clamp(c, 1, MAX_SCREEN_AXIS) - 1
 				if !r_ok || !c_ok {
 					row, col = 0, 0
 				}
@@ -96,6 +107,7 @@ parse_ansi :: proc(text: string, allocator := context.allocator) -> (screen: Scr
 					clear(&screen.cells)
 				}
 			}
+
 			i = end + 1
 			continue
 		}
@@ -187,6 +199,17 @@ ansi_to_png :: proc(input, output: string, scale: int) -> bool {
 	defer screen_destroy(&screen)
 	if screen.cols == 0 {
 		fmt.eprintfln("tools: no terminal cells in %s", input)
+		return false
+	}
+
+	area := screen.cols * 2 * scale * screen.rows * 4 * scale
+	if area > MAX_PNG_PIXELS {
+		fmt.eprintfln(
+			"tools: %dx%d cells at scale %d is too large for one image",
+			screen.cols,
+			screen.rows,
+			scale,
+		)
 		return false
 	}
 
