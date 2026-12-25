@@ -237,17 +237,26 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 
 // The derivatives of coordinates after apply_uv_transform; the offset drops out.
 @(private)
-transform_derivatives :: proc(
+transform_derivatives :: #force_inline proc(
 	d: tex.Quad_Derivatives,
 	t: pbr.Uv_Transform,
 ) -> tex.Quad_Derivatives {
 	// Zero scale means unset, as in apply_uv_transform.
+	unit := (t.scale.x == 1 && t.scale.y == 1) || (t.scale.x == 0 && t.scale.y == 0)
+	if t.rotation == 0 && unit {
+		return d
+	}
+	return turned_derivatives(d, t)
+}
+
+@(private = "file")
+turned_derivatives :: #force_no_inline proc(
+	d: tex.Quad_Derivatives,
+	t: pbr.Uv_Transform,
+) -> tex.Quad_Derivatives {
 	scale := t.scale
 	if scale.x == 0 && scale.y == 0 {
 		scale = {1, 1}
-	}
-	if t.rotation == 0 && scale.x == 1 && scale.y == 1 {
-		return d
 	}
 
 	c, s := math.cos(t.rotation), math.sin(t.rotation)
