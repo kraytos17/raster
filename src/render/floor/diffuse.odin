@@ -47,7 +47,7 @@ store_diffuse_quad :: proc(
 	ndotl :=
 		normal.x * simd.f32x4(sun.x) + normal.y * simd.f32x4(sun.y) + normal.z * simd.f32x4(sun.z)
 	if shader.soft_shadow != nil {
-		visibility := soft_shadow_visibility4(
+		visibility := soft_shadow_visibility_lanes(
 			shader.soft_shadow,
 			samples.light,
 			normal,
@@ -290,4 +290,13 @@ draw_floor_triangle_indexed :: proc(
 		draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2], stats)
 	}
 	return true
+}
+
+@(private = "file")
+unload4 :: #force_inline proc(v: [4]simd.f32x4) -> (lanes: [4]vmath.Vec4) {
+	x, y, z, w := simd.to_array(v.x), simd.to_array(v.y), simd.to_array(v.z), simd.to_array(v.w)
+	for lane in 0 ..< 4 {
+		lanes[lane] = {x[lane], y[lane], z[lane], w[lane]}
+	}
+	return lanes
 }

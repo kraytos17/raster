@@ -3,7 +3,6 @@ package tiled
 import "core:simd"
 import "src:memory"
 import "src:memory/texture"
-import "src:pbr"
 import "src:raster"
 import "src:render/floor"
 
@@ -101,17 +100,16 @@ shade_deferred_tile :: proc(
 	buffer: ^Deferred_Buffer,
 	pbr_shading: bool,
 ) {
-	base: pbr.Material
-	if pbr_shading {
-		base = floor.pbr_draw_material(shader)
-	}
+	batch: floor.Pbr_Batch = ---
+	floor.pbr_batch_init(&batch, fb, shader)
 	for won, index in buffer.won {
 		if won == {} {
 			continue
 		}
 
 		entry := &buffer.quads[index]
-		samples, added: floor.Quad_Samples = ---, ---
+		samples := floor.pbr_batch_samples(&batch)
+		added: floor.Quad_Samples = ---
 		group_uvs: [4][2]simd.f32x4 = ---
 		group_pixels: [4]u32
 		group_count := 0
@@ -122,12 +120,12 @@ shade_deferred_tile :: proc(
 
 			// The first triangle fills the whole quad, later ones replace their
 			// pixels. Lanes nobody won are shaded along but never stored.
-			target := &samples if group_count == 0 else &added
+			target := samples if group_count == 0 else &added
 			floor.interpolate_quad(target, entry.vertices[slot], entry.weights[slot])
 			uv := target.uv
 			if group_count != 0 {
 				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
-				merge_samples(&samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
+				merge_samples(samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
 			}
 			group := 0
 			for group < group_count && !same_uvs(group_uvs[group], uv) {
@@ -145,17 +143,9 @@ shade_deferred_tile :: proc(
 		for group in 0 ..< group_count {
 			derivatives := texture.quad_derivatives(group_uvs[group])
 			if pbr_shading {
-				floor.store_pbr_quad(
-					fb.color,
-					fb.hdr,
-					fb.width,
-					shader,
-					group_pixels[group],
-					quad_x,
-					quad_y,
-					&samples,
-					derivatives,
-					&base,
+				floor.pbr_batch_add(
+					&batch,
+					{samples, derivatives, group_pixels[group], quad_x, quad_y},
 				)
 			} else {
 				floor.store_diffuse_quad(
@@ -166,12 +156,13 @@ shade_deferred_tile :: proc(
 					group_pixels[group],
 					quad_x,
 					quad_y,
-					&samples,
+					samples,
 					derivatives,
 				)
 			}
 		}
 	}
+	floor.pbr_batch_flush(&batch)
 	buffer.won = {}
 }
 

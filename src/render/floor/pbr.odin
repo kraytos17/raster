@@ -313,38 +313,68 @@ shade_pbr :: proc(
 	}
 }
 
+// Quads of one draw, collected so that two are shaded together. They are stored
+// in any order, so no pixel may be visible in more than one of them.
+Pbr_Batch :: struct {
+	fb:      ^memory.Framebuffer,
+	shader:  ^Shader,
+	base:    pbr.Material,
+	quads:   [2]Pbr_Quad,
+	count:   int,
+	samples: [2]Quad_Samples,
+}
+
+// Leaves the quads and samples unset, so a triangle costs no clearing.
+pbr_batch_init :: proc(batch: ^Pbr_Batch, fb: ^memory.Framebuffer, shader: ^Shader) {
+	batch.fb, batch.shader = fb, shader
+	batch.base = pbr_draw_material(shader)
+	batch.count = 0
+}
+
+// Room for the samples of the next quad, unused by a quad that still waits.
+pbr_batch_samples :: proc(batch: ^Pbr_Batch) -> ^Quad_Samples {
+	taken := batch.count == 1 && batch.quads[0].samples == &batch.samples[0]
+	return &batch.samples[1 if taken else 0]
+}
+
+// Adds a quad whose samples are in the room last given out. One such room can
+// serve several quads.
+pbr_batch_add :: proc(batch: ^Pbr_Batch, quad: Pbr_Quad) {
+	batch.quads[batch.count] = quad
+	batch.count += 1
+	if batch.count == len(batch.quads) {
+		pbr_batch_flush(batch)
+	}
+}
+
+// Shades what still waits. Call it after the last quad.
+pbr_batch_flush :: proc(batch: ^Pbr_Batch) {
+	if batch.count == 0 {
+		return
+	}
+	fb := batch.fb
+	quads := batch.quads[:batch.count]
+	store_pbr_quads(fb.color, fb.hdr, fb.width, batch.shader, &batch.base, quads)
+	batch.count = 0
+}
+
 // Rasterizer user context for one PBR triangle's quads.
 @(private = "file")
 Pbr_Draw_Context :: struct {
-	color:    []u32,
-	hdr:      []f32,
-	width:    int,
-	shader:   ^Shader,
-	base:     pbr.Material,
+	batch:    Pbr_Batch,
 	vertices: ^[3]raster.Clip_Vertex,
 }
 
 @(private = "file")
 draw_pbr_quad_emit :: proc(
-	user: ^Pbr_Draw_Context,
+	ctx: ^Pbr_Draw_Context,
 	quad_x, quad_y: int,
 	quad: ^raster.Quad_Barycentrics,
 ) {
-	ctx := user
-	samples: Quad_Samples = ---
-	interpolate_quad(&samples, ctx.vertices, quad.a)
-	store_pbr_quad(
-		ctx.color,
-		ctx.hdr,
-		ctx.width,
-		ctx.shader,
-		quad.visible_mask,
-		quad_x,
-		quad_y,
-		&samples,
-		texture.quad_derivatives(samples.uv),
-		&ctx.base,
-	)
+	samples := pbr_batch_samples(&ctx.batch)
+	interpolate_quad(samples, ctx.vertices, quad.a)
+	derivatives := texture.quad_derivatives(samples.uv)
+	pbr_batch_add(&ctx.batch, {samples, derivatives, quad.visible_mask, quad_x, quad_y})
 }
 
 // Rasterizes one prepared triangle with the PBR shader into the color and
@@ -356,14 +386,9 @@ rasterize_prepared_pbr :: proc(
 	region: raster.Raster_Region = raster.FULL_REGION,
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
-	ctx := Pbr_Draw_Context {
-		color    = fb.color,
-		hdr      = fb.hdr,
-		width    = fb.width,
-		shader   = shader,
-		base     = pbr_draw_material(shader),
-		vertices = &tri.vertices,
-	}
+	ctx: Pbr_Draw_Context = ---
+	pbr_batch_init(&ctx.batch, fb, shader)
+	ctx.vertices = &tri.vertices
 	raster.rasterize_triangle_quads(
 		Pbr_Draw_Context,
 		tri.setup,
@@ -375,6 +400,7 @@ rasterize_prepared_pbr :: proc(
 		region,
 		hiz,
 	)
+	pbr_batch_flush(&ctx.batch)
 }
 
 // Rasterizes one clipped triangle with the PBR shader into the color and

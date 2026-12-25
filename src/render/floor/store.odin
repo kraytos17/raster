@@ -336,12 +336,7 @@ gather_ibl_environment :: proc(
 			spec_v1[lane] = sv_arr[lane]
 		}
 
-		sampled_irradiance := texture.sample_environment_quad4(
-			&ibl.irradiance,
-			env_u,
-			env_v,
-			{},
-		)
+		sampled_irradiance := texture.sample_environment_base_quad4(&ibl.irradiance, env_u, env_v)
 
 		do_specular := shader.material.env_specular_scale != 0
 		spec_lods: [4]f32
@@ -542,38 +537,48 @@ store_pbr_pixel :: #force_inline proc(
 	}
 }
 
-// Textured PBR store for one 2x2 quad, in SIMD lanes where the material allows.
-store_pbr_quad :: proc(
+// One 2x2 quad to shade: bit i of `visible` is set if lane i shows.
+Pbr_Quad :: struct {
+	samples:     ^Quad_Samples,
+	derivatives: texture.Quad_Derivatives,
+	visible:     u32,
+	x, y:        int,
+}
+
+// Textured PBR store for one or two quads of a draw, in SIMD lanes where the
+// material allows. Two cost much less than twice one.
+@(private)
+store_pbr_quads :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	visible: u32,
-	quad_x, quad_y: int,
-	samples: ^Quad_Samples,
-	derivatives: texture.Quad_Derivatives,
 	base: ^pbr.Material,
+	quads: []Pbr_Quad,
 ) {
-	store := store_pbr_quad4 if pbr_core_eligible(shader, base) else store_pbr_quad_scalar
-	store(color, hdr, width, shader, visible, quad_x, quad_y, samples, derivatives, base)
+	if pbr_core_eligible(shader, base) {
+		store_pbr_quads8(color, hdr, width, shader, base, quads)
+		return
+	}
+	for &quad in quads {
+		store_pbr_quad_scalar(color, hdr, width, shader, base, &quad)
+	}
 }
 
 // Covers every material, one pixel at a time: base/MR/normal RGB gathers,
 // tangent-space perturb, per-lane resolve and shadow test, then IBL
 // (irradiance, per-lane-LOD specular, coat lobe) and shade. The reference for
-// store_pbr_quad4.
+// store_pbr_quads8.
 @(private)
 store_pbr_quad_scalar :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	visible: u32,
-	quad_x, quad_y: int,
-	samples: ^Quad_Samples,
-	derivatives: texture.Quad_Derivatives,
 	base: ^pbr.Material,
+	quad: ^Pbr_Quad,
 ) {
+	samples, derivatives := quad.samples, quad.derivatives
 	// Material textures usually share size and coordinates.
 	footprints: texture.Footprint_Cache
 	u, v := simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)
@@ -796,7 +801,7 @@ store_pbr_quad_scalar :: proc(
 	resolve_ctx := Pbr_Resolve_Ctx {
 		shader                = shader,
 		base                  = base,
-		visible               = visible,
+		visible               = quad.visible,
 		samples               = &pixels,
 		surf_normals          = surf_normals,
 		sampled_base          = sampled_base,
@@ -821,9 +826,9 @@ store_pbr_quad_scalar :: proc(
 		hdr,
 		width,
 		shader,
-		visible,
-		quad_x,
-		quad_y,
+		quad.visible,
+		quad.x,
+		quad.y,
 		&pixels,
 		surf_normals,
 		base,

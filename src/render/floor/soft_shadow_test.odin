@@ -152,7 +152,7 @@ test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
 			normals[lane] = normal
 			lanes.x[lane], lanes.y[lane], lanes.z[lane] = normal.x, normal.y, normal.z
 		}
-		got := soft_shadow_visibility4(
+		got := soft_shadow_visibility_lanes(
 			&shadow,
 			transmute([4]simd.f32x4)light,
 			{simd.from_array(lanes.x), simd.from_array(lanes.y), simd.from_array(lanes.z)},

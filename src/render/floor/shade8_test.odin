@@ -67,10 +67,10 @@ transform :: proc(r: ^Random) -> pbr.Uv_Transform {
 	return {offset = {unit(r), unit(r)}, rotation = unit(r) * 3, scale = {unit(r) + 0.5, 1}}
 }
 
-// Random draws over every feature the SIMD path supports must store exactly
-// what the scalar path stores.
+// Random draws of one or two quads over every feature the SIMD path supports
+// must store exactly what the scalar path stores.
 @(test)
-test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
+test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 	random := Random{0x9E3779B97F4A7C15}
 	r := &random
 	// Two sizes, a single texel and an anisotropic texture per colour space.
@@ -208,43 +208,52 @@ test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
 			}
 		}
 
-		pixels: [4]Pbr_Sample
-		corner := vmath.Vec2{unit(r), unit(r)}
-		for lane in 0 ..< 4 {
-			position := direction(r)
-			vertex := color(r)
-			pixels[lane] = {
-				uv       = corner + {f32(lane & 1), f32(lane >> 1)} * unit(r) * 0.3,
-				uv1      = {unit(r), unit(r)},
-				normal   = direction(r),
-				position = position,
-				light    = {position.x * 1.1, position.y, position.z * 0.5 + 0.5, 1},
-				tangent  = {unit(r) - 0.5, unit(r) - 0.5, unit(r) - 0.5, -1 if unit(r) < 0.5 else 1},
-				color    = {vertex.x, vertex.y, vertex.z, 1},
+		all_samples: [2]Quad_Samples
+		quads: [2]Pbr_Quad
+		for &quad, i in quads {
+			pixels: [4]Pbr_Sample
+			corner := vmath.Vec2{unit(r), unit(r)}
+			for lane in 0 ..< 4 {
+				position := direction(r)
+				vertex := color(r)
+				pixels[lane] = {
+					uv       = corner + {f32(lane & 1), f32(lane >> 1)} * unit(r) * 0.3,
+					uv1      = {unit(r), unit(r)},
+					normal   = direction(r),
+					position = position,
+					light    = {position.x * 1.1, position.y, position.z * 0.5 + 0.5, 1},
+					tangent  = {unit(r) - 0.5, unit(r) - 0.5, unit(r) - 0.5, -1 if unit(r) < 0.5 else 1},
+					color    = {vertex.x, vertex.y, vertex.z, 1},
+				}
+				// Grazing and head-on cases.
+				if draw % 7 == 0 {
+					pixels[lane].normal = shader.sun_direction
+					pixels[lane].position = shader.eye_position - shader.sun_direction
+				}
+				if draw % 5 == 0 && lane == 0 && shader.punctual_count > 0 {
+					pixels[lane].position = shader.punctual[0].position
+				}
 			}
-			// Grazing and head-on cases.
-			if draw % 7 == 0 {
-				pixels[lane].normal = shader.sun_direction
-				pixels[lane].position = shader.eye_position - shader.sun_direction
+			lanes: [QUAD_SAMPLE_COUNT][4]f32
+			for pixel, lane in transmute([4][QUAD_SAMPLE_COUNT]f32)pixels {
+				for value, attribute in pixel {
+					lanes[attribute][lane] = value
+				}
 			}
-			if draw % 5 == 0 && lane == 0 && shader.punctual_count > 0 {
-				pixels[lane].position = shader.punctual[0].position
+			all_samples[i] = transmute(Quad_Samples)lanes
+			quad = {
+				samples     = &all_samples[i],
+				derivatives = texture.quad_derivatives(all_samples[i].uv),
+				visible     = 15 if unit(r) < 0.3 else u32(unit(r) * 16),
+				x           = 2 * i,
 			}
 		}
-		lanes: [QUAD_SAMPLE_COUNT][4]f32
-		for pixel, lane in transmute([4][QUAD_SAMPLE_COUNT]f32)pixels {
-			for value, i in pixel {
-				lanes[i][lane] = value
-			}
-		}
-		samples := transmute(Quad_Samples)lanes
-		visible := u32(unit(r) * 16)
+		count := 1 if unit(r) < 0.3 else 2
 		base := pbr_draw_material(&shader)
 		testing.expect(t, pbr_core_eligible(&shader, &base), "material is eligible")
 
-		derivatives := texture.quad_derivatives(samples.uv)
-		before: [4]u32
-		hdr_before: [12]f32
+		before: [8]u32
+		hdr_before: [24]f32
 		for &pixel in before {
 			pixel = 0xFF000000 | u32(unit(r) * (1 << 24))
 		}
@@ -252,10 +261,11 @@ test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
 			channel = unit(r)
 		}
 		for use_hdr in ([]bool{false, true}) {
-			color, hdr := [2][4]u32{before, before}, [2][12]f32{hdr_before, hdr_before}
-			for store, i in ([2]type_of(store_pbr_quad4){store_pbr_quad4, store_pbr_quad_scalar}) {
-				plane := hdr[i][:] if use_hdr else nil
-				store(color[i][:], plane, 2, &shader, visible, 0, 0, &samples, derivatives, &base)
+			color, hdr := [2][8]u32{before, before}, [2][24]f32{hdr_before, hdr_before}
+			planes := [2][]f32{hdr[0][:], hdr[1][:]} if use_hdr else {}
+			store_pbr_quads8(color[0][:], planes[0], 4, &shader, &base, quads[:count])
+			for &quad in quads[:count] {
+				store_pbr_quad_scalar(color[1][:], planes[1], 4, &shader, &base, &quad)
 			}
 			if color[0] != color[1] || !slice.equal(hdr[0][:], hdr[1][:]) {
 				differing += 1

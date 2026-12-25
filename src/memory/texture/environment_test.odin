@@ -118,19 +118,42 @@ test_environment_lookup_stays_inside_the_map :: proc(t: ^testing.T) {
 	lods := [4]f32{0, 0.5, 1, 9}
 	u, v := [4]f32{0.1, 0.4, 0.9, 1}, [4]f32{0.7, 0.2, 0, 0.5}
 	quad := sample_environment_quad4(&environment, u, v, lods)
-	base := rgb4_lanes(
-		sample_environment_base4(&environment, simd.from_array(u), simd.from_array(v)),
+	// The same four and their mirror images, at the finest level.
+	wide_u, wide_v: [8]f32
+	for lane in 0 ..< 4 {
+		wide_u[lane], wide_v[lane] = u[lane], v[lane]
+		wide_u[lane + 4], wide_v[lane + 4] = 1 - u[lane], 1 - v[lane]
+	}
+	wide_lods := [8]f32{0, 0.5, 1, 9, 1.5, 1, 0, 0.3}
+	base := sample_environment_base8(
+		&environment,
+		simd.from_array(wide_u),
+		simd.from_array(wide_v),
 	)
+	mixed := sample_environment8(
+		&environment,
+		simd.from_array(wide_u),
+		simd.from_array(wide_v),
+		simd.from_array(wide_lods),
+	)
+	for lane in 0 ..< 8 {
+		for lookup in ([]struct {
+				colors: Rgb8,
+				lod:    f32,
+			}{{base, 0}, {mixed, wide_lods[lane]}}) {
+			got: vmath.Vec3
+			for channel, c in lookup.colors {
+				got[c] = simd.to_array(channel)[lane]
+			}
+			want := sample_environment(&environment, wide_u[lane], wide_v[lane], lookup.lod)
+			testing.expect_value(t, got, want)
+		}
+	}
 	for color, lane in quad {
 		testing.expect_value(
 			t,
 			color,
 			sample_environment(&environment, u[lane], v[lane], lods[lane]),
-		)
-		testing.expect_value(
-			t,
-			base[lane],
-			sample_environment(&environment, u[lane], v[lane], 0),
 		)
 	}
 }
