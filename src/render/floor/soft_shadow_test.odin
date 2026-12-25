@@ -113,6 +113,20 @@ reference_visibility :: proc(shadow: ^Soft_Shadow, clip: vmath.Vec4, normal: vma
 	return sum
 }
 
+// Where nothing is above the point, however it sits between the texels.
+@(test)
+test_soft_shadow_fully_lit_is_exactly_one :: proc(t: ^testing.T) {
+	depth := make([]f32, SOFT_SHADOW_SIZE * SOFT_SHADOW_SIZE)
+	defer delete(depth)
+	shadow := test_shadow(depth)
+	short := 0
+	for i in 0 ..< 1000 {
+		clip := vmath.Vec4{f32(i) * 0.000731, f32(i) * -0.000517, 0.5, 1}
+		short += 1 if soft_shadow_visibility(&shadow, clip, TOWARD, TOWARD) != 1 else 0
+	}
+	testing.expect_value(t, short, 0)
+}
+
 // Unrelated points in one quad each get the visibility they would get alone.
 @(test)
 test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {

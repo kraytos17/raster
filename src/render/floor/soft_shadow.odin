@@ -118,8 +118,10 @@ soft_shadow_visibility_lanes :: proc(
 		total = simd.shuffle(first, first, 0, 1, 2, 3) + simd.shuffle(first, first, 4, 5, 6, 7)
 	}
 	// The tent weights add up to RADIUS squared along each axis.
-	lit := simd.min(total / T(RADIUS * RADIUS * RADIUS * RADIUS), T(1))
-	return simd.to_array(lit + simd.from_array(outside))
+	share := total / T(RADIUS * RADIUS * RADIUS * RADIUS)
+	// The rounded weights of a fully lit point rarely add up to exactly 1.
+	share = simd.select(simd.lanes_gt(share, T(1 - 1.0 / (1 << 16))), T(1), share)
+	return simd.to_array(share + simd.from_array(outside))
 }
 
 // Sums of neighbouring lanes of `a` and `b`, in the order of vhaddps.
