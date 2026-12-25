@@ -35,7 +35,6 @@ prepare_depth_range :: proc(
 			position := mesh.positions[mesh.indices[triangle_index * 3 + corner]]
 			p[corner] = vmath.mul(mvp, vmath.Vec4{position.x, position.y, position.z, 1})
 		}
-
 		if raster.is_finite_vec4(p[0]) &&
 		   raster.is_finite_vec4(p[1]) &&
 		   raster.is_finite_vec4(p[2]) {
@@ -49,6 +48,7 @@ prepare_depth_range :: proc(
 				if p[0].w <= 0 || p[1].w <= 0 || p[2].w <= 0 {
 					return false
 				}
+
 				append_depth_triangle(p, width, height, out, double_sided)
 				continue
 			}
@@ -61,13 +61,7 @@ prepare_depth_range :: proc(
 		}
 		for i in 0 ..< fan.count {
 			t := &fan.triangles[i]
-			append_depth_triangle(
-				{t[0].pos, t[1].pos, t[2].pos},
-				width,
-				height,
-				out,
-				double_sided,
-			)
+			append_depth_triangle({t[0].pos, t[1].pos, t[2].pos}, width, height, out, double_sided)
 		}
 	}
 	return true
@@ -93,7 +87,6 @@ append_depth_triangle :: proc(
 			height,
 		)
 	}
-
 	if double_sided {
 		area :=
 			(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
@@ -104,6 +97,7 @@ append_depth_triangle :: proc(
 			reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
 		}
 	}
+
 	setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 	if setup_err == .None {
 		append(out, floor.Shadow_Triangle{setup = setup})
@@ -142,7 +136,6 @@ append_prepared :: proc(
 			height,
 		)
 	}
-
 	if winding == .Either {
 		area :=
 			(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
@@ -162,6 +155,7 @@ append_prepared :: proc(
 			winding == .Double_Sided,
 		)
 	}
+
 	setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
 	if setup_err == .None {
 		local.prepared_triangles += 1
@@ -194,7 +188,6 @@ prepare_thin_primitive :: proc(
 	a := floor.shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[index * 3]))
 	b := floor.shade_source_vertex(Ctx, vertex_fn, user, mesh, int(mesh.indices[index * 3 + 1]))
 	local.source_triangles += 1
-
 	// The pixel direction from a to b, scaled by both w so that it holds for an
 	// endpoint behind the eye.
 	dx := (b.pos.x * a.pos.w - a.pos.x * b.pos.w) * f32(width)
@@ -218,7 +211,6 @@ prepare_thin_primitive :: proc(
 			vertex.pos.y += y if corner >= 2 else -y
 		}
 	}
-
 	for half in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
 		fan: raster.Clip_Fan = ---
 		err := raster.clip_triangle_into(
@@ -280,6 +272,7 @@ prepare_mesh_range_tracked :: proc(
 			}
 			continue
 		}
+
 		fan: raster.Clip_Fan = ---
 		ok := floor.clip_source_triangle(
 			Ctx,
@@ -294,16 +287,10 @@ prepare_mesh_range_tracked :: proc(
 		if !ok {
 			return false
 		}
+
 		winding: Winding = .Double_Sided if double_sided else .Front_Only
 		for clipped_index in 0 ..< fan.count {
-			append_prepared(
-				fan.triangles[clipped_index],
-				width,
-				height,
-				winding,
-				prepared,
-				local,
-			)
+			append_prepared(fan.triangles[clipped_index], width, height, winding, prepared, local)
 		}
 	}
 	return true

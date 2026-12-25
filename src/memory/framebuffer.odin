@@ -295,8 +295,10 @@ framebuffer_clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 
 @(private = "file")
 F32x8 :: #simd[8]f32
+
 @(private = "file")
 U32x8 :: #simd[8]u32
+
 @(private = "file")
 U32x4 :: #simd[4]u32
 
@@ -331,6 +333,7 @@ pack_display_lanes :: #force_inline proc(a, b, c: F32x8) -> U32x8 {
 	encode :: #force_inline proc(v: F32x8) -> U32x8 {
 		return U32x8((#simd[8]i32)(texture.encode_srgb_lanes(tonemap_lanes(v))))
 	}
+
 	return(
 		U32x8(0xFF000000) |
 		simd.shl(encode(red), U32x8(16)) |
@@ -382,6 +385,7 @@ present_tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 		for k in 0 ..< 3 {
 			lanes[k] = transmute(F32x8)input[k]
 		}
+
 		pixels := pack_display_lanes(lanes[0], lanes[1], lanes[2])
 		intrinsics.unaligned_store((^U32x8)(raw_data(fb.color[i:][:8])), pixels)
 	}
@@ -450,6 +454,7 @@ present_supersampled_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: 
 					tonemap_lanes(intrinsics.unaligned_load((^F32x8)(&upper[k * 8]))) +
 					tonemap_lanes(intrinsics.unaligned_load((^F32x8)(&lower[k * 8])))
 			}
+
 			red, green, blue := gather_channels(sums[0], sums[1], sums[2])
 			pixels :=
 				U32x4(0xFF000000) |
@@ -470,6 +475,7 @@ present_supersampled_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: 
 					F32x8{lower[0], lower[1], lower[2], lower[3], lower[4], lower[5], 0, 0},
 				),
 			)
+
 			mean: [3]f32
 			for c in 0 ..< 3 {
 				mean[c] = ((a[c] + b[c]) + (a[c + 3] + b[c + 3])) * 0.25

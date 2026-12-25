@@ -92,8 +92,8 @@ tmux_wrap :: proc(builder: ^strings.Builder, start: int) {
 	prefix_str := strings.clone(full[:start], context.temp_allocator)
 	segment := strings.clone(full[start:], context.temp_allocator)
 	wrapped := make([dynamic]byte, 0, len(segment) * 2 + 16, context.temp_allocator)
-
 	defer delete(wrapped)
+
 	apc_prefix := "\x1bPtmux;"
 	append(&wrapped, ..transmute([]byte)apc_prefix)
 	for byte in transmute([]byte)segment {

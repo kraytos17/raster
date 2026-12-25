@@ -51,15 +51,17 @@ run_scene_layout :: proc(
 	if tex_err != .None {
 		bench_fail("scene texture build failed")
 	}
-	defer tex.destroy(&texture)
 
+	defer tex.destroy(&texture)
 	cam := camera.FREE_LOOK_CAMERA {
 		position = {0, 0, 3},
 	}
+
 	fb, fb_err := memory.framebuffer_init(width, height)
 	if fb_err != .None {
 		bench_fail("scene framebuffer build failed")
 	}
+
 	defer memory.framebuffer_destroy(&fb)
 	shadow := floor.shadow_map_init()
 	defer floor.shadow_map_destroy(&shadow)
@@ -81,6 +83,7 @@ run_scene_layout :: proc(
 			bench_fail("scene benchmark warmup render failed")
 		}
 	}
+
 	times := make([]f64, 3, context.temp_allocator)
 	for i in 0 ..< 3 {
 		start := time.now()
@@ -89,6 +92,7 @@ run_scene_layout :: proc(
 		}
 		times[i] = time.duration_milliseconds(time.since(start))
 	}
+
 	slice.sort(times)
 	median := times[len(times) / 2]
 	fmt.printf(
@@ -104,15 +108,13 @@ run_scene_layout :: proc(
 
 run_scene :: proc(args: []string) {
 	filter := "" if len(args) < 1 else args[0]
-
 	mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 	if mesh_err != .None {
 		bench_fail("could not load bundled clipping sphere OBJ")
 	}
+
 	defer assets.mesh_destroy(&mesh)
-
 	checker := make_checker_4k(context.temp_allocator)
-
 	row_major_ms, tiled_ms, morton_ms := -1.0, -1.0, -1.0
 	if filter == "" || filter == "row-major" {
 		row_major_ms = run_scene_layout("layout_right scene", .Row_Major, checker, &mesh, 640, 480)
@@ -156,12 +158,14 @@ run_thread_scaling :: proc(
 	if fb_err != .None {
 		bench_fail("thread scaling framebuffer build failed")
 	}
+
 	defer memory.framebuffer_destroy(&fb)
 	for _ in 0 ..< warmups {
 		if !serial_render(&fb, mesh, texture, cam) {
 			bench_fail("serial render failed")
 		}
 	}
+
 	times := make([]f64, measured, context.temp_allocator)
 	for i in 0 ..< measured {
 		start := time.now()
@@ -170,6 +174,7 @@ run_thread_scaling :: proc(
 		}
 		times[i] = time.duration_milliseconds(time.since(start))
 	}
+
 	slice.sort(times)
 	serial_median := times[len(times) / 2]
 	fmt.printf(
@@ -209,16 +214,7 @@ run_thread_scaling :: proc(
 			cam: camera.FREE_LOOK_CAMERA,
 			renderer: ^tiled.Tile_Renderer,
 		) -> bool {
-			return tiled.scene_tiled(
-				fb,
-				mesh,
-				textures,
-				{},
-				cam,
-				&renderer.state,
-				true,
-				.Diffuse,
-			)
+			return tiled.scene_tiled(fb, mesh, textures, {}, cam, &renderer.state, true, .Diffuse)
 		}
 		for _ in 0 ..< warmups {
 			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {

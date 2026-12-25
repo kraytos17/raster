@@ -135,11 +135,7 @@ test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 			quad := sample_trilinear_quad4_lod(&tex, u, v, 0)
 			rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
 			for lane in 0 ..< 4 {
-				testing.expect_value(
-					t,
-					quad[lane],
-					sample_trilinear(&tex, u[lane], v[lane], 0),
-				)
+				testing.expect_value(t, quad[lane], sample_trilinear(&tex, u[lane], v[lane], 0))
 				ref := sample_trilinear_linear(&tex, u[lane], v[lane], 0)
 				testing.expectf(
 					t,
@@ -164,11 +160,7 @@ test_mag_nearest_overrides_bilinear :: proc(t: ^testing.T) {
 	defer destroy(&tex)
 
 	tex.mag_filter = .Nearest
-	testing.expect_value(
-		t,
-		sample_trilinear(&tex, 0.5, 0.5, 0),
-		nearest_texel(&tex, 0.5, 0.5, 0),
-	)
+	testing.expect_value(t, sample_trilinear(&tex, 0.5, 0.5, 0), nearest_texel(&tex, 0.5, 0.5, 0))
 
 	tex.mag_filter = .Linear
 	testing.expect_value(t, sample_trilinear(&tex, 0.5, 0.5, 0), u32(0xFF808080))
@@ -227,16 +219,8 @@ test_filter_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
 		quad := sample_trilinear_quad4_lod(&tex, u, v, 0)
 		rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
 		for lane in 0 ..< 4 {
-			testing.expect_value(
-				t,
-				quad[lane],
-				sample_trilinear(&tex, u[lane], v[lane], 0),
-			)
-			testing.expect_value(
-				t,
-				rgb[lane],
-				sample_trilinear_rgb(&tex, u[lane], v[lane], 0),
-			)
+			testing.expect_value(t, quad[lane], sample_trilinear(&tex, u[lane], v[lane], 0))
+			testing.expect_value(t, rgb[lane], sample_trilinear_rgb(&tex, u[lane], v[lane], 0))
 		}
 	}
 }
@@ -441,7 +425,8 @@ test_init_mip_levels_match_reference :: proc(t: ^testing.T) {
 		pixels := make([]u32, width * height)
 		defer delete(pixels)
 		for &pixel, i in pixels {
-			pixel = u32(i * 2654435761 >> 24) << 24 |
+			pixel =
+				u32(i * 2654435761 >> 24) << 24 |
 				u32(i * 40503 + 11 & 0xFF) << 16 |
 				u32(i * 97 + 5 & 0xFF) << 8 |
 				u32(i * 13 + 3 & 0xFF)
@@ -478,7 +463,17 @@ test_init_mip_levels_match_reference :: proc(t: ^testing.T) {
 					for got, i in tex.levels[level].texels {
 						differing += 1 if got != expected[i] else 0
 					}
-					testing.expectf(t, differing == 0, "%dx%d %v srgb=%v level %d differing %d", width, height, layout, srgb, level, differing)
+					testing.expectf(
+						t,
+						differing == 0,
+						"%dx%d %v srgb=%v level %d differing %d",
+						width,
+						height,
+						layout,
+						srgb,
+						level,
+						differing,
+					)
 					if level > 1 {
 						delete(source)
 					}
@@ -593,11 +588,7 @@ test_quad_trilinear_matches_four_scalar_samples :: proc(t: ^testing.T) {
 	qv := [4]f32{0.25, 0.5, 0.75, 1.25}
 	quad := sample_trilinear_quad4_lod(&tex, qu, qv, 0.5)
 	for lane in 0 ..< 4 {
-		testing.expect_value(
-			t,
-			quad[lane],
-			sample_trilinear(&tex, qu[lane], qv[lane], 0.5),
-		)
+		testing.expect_value(t, quad[lane], sample_trilinear(&tex, qu[lane], qv[lane], 0.5))
 	}
 
 	// Uniform quad matches one scalar sample at the same point.

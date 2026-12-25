@@ -29,13 +29,7 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 	if srgb {
 		color_space = .Srgb
 	}
-	tex, tex_err := texture.init(
-		image.width,
-		image.height,
-		image.pixels,
-		.Tiled_4x4,
-		color_space,
-	)
+	tex, tex_err := texture.init(image.width, image.height, image.pixels, .Tiled_4x4, color_space)
 	testing.expect_value(t, tex_err, texture.Error.None)
 	defer texture.destroy(&tex)
 

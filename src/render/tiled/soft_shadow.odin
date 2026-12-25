@@ -39,6 +39,7 @@ soft_shadow_view :: proc(
 	if !(half > 0) {
 		half = 1 // no casters, or a single point
 	}
+
 	half = math.pow(2, math.ceil(math.log2(half) * 4) / 4)
 	texel = 2 * half / floor.SOFT_SHADOW_SIZE
 	center := (low + high) * 0.5

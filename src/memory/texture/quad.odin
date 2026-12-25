@@ -59,6 +59,7 @@ sample_trilinear_bytes4_lod :: proc(
 		for lane in 0 ..< 4 {
 			packed[lane] = sample_trilinear(tex, u[lane], v[lane], lod)
 		}
+
 		texels := simd.from_array(packed)
 		bytes: [4]simd.f32x4
 		#unroll for channel in 0 ..< 4 {
@@ -96,8 +97,10 @@ sample_trilinear_quad4_lod :: proc(
 
 @(private = "file")
 U32x8 :: #simd[8]u32
+
 @(private = "file")
 I32x8 :: #simd[8]i32
+
 @(private = "file")
 F32x8 :: #simd[8]f32
 
@@ -127,6 +130,7 @@ sample_bilinear4 :: #force_inline proc(
 			texels[o[7]],
 		}
 	}
+
 	decode_srgb :: #force_inline proc(bytes: U32x8) -> F32x8 {
 		b := simd.to_array(bytes)
 		return {
@@ -140,6 +144,7 @@ sample_bilinear4 :: #force_inline proc(
 			srgb_byte_to_linear(b[7]),
 		}
 	}
+
 	// byte / 255, bit for bit: the first product is exact and the second adds
 	// what is missing, so only the sum rounds.
 	unit :: #force_inline proc(byte: F32x8) -> F32x8 {
@@ -165,6 +170,7 @@ sample_bilinear4 :: #force_inline proc(
 				left_value, right_value = unit(left_value), unit(right_value)
 			}
 		}
+
 		rows := left_value * left_weight + right_value * right_weight
 		upper := simd.shuffle(rows, rows, 0, 1, 2, 3)
 		lower := simd.shuffle(rows, rows, 4, 5, 6, 7)
@@ -191,6 +197,7 @@ quantize4 :: #force_inline proc(channels: [4]simd.f32x4, srgb: bool) -> (bytes: 
 	round :: #force_inline proc(x: simd.f32x4) -> simd.f32x4 {
 		return simd.f32x4(simd.i32x4(x + 0.5) & 0xFF)
 	}
+
 	if srgb {
 		#unroll for channel in 0 ..< 3 {
 			bytes[channel] = encode_srgb_lanes(channels[channel])
@@ -346,13 +353,7 @@ quad4_corners :: proc(
 	if both_repeat {
 		uv := wide.repeat4(simd.from_array(u))
 		vv := wide.repeat4(simd.from_array(v))
-		base_x, base_y, fx, fy = wide.bilinear_coordinates4(
-			uv,
-			vv,
-			mip.width_f,
-			mip.height_f,
-		)
-
+		base_x, base_y, fx, fy = wide.bilinear_coordinates4(uv, vv, mip.width_f, mip.height_f)
 		x0 := simd.from_array(base_x)
 		y0 := simd.from_array(base_y)
 		x1, y1 := x0 + 1, y0 + 1
@@ -367,9 +368,11 @@ quad4_corners :: proc(
 			column :: #force_inline proc(x: simd.i32x4) -> simd.i32x4 {
 				return simd.shl(simd.shr(x, 2), 4) + (x & 3)
 			}
+
 			row :: #force_inline proc(y, tile_span: simd.i32x4) -> simd.i32x4 {
 				return simd.shr(y, 2) * tile_span + simd.shl(y & 3, 2)
 			}
+
 			span := simd.i32x4(i32(tile_span))
 			column0, column1 := column(x0), column(x1)
 			row0, row1 := row(y0, span), row(y1, span)
@@ -397,6 +400,7 @@ quad4_corners :: proc(
 			x0, x1, fractions_x[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
 			y0, y1, fractions_y[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
 		}
+
 		offsets: [4]int // (x0,y0), (x1,y0), (x0,y1), (x1,y1)
 		if tiled {
 			// Factored tiled offsets: per-axis tile math shared across
@@ -415,13 +419,13 @@ quad4_corners :: proc(
 				layout_index(mip.layout, mip.width, mip.height, y1, x1),
 			}
 		}
+
 		lefts[lane], rights[lane] = i32(offsets[0]), i32(offsets[1])
 		lefts[lane + 4], rights[lane + 4] = i32(offsets[2]), i32(offsets[3])
 	}
-	return simd.from_array(lefts),
-		simd.from_array(rights),
-		simd.from_array(fractions_x),
-		simd.from_array(fractions_y)
+	return simd.from_array(
+		lefts,
+	), simd.from_array(rights), simd.from_array(fractions_x), simd.from_array(fractions_y)
 }
 
 @(private = "file")
@@ -442,6 +446,7 @@ lookup_init :: #force_inline proc(lookup: ^Lookup, tex: ^Texture2D, u, v: [4]f32
 	if lookup.use_nearest {
 		return
 	}
+
 	footprint_init(&lookup.footprints[0], tex, lookup.low_level, u, v)
 	if lookup.low_level != lookup.high_level {
 		footprint_init(&lookup.footprints[1], tex, lookup.high_level, u, v)
@@ -509,7 +514,6 @@ sample_trilinear_rgb4_lod :: proc(
 	if lookup.low_level == lookup.high_level {
 		return {low[2], low[1], low[0]}
 	}
-
 	if lookup.use_nearest {
 		high = sample_nearest4(tex, lookup.high_level, u, v)
 	} else {

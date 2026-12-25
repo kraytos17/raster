@@ -74,6 +74,7 @@ sixel_state_destroy :: proc(state: ^Sixel_State) {
 		delete(band.indices)
 		delete(band.masks)
 	}
+
 	delete(state.bands)
 	delete(state.source)
 	delete(state.work)
@@ -164,8 +165,8 @@ build_palette :: proc(state: ^Sixel_State) {
 		color := state.source[i]
 		append(&state.work, [3]int{int(color.x), int(color.y), int(color.z)})
 	}
-	resize(&state.tmp, len(state.work))
 
+	resize(&state.tmp, len(state.work))
 	work := state.work[:]
 	boxes := &state.boxes
 	clear(boxes)
@@ -197,6 +198,7 @@ build_palette :: proc(state: ^Sixel_State) {
 		for color in work[box.start:box.end] {
 			sum += color
 		}
+
 		n := box.end - box.start
 		for c in 0 ..< 3 {
 			state.palette[i][c] = (sum[c] + n / 2) / n
@@ -272,6 +274,7 @@ encode_band :: proc(c: ^Sixel_Ctx, index: int) {
 			slots += 1
 		}
 	}
+
 	resize(&band.masks, slots * c.px_w)
 	for &mask in band.masks {
 		mask = 0
@@ -282,11 +285,11 @@ encode_band :: proc(c: ^Sixel_Ctx, index: int) {
 			band.masks[slot[color] * c.px_w + x] |= 1 << uint(row)
 		}
 	}
-
 	for used, color in band.used {
 		if !used {
 			continue
 		}
+
 		strings.write_byte(&band.out, '#')
 		write_uint(&band.out, color)
 		run_char: byte = 0
@@ -297,9 +300,11 @@ encode_band :: proc(c: ^Sixel_Ctx, index: int) {
 				run += 1
 				continue
 			}
+
 			write_run(&band.out, run_char, run)
 			run_char, run = ch, 1
 		}
+
 		write_run(&band.out, run_char, run)
 		// Return to the band start for the next color.
 		strings.write_byte(&band.out, '$')
@@ -328,6 +333,7 @@ sixel_encode_frame :: proc(
 			},
 		)
 	}
+
 	resize(&state.source, px_w * px_h)
 	ctx := Sixel_Ctx {
 		state = state,
@@ -335,16 +341,16 @@ sixel_encode_frame :: proc(
 		px_w  = px_w,
 		px_h  = px_h,
 	}
-	presenter_dispatch(Sixel_Ctx, executor, band_count, &ctx, resample_band)
 
+	presenter_dispatch(Sixel_Ctx, executor, band_count, &ctx, resample_band)
 	if state.width != px_w || state.height != px_h || state.age >= PALETTE_LIFETIME {
 		build_palette(state)
 		presenter_dispatch(Sixel_Ctx, executor, TABLE_CHUNKS, &ctx, fill_table_chunk)
 		state.width, state.height, state.age = px_w, px_h, 0
 	}
+
 	state.age += 1
 	presenter_dispatch(Sixel_Ctx, executor, band_count, &ctx, encode_band)
-
 	strings.write_string(builder, "\x1bPq\"1;1;")
 	write_uint(builder, px_w)
 	strings.write_byte(builder, ';')
@@ -357,6 +363,7 @@ sixel_encode_frame :: proc(
 		if !used {
 			continue
 		}
+
 		strings.write_byte(builder, '#')
 		write_uint(builder, i)
 		strings.write_string(builder, ";2")
@@ -371,6 +378,7 @@ sixel_encode_frame :: proc(
 		}
 		strings.write_string(builder, strings.to_string(band.out))
 	}
+
 	strings.write_string(builder, "\x1b\\")
 	return true
 }

@@ -22,11 +22,7 @@ test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.factors.perceptual_roughness, f32(0.65))
 	testing.expect(t, material.has_base_color_texture, "base color texture present")
 	testing.expect(t, material.has_metallic_roughness_texture, "mr texture present")
-	testing.expect_value(
-		t,
-		material.base_color_texture.color_space,
-		texture.Color_Space.Srgb,
-	)
+	testing.expect_value(t, material.base_color_texture.color_space, texture.Color_Space.Srgb)
 	testing.expect_value(
 		t,
 		material.metallic_roughness_texture.color_space,
@@ -120,11 +116,7 @@ test_loaded_textures_use_srgb_only_for_base_color :: proc(t: ^testing.T) {
 		return
 	}
 
-	testing.expect_value(
-		t,
-		material.base_color_texture.color_space,
-		texture.Color_Space.Srgb,
-	)
+	testing.expect_value(t, material.base_color_texture.color_space, texture.Color_Space.Srgb)
 	testing.expect_value(
 		t,
 		material.metallic_roughness_texture.color_space,

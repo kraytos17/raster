@@ -110,7 +110,9 @@ test_uv_scale_samples_like_scaled_uvs :: proc(t: ^testing.T) {
 		for anisotropy in ([2]f32{1, 8}) {
 			tex.anisotropy = anisotropy
 			for mode in ([2]pbr.Alpha_Mode{.Opaque, .Blend}) {
-				scale := pbr.Uv_Transform{scale = {SCALE, SCALE}}
+				scale := pbr.Uv_Transform {
+					scale = {SCALE, SCALE},
+				}
 				testing.expect_value(
 					t,
 					shade_scaled(&tex, SCALE, scale, mode),

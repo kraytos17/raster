@@ -69,6 +69,7 @@ antialias_pixel :: proc(color: []u32, width, height, x, y: int) -> u32 {
 		before, after = west, east
 		behind, ahead = y, height - 1 - y
 	}
+
 	gradient := abs(after - center)
 	other := after
 	if abs(before - center) >= gradient {
@@ -94,6 +95,7 @@ antialias_pixel :: proc(color: []u32, width, height, x, y: int) -> u32 {
 		}
 		return distance, 0
 	}
+
 	back, back_change := follow(color, i, -along, across, behind, pair, gradient)
 	forth, forth_change := follow(color, i, along, across, ahead, pair, gradient)
 	near, change := back, back_change
@@ -106,12 +108,11 @@ antialias_pixel :: proc(color: []u32, width, height, x, y: int) -> u32 {
 	if change != 0 && (change < 0) != (center < other) {
 		blend = 0.5 - (f32(near) - 0.5) / f32(back + forth - 1)
 	}
-	around :=
-		2 * (north + south + west + east) + north_west + north_east + south_west + south_east
+
+	around := 2 * (north + south + west + east) + north_west + north_east + south_west + south_east
 	// How far the pixel stands out from all its neighbours, 0 on a straight edge.
 	thin := f32(abs(around - 12 * center) - 4 * contrast) / f32(8 * contrast)
 	blend = max(blend, min(thin, 1) * ANTIALIAS_THIN_BLEND)
-
 	near_side, far_side := color[i], color[i + across]
 	result: u32 = 0xFF000000
 	for shift := u32(0); shift < 24; shift += 8 {
@@ -140,6 +141,7 @@ antialias_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: int) {
 			load :: #force_inline proc "contextless" (pixel: ^u32) -> U32x8 {
 				return intrinsics.unaligned_load((^U32x8)(pixel))
 			}
+
 			i := row + x
 			center := load(&fb.color[i])
 			north, south := load(&fb.color[i - width]), load(&fb.color[i + width])
@@ -155,6 +157,7 @@ antialias_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: int) {
 				highest = simd.max(highest, lumas[k])
 				lowest = simd.min(lowest, lumas[k])
 			}
+
 			// The contrast test of antialias_pixel, to skip it for most pixels.
 			edges := simd.lanes_ge(
 				(highest - lowest) * 8,

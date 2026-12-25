@@ -80,6 +80,7 @@ tile_render_state_init :: proc(
 		floor.SOFT_SHADOW_BLOCKS * floor.SOFT_SHADOW_BLOCKS,
 		allocator,
 	)
+
 	state.thread_prepared = make([dynamic][dynamic]floor.Prepared_Triangle, allocator)
 	state.thread_shadow_prepared = make([dynamic][dynamic]floor.Shadow_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]floor.Stats_Local, allocator)
@@ -116,10 +117,7 @@ tile_render_state_destroy :: proc(state: ^Tile_Render_State) {
 // Sizes per-worker scratch for a triangle total. Reserve keeps capacity, so
 // repeat frames with the same sizes allocate nothing.
 @(private = "file")
-reserve_prepared :: proc(
-	prepared: ^[dynamic][dynamic]$T,
-	worker_count, triangle_count: int,
-) {
+reserve_prepared :: proc(prepared: ^[dynamic][dynamic]$T, worker_count, triangle_count: int) {
 	resize(prepared, worker_count)
 	for &chunk in prepared {
 		clear(&chunk)
@@ -340,7 +338,6 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		}
 		memory.clear_tile(c.fb, tile_x, tile_y, SCENE_CLEAR_COLOR, 0)
 	}
-
 	if len(bin) == 0 {
 		return
 	}
@@ -399,11 +396,7 @@ shadow_pass :: proc(
 	for caster, i in casters {
 		total += append_work_ranges(
 			&state.work_ranges,
-			{
-				mesh = caster.mesh,
-				draw = u32(i),
-				double_sided = caster.double_sided,
-			},
+			{mesh = caster.mesh, draw = u32(i), double_sided = caster.double_sided},
 			caster.chunks,
 			light_view_projection,
 			&stats,
@@ -433,13 +426,7 @@ shadow_pass :: proc(
 		return false
 	}
 
-	bin_triangles(
-		&state.bins,
-		&state.thread_shadow_prepared,
-		size,
-		size,
-		&state.executor,
-	)
+	bin_triangles(&state.bins, &state.thread_shadow_prepared, size, size, &state.executor)
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = depth,
 		size  = size,

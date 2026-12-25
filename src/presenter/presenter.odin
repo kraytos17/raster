@@ -121,10 +121,15 @@ downsample_row :: proc(c: ^Downsample_Ctx, gy: int) {
 		rel_y := gy - c.origin_y
 		if c.box_x > 0 && c.box_y > 0 {
 			c.p.sub[gy * c.sw + gx] = box_average_whole(
-				c.fb, rel_x * c.box_x, rel_y * c.box_y, c.box_x, c.box_y,
+				c.fb,
+				rel_x * c.box_x,
+				rel_y * c.box_y,
+				c.box_x,
+				c.box_y,
 			)
 			continue
 		}
+
 		fx0 := f32(rel_x) * f32(c.fb.width) / f32(c.used_w)
 		fx1 := f32(rel_x + 1) * f32(c.fb.width) / f32(c.used_w)
 		fy0 := f32(rel_y) * f32(c.fb.height) / f32(c.used_h)
@@ -135,9 +140,9 @@ downsample_row :: proc(c: ^Downsample_Ctx, gy: int) {
 
 @(private = "file")
 Cell_Ctx :: struct {
-	p:                      ^Presenter,
+	p:                       ^Presenter,
 	ncols, sub_w, sub_h, sw: int,
-	mode:                   Glyph_Mode,
+	mode:                    Glyph_Mode,
 }
 
 // Cell key: bit 63 set, glyph bits at 48, fg at 24, bg at 0.
@@ -177,6 +182,7 @@ write_small_uint :: proc(builder: ^strings.Builder, value: int) {
 		write_uint(builder, value)
 		return
 	}
+
 	digits := digits3[value][:]
 	if value >= 100 {
 		strings.write_bytes(builder, digits)
@@ -346,11 +352,12 @@ best_partition :: proc(
 				bg_mean[ch] = (bg_sum + bg_count / 2) / bg_count
 			}
 			error :=
-				squares[candidate][ch] - 2 * fg_mean[ch] * fg_sum +
-					fg_count * fg_mean[ch] * fg_mean[ch] +
-					(squares[total_mask][ch] - squares[candidate][ch]) -
-					2 * bg_mean[ch] * bg_sum +
-					bg_count * bg_mean[ch] * bg_mean[ch]
+				squares[candidate][ch] -
+				2 * fg_mean[ch] * fg_sum +
+				fg_count * fg_mean[ch] * fg_mean[ch] +
+				(squares[total_mask][ch] - squares[candidate][ch]) -
+				2 * bg_mean[ch] * bg_sum +
+				bg_count * bg_mean[ch] * bg_mean[ch]
 			total += weights[ch] * error
 		}
 		if total < best_error {
@@ -419,6 +426,7 @@ choose_cell :: proc(
 		for (1 << uint(bit)) != mask & -mask {
 			bit += 1
 		}
+
 		prev := mask - (1 << uint(bit))
 		counts[mask] = counts[prev] + 1
 		for ch in 0 ..< 3 {
@@ -427,14 +435,18 @@ choose_cell :: proc(
 			squares[mask][ch] = squares[prev][ch] + value * value
 		}
 	}
-	total_mask := (1 << uint(n)) - 1
 
+	total_mask := (1 << uint(n)) - 1
 	if mode == .Half {
 		// Two-subpixel space: uniform (0) and top-only (1), mapped to
 		// quadrant-mask values 0 and 3 for glyph-table indexing.
 		half_candidates := [2]int{0, 1}
 		best_bit, best_fg, best_bg := best_partition(
-			sums, squares, counts, total_mask, half_candidates[:],
+			sums,
+			squares,
+			counts,
+			total_mask,
+			half_candidates[:],
 		)
 		if best_bit == 0 {
 			return 0, 0, pack_rgb(best_bg)
@@ -443,7 +455,11 @@ choose_cell :: proc(
 	}
 
 	best_mask, best_fg, best_bg := best_partition(
-		sums, squares, counts, total_mask, CANDIDATE_MASKS[:],
+		sums,
+		squares,
+		counts,
+		total_mask,
+		CANDIDATE_MASKS[:],
 	)
 	if best_mask == 0 {
 		return 0, 0, pack_rgb(best_bg)
@@ -465,6 +481,7 @@ box_average_whole :: proc(fb: ^memory.Framebuffer, x0, y0, box_x, box_y: int) ->
 			sum_b += texture.srgb_byte_to_linear(pixel & 0xFF)
 		}
 	}
+
 	inv := 1 / f32(box_x * box_y)
 	r := texture.encode_srgb_byte(sum_r * inv)
 	g := texture.encode_srgb_byte(sum_g * inv)
@@ -593,8 +610,8 @@ encode_frame :: proc(
 		box_x    = box_x,
 		box_y    = box_y,
 	}
-	presenter_dispatch(Downsample_Ctx, executor, sh, &downsample, downsample_row)
 
+	presenter_dispatch(Downsample_Ctx, executor, sh, &downsample, downsample_row)
 	if len(p.cells) < cell_count {
 		if p.cells != nil {
 			delete(p.cells, p.allocator)
@@ -609,8 +626,8 @@ encode_frame :: proc(
 		sw    = sw,
 		mode  = mode,
 	}
-	presenter_dispatch(Cell_Ctx, executor, nrows, &cells, choose_cell_row)
 
+	presenter_dispatch(Cell_Ctx, executor, nrows, &cells, choose_cell_row)
 	// A full redraw writes a bounded amount per cell; grow once up front
 	// instead of reallocating through the emit loop.
 	needed := strings.builder_len(builder^) + cell_count * 20

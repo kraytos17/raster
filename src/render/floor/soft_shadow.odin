@@ -11,10 +11,13 @@ SOFT_SHADOW_SIZE :: 512
 // texels past its own edge.
 @(private = "file")
 SOFT_SHADOW_BLOCK_SHIFT :: 3
+
 @(private = "file")
 SOFT_SHADOW_BLOCK :: 1 << SOFT_SHADOW_BLOCK_SHIFT
+
 @(private = "file")
 SOFT_SHADOW_REACH :: SOFT_SHADOW_BLOCK + 2 * SOFT_SHADOW_RADIUS - 1
+
 // Blocks along each side of the map.
 SOFT_SHADOW_BLOCKS :: SOFT_SHADOW_SIZE / SOFT_SHADOW_BLOCK
 
@@ -33,6 +36,7 @@ SOFT_SHADOW_RADIUS :: 4
 // in texels of depth per texel across.
 @(private = "file")
 SOFT_SHADOW_BIAS :: 1.5
+
 @(private = "file")
 SOFT_SHADOW_MAX_SLOPE :: 4
 
@@ -68,17 +72,16 @@ soft_shadow_visibility_lanes :: proc(
 	Mask :: #simd[N]u32
 	SIZE :: f32(SOFT_SHADOW_SIZE)
 	RADIUS :: f32(SOFT_SHADOW_RADIUS)
+
 	half := T(0.5)
 	view := &shadow.view
 	offset := T(SOFT_SHADOW_NORMAL_OFFSET * shadow.texel)
 	across, point: [3]T
 	#unroll for c in 0 ..< 3 {
-		across[c] =
-			T(view[0][c]) * normal.x +
-			T(view[1][c]) * normal.y +
-			T(view[2][c]) * normal.z
+		across[c] = T(view[0][c]) * normal.x + T(view[1][c]) * normal.y + T(view[2][c]) * normal.z
 		point[c] = light_clip[c] + across[c] * offset
 	}
+
 	x := (point.x + 1) * half * T(SIZE)
 	y := (1 - point.y) * half * T(SIZE)
 	low, high := T(RADIUS), T(SIZE - RADIUS)
@@ -91,12 +94,13 @@ soft_shadow_visibility_lanes :: proc(
 		normal.x * T(sun_direction.x) +
 		normal.y * T(sun_direction.y) +
 		normal.z * T(sun_direction.z)
+
 	lane_bits: Mask
 	for i in 0 ..< N {
 		lane_bits = simd.replace(lane_bits, i, 1 << uint(i))
 	}
-	asked :=
-		simd.lanes_ne(Mask(wanted) & lane_bits, Mask(0)) & simd.lanes_gt(toward_sun, T(0))
+
+	asked := simd.lanes_ne(Mask(wanted) & lane_bits, Mask(0)) & simd.lanes_gt(toward_sun, T(0))
 	// Lanes known to be lit, and lanes that need the filter.
 	lit := asked & ~inside
 	asked &= inside
@@ -110,7 +114,6 @@ soft_shadow_visibility_lanes :: proc(
 	first_x := Index(x + half) - Index(SOFT_SHADOW_RADIUS)
 	first_y := Index(y + half) - Index(SOFT_SHADOW_RADIUS)
 	receiver := point.z + T(SOFT_SHADOW_BIAS / SIZE)
-
 	// Most points are fully lit: the receiver passes in front of the plane of
 	// their block all over its reach, so of every texel the filter would read.
 	if len(shadow.blocks) != 0 && simd.reduce_or(asked) != 0 {
@@ -123,6 +126,7 @@ soft_shadow_visibility_lanes :: proc(
 			block := &shadow.blocks[index]
 			heights[i], blocks_x[i], blocks_y[i] = block.height, block.slope_x, block.slope_y
 		}
+
 		middle := T(f32(SOFT_SHADOW_REACH) / 2)
 		plane := receiver
 		plane += slope_x * (T(column * Index(SOFT_SHADOW_BLOCK)) + middle - x)
@@ -132,11 +136,13 @@ soft_shadow_visibility_lanes :: proc(
 		spread :=
 			simd.abs(slope_x - simd.from_array(blocks_x)) +
 			simd.abs(slope_y - simd.from_array(blocks_y))
+
 		closing := spread * T(f32(SOFT_SHADOW_REACH - 1) / 2) + T(1.0 / (1 << 20))
 		clear := asked & simd.lanes_ge(plane - closing, simd.from_array(heights))
 		lit |= clear
 		asked &= ~clear
 	}
+
 	shown := simd.select(lit, T(1), T(0))
 	if simd.reduce_or(asked) == 0 {
 		return simd.to_array(shown)
@@ -173,6 +179,7 @@ soft_shadow_visibility_lanes :: proc(
 	} else {
 		total = simd.shuffle(first, first, 0, 1, 2, 3) + simd.shuffle(first, first, 4, 5, 6, 7)
 	}
+
 	// The tent weights add up to RADIUS squared along each axis.
 	share := total / T(RADIUS * RADIUS * RADIUS * RADIUS)
 	// The rounded weights of a fully lit point rarely add up to exactly 1.
@@ -185,6 +192,7 @@ soft_shadow_visibility_lanes :: proc(
 soft_shadow_update_blocks :: proc(shadow: ^Soft_Shadow, row: int) {
 	Lanes :: #simd[16]f32
 	#assert(SOFT_SHADOW_REACH < 16)
+
 	columns := Lanes{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	used := simd.lanes_lt(columns, Lanes(SOFT_SHADOW_REACH))
 	// Lanes with a right neighbour within reach.
@@ -194,9 +202,12 @@ soft_shadow_update_blocks :: proc(shadow: ^Soft_Shadow, row: int) {
 	for &block, column in blocks {
 		// The last blocks of each direction reach past the map: never lit.
 		if row == SOFT_SHADOW_BLOCKS - 1 || column == SOFT_SHADOW_BLOCKS - 1 {
-			block = {height = max(f32)}
+			block = {
+				height = max(f32),
+			}
 			continue
 		}
+
 		first := (row * SOFT_SHADOW_SIZE + column) * SOFT_SHADOW_BLOCK
 		rows: [SOFT_SHADOW_REACH]Lanes
 		nearest: Lanes
@@ -235,6 +246,7 @@ soft_shadow_update_blocks :: proc(shadow: ^Soft_Shadow, row: int) {
 				15,
 				15,
 			)
+
 			pairs := paired & covered & simd.lanes_ne(right, Lanes(0))
 			across += simd.select(pairs, right - texels, Lanes(0))
 			across_count += simd.select(pairs, Lanes(1), Lanes(0))
@@ -245,10 +257,9 @@ soft_shadow_update_blocks :: proc(shadow: ^Soft_Shadow, row: int) {
 				down_count += simd.select(both, Lanes(1), Lanes(0))
 			}
 		}
-		slope_x :=
-			simd.reduce_add_bisect(across) / max(simd.reduce_add_bisect(across_count), 1)
-		slope_y := simd.reduce_add_bisect(down) / max(simd.reduce_add_bisect(down_count), 1)
 
+		slope_x := simd.reduce_add_bisect(across) / max(simd.reduce_add_bisect(across_count), 1)
+		slope_y := simd.reduce_add_bisect(down) / max(simd.reduce_add_bisect(down_count), 1)
 		highest := Lanes(min(f32))
 		level := (columns - Lanes(middle)) * Lanes(slope_x)
 		for texels, r in rows {
@@ -264,7 +275,7 @@ soft_shadow_update_blocks :: proc(shadow: ^Soft_Shadow, row: int) {
 add_pairs :: #force_inline proc(a, b: #simd[8]f32) -> #simd[8]f32 {
 	return(
 		simd.shuffle(a, b, 0, 2, 8, 10, 4, 6, 12, 14) +
-		simd.shuffle(a, b, 1, 3, 9, 11, 5, 7, 13, 15)
+		simd.shuffle(a, b, 1, 3, 9, 11, 5, 7, 13, 15) \
 	)
 }
 
@@ -279,6 +290,7 @@ filter_depths :: #force_inline proc(
 	Lanes :: #simd[8]f32
 	RADIUS :: f32(SOFT_SHADOW_RADIUS)
 	WIDTH :: 2 * SOFT_SHADOW_RADIUS
+
 	steps := Lanes{0, 1, 2, 3, 4, 5, 6, 7}
 	offset_x, offset_y := steps + Lanes(offset.x), steps + Lanes(offset.y)
 	weight_x := simd.max(Lanes(RADIUS) - simd.abs(offset_x), Lanes(0))
@@ -305,6 +317,7 @@ soft_shadow_visibility :: proc(
 	for &lanes, c in light {
 		lanes = simd.f32x4(light_clip[c])
 	}
+
 	facing := [3]simd.f32x4{simd.f32x4(normal.x), simd.f32x4(normal.y), simd.f32x4(normal.z)}
 	return soft_shadow_visibility_lanes(shadow, light, facing, sun_direction, 1)[0]
 }

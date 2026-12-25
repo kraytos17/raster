@@ -201,8 +201,14 @@ test_footprint_cache_keeps_the_lod_of_each_derivative :: proc(t: ^testing.T) {
 	tex := noise_texture(t, 32, 1)
 	defer destroy(&tex)
 	u, v := [4]f32{0.1, 0.2, 0.1, 0.2}, [4]f32{0.4, 0.4, 0.55, 0.55}
-	fine := Quad_Derivatives{duv_dx = {0.01, 0}, duv_dy = {0, 0.01}}
-	coarse := Quad_Derivatives{duv_dx = {0.5, 0}, duv_dy = {0, 0.5}}
+	fine := Quad_Derivatives {
+		duv_dx = {0.01, 0},
+		duv_dy = {0, 0.01},
+	}
+	coarse := Quad_Derivatives {
+		duv_dx = {0.5, 0},
+		duv_dy = {0, 0.5},
+	}
 	cache: Footprint_Cache
 	for derivatives in ([]Quad_Derivatives{fine, coarse, fine}) {
 		testing.expect_value(

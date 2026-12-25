@@ -56,6 +56,7 @@ record_quad :: proc(
 			free = slot
 		}
 	}
+
 	won[free] = u8(quad.visible_mask)
 	entry := &ctx.buffer.quads[index]
 	entry.weights[free] = quad.a
@@ -128,6 +129,7 @@ shade_deferred_tile :: proc(
 				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
 				merge_samples(samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
 			}
+
 			group := 0
 			for group < group_count &&
 			    !(same_uvs(group_uvs[group], uv) &&
@@ -156,6 +158,7 @@ shade_deferred_tile :: proc(
 			)
 		}
 	}
+
 	floor.quad_batch_flush(&batch)
 	buffer.won = {}
 }

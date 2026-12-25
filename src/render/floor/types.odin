@@ -33,6 +33,7 @@ Punctual_Light :: struct {
 }
 
 MAX_PUNCTUAL_LIGHTS :: 8
+
 // Per-vertex tangent, or (1,0,0,1) when the mesh has no frames.
 tangent_or_default :: proc(mesh: ^assets.Mesh, vertex: int) -> vmath.Vec4 {
 	if len(mesh.tangents) == len(mesh.positions) {
@@ -79,6 +80,7 @@ shade_source_vertex :: #force_inline proc(
 		mesh.normals[index],
 		tangent_or_default(mesh, index),
 	)
+
 	uv1 := uv1_or_default(mesh, index)
 	vertex.attrs[ATTR_UV1] = uv1.x
 	vertex.attrs[ATTR_UV1 + 1] = uv1.y

@@ -89,13 +89,14 @@ shade_covered_quad :: proc(
 		l1 * F32x4(tri.inv_w[1]),
 		l2 * F32x4(tri.inv_w[2]),
 	}
+
 	w_recip := weighted[0] + weighted[1] + weighted[2]
 	w := 1 / w_recip
 	quad.a = {weighted[0] * w, weighted[1] * w, weighted[2] * w}
-
 	// Corners outside the triangle can lie behind the eye. They repeat the first
 	// visible corner, or zero if that one is unusable too.
-	valid := simd.lanes_gt(w_recip, F32x4(F32_MIN_NORMAL)) & simd.lanes_le(w_recip, F32x4(max(f32)))
+	valid :=
+		simd.lanes_gt(w_recip, F32x4(F32_MIN_NORMAL)) & simd.lanes_le(w_recip, F32x4(max(f32)))
 	if simd.reduce_and(valid) == 0 {
 		fallback := intrinsics.count_trailing_zeros(visible)
 		for weights in ([2]^[3]F32x4{&quad.l, &quad.a}) {

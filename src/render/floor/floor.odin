@@ -161,16 +161,13 @@ interpolate_quad :: proc(
 // Shadow-map test of every lane, as masks, given dot(unit normal, sun). Outside
 // the shadow frustum, or with no shadow map, a point counts as lit.
 @(private)
-shadow_lit_lanes :: proc(
-	shader: ^Shader,
-	light_clip: [4]$T/#simd[$N]f32,
-	dot: T,
-) -> #simd[N]u32 {
+shadow_lit_lanes :: proc(shader: ^Shader, light_clip: [4]$T/#simd[$N]f32, dot: T) -> #simd[N]u32 {
 	Index :: #simd[N]i32
 	Mask :: #simd[N]u32
 	if shader.shadow_map == nil {
 		return Mask(max(u32))
 	}
+
 	zero, one, size := T(0), T(1), T(SHADOW_MAP_SIZE)
 	inverse := one / light_clip.w
 	x, y, z := light_clip.x * inverse, light_clip.y * inverse, light_clip.z * inverse
@@ -189,10 +186,12 @@ shadow_lit_lanes :: proc(
 	index :=
 		Index(simd.select(inside, row, zero)) * Index(SHADOW_MAP_SIZE) +
 		Index(simd.select(inside, column, zero))
+
 	depths: [N]f32
 	for texel, lane in simd.to_array(index) {
 		depths[lane] = shader.shadow_map.depth[texel]
 	}
+
 	bias := T(shader.shadow_bias) + T(shader.shadow_slope) * (one - simd.max(dot, zero))
 	return ~inside | simd.lanes_ge(z + bias, simd.from_array(depths))
 }

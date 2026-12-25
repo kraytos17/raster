@@ -75,12 +75,13 @@ kitty_shm_supported :: proc() -> bool {
 	if !presenter.kitty_shm_write(name, {0}) {
 		return false
 	}
-	defer posix.shm_unlink(name)
 
+	defer posix.shm_unlink(name)
 	query := strings.builder_make(context.temp_allocator)
 	if !presenter.kitty_shm_command(&query, "i=32,s=1,v=1,a=q,t=s,f=24", name) {
 		return false
 	}
+
 	strings.write_string(&query, "\x1b[c")
 	write_all_string(strings.to_string(query))
 	return kitty_reply_ok("i=32")
@@ -285,8 +286,8 @@ run_terminal :: proc(
 	selected_protocol, selected_forced, sync_output, wrap_tmux := select_term_protocol(
 		protocol_override,
 	)
-	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
 
+	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
 	protocol, proto_forced = selected_protocol, selected_forced
 	write_all_string(TERMINAL_ENTER)
 	if raw_mode.active {
@@ -304,6 +305,7 @@ run_terminal :: proc(
 		raw_mode.active &&
 		cterm.is_terminal(os.stdin) &&
 		kitty_shm_supported()
+
 	shm: presenter.Kitty_Shm
 	defer presenter.kitty_shm_destroy(&shm)
 	sixel := presenter.sixel_state_init()
@@ -315,9 +317,9 @@ run_terminal :: proc(
 	lowest: [2]int
 	samples_fb: memory.Framebuffer
 	defer memory.framebuffer_destroy(&samples_fb)
+
 	drawn_supersampled := false
 	supersampled_frames := 0
-
 	image_sent := false
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
@@ -381,6 +383,7 @@ run_terminal :: proc(
 				write_all_string("\x1b[2J")
 			}
 		}
+
 		still :=
 			!input_state.dirty &&
 			scene.anim_count == 0 &&
@@ -390,8 +393,8 @@ run_terminal :: proc(
 			supersample &&
 			protocol != .Unicode &&
 			fb.width * fb.height <= memory.SUPERSAMPLE_MAX_PIXELS
-		refine :=
-			still && (drawn_size != {fb.width, fb.height} || sharpen && !drawn_supersampled)
+
+		refine := still && (drawn_size != {fb.width, fb.height} || sharpen && !drawn_supersampled)
 		if !input_state.dirty && scene.anim_count == 0 && frame_limit == 0 && !refine {
 			// Poll floor keeps an uncapped idle loop from spinning.
 			idle_interval := max(frame_interval, 4 * time.Millisecond)
@@ -416,6 +419,7 @@ run_terminal :: proc(
 		if presented == 0 || width * height < lowest.x * lowest.y {
 			lowest = drawn_size
 		}
+
 		drawn_supersampled = sharpen && still
 		if drawn_supersampled {
 			fit_err := memory.framebuffer_fit_samples(&samples_fb, width, height)
@@ -424,12 +428,12 @@ run_terminal :: proc(
 				break
 			}
 		}
+
 		target := &samples_fb if drawn_supersampled else &frame
 		if !render_app_scene(scene, target, input_state.camera) {
 			fmt.eprintln("raster-odin: render failed")
 			break
 		}
-
 		if drawn_supersampled {
 			tiled.present_supersampled_tiled(&samples_fb, frame.color, scene.tile_renderer)
 			supersampled_frames += 1
@@ -444,6 +448,7 @@ run_terminal :: proc(
 			}
 			frame.color = pixels
 		}
+
 		strings.builder_reset(&builder)
 		if sync_output {
 			strings.write_string(&builder, "\x1b[?2026h")
@@ -492,12 +497,14 @@ run_terminal :: proc(
 						origin_c,
 						origin_r,
 					)
+
 					image_sent |= encoded_image
 					use_shm = encoded_image
 				}
 				if encoded_image {
 					break
 				}
+
 				png_bytes, png_ok := presenter.encode_fb_png(&frame, frame.width, frame.height)
 				if png_ok {
 					if image_sent {
@@ -584,6 +591,7 @@ run_terminal :: proc(
 			time.sleep(frame_interval - elapsed)
 		}
 	}
+
 	seconds := time.duration_seconds(time.tick_since(loop_start))
 	fmt.eprintfln(
 		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",

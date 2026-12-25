@@ -168,6 +168,7 @@ exp :: #force_inline proc "contextless" (x: $T/#simd[$N]f32) -> T {
 	for step, lane in simd.to_array(steps & U64(31)) {
 		entries[lane] = exp_table[step]
 	}
+
 	power := transmute(F64)(simd.from_array(entries) + simd.shl(steps, U64(47)))
 	cubic := (F64(C3) * rest + F64(C2)) * (rest * rest) + (F64(C1) * rest + F64(1))
 	return T(cubic * power)

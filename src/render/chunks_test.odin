@@ -4,11 +4,11 @@ import cm "core:math"
 import "core:slice"
 import "core:testing"
 import "src:assets"
+import "src:memory"
+import tx "src:memory/texture"
 import "src:render/camera"
 import "src:render/floor"
 import "src:render/tiled"
-import "src:memory"
-import tx "src:memory/texture"
 import "src:vmath"
 
 @(private = "file")

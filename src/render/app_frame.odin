@@ -164,14 +164,8 @@ render_gltf_frame :: proc(
 	if timings != nil {
 		timings.anim_ms = lap_ms(&tick)
 	}
-
 	if animated &&
-	   !gltf_scene_shadows(
-			   frame.renderer,
-			   frame.submeshes,
-			   frame.lights,
-			   frame.soft_shadows,
-		   ) {
+	   !gltf_scene_shadows(frame.renderer, frame.submeshes, frame.lights, frame.soft_shadows) {
 		return anim_count, false
 	}
 	if timings != nil {
@@ -205,7 +199,6 @@ render_gltf_frame :: proc(
 			if (pass == 1) != is_blend {
 				continue
 			}
-
 			append(&draws, submesh_draw(frame, sub, active_material))
 		}
 	}
@@ -254,11 +247,7 @@ render_gltf_frame :: proc(
 
 // Renders the OBJ scene's shadow map, which stays valid while the mesh and the
 // fixed sun do not change.
-obj_scene_prepare :: proc(
-	renderer: ^tiled.Tile_Renderer,
-	mesh: ^assets.Mesh,
-	soft: bool,
-) -> bool {
+obj_scene_prepare :: proc(renderer: ^tiled.Tile_Renderer, mesh: ^assets.Mesh, soft: bool) -> bool {
 	if soft {
 		casters := [1]tiled.Shadow_Caster{{mesh = mesh}}
 		return tiled.soft_shadow_map_tiled(&renderer.state, {}, casters[:])

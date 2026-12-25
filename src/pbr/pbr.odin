@@ -277,6 +277,7 @@ eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3) -> vmath.Vec3 {
 		math.sqrt(2 * f32(math.PI) * 4.5282e9) *
 		math.cos(2.2399e6 * phase + shift.x) *
 		math.exp(-4.5282e9 * phase * phase)
+
 	xyz /= 1.0685e-7
 	return {
 		3.2404542 * xyz.x - 0.9692660 * xyz.y + 0.0556434 * xyz.z,
@@ -297,6 +298,7 @@ iridescent_fresnel :: proc(
 	t121 := 1 - r12
 	sin_theta2_sq :=
 		(outside_ior / iridescence_ior) * (outside_ior / iridescence_ior) * (1 - cos1 * cos1)
+
 	cos_theta2_sq := 1 - sin_theta2_sq
 	if cos_theta2_sq < 0 {
 		return {1, 1, 1}

@@ -72,7 +72,15 @@ test_soft_shadow_plane_does_not_shadow_itself :: proc(t: ^testing.T) {
 			y := f32(i * 7 % 200) / 250 - 0.4
 			clip := vmath.Vec4{x, y, (tilt.x * x + tilt.y * y) * 0.5 + 0.5, 1}
 			visibility := soft_shadow_visibility(&shadow, clip, normal, TOWARD)
-			testing.expectf(t, visibility > 0.999, "tilt %v at (%v, %v): %v", tilt, x, y, visibility)
+			testing.expectf(
+				t,
+				visibility > 0.999,
+				"tilt %v at (%v, %v): %v",
+				tilt,
+				x,
+				y,
+				visibility,
+			)
 		}
 	}
 }
@@ -242,11 +250,7 @@ test_soft_shadow_blocks_do_not_change_the_filter :: proc(t: ^testing.T) {
 				x := (clip.x + 1) * SOFT_SHADOW_SIZE / 2
 				y := (1 - clip.y) * SOFT_SHADOW_SIZE / 2
 				normal := vmath.normalize(
-					vmath.Vec3 {
-						rand.float32_range(-0.6, 0.6),
-						rand.float32_range(-0.6, 0.6),
-						1,
-					},
+					vmath.Vec3{rand.float32_range(-0.6, 0.6), rand.float32_range(-0.6, 0.6), 1},
 				)
 				light[0][lane], light[1][lane] = clip.x, clip.y
 				light[2][lane] = surface(slope, x, y) + rand.float32_range(-0.008, 0.012)

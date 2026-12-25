@@ -21,6 +21,7 @@ present_tonemap_tiled :: proc(fb: ^memory.Framebuffer, renderer: ^Tile_Renderer)
 	ctx := Tonemap_Ctx {
 		fb = fb,
 	}
+
 	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
 	executor_execute(Tonemap_Ctx, &renderer.state.executor, bands, &ctx, tonemap_band_worker)
 }
@@ -40,15 +41,12 @@ supersample_band_worker :: proc(ctx: ^Supersample_Ctx, band: int) {
 
 // `memory.present_supersampled_rows` split into row bands across the renderer's
 // workers.
-present_supersampled_tiled :: proc(
-	fb: ^memory.Framebuffer,
-	out: []u32,
-	renderer: ^Tile_Renderer,
-) {
+present_supersampled_tiled :: proc(fb: ^memory.Framebuffer, out: []u32, renderer: ^Tile_Renderer) {
 	ctx := Supersample_Ctx {
 		fb  = fb,
 		out = out,
 	}
+
 	bands := (fb.height / 2 + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
 	executor_execute(
 		Supersample_Ctx,
@@ -83,11 +81,11 @@ antialias_tiled :: proc(
 	if resize(&renderer.antialiased, fb.width * fb.height) != nil {
 		return nil, false
 	}
-
 	ctx := Antialias_Ctx {
 		fb  = fb,
 		out = renderer.antialiased[:],
 	}
+
 	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
 	executor_execute(Antialias_Ctx, &renderer.state.executor, bands, &ctx, antialias_band_worker)
 	return renderer.antialiased[:], true

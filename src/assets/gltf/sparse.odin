@@ -100,6 +100,7 @@ sparse_override_data :: proc(
 		if source_err != .None {
 			return nil, 0, source_err
 		}
+
 		byte_offset, _ := int_field(obj, "byteOffset", 0)
 		offset = view_offset + byte_offset
 		if offset < 0 {

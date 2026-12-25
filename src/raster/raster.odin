@@ -97,6 +97,7 @@ make_screen_triangle_points :: proc(
 		vmath.edge_bias(bx, by, cx, cy),
 		vmath.edge_bias(cx, cy, ax, ay),
 	}
+
 	tri.step_x = {vmath.edge_step_x(ay, by), vmath.edge_step_x(by, cy), vmath.edge_step_x(cy, ay)}
 	tri.step_y = {vmath.edge_step_y(ax, bx), vmath.edge_step_y(bx, cx), vmath.edge_step_y(cx, ax)}
 

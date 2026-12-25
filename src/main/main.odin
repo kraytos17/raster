@@ -92,6 +92,7 @@ render_app_scene :: proc(
 			},
 			camera,
 		)
+
 		scene.anim_count = anim_count
 		return ok
 	}
@@ -391,6 +392,7 @@ main :: proc() {
 		fmt.eprintln("raster-odin: tile renderer setup failed")
 		return
 	}
+
 	defer tiled.tile_renderer_destroy(&tile_renderer)
 	if options.gltf_path != "" {
 		loaded_variant_index, load_ok := load_gltf_scene(
@@ -406,6 +408,7 @@ main :: proc() {
 		if !load_ok {
 			return
 		}
+
 		variant_index = loaded_variant_index
 		loaded_environment, environment_err := assets.load_ibl_environment(render.ENVIRONMENT_PATH)
 		if environment_err == .None {
@@ -446,6 +449,7 @@ main :: proc() {
 			fmt.eprintln("raster-odin: texture setup failed:", tex_err)
 			return
 		}
+
 		tex = loaded_tex
 		if !render.obj_scene_prepare(&tile_renderer, &mesh, !options.hard_shadows) {
 			fmt.eprintln("raster-odin: shadow map setup failed")
@@ -520,6 +524,7 @@ main :: proc() {
 
 	defer sdl3.DestroyWindow(window)
 	defer sdl3.DestroyRenderer(renderer)
+
 	target: ^sdl3.Texture // sized to the rendered frame
 	target_size: [2]int
 	defer sdl3.DestroyTexture(target)
@@ -538,6 +543,7 @@ main :: proc() {
 	lowest := [2]int{fb.width, fb.height}
 	samples_fb: memory.Framebuffer
 	defer memory.framebuffer_destroy(&samples_fb)
+
 	supersampled_frames := 0
 	for running {
 		if options.frame_limit > 0 && presented >= options.frame_limit {
@@ -612,8 +618,7 @@ main :: proc() {
 			moved_ns, drawn_camera = now, camera
 		}
 
-		still :=
-			scene.anim_count == 0 && now - moved_ns >= u64(render.RESOLUTION_STILL_DELAY)
+		still := scene.anim_count == 0 && now - moved_ns >= u64(render.RESOLUTION_STILL_DELAY)
 		width, height := render.resolution_scaler_extent(&scaler, fb.width, fb.height, still)
 		frame := memory.framebuffer_view(&fb, width, height)
 		if width * height < lowest.x * lowest.y {
@@ -626,6 +631,7 @@ main :: proc() {
 				fmt.eprintln("texture creation failed:", sdl3.GetError())
 				return
 			}
+
 			sdl3.SetTextureScaleMode(target, .LINEAR)
 			target_size = {width, height}
 		}
@@ -646,7 +652,6 @@ main :: proc() {
 			fmt.eprintln("raster-odin: render failed")
 			return
 		}
-
 		if supersample {
 			tiled.present_supersampled_tiled(&samples_fb, frame.color, &tile_renderer)
 			supersampled_frames += 1
@@ -661,11 +666,13 @@ main :: proc() {
 			}
 			frame.color = pixels
 		}
+
 		sdl3.UpdateTexture(target, nil, raw_data(frame.color), i32(width * 4))
 		if !still {
 			cost_ms := f64(sdl3.GetTicksNS() - draw_start) * 1e-6
 			render.resolution_scaler_record(&scaler, cost_ms)
 		}
+
 		sdl3.SetRenderDrawColor(renderer, 0x10, 0x10, 0x18, 0xFF)
 		sdl3.RenderClear(renderer)
 		sdl3.RenderTexture(renderer, target, nil, nil)
@@ -681,6 +688,7 @@ main :: proc() {
 		}
 		free_all(context.temp_allocator)
 	}
+
 	fmt.printfln(
 		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
 		presented,

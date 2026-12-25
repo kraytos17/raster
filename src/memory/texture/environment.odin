@@ -31,6 +31,7 @@ environment_map_init :: proc(
 	for level in tex.levels {
 		count += (level.width + 2) * (level.height + 2)
 	}
+
 	environment.allocator = allocator
 	alloc_err: runtime.Allocator_Error
 	environment.levels, alloc_err = make([]Environment_Level, len(tex.levels), allocator)
@@ -82,8 +83,10 @@ octahedral_fold :: proc(x, y, width, height: int) -> (folded_x, folded_y: int) {
 
 @(private = "file")
 F32x4 :: #simd[4]f32
+
 @(private = "file")
 F32x8 :: #simd[8]f32
+
 @(private = "file")
 I32x8 :: #simd[8]i32
 
@@ -103,6 +106,7 @@ levels8 :: #force_inline proc(environment: ^Environment_Map, index: I32x8) -> (l
 		low, high := transmute(F32x4)levels[a], transmute(F32x4)levels[b]
 		return simd.shuffle(low, high, 0, 1, 2, 3, 4, 5, 6, 7)
 	}
+
 	// The records of the eight lanes, transposed.
 	i := simd.to_array(index)
 	r04, r15 := pair(environment.levels, i[0], i[4]), pair(environment.levels, i[1], i[5])
@@ -149,6 +153,7 @@ environment_bilinear8 :: #force_inline proc(
 		base := I32x8(texel) - simd.select(simd.lanes_lt(texel, zero), I32x8(1), I32x8(0))
 		return base + I32x8(1), texel - F32x8(base)
 	}
+
 	load2 :: #force_inline proc(a, b: ^[4]f32) -> F32x8 {
 		low := intrinsics.unaligned_load((^F32x4)(a))
 		high := intrinsics.unaligned_load((^F32x4)(b))
@@ -163,6 +168,7 @@ environment_bilinear8 :: #force_inline proc(
 	last := corner + levels.stride + I32x8(1)
 	outside :=
 		simd.lanes_lt(corner, I32x8(0)) | simd.lanes_ge(last, I32x8(i32(len(environment.texels))))
+
 	assert(simd.reduce_or(outside) == 0, "environment lookup outside the map")
 	texels := raw_data(environment.texels)
 	corners := simd.to_array(corner)
@@ -198,7 +204,6 @@ sample_environment8 :: proc(environment: ^Environment_Map, u, v, lods: #simd[8]f
 	fraction = simd.select(snap_low | snap_high, F32x8(0), fraction)
 	high = simd.select(snap_low, low, high)
 	low = simd.select(snap_high, high, low)
-
 	colors := environment_bilinear8(environment, levels8(environment, low), u, v)
 	if low != high {
 		coarser := environment_bilinear8(environment, levels8(environment, high), u, v)

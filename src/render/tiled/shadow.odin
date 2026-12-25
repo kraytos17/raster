@@ -30,17 +30,7 @@ rasterize_shadow_setup :: proc(
 	region: raster.Raster_Region = raster.FULL_REGION,
 	hiz: ^raster.HiZ_Pyramid = nil,
 ) {
-	raster.rasterize_triangle_quads(
-		int,
-		setup,
-		size,
-		size,
-		depth,
-		nil,
-		nil,
-		region,
-		hiz,
-	)
+	raster.rasterize_triangle_quads(int, setup, size, size, depth, nil, nil, region, hiz)
 }
 
 // Rasterizes `mesh` from the light's point of view into `shadow`.

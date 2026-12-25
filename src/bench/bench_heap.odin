@@ -217,7 +217,7 @@ aging_render :: proc(
 		mesh,
 		textures,
 		{},
- cam,
+		cam,
 		&aging.renderer.state,
 		true,
 		.Diffuse,
@@ -402,6 +402,7 @@ run_heap_aging :: proc(args: []string) {
 		use_scattered = true,
 		reps          = HEAP_SCAN_REPS,
 	}
+
 	fmt.println("post-churn per-node chain (placement control):")
 	median_timing_9(heap_scan_user, &scattered_ctx)
 	if !aging_render(&fixture_after, &mesh, &textures, camera) {

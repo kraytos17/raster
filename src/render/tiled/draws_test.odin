@@ -59,11 +59,7 @@ test_reused_framebuffer_leaves_no_ghost_after_tonemap :: proc(t: ^testing.T) {
 		draws := [1]Frame_Draw {
 			{mesh = mesh, textures = {base = white}, material = pbr.material_default()},
 		}
-		testing.expect(
-			t,
-			scene_tiled_draws(fb, draws[:], cam, state, false, .Pbr, true),
-			"draw",
-		)
+		testing.expect(t, scene_tiled_draws(fb, draws[:], cam, state, false, .Pbr, true), "draw")
 		memory.present_tonemap(fb)
 	}
 

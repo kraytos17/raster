@@ -576,7 +576,11 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 		append(&subs, gltf.Submesh{mesh = receiver^})
 		testing.expect(
 			t,
-			tiled.shadow_map_tiled_multi(&renderer.state, tiled.scene_light_view_projection(), &subs),
+			tiled.shadow_map_tiled_multi(
+				&renderer.state,
+				tiled.scene_light_view_projection(),
+				&subs,
+			),
 			"multi shadow render succeeds",
 		)
 		testing.expect(

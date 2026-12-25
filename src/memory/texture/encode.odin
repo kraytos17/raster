@@ -75,6 +75,7 @@ encode_srgb_lanes :: #force_inline proc(linear: $T/#simd[$N]f32) -> T {
 	#no_bounds_check for bucket, lane in buckets {
 		words[lane] = bucket_step[bucket]
 	}
+
 	bytes := simd.shr(simd.from_array(words) + (bits & Bits(1 << SHIFT - 1)), Bits(SHIFT))
 	return T((#simd[N]i32)(bytes))
 }

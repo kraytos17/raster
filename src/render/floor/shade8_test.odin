@@ -48,7 +48,12 @@ color :: proc(r: ^Random) -> vmath.Vec3 {
 }
 
 @(private = "file")
-noise :: proc(t: ^testing.T, r: ^Random, size: int, space: texture.Color_Space) -> texture.Texture2D {
+noise :: proc(
+	t: ^testing.T,
+	r: ^Random,
+	size: int,
+	space: texture.Color_Space,
+) -> texture.Texture2D {
 	pixels := make([]u32, size * size)
 	defer delete(pixels)
 	for &pixel in pixels {
@@ -222,7 +227,12 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 					normal   = direction(r),
 					position = position,
 					light    = {position.x * 1.1, position.y, position.z * 0.5 + 0.5, 1},
-					tangent  = {unit(r) - 0.5, unit(r) - 0.5, unit(r) - 0.5, -1 if unit(r) < 0.5 else 1},
+					tangent  = {
+						unit(r) - 0.5,
+						unit(r) - 0.5,
+						unit(r) - 0.5,
+						-1 if unit(r) < 0.5 else 1,
+					},
 					color    = {vertex.x, vertex.y, vertex.z, 1},
 				}
 				// Grazing and head-on cases.

@@ -1,6 +1,7 @@
 package bench
 
 import "core:fmt"
+import "core:hash"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -36,7 +37,6 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	if !tiled.tile_renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
-
 	if !scene.use_gltf {
 		mesh, mesh_err := assets.load_obj("assets/models/clipping_sphere.obj")
 		image, image_err := assets.load_tga("assets/textures/pbr_base.tga")
@@ -193,6 +193,7 @@ run_frame :: proc(args: []string) {
 	defer for stage in samples {
 		delete(stage)
 	}
+
 	// With RASTER_SSAA the frame is drawn at twice the size and averaged down.
 	supersample := bench_supersample_enabled()
 	samples_fb: memory.Framebuffer
@@ -200,12 +201,14 @@ run_frame :: proc(args: []string) {
 	if supersample && memory.framebuffer_fit_samples(&samples_fb, width, height) != .None {
 		bench_fail("supersampling setup failed")
 	}
+
 	target := &samples_fb if supersample else &fb
 	antialias := bench_antialias_enabled() && !supersample
 	image_pixels := fb.color
 	for index in 0 ..< frames + FRAME_WARMUPS {
 		timings: render.Frame_Timings
 		start := time.tick_now()
+
 		app_scene_draw(&scene, target, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
 		if supersample {
@@ -213,6 +216,7 @@ run_frame :: proc(args: []string) {
 		} else {
 			tiled.present_tonemap_tiled(&fb, &scene.renderer)
 		}
+
 		tonemap_ms := time.duration_milliseconds(time.tick_since(tonemap_start))
 		antialias_start := time.tick_now()
 		if antialias {
@@ -265,15 +269,6 @@ run_frame :: proc(args: []string) {
 }
 
 @(private = "file")
-fnv1a :: proc(data: []byte) -> u64 {
-	hash: u64 = 0xcbf29ce484222325
-	for b in data {
-		hash = (hash ~ u64(b)) * 0x100000001B3
-	}
-	return hash
-}
-
-@(private = "file")
 Present_Encoder :: enum {
 	Cells_Quadrant,
 	Cells_Half,
@@ -299,6 +294,7 @@ run_present :: proc(args: []string) {
 	scene: App_Bench_Scene
 	app_scene_load(&scene, args[2], f32(width) / f32(height), 0)
 	defer app_scene_destroy(&scene)
+
 	fb, fb_err := memory.framebuffer_init_ex(width, height, true)
 	if fb_err != .None {
 		bench_fail("framebuffer setup failed")
@@ -307,8 +303,8 @@ run_present :: proc(args: []string) {
 	defer memory.framebuffer_destroy(&fb)
 	timings: render.Frame_Timings
 	app_scene_draw(&scene, &fb, 0, &timings)
-	memory.present_tonemap(&fb)
 
+	memory.present_tonemap(&fb)
 	pres := presenter.presenter_init()
 	defer presenter.presenter_destroy(&pres)
 	builder := strings.builder_make()
@@ -326,6 +322,7 @@ run_present :: proc(args: []string) {
 	samples := make([]f64, reps)
 	defer delete(samples)
 	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
+
 	executor := &scene.renderer.state.executor
 	shm: presenter.Kitty_Shm
 	defer presenter.kitty_shm_destroy(&shm)
@@ -396,7 +393,7 @@ run_present :: proc(args: []string) {
 			encoder,
 			median(samples),
 			strings.builder_len(builder),
-			fnv1a(builder.buf[:]),
+			hash.fnv64a(builder.buf[:]),
 		)
 	}
 }

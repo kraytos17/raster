@@ -75,6 +75,7 @@ run_fetch :: proc(args: []string) {
 		FETCH_WIDTH,
 		FETCH_HEIGHT,
 	)
+
 	sequential_order := make_quad_order(false, context.temp_allocator)
 	shuffled_order := make_quad_order(true, context.temp_allocator)
 	if layout_key == "" || layout_key == "row-major" {
@@ -102,6 +103,3 @@ run_fetch :: proc(args: []string) {
 		}
 	}
 }
-
-// One rasterizer stage: 2 untimed warmups, then timed repetitions with the
-// depth reset outside the timed interval, mirroring the C++ time_stage.

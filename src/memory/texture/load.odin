@@ -182,7 +182,6 @@ morton_spread :: proc "contextless" (value: int) -> int {
 
 @(private = "file")
 morton_padded_side :: proc(width, height: int) -> int {
-	// std::bit_ceil(max(width, height)) for width, height >= 1.
 	return 1 << uint(bits.len(uint(max(width, height) - 1)))
 }
 
@@ -269,6 +268,7 @@ init :: proc(
 					if row >= height {
 						break
 					}
+
 					src := pixels[row * width + tile_x * 4:][:cols]
 					copy(base.texels[tile * 16 + ty * 4:][:cols], src)
 				}

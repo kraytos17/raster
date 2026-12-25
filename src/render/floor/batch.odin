@@ -8,6 +8,7 @@ import "src:raster"
 
 @(private)
 F32x8 :: #simd[8]f32
+
 @(private)
 Vec8x3 :: [3]F32x8
 
@@ -37,14 +38,14 @@ Shading_Quad :: struct {
 // Quads of one draw, collected so that two are shaded together. They are stored
 // in any order, so no pixel may be visible in more than one of them.
 Quad_Batch :: struct {
-	fb:      ^memory.Framebuffer,
-	shader:  ^Shader,
-	shading: Shading,
-	base:    pbr.Material, // set for PBR shading only
+	fb:       ^memory.Framebuffer,
+	shader:   ^Shader,
+	shading:  Shading,
+	base:     pbr.Material, // set for PBR shading only
 	uses_uv1: bool, // the second set's derivatives are read
-	quads:   [2]Shading_Quad,
-	count:   int,
-	samples: [2]Quad_Samples,
+	quads:    [2]Shading_Quad,
+	count:    int,
+	samples:  [2]Quad_Samples,
 }
 
 // Leaves the quads and samples unset, so a triangle costs no clearing.
@@ -83,6 +84,7 @@ quad_batch_flush :: proc(batch: ^Quad_Batch) {
 	if batch.count == 0 {
 		return
 	}
+	
 	fb := batch.fb
 	quads := batch.quads[:batch.count]
 	switch batch.shading {

@@ -27,12 +27,14 @@ store_diffuse_quads :: proc(
 		set := 1 if material.base_texcoord == 1 else 0
 		uv := quad.samples.uv1 if set == 1 else quad.samples.uv
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
+
 		apply_uv_transform(&u, &v, material.base_transform)
 		derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
 		lod := texture.mip_lod(derivatives, base.width, base.height)
 		bytes[i] = texture.sample_trilinear_bytes4_lod(shader.texture, u, v, lod)
 		visible |= quad.visible << uint(4 * i)
 	}
+
 	// A single quad fills both halves; the second has no visible lanes.
 	first, second := quads[0].samples, quads[len(quads) - 1].samples
 	texel := join4(bytes[0], bytes[1])
@@ -62,6 +64,7 @@ store_diffuse_quads :: proc(
 		shader.ambient,
 		sunlight,
 	)
+
 	lit.r *= vertex_color.r
 	lit.g *= vertex_color.g
 	lit.b *= vertex_color.b

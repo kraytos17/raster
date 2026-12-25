@@ -29,20 +29,21 @@ kitty_shm_write :: proc(name: cstring, colors: []u32) -> bool {
 	if fd < 0 {
 		return false
 	}
-	defer posix.close(fd)
 
+	defer posix.close(fd)
 	size := len(colors) * 3
 	if posix.ftruncate(fd, posix.off_t(size)) != .OK {
 		posix.shm_unlink(name)
 		return false
 	}
+
 	mapped := posix.mmap(nil, uint(size), {.READ, .WRITE}, {.SHARED}, fd)
 	if mapped == posix.MAP_FAILED {
 		posix.shm_unlink(name)
 		return false
 	}
-	defer posix.munmap(mapped, uint(size))
 
+	defer posix.munmap(mapped, uint(size))
 	pixels := ([^]u8)(mapped)
 	for color, i in colors {
 		pixels[i * 3] = u8(color >> 16)
@@ -61,6 +62,7 @@ kitty_shm_command :: proc(builder: ^strings.Builder, control: string, name: cstr
 	if err != nil {
 		return false
 	}
+
 	strings.write_string(builder, "\x1b_G")
 	strings.write_string(builder, control)
 	strings.write_byte(builder, ';')
@@ -85,13 +87,14 @@ kitty_shm_encode_frame :: proc(
 	if !kitty_shm_write(name, colors) {
 		return false
 	}
+
 	slot := &shm.pending[shm.sequence % SHM_RING]
 	if slot^ != 0 {
 		old: [64]u8
 		posix.shm_unlink(kitty_shm_name(old[:], slot^))
 	}
-	slot^ = shm.sequence
 
+	slot^ = shm.sequence
 	control := fmt.tprintf(
 		"a=T,f=24,t=s,i=1,q=2,s=%d,v=%d,c=%d,r=%d",
 		px_w,
@@ -99,6 +102,7 @@ kitty_shm_encode_frame :: proc(
 		used_cols,
 		used_rows,
 	)
+
 	start := strings.builder_len(builder^)
 	fmt.sbprintf(builder, "\x1b[%d;%dH", origin_row + 1, origin_col + 1)
 	if !kitty_shm_command(builder, control, name) {

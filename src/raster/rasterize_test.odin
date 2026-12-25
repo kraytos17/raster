@@ -36,6 +36,7 @@ coverage_record :: proc(user: ^Coverage, x, y: int, bary: Pixel_Barycentrics) {
 	if c.hits[idx] == 0 {
 		c.covered += 1
 	}
+
 	c.hits[idx] += 1
 	sum := bary.l0 + bary.l1 + bary.l2
 	if !(abs(sum - 1) <= 1e-5) ||

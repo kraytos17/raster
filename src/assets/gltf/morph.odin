@@ -288,6 +288,5 @@ apply_morph_targets :: proc(
 			}
 		}
 	}
-
 	return result, .None
 }

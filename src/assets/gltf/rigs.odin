@@ -391,4 +391,3 @@ build_rigs :: proc(
 	}
 	return .None
 }
-

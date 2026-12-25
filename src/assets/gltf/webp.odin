@@ -9,13 +9,7 @@ foreign import libwebp "system:webp"
 @(default_calling_convention = "c", private = "file")
 foreign libwebp {
 	WebPGetInfo :: proc(data: [^]byte, data_size: uint, width, height: ^i32) -> i32 ---
-	WebPDecodeRGBAInto :: proc(
-		data: [^]byte,
-		data_size: uint,
-		output: [^]byte,
-		output_size: uint,
-		stride: i32,
-	) -> [^]byte ---
+	WebPDecodeRGBAInto :: proc(data: [^]byte, data_size: uint, output: [^]byte, output_size: uint, stride: i32) -> [^]byte ---
 }
 
 @(private)
@@ -37,6 +31,7 @@ decode_webp :: proc(
 	if WebPGetInfo(raw_data(data), uint(len(data)), &w, &h) == 0 {
 		return nil, 0, 0, .MalformedImage
 	}
+
 	width, height = int(w), int(h)
 	// The same limits as PNG headers.
 	if width <= 0 ||

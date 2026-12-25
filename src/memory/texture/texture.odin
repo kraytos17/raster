@@ -30,6 +30,7 @@ sample_bilinear_linear :: proc(tex: ^Texture2D, u, v: f32, mip_level: int) -> [4
 	wx0 := 1 - fx
 	wy0 := 1 - fy
 	srgb := tex.color_space == .Srgb
+
 	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
 		shift := u32(channel * 8)
 		if srgb && channel < 3 {
@@ -178,13 +179,7 @@ Quad_Derivatives :: struct {
 quad_derivatives :: proc(uv: [2]simd.f32x4) -> Quad_Derivatives {
 	u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 	return {
-		duv_dx = {
-			((u[1] - u[0]) + (u[3] - u[2])) * 0.5,
-			((v[1] - v[0]) + (v[3] - v[2])) * 0.5,
-		},
-		duv_dy = {
-			((u[2] - u[0]) + (u[3] - u[1])) * 0.5,
-			((v[2] - v[0]) + (v[3] - v[1])) * 0.5,
-		},
+		duv_dx = {((u[1] - u[0]) + (u[3] - u[2])) * 0.5, ((v[1] - v[0]) + (v[3] - v[2])) * 0.5},
+		duv_dy = {((u[2] - u[0]) + (u[3] - u[1])) * 0.5, ((v[2] - v[0]) + (v[3] - v[1])) * 0.5},
 	}
 }

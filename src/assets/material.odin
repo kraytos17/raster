@@ -288,6 +288,7 @@ load_ibl_environment_buffer :: proc(
 	}
 	defer texture.destroy(&irradiance)
 	defer texture.destroy(&specular)
+
 	map_err: texture.Error
 	env.irradiance, map_err = texture.environment_map_init(&irradiance)
 	if map_err == .None {

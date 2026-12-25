@@ -90,13 +90,7 @@ test_tiled_shadow_map_matches_serial :: proc(t: ^testing.T) {
 			)
 			testing.expect(
 				t,
-				shadow_map_tiled(
-					&tiled_map,
-					light,
-					&mesh,
-					&state,
-					double_sided = double_sided,
-				),
+				shadow_map_tiled(&tiled_map, light, &mesh, &state, double_sided = double_sided),
 				"tiled pass",
 			)
 			differing, covered := 0, 0

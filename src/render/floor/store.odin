@@ -22,7 +22,6 @@ sample_slot_rgb :: #force_inline proc(
 	if tex == nil {
 		return fallback
 	}
-
 	if use_uv1 {
 		return sample_bound_rgb(tex, u1, v1, transform, derivatives[1], cache)
 	}
@@ -252,7 +251,6 @@ resolve_quad_materials :: proc(
 		}
 		if shader.anisotropy_texture != nil {
 			surface.anisotropy = vmath.saturate(surface.anisotropy * ctx.sampled_aniso[lane].z)
-
 			aniso_dir2 := vmath.Vec2 {
 				ctx.sampled_aniso[lane].x * 2 - 1,
 				ctx.sampled_aniso[lane].y * 2 - 1,
@@ -351,7 +349,6 @@ gather_ibl_environment :: proc(
 		}
 
 		sampled_irradiance := texture.sample_environment_base_quad4(&ibl.irradiance, env_u, env_v)
-
 		do_specular := shader.material.env_specular_scale != 0
 		spec_lods: [4]f32
 		for lane in 0 ..< 4 {
@@ -477,6 +474,7 @@ shade_and_store_quad :: proc(
 			1 + (sampled_occlusion[lane].x - 1) * base.occlusion_strength,
 		)
 	}
+
 	material := base^
 	for lane in 0 ..< 4 {
 		if visible & (1 << uint(lane)) == 0 {
@@ -502,6 +500,7 @@ shade_and_store_quad :: proc(
 			coat_light[lane],
 			occlusion[lane],
 		)
+
 		pixel := (quad_y + (lane >> 1)) * width + quad_x + (lane & 1)
 		store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded, surface.alpha)
 	}
@@ -590,7 +589,6 @@ store_pbr_quad_scalar :: proc(
 	u, v := simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)
 	u1, v1 := simd.to_array(samples.uv1.x), simd.to_array(samples.uv1.y)
 	pixels := unload_samples(samples)
-
 	sampled_base := sample_slot_rgb(
 		shader.texture,
 		u,

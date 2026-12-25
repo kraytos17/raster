@@ -99,22 +99,12 @@ smith8 :: #force_inline proc(no_v, no_l, alpha2: F32x8) -> F32x8 {
 	lambda_v := no_l * simd.sqrt(no_v * no_v * (one - alpha2) + alpha2)
 	lambda_l := no_v * simd.sqrt(no_l * no_l * (one - alpha2) + alpha2)
 	denominator := lambda_v + lambda_l
-	return simd.select(
-		simd.lanes_gt(denominator, zero),
-		F32x8(0.5) / denominator,
-		zero,
-	)
+	return simd.select(simd.lanes_gt(denominator, zero), F32x8(0.5) / denominator, zero)
 }
 
 // evaluate_direct for one directional light.
 @(private = "file")
-direct8 :: proc(
-	lobe: ^Lobe8,
-	light, radiance: Vec8x3,
-	visibility: F32x8,
-) -> (
-	out: Vec8x3,
-) {
+direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (out: Vec8x3) {
 	zero, one := F32x8(0), F32x8(1)
 	no_l := sat8(dot8(lobe.normal, light))
 	half_sum := Vec8x3{lobe.view.x + light.x, lobe.view.y + light.y, lobe.view.z + light.z}
@@ -129,12 +119,12 @@ direct8 :: proc(
 	x5 := x4 * one_minus_cosine
 	specular_scale := ggx8(no_h, lobe.alpha2) * smith8(lobe.no_v, no_l, lobe.alpha2)
 	diffuse_scale := F32x8(1 / f32(math.PI))
-
 	valid :=
 		simd.lanes_gt(no_l, zero) &
 		simd.lanes_gt(lobe.no_v, zero) &
 		simd.lanes_gt(half_length_squared, zero) &
 		simd.lanes_le(half_length_squared, F32x8(max(f32)))
+
 	lit := simd.lanes_gt(no_l, zero) & simd.lanes_gt(visibility, zero)
 	sheen_scaling, sheen_lobe: F32x8
 	if lobe.has_sheen {
@@ -167,6 +157,7 @@ direct8 :: proc(
 			smith8(lobe.no_v, no_l, lobe.coat_alpha2) *
 			coat_fresnel
 	}
+
 	scale := no_l * visibility
 	for c in 0 ..< 3 {
 		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
@@ -181,6 +172,7 @@ direct8 :: proc(
 		if lobe.has_coat {
 			brdf = simd.select(coated, brdf * coat_attenuation + coat_scale, brdf)
 		}
+
 		brdf = simd.select(valid, brdf, zero)
 		out[c] = simd.select(lit, brdf * radiance[c] * scale, zero)
 	}
@@ -190,18 +182,13 @@ direct8 :: proc(
 // One point or spot light: punctual_attenuation, spot_cone_falloff, then
 // evaluate_direct.
 @(private = "file")
-local_light8 :: proc(
-	lobe: ^Lobe8,
-	position: Vec8x3,
-	light: ^Punctual_Light,
-) -> (
-	out: Vec8x3,
-) {
+local_light8 :: proc(lobe: ^Lobe8, position: Vec8x3, light: ^Punctual_Light) -> (out: Vec8x3) {
 	zero, one := F32x8(0), F32x8(1)
 	to_light := splat3(light.position)
 	for c in 0 ..< 3 {
 		to_light[c] -= position[c]
 	}
+
 	dist := simd.sqrt(dot8(to_light, to_light))
 	direction := Vec8x3{to_light.x / dist, to_light.y / dist, to_light.z / dist}
 	valid := simd.lanes_gt(dist, zero)
@@ -222,6 +209,7 @@ local_light8 :: proc(
 			t := sat8((cos_view - outer) / (inner - outer))
 			cone = t * t * (F32x8(3) - F32x8(2) * t)
 		}
+
 		valid &= simd.lanes_gt(cone, zero)
 		attenuation *= cone
 	}
@@ -230,6 +218,7 @@ local_light8 :: proc(
 	for c in 0 ..< 3 {
 		radiance[c] *= attenuation
 	}
+
 	out = direct8(lobe, direction, radiance, one)
 	for c in 0 ..< 3 {
 		out[c] = simd.select(valid, out[c], zero)
@@ -310,12 +299,7 @@ sample_alpha8 :: proc(
 
 // The normal-mapped normal, not normalized.
 @(private = "file")
-mapped_normal8 :: proc(
-	tangent: [4]F32x8,
-	normal, texel: Vec8x3,
-) -> (
-	mapped: Vec8x3,
-) {
+mapped_normal8 :: proc(tangent: [4]F32x8, normal, texel: Vec8x3) -> (mapped: Vec8x3) {
 	one, two := F32x8(1), F32x8(2)
 	mapped.x, mapped.y, mapped.z = wide.perturb_normals(
 		normal.x,
@@ -351,7 +335,6 @@ sun_visibility8 :: proc(
 	if wanted == 0 {
 		return {}, false
 	}
-
 	if shader.soft_shadow != nil {
 		visibility = soft_shadow_visibility_lanes(
 			shader.soft_shadow,
@@ -417,6 +400,7 @@ store_pbr_quads8 :: proc(
 		}
 		visible |= quad.visible << uint(4 * i)
 	}
+
 	textures := quad_textures[:len(quads)]
 	// A single quad fills both halves; the second has no visible lanes.
 	first, second := quads[0].samples, quads[len(quads) - 1].samples
@@ -431,16 +415,17 @@ store_pbr_quads8 :: proc(
 			factors.normal_texcoord,
 			&factors.normal_transform,
 		)
+
 		tangent := join4(first.tangent, second.tangent)
 		mapped = mapped_normal8(tangent, geometric, texel)
 	}
+
 	eye := splat3(shader.eye_position)
 	lobe: Lobe8
 	lobe.normal = normalize3(mapped)
 	lobe.view = normalize3({eye.x - position.x, eye.y - position.y, eye.z - position.z})
 	view_dot := dot8(lobe.normal, lobe.view)
 	lobe.no_v = sat8(view_dot)
-
 	albedo := sample_slot8(
 		textures,
 		shader.texture,
@@ -486,8 +471,8 @@ store_pbr_quads8 :: proc(
 			&factors.base_transform,
 		)
 	}
-	alpha *= F32x8(base.alpha)
 
+	alpha *= F32x8(base.alpha)
 	metal := sat8(F32x8(factors.metallic) * metal_rough.z)
 	roughness := sat8(F32x8(factors.perceptual_roughness) * metal_rough.y)
 	dielectric := one - metal
@@ -498,14 +483,12 @@ store_pbr_quads8 :: proc(
 	for c in 0 ..< 3 {
 		base_color[c] = sat8(F32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
 		emissive[c] *= F32x8(base.emissive[c])
-		tint :=
-			strength *
-			one_if_zero8(F32x8(base.specular_color_factor[c]) * specular_color[c])
+		tint := strength * one_if_zero8(F32x8(base.specular_color_factor[c]) * specular_color[c])
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
 	}
-	lobe.alpha2 = roughness_alpha2(roughness)
 
+	lobe.alpha2 = roughness_alpha2(roughness)
 	coat_roughness: F32x8
 	lobe.has_coat = base.clearcoat != 0
 	if lobe.has_coat {
@@ -521,6 +504,7 @@ store_pbr_quads8 :: proc(
 			factors.coat_rough_texcoord,
 			&factors.coat_rough_transform,
 		)
+
 		lobe.coat = sat8(F32x8(base.clearcoat) * coat.z)
 		coat_roughness = sat8(F32x8(base.clearcoat_roughness) * rough.y)
 		lobe.coat_alpha2 = roughness_alpha2(coat_roughness)
@@ -539,6 +523,7 @@ store_pbr_quads8 :: proc(
 		for c in 0 ..< 3 {
 			sheen[c] *= F32x8(base.sheen_color_factor[c])
 		}
+
 		rough := one
 		if shader.sheen_roughness_texture != nil {
 			rough = sample_alpha8(
@@ -548,6 +533,7 @@ store_pbr_quads8 :: proc(
 				&factors.sheen_roughness_transform,
 			)
 		}
+
 		rough = sat8(F32x8(base.sheen_roughness_factor) * rough)
 		lobe.sheen_rough = simd.to_array(rough)
 		strongest := max3(sheen)
@@ -609,6 +595,7 @@ store_pbr_quads8 :: proc(
 				mirror_v,
 				roughness * top,
 			)
+
 			dfg_x, dfg_y := wide.brdf_dfg(view_dot, roughness)
 			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
 			specular = split_sum8(environment, lobe.f0, dfg_x, dfg_y, ambient_scale)
@@ -619,6 +606,7 @@ store_pbr_quads8 :: proc(
 					mirror_v,
 					coat_roughness * top,
 				)
+
 				dfg_x, dfg_y = wide.brdf_dfg(view_dot, coat_roughness)
 				coat_f0 := splat3({0.04, 0.04, 0.04})
 				coat_light = split_sum8(environment, coat_f0, dfg_x, dfg_y, scale)
@@ -629,9 +617,7 @@ store_pbr_quads8 :: proc(
 		}
 	}
 
-	ambient_occlusion := sat8(
-		one + (occlusion.x - one) * F32x8(base.occlusion_strength),
-	)
+	ambient_occlusion := sat8(one + (occlusion.x - one) * F32x8(base.occlusion_strength))
 	result: Vec8x3
 	for c in 0 ..< 3 {
 		diffuse := base_color[c] * (irradiance[c] * dielectric) * ambient_occlusion
@@ -643,17 +629,13 @@ store_pbr_quads8 :: proc(
 			diffuse = simd.select(lobe.sheened, layered, diffuse)
 		}
 		result[c] =
-			direct[c] +
-			diffuse +
-			specular[c] * ambient_occlusion +
-			coat_light[c] +
-			emissive[c]
+			direct[c] + diffuse + specular[c] * ambient_occlusion + coat_light[c] + emissive[c]
 	}
-
 	if hdr != nil && base.alpha_mode == .Opaque && visible == 0xFF {
 		store_hdr_quads8(hdr, width, quads, result)
 		return
 	}
+
 	shaded, alphas := unload3(result), simd.to_array(alpha)
 	for quad, i in quads {
 		for lane in 0 ..< 4 {
