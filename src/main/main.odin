@@ -21,9 +21,19 @@ MAX_FRAME_DT :: 0.25
 DEFAULT_FPS :: 60
 
 main :: proc() {
+	if !run() {
+		os.exit(1)
+	}
+}
+
+// Parses the arguments, loads the scene and runs a loop. False, with the reason
+// printed, when it could not get that far. A procedure of its own so that the
+// deferred teardown runs before the process exits.
+@(private = "file")
+run :: proc() -> bool {
 	options, args_ok := parse_cli_args(os.args[1:])
 	if !args_ok {
-		return
+		return false
 	}
 
 	loaded: App_Assets
@@ -37,18 +47,18 @@ main :: proc() {
 	}
 	if !tiled.tile_renderer_init(&tile_renderer, 0) {
 		fmt.eprintln("raster-odin: tile renderer setup failed")
-		return
+		return false
 	}
 
 	defer tiled.tile_renderer_destroy(&tile_renderer)
 	if !load_app_assets(options, &loaded, &tile_renderer, &camera) {
-		return
+		return false
 	}
 
 	fb, fb_err := memory.framebuffer_init_ex(options.width, options.height, true)
 	if fb_err != .None {
 		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
-		return
+		return false
 	}
 
 	defer memory.framebuffer_destroy(&fb)
@@ -66,7 +76,9 @@ main :: proc() {
 	}
 	if options.term_mode {
 		run_terminal(&fb, &scene, camera, options)
-		return
+		return true
 	}
+
 	run_window(&fb, &scene, camera, options)
+	return true
 }
