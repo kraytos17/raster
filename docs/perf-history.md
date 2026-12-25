@@ -948,3 +948,38 @@ Serial `pbr-profile` at 640x480, medians of 5: `diffuse` 12.27 to 10.07,
 No gain from wrapping texel offsets in lanes, or from one square root instead of
 two in `mip_lod`. Skipping the alpha channel for opaque draws gives 1%, too
 little for a second filter path.
+
+## Fully lit points skip the soft-shadow filter
+
+`c1d7167` keeps, for every 8x8 texels of the soft shadow map, a tilted plane at
+least as high as the depths a footprint starting there can read. A receiver
+above that plane is lit without filtering. It changes no output. Tilting is what
+makes it work: a flat highest depth recognized at most 21% of points, tilted
+planes up to 93%.
+
+It needs a fully lit point to read exactly 1, and the rounded filter weights
+often gave 0.99999994. `20d0cdd` fixes that first. One pixel of `obj` at
+1920x1080 changes by one colour step; its soft-shadow checksum is now
+`2650864adee9448d`.
+
+Medians of 11 alternating `bench frame` runs over both commits, with 8 workers
+and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 15.01 | 13.36 | 3.48 | 3.11 |
+| Duck | 4.30 | 4.28 | 1.09 | 1.11 |
+| Lantern | 6.20 | 6.21 | 1.39 | 1.39 |
+| Avocado | 12.40 | 11.67 | 2.55 | 2.42 |
+| BoomBox | 13.77 | 13.31 | 3.54 | 3.45 |
+| DamagedHelmet | 15.66 | 15.74 | 4.20 | 4.20 |
+| BrainStem | 13.48 | 13.52 | 6.93 | 7.08 |
+| VertexColorTest | 20.27 | 18.98 | 4.04 | 3.81 |
+
+CPU cycles per frame of one worker at 1280x720, medians of 5: `obj` -12.5%,
+VertexColorTest -6.7%, Avocado -3.2%, BoomBox -3.0%, DamagedHelmet -1.1%,
+BrainStem +2.2%. BrainStem is animated, so the planes are rebuilt every frame,
+and few of its points can be skipped.
+
+No gain from skipping fully shadowed points the same way, from 4x4 blocks, from
+one test shared by a pair of quads, or from fitting the slopes to half the rows.
