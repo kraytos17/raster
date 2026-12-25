@@ -882,3 +882,37 @@ No consistent gain from loading two neighbouring texels at once, decoding sRGB
 from scalar texels, blending both mip levels in one 256-bit vector, or a
 separate filter per color space. Storing the four blend weights instead of the
 two fractions makes `obj` 2% slower with 8 workers.
+
+## PBR pixels shaded two quads at a time
+
+Output-preserving. `3db74e5` collects the quads of a draw in pairs and shades
+each pair in eight lanes, with eight-lane environment and soft-shadow lookups.
+`82033f1` prepares it: the vector math takes any number of lanes, and the
+split-sum fit computes `expf` in lanes instead of calling the C library. The
+new `wide.exp` returns the same bits as glibc for every float from -6.5 to 0.
+Medians of 11 alternating `bench frame` runs over both commits, with 8 workers
+and soft shadows, in ms:
+
+| Scene | 1920x1080 before | after | 640x480 before | after |
+|---|---|---|---|---|
+| obj | 19.70 | 19.76 | 4.37 | 4.43 |
+| Duck | 5.15 | 4.64 | 1.26 | 1.15 |
+| Lantern | 7.52 | 6.78 | 1.62 | 1.48 |
+| Avocado | 15.01 | 13.24 | 3.05 | 2.60 |
+| BoomBox | 16.49 | 14.65 | 4.04 | 3.65 |
+| DamagedHelmet | 18.54 | 16.77 | 4.77 | 4.35 |
+| BrainStem | 15.81 | 14.28 | 7.73 | 7.46 |
+| VertexColorTest | 25.70 | 21.38 | 5.15 | 4.20 |
+
+`obj` uses diffuse shading, which still takes one quad at a time.
+
+Serial `pbr-profile` at 640x480, medians of 5: `full` 27.34 to 24.32,
+`clearcoat` 30.83 to 26.43, `sheen` 38.12 to 33.69, `punctual` 31.27 to 26.36.
+Forward drawing gains the same, 10-16%, because it pairs the quads of each
+triangle; without pairing it is 9-18% slower than before.
+
+Unlit, anisotropic, iridescent and transmissive materials still shade one pixel
+at a time and lose 1.5-2%, measured by forcing every material onto that path.
+
+No gain from separate procedures for materials with and without coat and sheen,
+or from inlining the direct light.
