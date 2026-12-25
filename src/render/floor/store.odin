@@ -4,7 +4,6 @@ import "core:math"
 import simd "core:simd"
 import "src:memory/texture"
 import "src:pbr"
-import "src:raster"
 import "src:vmath"
 import "src:wide"
 
@@ -119,7 +118,7 @@ quad_perturb_normals :: proc(
 Pbr_Resolve_Ctx :: struct {
 	shader:                ^Shader,
 	base:                  ^pbr.Material,
-	quad:                  ^raster.Quad_Barycentrics,
+	visible:               u32,
 	samples:               ^[4]Pbr_Sample,
 	surf_normals:          [4]vmath.Vec3,
 	sampled_base:          [4]vmath.Vec3,
@@ -184,7 +183,7 @@ resolve_quad_materials :: proc(
 	aniso_cos := math.cos(shader.material.anisotropy_rotation)
 	aniso_sin := math.sin(shader.material.anisotropy_rotation)
 	for lane in 0 ..< 4 {
-		if ctx.quad.visible_mask & (1 << uint(lane)) == 0 {
+		if ctx.visible & (1 << uint(lane)) == 0 {
 			continue
 		}
 
@@ -267,7 +266,7 @@ resolve_quad_materials :: proc(
 @(private)
 gather_ibl_environment :: proc(
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
 	surfaces: [4]Surface,
@@ -290,7 +289,7 @@ gather_ibl_environment :: proc(
 		// SoA copies for the vector block below; invisible lanes hold zeros.
 		snx, sny, snz, vdx, vdy, vdz: [4]f32
 		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 {
+			if visible & (1 << uint(lane)) == 0 {
 				continue
 			}
 
@@ -347,7 +346,7 @@ gather_ibl_environment :: proc(
 		do_specular := shader.material.env_specular_scale != 0
 		spec_lods: [4]f32
 		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 {
+			if visible & (1 << uint(lane)) == 0 {
 				continue
 			}
 
@@ -397,7 +396,7 @@ gather_ibl_environment :: proc(
 				coat_xx := simd.to_array(coat_dfg_x)
 				coat_xy := simd.to_array(coat_dfg_y)
 				for lane in 0 ..< 4 {
-					if quad.visible_mask & (1 << uint(lane)) == 0 {
+					if visible & (1 << uint(lane)) == 0 {
 						continue
 					}
 					coat_light[lane] = pbr.apply_coat_specular_irradiance(
@@ -423,7 +422,7 @@ gather_ibl_environment :: proc(
 				coat_xx := simd.to_array(coat_dfg_x)
 				coat_xy := simd.to_array(coat_dfg_y)
 				for lane in 0 ..< 4 {
-					if quad.visible_mask & (1 << uint(lane)) == 0 {
+					if visible & (1 << uint(lane)) == 0 {
 						continue
 					}
 					coat_light[lane] = pbr.apply_coat_specular_irradiance(
@@ -445,7 +444,7 @@ shade_and_store_quad :: proc(
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	quad_x, quad_y: int,
 	samples: ^[4]Pbr_Sample,
 	surf_normals: [4]vmath.Vec3,
@@ -456,7 +455,7 @@ shade_and_store_quad :: proc(
 ) {
 	irradiance, env_specular, dfg, coat_light := gather_ibl_environment(
 		shader,
-		quad,
+		visible,
 		samples,
 		surf_normals,
 		surfaces,
@@ -471,7 +470,7 @@ shade_and_store_quad :: proc(
 	}
 	material := base^
 	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
+		if visible & (1 << uint(lane)) == 0 {
 			continue
 		}
 
@@ -549,14 +548,14 @@ store_pbr_quad :: proc(
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	quad_x, quad_y: int,
-	samples: ^[4]Pbr_Sample,
+	samples: ^Quad_Samples,
 	derivatives: texture.Quad_Derivatives,
 	base: ^pbr.Material,
 ) {
 	store := store_pbr_quad4 if pbr_core_eligible(shader, base) else store_pbr_quad_scalar
-	store(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives, base)
+	store(color, hdr, width, shader, visible, quad_x, quad_y, samples, derivatives, base)
 }
 
 // Covers every material, one pixel at a time: base/MR/normal RGB gathers,
@@ -569,24 +568,17 @@ store_pbr_quad_scalar :: proc(
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	quad_x, quad_y: int,
-	samples: ^[4]Pbr_Sample,
+	samples: ^Quad_Samples,
 	derivatives: texture.Quad_Derivatives,
 	base: ^pbr.Material,
 ) {
-	u: [4]f32
-	v: [4]f32
-	u1: [4]f32
-	v1: [4]f32
 	// Material textures usually share size and coordinates.
 	footprints: texture.Footprint_Cache
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv.x
-		v[lane] = samples[lane].uv.y
-		u1[lane] = samples[lane].uv1.x
-		v1[lane] = samples[lane].uv1.y
-	}
+	u, v := simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)
+	u1, v1 := simd.to_array(samples.uv1.x), simd.to_array(samples.uv1.y)
+	pixels := unload_samples(samples)
 
 	sampled_base := sample_slot_rgb(
 		shader.texture,
@@ -800,12 +792,12 @@ store_pbr_quad_scalar :: proc(
 		}
 	}
 
-	surf_normals := quad_perturb_normals(samples, sampled_normal, use_normal_map)
+	surf_normals := quad_perturb_normals(&pixels, sampled_normal, use_normal_map)
 	resolve_ctx := Pbr_Resolve_Ctx {
 		shader                = shader,
 		base                  = base,
-		quad                  = quad,
-		samples               = samples,
+		visible               = visible,
+		samples               = &pixels,
 		surf_normals          = surf_normals,
 		sampled_base          = sampled_base,
 		sampled_mr            = sampled_mr,
@@ -829,10 +821,10 @@ store_pbr_quad_scalar :: proc(
 		hdr,
 		width,
 		shader,
-		quad,
+		visible,
 		quad_x,
 		quad_y,
-		samples,
+		&pixels,
 		surf_normals,
 		base,
 		surfaces,

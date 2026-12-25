@@ -8,70 +8,26 @@ import "src:raster"
 import "src:vmath"
 import "src:wide"
 
-Diffuse_Sample :: struct {
-	uv:      vmath.Vec2,
-	normal:  vmath.Vec3,
-	light:   vmath.Vec4,
-	tangent: vmath.Vec4,
-	color:   vmath.Vec4,
-	uv1:     vmath.Vec2,
-}
-
-interpolate_diffuse_quad :: proc(
-	a, b, c: raster.Clip_Vertex,
-	weights: [3]simd.f32x4,
-) -> [4]Diffuse_Sample {
-	common := interpolate_quad(a, b, c, weights)
-	out: [4]Diffuse_Sample
-	for lane in 0 ..< 4 {
-		out[lane] = {
-			common[lane].uv,
-			common[lane].normal,
-			common[lane].light,
-			common[lane].tangent,
-			common[lane].color,
-			common[lane].uv1,
-		}
-	}
-	return out
-}
-
-
 store_diffuse_quad :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	quad_x, quad_y: int,
-	samples: ^[4]Diffuse_Sample,
-	lod: f32,
+	samples: ^Quad_Samples,
+	derivatives: texture.Quad_Derivatives,
 ) {
-	u: [4]f32
-	v: [4]f32
-	u1: [4]f32
-	v1: [4]f32
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv.x
-		v[lane] = samples[lane].uv.y
-		u1[lane] = samples[lane].uv1.x
-		v1[lane] = samples[lane].uv1.y
-	}
-
-	base_u, base_v := u, v
-	if shader.material.base_texcoord == 1 {
-		base_u, base_v = u1, v1
-	}
-
+	uv := samples.uv1 if shader.material.base_texcoord == 1 else samples.uv
+	base_u, base_v := simd.to_array(uv.x), simd.to_array(uv.y)
 	apply_uv_transform(&base_u, &base_v, shader.material.base_transform)
+	base := &shader.texture.levels[0]
+	lod := texture.mip_lod(derivatives, base.width, base.height)
 	packed := texture.sample_trilinear_quad4_lod(shader.texture, base_u, base_v, lod)
 	red, green, blue: [4]f32
-	ndotl: [4]f32
 	lane_sun: [4]f32
 	discarded: [4]bool
 	lane_alpha: [4]f32
-	normals: [3][4]f32
-	lights: [4]vmath.Vec4
 	for lane in 0 ..< 4 {
 		red[lane] = f32((packed[lane] >> 16) & 0xFF) / 255
 		green[lane] = f32((packed[lane] >> 8) & 0xFF) / 255
@@ -79,27 +35,33 @@ store_diffuse_quad :: proc(
 		lane_alpha[lane] = f32((packed[lane] >> 24) & 0xFF) / 255 * shader.material.alpha
 		discarded[lane] =
 			shader.material.alpha_mode == .Mask && lane_alpha[lane] < shader.material.alpha_cutoff
-		normal := vmath.normalize(samples[lane].normal)
-		normals.x[lane], normals.y[lane], normals.z[lane] = normal.x, normal.y, normal.z
-		lights[lane] = samples[lane].light
-		ndotl[lane] = vmath.dot(normal, shader.sun_direction)
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
-			continue
-		}
-		if shader.soft_shadow == nil && shadow_lit_dot(shader, samples[lane].light, ndotl[lane]) {
-			lane_sun[lane] = shader.sun_scale
-		}
 	}
 
+	normal: [3]simd.f32x4
+	normal.x, normal.y, normal.z = wide.normalize4(
+		samples.normal.x,
+		samples.normal.y,
+		samples.normal.z,
+	)
+	sun := shader.sun_direction
+	ndotl :=
+		normal.x * simd.f32x4(sun.x) + normal.y * simd.f32x4(sun.y) + normal.z * simd.f32x4(sun.z)
 	if shader.soft_shadow != nil {
 		visibility := soft_shadow_visibility4(
 			shader.soft_shadow,
-			lights,
-			{simd.from_array(normals.x), simd.from_array(normals.y), simd.from_array(normals.z)},
-			shader.sun_direction,
-			quad.visible_mask,
+			samples.light,
+			normal,
+			sun,
+			visible,
 		)
 		lane_sun = shader.sun_scale * visibility
+	} else {
+		lights := unload4(samples.light)
+		for dot, lane in simd.to_array(ndotl) {
+			if visible & (1 << uint(lane)) != 0 && shadow_lit_dot(shader, lights[lane], dot) {
+				lane_sun[lane] = shader.sun_scale
+			}
+		}
 	}
 
 	// One normalize + dot per lane shared by the shadow slope and the
@@ -108,38 +70,19 @@ store_diffuse_quad :: proc(
 		simd.from_array(red),
 		simd.from_array(green),
 		simd.from_array(blue),
-		simd.from_array(ndotl),
+		ndotl,
 		shader.ambient,
 		simd.from_array(lane_sun),
 	)
-	color_r := [4]f32 {
-		samples[0].color.x,
-		samples[1].color.x,
-		samples[2].color.x,
-		samples[3].color.x,
-	}
-	color_g := [4]f32 {
-		samples[0].color.y,
-		samples[1].color.y,
-		samples[2].color.y,
-		samples[3].color.y,
-	}
-	color_b := [4]f32 {
-		samples[0].color.z,
-		samples[1].color.z,
-		samples[2].color.z,
-		samples[3].color.z,
-	}
-
-	lit_red *= simd.from_array(color_r)
-	lit_green *= simd.from_array(color_g)
-	lit_blue *= simd.from_array(color_b)
+	lit_red *= samples.color.r
+	lit_green *= samples.color.g
+	lit_blue *= samples.color.b
 	if hdr != nil {
 		lit_r := simd.to_array(lit_red)
 		lit_g := simd.to_array(lit_green)
 		lit_b := simd.to_array(lit_blue)
 		for lane in 0 ..< 4 {
-			if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
+			if visible & (1 << uint(lane)) == 0 || discarded[lane] {
 				continue
 			}
 
@@ -160,7 +103,7 @@ store_diffuse_quad :: proc(
 
 	lit_pixels := wide.quantize_pack4(lit_red, lit_green, lit_blue)
 	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 || discarded[lane] {
+		if visible & (1 << uint(lane)) == 0 || discarded[lane] {
 			continue
 		}
 
@@ -194,59 +137,21 @@ Draw_Context :: struct {
 	vertices: ^[3]raster.Clip_Vertex,
 }
 
-diffuse_quad_lod :: proc(shader: ^Shader, u: [4]vmath.Vec2) -> f32 {
-	derivatives := texture.quad_derivatives(u)
-	return texture.mip_lod(
-		derivatives,
-		shader.texture.levels[0].width,
-		shader.texture.levels[0].height,
-	)
-}
-
-store_diffuse_samples :: proc(
-	color: []u32,
-	hdr: []f32,
-	width: int,
-	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
-	quad_x, quad_y: int,
-	samples: ^[4]Diffuse_Sample,
-) {
-	u: [4]vmath.Vec2
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv
-	}
-	store_diffuse_quad(
-		color,
-		hdr,
-		width,
-		shader,
-		quad,
-		quad_x,
-		quad_y,
-		samples,
-		diffuse_quad_lod(shader, u),
-	)
-}
-
 @(private = "file")
 draw_quad_emit :: proc(user: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
 	ctx := user
-	samples := interpolate_diffuse_quad(
-		ctx.vertices[0],
-		ctx.vertices[1],
-		ctx.vertices[2],
-		quad.a,
-	)
-	store_diffuse_samples(
+	samples: Quad_Samples = ---
+	interpolate_quad(&samples, ctx.vertices, quad.a)
+	store_diffuse_quad(
 		ctx.color,
 		ctx.hdr,
 		ctx.width,
 		ctx.shader,
-		quad,
+		quad.visible_mask,
 		quad_x,
 		quad_y,
 		&samples,
+		texture.quad_derivatives(samples.uv),
 	)
 }
 

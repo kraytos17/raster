@@ -1,5 +1,6 @@
 package texture
 
+import "core:simd"
 import "src:vmath"
 
 // Bilinear in byte units, one rounding per channel at pack time.
@@ -168,21 +169,22 @@ sample_trilinear_rgb :: proc(tex: ^Texture2D, u, v, lod: f32) -> vmath.Vec3 {
 	return {c[2], c[1], c[0]}
 }
 
-// Per-quad UV derivatives from a 2x2 lane arrangement (0,1 top; 2,3 bottom).
+// UV derivatives of a 2x2 quad: lanes 0, 1 on top and 2, 3 below.
 Quad_Derivatives :: struct {
 	duv_dx: vmath.Vec2,
 	duv_dy: vmath.Vec2,
 }
 
-quad_derivatives :: proc(uv: [4]vmath.Vec2) -> Quad_Derivatives {
+quad_derivatives :: proc(uv: [2]simd.f32x4) -> Quad_Derivatives {
+	u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 	return {
 		duv_dx = {
-			((uv[1].x - uv[0].x) + (uv[3].x - uv[2].x)) * 0.5,
-			((uv[1].y - uv[0].y) + (uv[3].y - uv[2].y)) * 0.5,
+			((u[1] - u[0]) + (u[3] - u[2])) * 0.5,
+			((v[1] - v[0]) + (v[3] - v[2])) * 0.5,
 		},
 		duv_dy = {
-			((uv[2].x - uv[0].x) + (uv[3].x - uv[1].x)) * 0.5,
-			((uv[2].y - uv[0].y) + (uv[3].y - uv[1].y)) * 0.5,
+			((u[2] - u[0]) + (u[3] - u[1])) * 0.5,
+			((v[2] - v[0]) + (v[3] - v[1])) * 0.5,
 		},
 	}
 }

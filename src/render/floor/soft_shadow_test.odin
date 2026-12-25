@@ -128,6 +128,7 @@ test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
 	for _ in 0 ..< 3000 {
 		clips: [4]vmath.Vec4
 		normals: [4]vmath.Vec3
+		light: [4][4]f32
 		lanes: [3][4]f32
 		wanted := u32(rand.int_max(16))
 		for lane in 0 ..< 4 {
@@ -136,6 +137,9 @@ test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
 				rand.float32_range(-1.05, 1.05),
 				rand.float32_range(-0.1, 1.1),
 				1,
+			}
+			for value, c in clips[lane] {
+				light[c][lane] = value
 			}
 			// Some face away, some are nearly edge-on.
 			normal := vmath.normalize(
@@ -150,7 +154,7 @@ test_soft_shadow_quad_matches_the_filter_written_out :: proc(t: ^testing.T) {
 		}
 		got := soft_shadow_visibility4(
 			&shadow,
-			clips,
+			transmute([4]simd.f32x4)light,
 			{simd.from_array(lanes.x), simd.from_array(lanes.y), simd.from_array(lanes.z)},
 			TOWARD,
 			wanted,

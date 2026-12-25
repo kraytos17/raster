@@ -447,7 +447,7 @@ test_mip_chain_reaches_1x1_and_nearest_wraps :: proc(t: ^testing.T) {
 
 @(test)
 test_quad_uv_derivatives_are_exact_for_axis_aligned_quad :: proc(t: ^testing.T) {
-	uv := [4]vmath.Vec2{{0, 0}, {0.25, 0}, {0, 0.5}, {0.25, 0.5}}
+	uv := [2]#simd[4]f32{{0, 0.25, 0, 0.25}, {0, 0, 0.5, 0.5}}
 	d := quad_derivatives(uv)
 	testing.expect_value(t, d.duv_dx, vmath.Vec2{0.25, 0})
 	testing.expect_value(t, d.duv_dy, vmath.Vec2{0, 0.5})

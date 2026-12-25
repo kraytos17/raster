@@ -38,7 +38,7 @@ Soft_Shadow :: struct {
 // and lanes not wanted are not.
 soft_shadow_visibility4 :: proc(
 	shadow: ^Soft_Shadow,
-	light_clip: [4]vmath.Vec4,
+	light_clip: [4]simd.f32x4,
 	normal: [3]simd.f32x4,
 	sun_direction: vmath.Vec3,
 	wanted: u32,
@@ -58,9 +58,7 @@ soft_shadow_visibility4 :: proc(
 			Lane4(view[0][c]) * normal.x +
 			Lane4(view[1][c]) * normal.y +
 			Lane4(view[2][c]) * normal.z
-		point[c] =
-			Lane4{light_clip[0][c], light_clip[1][c], light_clip[2][c], light_clip[3][c]} +
-			across[c] * offset
+		point[c] = light_clip[c] + across[c] * offset
 	}
 	x := (point.x + 1) * half * Lane4(SIZE)
 	y := (1 - point.y) * half * Lane4(SIZE)
@@ -143,6 +141,10 @@ soft_shadow_visibility :: proc(
 	light_clip: vmath.Vec4,
 	normal, sun_direction: vmath.Vec3,
 ) -> f32 {
-	lanes := [3]simd.f32x4{simd.f32x4(normal.x), simd.f32x4(normal.y), simd.f32x4(normal.z)}
-	return soft_shadow_visibility4(shadow, light_clip, lanes, sun_direction, 1)[0]
+	light: [4]simd.f32x4
+	for &lanes, c in light {
+		lanes = simd.f32x4(light_clip[c])
+	}
+	facing := [3]simd.f32x4{simd.f32x4(normal.x), simd.f32x4(normal.y), simd.f32x4(normal.z)}
+	return soft_shadow_visibility4(shadow, light, facing, sun_direction, 1)[0]
 }

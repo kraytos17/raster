@@ -4,7 +4,6 @@ import "core:math"
 import simd "core:simd"
 import "src:memory/texture"
 import "src:pbr"
-import "src:raster"
 import "src:vmath"
 import "src:wide"
 
@@ -38,15 +37,6 @@ sat4 :: #force_inline proc(x: simd.f32x4) -> simd.f32x4 {
 @(private = "file")
 splat3 :: #force_inline proc(v: vmath.Vec3) -> Vec4x3 {
 	return {simd.f32x4(v.x), simd.f32x4(v.y), simd.f32x4(v.z)}
-}
-
-@(private = "file")
-load3 :: #force_inline proc(v: [4]vmath.Vec3) -> Vec4x3 {
-	return {
-		simd.f32x4{v[0].x, v[1].x, v[2].x, v[3].x},
-		simd.f32x4{v[0].y, v[1].y, v[2].y, v[3].y},
-		simd.f32x4{v[0].z, v[1].z, v[2].z, v[3].z},
-	}
 }
 
 @(private = "file")
@@ -310,27 +300,20 @@ sample_alpha4 :: proc(
 // The normal-mapped normal, not normalized.
 @(private = "file")
 mapped_normal4 :: proc(
-	samples: ^[4]Pbr_Sample,
+	tangent: [4]simd.f32x4,
 	normal, texel: Vec4x3,
 ) -> (
 	mapped: Vec4x3,
 ) {
-	tangents: [4]vmath.Vec3
-	signs: [4]f32
-	for lane in 0 ..< 4 {
-		tangent := samples[lane].tangent
-		tangents[lane], signs[lane] = {tangent.x, tangent.y, tangent.z}, tangent.w
-	}
-	axis := load3(tangents)
 	one, two := simd.f32x4(1), simd.f32x4(2)
 	mapped.x, mapped.y, mapped.z = wide.perturb_normals4(
 		normal.x,
 		normal.y,
 		normal.z,
-		axis.x,
-		axis.y,
-		axis.z,
-		simd.from_array(signs),
+		tangent.x,
+		tangent.y,
+		tangent.z,
+		tangent.w,
 		texel.x * two - one,
 		texel.y * two - one,
 		texel.z * two - one,
@@ -343,7 +326,7 @@ mapped_normal4 :: proc(
 @(private = "file")
 sun_visibility4 :: proc(
 	shader: ^Shader,
-	samples: ^[4]Pbr_Sample,
+	light: [4]simd.f32x4,
 	geometric, mapped, unit: Vec4x3,
 	visible_mask: u32,
 ) -> (
@@ -351,9 +334,7 @@ sun_visibility4 :: proc(
 	any_lit: bool,
 ) {
 	wanted: u32
-	lights: [4]vmath.Vec4
 	for no_l, lane in simd.to_array(dot4(unit, splat3(shader.sun_direction))) {
-		lights[lane] = samples[lane].light
 		if no_l > 0 {
 			wanted |= visible_mask & (1 << uint(lane))
 		}
@@ -365,12 +346,13 @@ sun_visibility4 :: proc(
 	if shader.soft_shadow != nil {
 		visibility = soft_shadow_visibility4(
 			shader.soft_shadow,
-			lights,
+			light,
 			normalize3(geometric),
 			shader.sun_direction,
 			wanted,
 		)
 	} else {
+		lights := unload4(light)
 		for normal, lane in unload3(mapped) {
 			if wanted & (1 << uint(lane)) != 0 && shadow_lit(shader, lights[lane], normal) {
 				visibility[lane] = 1
@@ -385,6 +367,15 @@ unload3 :: #force_inline proc(v: Vec4x3) -> (lanes: [4]vmath.Vec3) {
 	x, y, z := simd.to_array(v.x), simd.to_array(v.y), simd.to_array(v.z)
 	for lane in 0 ..< 4 {
 		lanes[lane] = {x[lane], y[lane], z[lane]}
+	}
+	return lanes
+}
+
+@(private)
+unload4 :: #force_inline proc(v: [4]simd.f32x4) -> (lanes: [4]vmath.Vec4) {
+	x, y, z, w := simd.to_array(v.x), simd.to_array(v.y), simd.to_array(v.z), simd.to_array(v.w)
+	for lane in 0 ..< 4 {
+		lanes[lane] = {x[lane], y[lane], z[lane], w[lane]}
 	}
 	return lanes
 }
@@ -409,26 +400,22 @@ store_pbr_quad4 :: proc(
 	hdr: []f32,
 	width: int,
 	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
+	visible: u32,
 	quad_x, quad_y: int,
-	samples: ^[4]Pbr_Sample,
+	samples: ^Quad_Samples,
 	derivatives: texture.Quad_Derivatives,
 	base: ^pbr.Material,
 ) {
 	zero, one := simd.f32x4(0), simd.f32x4(1)
 	factors := &shader.material
-	normals, positions, vertex_colors: [4]vmath.Vec3
-	textures: Quad_Textures
-	textures.derivatives = derivatives
-	for lane in 0 ..< 4 {
-		sample := &samples[lane]
-		normals[lane], positions[lane] = sample.normal, sample.position
-		vertex_colors[lane] = {sample.color.x, sample.color.y, sample.color.z}
-		textures.uvs[0][0][lane], textures.uvs[0][1][lane] = sample.uv.x, sample.uv.y
-		textures.uvs[1][0][lane], textures.uvs[1][1][lane] = sample.uv1.x, sample.uv1.y
+	textures := Quad_Textures {
+		uvs         = {
+			{simd.to_array(samples.uv.x), simd.to_array(samples.uv.y)},
+			{simd.to_array(samples.uv1.x), simd.to_array(samples.uv1.y)},
+		},
+		derivatives = derivatives,
 	}
-
-	geometric, position := load3(normals), load3(positions)
+	geometric, position := samples.normal, samples.position
 	mapped := geometric
 	if shader.normal_map != nil {
 		texel := sample_slot4(
@@ -437,7 +424,7 @@ store_pbr_quad4 :: proc(
 			factors.normal_texcoord,
 			&factors.normal_transform,
 		)
-		mapped = mapped_normal4(samples, geometric, texel)
+		mapped = mapped_normal4(samples.tangent, geometric, texel)
 	}
 	eye := splat3(shader.eye_position)
 	lobe: Lobe4
@@ -499,10 +486,9 @@ store_pbr_quad4 :: proc(
 	d0 := simd.f32x4(pbr.dielectric_f0(base^))
 	// A zero specular factor or colour means unset.
 	strength := one_if_zero4(sat4(simd.f32x4(base.specular_factor) * specular_factor.z))
-	vertex_color := load3(vertex_colors)
 	base_color: Vec4x3
 	for c in 0 ..< 3 {
-		base_color[c] = sat4(simd.f32x4(factors.base_color[c]) * albedo[c]) * vertex_color[c]
+		base_color[c] = sat4(simd.f32x4(factors.base_color[c]) * albedo[c]) * samples.color[c]
 		emissive[c] *= simd.f32x4(base.emissive[c])
 		tint :=
 			strength *
@@ -571,11 +557,11 @@ store_pbr_quad4 :: proc(
 	direct: Vec4x3
 	visibility, any_lit := sun_visibility4(
 		shader,
-		samples,
+		samples.light,
 		geometric,
 		mapped,
 		lobe.normal,
-		quad.visible_mask,
+		visible,
 	)
 	if any_lit {
 		direct = direct4(
@@ -659,7 +645,7 @@ store_pbr_quad4 :: proc(
 
 	shaded, alphas := unload3(result), simd.to_array(alpha)
 	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 ||
+		if visible & (1 << uint(lane)) == 0 ||
 		   base.alpha_mode == .Mask && alphas[lane] < base.alpha_cutoff {
 			continue
 		}

@@ -120,265 +120,42 @@ vertex :: proc(
 	return out
 }
 
-// Diffuse interpolation: uv, normal, light clip, and tangent at perspective
-// weights a0..a2.
-Quad_Sample :: struct {
-	uv:       vmath.Vec2,
-	normal:   vmath.Vec3,
-	position: vmath.Vec3,
-	light:    vmath.Vec4,
-	tangent:  vmath.Vec4,
-	color:    vmath.Vec4,
-	uv1:      vmath.Vec2,
+// Interpolated vertex attributes of a 2x2 quad, one vector per component. The
+// fields follow the ATTR_ offsets: attribute i is vector i.
+Quad_Samples :: struct {
+	uv:       [2]simd.f32x4,
+	normal:   [3]simd.f32x4,
+	position: [3]simd.f32x4,
+	light:    [4]simd.f32x4,
+	tangent:  [4]simd.f32x4,
+	color:    [4]simd.f32x4,
+	uv1:      [2]simd.f32x4,
 }
 
-// Shared quad interpolation pieces for the diffuse/PBR/deferred stores.
-// Op order matches the historical per-proc copies exactly.
-@(private)
-quad_lerp4 :: proc(ac, bc, cc: f32, w0, w1, w2: simd.f32x4) -> [4]f32 {
-	return simd.to_array((simd.f32x4(ac) * w0 + simd.f32x4(bc) * w1 + simd.f32x4(cc) * w2))
-}
+QUAD_SAMPLE_COUNT :: size_of(Quad_Samples) / size_of(simd.f32x4)
 
-// Constant vertex color interpolates to itself exactly; the weighted sum
-// of a constant can drift by ulps and flip quantized pixels on meshes with
-// no COLOR_0 (white default must stay bit-identical).
-@(private)
-quad_color :: proc(
-	a, b, c: raster.Clip_Vertex,
-	cr, cg, cb, ca: [4]f32,
-) -> (
-	out_r, out_g, out_b, out_a: [4]f32,
-) {
-	out_r, out_g, out_b, out_a = cr, cg, cb, ca
-	if a.attrs[ATTR_COLOR] == b.attrs[ATTR_COLOR] && b.attrs[ATTR_COLOR] == c.attrs[ATTR_COLOR] {
-		out_r = {
-			a.attrs[ATTR_COLOR],
-			a.attrs[ATTR_COLOR],
-			a.attrs[ATTR_COLOR],
-			a.attrs[ATTR_COLOR],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 1] == b.attrs[ATTR_COLOR + 1] &&
-	   b.attrs[ATTR_COLOR + 1] == c.attrs[ATTR_COLOR + 1] {
-		out_g = {
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-			a.attrs[ATTR_COLOR + 1],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 2] == b.attrs[ATTR_COLOR + 2] &&
-	   b.attrs[ATTR_COLOR + 2] == c.attrs[ATTR_COLOR + 2] {
-		out_b = {
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-			a.attrs[ATTR_COLOR + 2],
-		}
-	}
-	if a.attrs[ATTR_COLOR + 3] == b.attrs[ATTR_COLOR + 3] &&
-	   b.attrs[ATTR_COLOR + 3] == c.attrs[ATTR_COLOR + 3] {
-		out_a = {
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-			a.attrs[ATTR_COLOR + 3],
-		}
-	}
-	return
-}
-
+// Fills `samples` in place: returning them would copy all of them twice.
 interpolate_quad :: proc(
-	a, b, c: raster.Clip_Vertex,
+	samples: ^Quad_Samples,
+	vertices: ^[3]raster.Clip_Vertex,
 	weights: [3]simd.f32x4,
-	include_tangent := true,
-) -> [4]Quad_Sample {
-	w0, w1, w2 := weights[0], weights[1], weights[2]
-	uvx := quad_lerp4(a.attrs[ATTR_UV], b.attrs[ATTR_UV], c.attrs[ATTR_UV], w0, w1, w2)
-	uvy := quad_lerp4(
-		a.attrs[ATTR_UV + 1],
-		b.attrs[ATTR_UV + 1],
-		c.attrs[ATTR_UV + 1],
-		w0,
-		w1,
-		w2,
-	)
-
-	u1x := quad_lerp4(a.attrs[ATTR_UV1], b.attrs[ATTR_UV1], c.attrs[ATTR_UV1], w0, w1, w2)
-	u1y := quad_lerp4(
-		a.attrs[ATTR_UV1 + 1],
-		b.attrs[ATTR_UV1 + 1],
-		c.attrs[ATTR_UV1 + 1],
-		w0,
-		w1,
-		w2,
-	)
-	nx := quad_lerp4(
-		a.attrs[ATTR_NORMAL],
-		b.attrs[ATTR_NORMAL],
-		c.attrs[ATTR_NORMAL],
-		w0,
-		w1,
-		w2,
-	)
-	ny := quad_lerp4(
-		a.attrs[ATTR_NORMAL + 1],
-		b.attrs[ATTR_NORMAL + 1],
-		c.attrs[ATTR_NORMAL + 1],
-		w0,
-		w1,
-		w2,
-	)
-	nz := quad_lerp4(
-		a.attrs[ATTR_NORMAL + 2],
-		b.attrs[ATTR_NORMAL + 2],
-		c.attrs[ATTR_NORMAL + 2],
-		w0,
-		w1,
-		w2,
-	)
-	px := quad_lerp4(
-		a.attrs[ATTR_POSITION],
-		b.attrs[ATTR_POSITION],
-		c.attrs[ATTR_POSITION],
-		w0,
-		w1,
-		w2,
-	)
-	py := quad_lerp4(
-		a.attrs[ATTR_POSITION + 1],
-		b.attrs[ATTR_POSITION + 1],
-		c.attrs[ATTR_POSITION + 1],
-		w0,
-		w1,
-		w2,
-	)
-	pz := quad_lerp4(
-		a.attrs[ATTR_POSITION + 2],
-		b.attrs[ATTR_POSITION + 2],
-		c.attrs[ATTR_POSITION + 2],
-		w0,
-		w1,
-		w2,
-	)
-	lx := quad_lerp4(
-		a.attrs[ATTR_LIGHT],
-		b.attrs[ATTR_LIGHT],
-		c.attrs[ATTR_LIGHT],
-		w0,
-		w1,
-		w2,
-	)
-	ly := quad_lerp4(
-		a.attrs[ATTR_LIGHT + 1],
-		b.attrs[ATTR_LIGHT + 1],
-		c.attrs[ATTR_LIGHT + 1],
-		w0,
-		w1,
-		w2,
-	)
-	lz := quad_lerp4(
-		a.attrs[ATTR_LIGHT + 2],
-		b.attrs[ATTR_LIGHT + 2],
-		c.attrs[ATTR_LIGHT + 2],
-		w0,
-		w1,
-		w2,
-	)
-	lw := quad_lerp4(
-		a.attrs[ATTR_LIGHT + 3],
-		b.attrs[ATTR_LIGHT + 3],
-		c.attrs[ATTR_LIGHT + 3],
-		w0,
-		w1,
-		w2,
-	)
-
-	tx: [4]f32
-	ty: [4]f32
-	tz: [4]f32
-	tw: [4]f32
-	if include_tangent {
-		tx = quad_lerp4(
-			a.attrs[ATTR_TANGENT],
-			b.attrs[ATTR_TANGENT],
-			c.attrs[ATTR_TANGENT],
-			w0,
-			w1,
-			w2,
-		)
-		ty = quad_lerp4(
-			a.attrs[ATTR_TANGENT + 1],
-			b.attrs[ATTR_TANGENT + 1],
-			c.attrs[ATTR_TANGENT + 1],
-			w0,
-			w1,
-			w2,
-		)
-		tz = quad_lerp4(
-			a.attrs[ATTR_TANGENT + 2],
-			b.attrs[ATTR_TANGENT + 2],
-			c.attrs[ATTR_TANGENT + 2],
-			w0,
-			w1,
-			w2,
-		)
-		tw = quad_lerp4(
-			a.attrs[ATTR_TANGENT + 3],
-			b.attrs[ATTR_TANGENT + 3],
-			c.attrs[ATTR_TANGENT + 3],
-			w0,
-			w1,
-			w2,
-		)
+) {
+	lanes := (^[QUAD_SAMPLE_COUNT]simd.f32x4)(samples)
+	a, b, c := &vertices[0].attrs, &vertices[1].attrs, &vertices[2].attrs
+	#unroll for i in 0 ..< QUAD_SAMPLE_COUNT {
+		lanes[i] =
+			simd.f32x4(a[i]) * weights[0] +
+			simd.f32x4(b[i]) * weights[1] +
+			simd.f32x4(c[i]) * weights[2]
 	}
-	cr := quad_lerp4(
-		a.attrs[ATTR_COLOR],
-		b.attrs[ATTR_COLOR],
-		c.attrs[ATTR_COLOR],
-		w0,
-		w1,
-		w2,
-	)
-	cg := quad_lerp4(
-		a.attrs[ATTR_COLOR + 1],
-		b.attrs[ATTR_COLOR + 1],
-		c.attrs[ATTR_COLOR + 1],
-		w0,
-		w1,
-		w2,
-	)
-	cb := quad_lerp4(
-		a.attrs[ATTR_COLOR + 2],
-		b.attrs[ATTR_COLOR + 2],
-		c.attrs[ATTR_COLOR + 2],
-		w0,
-		w1,
-		w2,
-	)
-	ca := quad_lerp4(
-		a.attrs[ATTR_COLOR + 3],
-		b.attrs[ATTR_COLOR + 3],
-		c.attrs[ATTR_COLOR + 3],
-		w0,
-		w1,
-		w2,
-	)
-
-	cr, cg, cb, ca = quad_color(a, b, c, cr, cg, cb, ca)
-	out: [4]Quad_Sample
-	for lane in 0 ..< 4 {
-		out[lane] = {
-			{uvx[lane], uvy[lane]},
-			{nx[lane], ny[lane], nz[lane]},
-			{px[lane], py[lane], pz[lane]},
-			{lx[lane], ly[lane], lz[lane], lw[lane]},
-			{tx[lane], ty[lane], tz[lane], tw[lane]},
-			{cr[lane], cg[lane], cb[lane], ca[lane]},
-			{u1x[lane], u1y[lane]},
+	// Constant vertex color interpolates to itself exactly; the weighted sum
+	// of a constant can drift by ulps and flip quantized pixels on meshes with
+	// no COLOR_0 (white default must stay bit-identical).
+	#unroll for i in ATTR_COLOR ..< ATTR_COLOR + 4 {
+		if a[i] == b[i] && b[i] == c[i] {
+			lanes[i] = simd.f32x4(a[i])
 		}
 	}
-	return out
 }
 
 // Single-sample shadow test given dot(normalize(normal), sun). Outside the

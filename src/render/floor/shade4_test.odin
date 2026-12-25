@@ -5,7 +5,6 @@ import "core:testing"
 import "src:assets"
 import "src:memory/texture"
 import "src:pbr"
-import "src:raster"
 import "src:vmath"
 
 @(private = "file")
@@ -209,13 +208,12 @@ test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
 			}
 		}
 
-		samples: [4]Pbr_Sample
-		uvs: [4]vmath.Vec2
+		pixels: [4]Pbr_Sample
 		corner := vmath.Vec2{unit(r), unit(r)}
 		for lane in 0 ..< 4 {
 			position := direction(r)
 			vertex := color(r)
-			samples[lane] = {
+			pixels[lane] = {
 				uv       = corner + {f32(lane & 1), f32(lane >> 1)} * unit(r) * 0.3,
 				uv1      = {unit(r), unit(r)},
 				normal   = direction(r),
@@ -226,23 +224,25 @@ test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
 			}
 			// Grazing and head-on cases.
 			if draw % 7 == 0 {
-				samples[lane].normal = shader.sun_direction
-				samples[lane].position = shader.eye_position - shader.sun_direction
+				pixels[lane].normal = shader.sun_direction
+				pixels[lane].position = shader.eye_position - shader.sun_direction
 			}
 			if draw % 5 == 0 && lane == 0 && shader.punctual_count > 0 {
-				samples[lane].position = shader.punctual[0].position
+				pixels[lane].position = shader.punctual[0].position
 			}
-			uvs[lane] = samples[lane].uv
 		}
-		mask := u32(unit(r) * 16)
-		quad := raster.Quad_Barycentrics {
-			coverage_mask = mask,
-			visible_mask  = mask,
+		lanes: [QUAD_SAMPLE_COUNT][4]f32
+		for pixel, lane in transmute([4][QUAD_SAMPLE_COUNT]f32)pixels {
+			for value, i in pixel {
+				lanes[i][lane] = value
+			}
 		}
+		samples := transmute(Quad_Samples)lanes
+		visible := u32(unit(r) * 16)
 		base := pbr_draw_material(&shader)
 		testing.expect(t, pbr_core_eligible(&shader, &base), "material is eligible")
 
-		derivatives := texture.quad_derivatives(uvs)
+		derivatives := texture.quad_derivatives(samples.uv)
 		before: [4]u32
 		hdr_before: [12]f32
 		for &pixel in before {
@@ -255,7 +255,7 @@ test_store_pbr_quad4_matches_the_scalar_path :: proc(t: ^testing.T) {
 			color, hdr := [2][4]u32{before, before}, [2][12]f32{hdr_before, hdr_before}
 			for store, i in ([2]type_of(store_pbr_quad4){store_pbr_quad4, store_pbr_quad_scalar}) {
 				plane := hdr[i][:] if use_hdr else nil
-				store(color[i][:], plane, 2, &shader, &quad, 0, 0, &samples, derivatives, &base)
+				store(color[i][:], plane, 2, &shader, visible, 0, 0, &samples, derivatives, &base)
 			}
 			if color[0] != color[1] || !slice.equal(hdr[0][:], hdr[1][:]) {
 				differing += 1

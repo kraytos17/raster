@@ -1,395 +1,191 @@
 package tiled
 
-import "core:slice"
 import "core:simd"
 import "src:memory"
 import "src:memory/texture"
+import "src:pbr"
 import "src:raster"
 import "src:render/floor"
-import "src:render/tiled"
-import "src:vmath"
 
-// Tile-local G-buffers for deferred shading. Geometry pass fills covered
-// pixels with interpolated attributes (depth plane and Hi-Z are updated
-// exactly as in forward shading); the shade pass then runs the existing
-// store kernels over covered quads. Output is bit-identical to forward.
-
-// Diffuse sample without tangent: the diffuse store never reads tangent
-// (only PBR normal perturbation does), so the deferred diffuse G-buffer
-// skips interpolating and storing it.
-Deferred_Diffuse_Sample :: struct {
-	uv:     vmath.Vec2,
-	normal: vmath.Vec3,
-	light:  vmath.Vec4,
-	color:  vmath.Vec4,
-	uv1:    vmath.Vec2,
-}
+// Tile-local visibility for deferred shading. The geometry pass resolves depth
+// (depth plane and Hi-Z are updated exactly as in forward shading) and records
+// which triangle each pixel shows; the shade pass then interpolates and shades
+// only those. Output is bit-identical to forward.
 
 @(private = "file")
-floor_interpolate_deferred_diffuse_quad :: proc(
-	a, b, c: raster.Clip_Vertex,
-	weights: [3]simd.f32x4,
-) -> [4]Deferred_Diffuse_Sample {
-	common := floor.interpolate_quad(a, b, c, weights, false)
-	out: [4]Deferred_Diffuse_Sample
-	for lane in 0 ..< 4 {
-		out[lane] = {
-			common[lane].uv,
-			common[lane].normal,
-			common[lane].light,
-			common[lane].color,
-			common[lane].uv1,
-		}
-	}
-	return out
+TILE_QUADS :: RASTER_TILE_SIZE / 2
+
+// Up to four triangles visible in one 2x2 quad. Weights are the perspective
+// weights at all four pixels, including the ones other triangles won.
+@(private = "file")
+Deferred_Quad :: struct {
+	weights:  [4][3]simd.f32x4,
+	vertices: [4]^[3]raster.Clip_Vertex,
 }
 
-Deferred_Diffuse_Buffer :: struct {
-	samples:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]Deferred_Diffuse_Sample,
-	quad_uvs: [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE][4]vmath.Vec2,
-	covered:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]bool,
+Deferred_Buffer :: struct {
+	// Pixels won by each triangle slot of a quad, one bit per lane. No bits: the
+	// slot is free and its Deferred_Quad entry is stale.
+	won:   [TILE_QUADS * TILE_QUADS][4]u8,
+	quads: [TILE_QUADS * TILE_QUADS]Deferred_Quad,
 }
 
-Deferred_Pbr_Buffer :: struct {
-	samples:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]floor.Pbr_Sample,
-	quad_uvs: [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE][4]vmath.Vec2,
-	covered:  [tiled.RASTER_TILE_SIZE * tiled.RASTER_TILE_SIZE]bool,
-}
-
-// Reusable per-thread G-buffer scratch. Only `covered` is reset per tile;
-// samples/quad_uvs are overwritten for covered lanes before any read.
+// Reusable per-thread scratch. Only `won` is reset per tile.
 @(thread_local)
-deferred_diffuse_buffer: Deferred_Diffuse_Buffer
-
-@(thread_local)
-deferred_pbr_buffer: Deferred_Pbr_Buffer
-
-deferred_diffuse_reset :: proc(buffer: ^Deferred_Diffuse_Buffer) {
-	slice.fill(buffer.covered[:], false)
-}
-
-deferred_pbr_reset :: proc(buffer: ^Deferred_Pbr_Buffer) {
-	slice.fill(buffer.covered[:], false)
-}
+deferred_buffer: Deferred_Buffer
 
 @(private = "file")
-Deferred_Diffuse_Geometry_Ctx :: struct {
+Deferred_Geometry_Ctx :: struct {
 	vertices:           ^[3]raster.Clip_Vertex,
 	origin_x, origin_y: int,
-	buffer:             ^Deferred_Diffuse_Buffer,
+	buffer:             ^Deferred_Buffer,
 }
 
 @(private = "file")
-Deferred_Pbr_Geometry_Ctx :: struct {
-	vertices:           ^[3]raster.Clip_Vertex,
-	origin_x, origin_y: int,
-	buffer:             ^Deferred_Pbr_Buffer,
-}
-
-@(private = "file")
-gbuffer_diffuse_emit :: proc(
-	user: ^Deferred_Diffuse_Geometry_Ctx,
+record_quad :: proc(
+	ctx: ^Deferred_Geometry_Ctx,
 	quad_x, quad_y: int,
 	quad: ^raster.Quad_Barycentrics,
 ) {
-	ctx := user
-	samples := floor_interpolate_deferred_diffuse_quad(
-		ctx.vertices[0],
-		ctx.vertices[1],
-		ctx.vertices[2],
-		quad.a,
-	)
-	u: [4]vmath.Vec2
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv
-	}
-	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
-			continue
+	index := (quad_y - ctx.origin_y) / 2 * TILE_QUADS + (quad_x - ctx.origin_x) / 2
+	// At most three pixels stay with earlier triangles, so a slot is free.
+	won := &ctx.buffer.won[index]
+	free := 0
+	for &pixels, slot in won {
+		pixels &~= u8(quad.visible_mask)
+		if pixels == 0 {
+			free = slot
 		}
-
-		lx := quad_x + (lane & 1) - ctx.origin_x
-		ly := quad_y + (lane >> 1) - ctx.origin_y
-		if lx < 0 || lx >= tiled.RASTER_TILE_SIZE || ly < 0 || ly >= tiled.RASTER_TILE_SIZE {
-			continue
-		}
-
-		index := ly * tiled.RASTER_TILE_SIZE + lx
-		ctx.buffer.samples[index] = samples[lane]
-		ctx.buffer.quad_uvs[index] = u
-		ctx.buffer.covered[index] = true
 	}
+	won[free] = u8(quad.visible_mask)
+	entry := &ctx.buffer.quads[index]
+	entry.weights[free] = quad.a
+	entry.vertices[free] = ctx.vertices
 }
 
-@(private = "file")
-gbuffer_pbr_emit :: proc(
-	user: ^Deferred_Pbr_Geometry_Ctx,
-	quad_x, quad_y: int,
-	quad: ^raster.Quad_Barycentrics,
-) {
-	ctx := user
-	samples := floor.interpolate_pbr_quad(
-		ctx.vertices[0],
-		ctx.vertices[1],
-		ctx.vertices[2],
-		quad.a,
-	)
-	u: [4]vmath.Vec2
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv
-	}
-	for lane in 0 ..< 4 {
-		if quad.visible_mask & (1 << uint(lane)) == 0 {
-			continue
-		}
-
-		lx := quad_x + (lane & 1) - ctx.origin_x
-		ly := quad_y + (lane >> 1) - ctx.origin_y
-		if lx < 0 || lx >= tiled.RASTER_TILE_SIZE || ly < 0 || ly >= tiled.RASTER_TILE_SIZE {
-			continue
-		}
-
-		index := ly * tiled.RASTER_TILE_SIZE + lx
-		ctx.buffer.samples[index] = samples[lane]
-		ctx.buffer.quad_uvs[index] = u
-		ctx.buffer.covered[index] = true
-	}
-}
-
-// Geometry pass for one prepared triangle: same rasterizer, depth plane,
-// and Hi-Z updates as forward rasterization; visible lanes scatter their
-// interpolated diffuse attributes into the tile G-buffer instead of
-// shading immediately.
-rasterize_prepared_deferred_diffuse :: proc(
+// Geometry pass for one prepared triangle. The buffer keeps pointers into
+// `tri` until the tile is shaded.
+rasterize_prepared_deferred :: proc(
 	fb: ^memory.Framebuffer,
 	tri: ^floor.Prepared_Triangle,
 	region: raster.Raster_Region,
 	hiz: ^raster.HiZ_Pyramid,
-	buffer: ^Deferred_Diffuse_Buffer,
+	buffer: ^Deferred_Buffer,
 ) {
-	ctx := Deferred_Diffuse_Geometry_Ctx {
+	ctx := Deferred_Geometry_Ctx {
 		vertices = &tri.vertices,
 		origin_x = region.min_x,
 		origin_y = region.min_y,
 		buffer   = buffer,
 	}
 	raster.rasterize_triangle_quads(
-		Deferred_Diffuse_Geometry_Ctx,
+		Deferred_Geometry_Ctx,
 		tri.setup,
 		fb.width,
 		fb.height,
 		fb.depth,
 		&ctx,
-		gbuffer_diffuse_emit,
+		record_quad,
 		region,
 		hiz,
 	)
 }
 
-rasterize_prepared_deferred_pbr :: proc(
-	fb: ^memory.Framebuffer,
-	tri: ^floor.Prepared_Triangle,
-	region: raster.Raster_Region,
-	hiz: ^raster.HiZ_Pyramid,
-	buffer: ^Deferred_Pbr_Buffer,
-) {
-	ctx := Deferred_Pbr_Geometry_Ctx {
-		vertices = &tri.vertices,
-		origin_x = region.min_x,
-		origin_y = region.min_y,
-		buffer   = buffer,
-	}
-	raster.rasterize_triangle_quads(
-		Deferred_Pbr_Geometry_Ctx,
-		tri.setup,
-		fb.width,
-		fb.height,
-		fb.depth,
-		&ctx,
-		gbuffer_pbr_emit,
-		region,
-		hiz,
-	)
-}
-
-// Shade pass: run the forward store kernels over covered quads gathered
-// from the G-buffer. Mip LODs must come from the winner triangle's whole
-// quad UVs (stored per pixel as quad_uvs), exactly as forward shading
-// derives them — gathering per-pixel samples from different winners into
-// one quad would change derivatives. Uniform quads batch in one store
-// call; mixed quads fall back to per-lane calls with replicated samples
-// (store kernels write only visible_mask lanes, so filler lanes are
-// discarded after shading, as in forward fallback lanes).
-shade_deferred_diffuse_tile :: proc(
+// Shades the recorded pixels and empties the buffer. Mip LODs come from the
+// uvs of a triangle's whole quad, as in forward shading, so pixels are shaded
+// together only where those match.
+shade_deferred_tile :: proc(
 	fb: ^memory.Framebuffer,
 	shader: ^floor.Shader,
 	region: raster.Raster_Region,
-	buffer: ^Deferred_Diffuse_Buffer,
+	buffer: ^Deferred_Buffer,
+	pbr_shading: bool,
 ) {
-	for gy in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
-		for gx in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
-			mask: u32
-			samples: [4]floor.Diffuse_Sample
-			lane_uvs: [4][4]vmath.Vec2
-			for lane in 0 ..< 4 {
-				lx := gx * 2 + (lane & 1)
-				ly := gy * 2 + (lane >> 1)
-				index := ly * tiled.RASTER_TILE_SIZE + lx
-				if buffer.covered[index] {
-					mask |= 1 << uint(lane)
-					slim := buffer.samples[index]
-					samples[lane] = floor.Diffuse_Sample {
-						uv      = slim.uv,
-						normal  = slim.normal,
-						light   = slim.light,
-						tangent = {0, 0, 0, 0},
-						color   = slim.color,
-						uv1     = slim.uv1,
-					}
-					lane_uvs[lane] = buffer.quad_uvs[index]
-				}
-			}
-			if mask == 0 {
-				continue
-			}
-
-			quad_x := region.min_x + gx * 2
-			quad_y := region.min_y + gy * 2
-
-			group_mask: [4]u32
-			group_uvs: [4][4]vmath.Vec2
-			group_first: [4]int
-			group_count := 0
-			for lane in 0 ..< 4 {
-				if mask & (1 << uint(lane)) == 0 {
-					continue
-				}
-
-				group := -1
-				for g in 0 ..< group_count {
-					if group_uvs[g] == lane_uvs[lane] {
-						group = g
-						break
-					}
-				}
-				if group < 0 {
-					group = group_count
-					group_count += 1
-					group_uvs[group] = lane_uvs[lane]
-					group_first[group] = lane
-				}
-				group_mask[group] |= 1 << uint(lane)
-			}
-			for g in 0 ..< group_count {
-				grouped: [4]floor.Diffuse_Sample
-				for lane in 0 ..< 4 {
-					if group_mask[g] & (1 << uint(lane)) != 0 {
-						grouped[lane] = samples[lane]
-					} else {
-						grouped[lane] = samples[group_first[g]]
-					}
-				}
-				quad := raster.Quad_Barycentrics {
-					coverage_mask = group_mask[g],
-					visible_mask  = group_mask[g],
-				}
-				floor.store_diffuse_quad(
-					fb.color,
-					fb.hdr,
-					fb.width,
-					shader,
-					&quad,
-					quad_x,
-					quad_y,
-					&grouped,
-					floor.diffuse_quad_lod(shader, group_uvs[g]),
-				)
-			}
+	base: pbr.Material
+	if pbr_shading {
+		base = floor.pbr_draw_material(shader)
+	}
+	for won, index in buffer.won {
+		if won == {} {
+			continue
 		}
-	}
-}
 
-shade_deferred_pbr_tile :: proc(
-	fb: ^memory.Framebuffer,
-	shader: ^floor.Shader,
-	region: raster.Raster_Region,
-	buffer: ^Deferred_Pbr_Buffer,
-) {
-	base := floor.pbr_draw_material(shader)
-	for gy in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
-		for gx in 0 ..< tiled.RASTER_TILE_SIZE / 2 {
-			mask: u32
-			samples: [4]floor.Pbr_Sample
-			lane_uvs: [4][4]vmath.Vec2
-			for lane in 0 ..< 4 {
-				lx := gx * 2 + (lane & 1)
-				ly := gy * 2 + (lane >> 1)
-				index := ly * tiled.RASTER_TILE_SIZE + lx
-				if buffer.covered[index] {
-					mask |= 1 << uint(lane)
-					samples[lane] = buffer.samples[index]
-					lane_uvs[lane] = buffer.quad_uvs[index]
-				}
-			}
-			if mask == 0 {
+		entry := &buffer.quads[index]
+		samples, added: floor.Quad_Samples = ---, ---
+		group_uvs: [4][2]simd.f32x4 = ---
+		group_pixels: [4]u32
+		group_count := 0
+		for pixels, slot in won {
+			if pixels == 0 {
 				continue
 			}
 
-			quad_x := region.min_x + gx * 2
-			quad_y := region.min_y + gy * 2
-
-			group_mask: [4]u32
-			group_uvs: [4][4]vmath.Vec2
-			group_first: [4]int
-			group_count := 0
-			for lane in 0 ..< 4 {
-				if mask & (1 << uint(lane)) == 0 {
-					continue
-				}
-
-				group := -1
-				for g in 0 ..< group_count {
-					if group_uvs[g] == lane_uvs[lane] {
-						group = g
-						break
-					}
-				}
-				if group < 0 {
-					group = group_count
-					group_count += 1
-					group_uvs[group] = lane_uvs[lane]
-					group_first[group] = lane
-				}
-				group_mask[group] |= 1 << uint(lane)
+			// The first triangle fills the whole quad, later ones replace their
+			// pixels. Lanes nobody won are shaded along but never stored.
+			target := &samples if group_count == 0 else &added
+			floor.interpolate_quad(target, entry.vertices[slot], entry.weights[slot])
+			uv := target.uv
+			if group_count != 0 {
+				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
+				merge_samples(&samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
 			}
-			for g in 0 ..< group_count {
-				grouped: [4]floor.Pbr_Sample
-				for lane in 0 ..< 4 {
-					if group_mask[g] & (1 << uint(lane)) != 0 {
-						grouped[lane] = samples[lane]
-					} else {
-						grouped[lane] = samples[group_first[g]]
-					}
-				}
-				quad := raster.Quad_Barycentrics {
-					coverage_mask = group_mask[g],
-					visible_mask  = group_mask[g],
-				}
+			group := 0
+			for group < group_count && !same_uvs(group_uvs[group], uv) {
+				group += 1
+			}
+			if group == group_count {
+				group_uvs[group] = uv
+				group_count += 1
+			}
+			group_pixels[group] |= u32(pixels)
+		}
 
-				derivatives := texture.quad_derivatives(group_uvs[g])
+		quad_x := region.min_x + index % TILE_QUADS * 2
+		quad_y := region.min_y + index / TILE_QUADS * 2
+		for group in 0 ..< group_count {
+			derivatives := texture.quad_derivatives(group_uvs[group])
+			if pbr_shading {
 				floor.store_pbr_quad(
 					fb.color,
 					fb.hdr,
 					fb.width,
 					shader,
-					&quad,
+					group_pixels[group],
 					quad_x,
 					quad_y,
-					&grouped,
+					&samples,
 					derivatives,
 					&base,
 				)
+			} else {
+				floor.store_diffuse_quad(
+					fb.color,
+					fb.hdr,
+					fb.width,
+					shader,
+					group_pixels[group],
+					quad_x,
+					quad_y,
+					&samples,
+					derivatives,
+				)
 			}
 		}
+	}
+	buffer.won = {}
+}
+
+@(private = "file")
+same_uvs :: #force_inline proc(a, b: [2]simd.f32x4) -> bool {
+	return simd.reduce_and(simd.lanes_eq(a.x, b.x) & simd.lanes_eq(a.y, b.y)) != 0
+}
+
+// Takes the pixels of `from` where `mask` is set.
+@(private = "file")
+merge_samples :: #force_inline proc(to, from: ^floor.Quad_Samples, mask: simd.u32x4) {
+	Lanes :: [floor.QUAD_SAMPLE_COUNT]simd.f32x4
+	to_lanes, from_lanes := (^Lanes)(to), (^Lanes)(from)
+	#unroll for i in 0 ..< floor.QUAD_SAMPLE_COUNT {
+		to_lanes[i] = simd.select(mask, from_lanes[i], to_lanes[i])
 	}
 }

@@ -1,7 +1,6 @@
 package floor
 
 import "core:math"
-import "core:simd"
 import "src:assets"
 import "src:memory"
 import "src:memory/texture"
@@ -9,8 +8,7 @@ import "src:pbr"
 import "src:raster"
 import "src:vmath"
 
-// PBR interpolation: uv, normal, position, light clip, and tangent at
-// perspective weights a0..a2.
+// One pixel of Quad_Samples, for shading a pixel at a time.
 Pbr_Sample :: struct {
 	uv:       vmath.Vec2,
 	normal:   vmath.Vec3,
@@ -21,25 +19,16 @@ Pbr_Sample :: struct {
 	uv1:      vmath.Vec2,
 }
 
-
-interpolate_pbr_quad :: proc(
-	a, b, c: raster.Clip_Vertex,
-	weights: [3]simd.f32x4,
-) -> [4]Pbr_Sample {
-	common := interpolate_quad(a, b, c, weights)
-	out: [4]Pbr_Sample
+@(private)
+unload_samples :: proc(samples: ^Quad_Samples) -> [4]Pbr_Sample {
+	lanes := (^[QUAD_SAMPLE_COUNT][4]f32)(samples)
+	pixels: [4][QUAD_SAMPLE_COUNT]f32
 	for lane in 0 ..< 4 {
-		out[lane] = {
-			common[lane].uv,
-			common[lane].normal,
-			common[lane].position,
-			common[lane].light,
-			common[lane].tangent,
-			common[lane].color,
-			common[lane].uv1,
+		for i in 0 ..< QUAD_SAMPLE_COUNT {
+			pixels[lane][i] = lanes[i][lane]
 		}
 	}
-	return out
+	return transmute([4]Pbr_Sample)pixels
 }
 
 // Single-sample shadow test with an inner normalize, matching
@@ -335,25 +324,6 @@ Pbr_Draw_Context :: struct {
 	vertices: ^[3]raster.Clip_Vertex,
 }
 
-store_pbr_samples :: proc(
-	color: []u32,
-	hdr: []f32,
-	width: int,
-	shader: ^Shader,
-	quad: ^raster.Quad_Barycentrics,
-	quad_x, quad_y: int,
-	samples: ^[4]Pbr_Sample,
-	base: ^pbr.Material,
-) {
-	u: [4]vmath.Vec2
-	for lane in 0 ..< 4 {
-		u[lane] = samples[lane].uv
-	}
-
-	derivatives := texture.quad_derivatives(u)
-	store_pbr_quad(color, hdr, width, shader, quad, quad_x, quad_y, samples, derivatives, base)
-}
-
 @(private = "file")
 draw_pbr_quad_emit :: proc(
 	user: ^Pbr_Draw_Context,
@@ -361,21 +331,18 @@ draw_pbr_quad_emit :: proc(
 	quad: ^raster.Quad_Barycentrics,
 ) {
 	ctx := user
-	samples := interpolate_pbr_quad(
-		ctx.vertices[0],
-		ctx.vertices[1],
-		ctx.vertices[2],
-		quad.a,
-	)
-	store_pbr_samples(
+	samples: Quad_Samples = ---
+	interpolate_quad(&samples, ctx.vertices, quad.a)
+	store_pbr_quad(
 		ctx.color,
 		ctx.hdr,
 		ctx.width,
 		ctx.shader,
-		quad,
+		quad.visible_mask,
 		quad_x,
 		quad_y,
 		&samples,
+		texture.quad_derivatives(samples.uv),
 		&ctx.base,
 	)
 }
