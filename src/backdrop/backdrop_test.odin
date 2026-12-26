@@ -4,6 +4,18 @@ import "core:math"
 import "core:testing"
 import "src:camera"
 
+@(test)
+test_display_to_hdr_table_matches_the_curve :: proc(t: ^testing.T) {
+	worst: f32
+	for i in 0 ..= 4000 {
+		v := f32(i) / 4000 * 0.98
+		exact := hdr_exact(v)
+		got := hdr_from_display({v, v, v}).x
+		worst = max(worst, abs(got - exact) / max(exact, 0.01))
+	}
+	testing.expectf(t, worst < 0.002, "off by %v of the value", worst)
+}
+
 // Orbiting a model that stands on the floor: the floor is whole in the usual
 // views, gone from underneath and upside down, and never changes in a jump.
 @(test)

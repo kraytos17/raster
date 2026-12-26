@@ -174,6 +174,18 @@ Scenery :: struct {
 @(private = "file")
 BAND_ROWS :: 8
 
+// The scenery is smooth, so it is worked out at every second pixel of each axis
+// and interpolated between.
+@(private = "file")
+SPACING :: 2
+
+@(private = "file")
+POINTS :: 8
+
+// Pixels that POINTS points span; the last point is the next run's first.
+@(private = "file")
+RUN :: (POINTS - 1) * SPACING
+
 @(private = "file")
 Backdrop_Ctx :: struct {
 	fb:                 ^framebuffer.Framebuffer,
@@ -195,18 +207,43 @@ floor_strength :: proc(eye, up: vmath.Vec3, ground: ^Ground) -> f32 {
 	return math.smoothstep(f32(0), 0.15, above) * math.smoothstep(f32(-0.35), 0, up.y)
 }
 
-// Display colour (sRGB 0..1) to the linear HDR value the tonemap curve maps to
-// it, so scenery comes out the colour it was chosen as.
+// The brightest display value scenery is given; the curve has no inverse at 1.
 @(private = "file")
+DISPLAY_MAX :: 0.98
+
+@(private = "file")
+HDR_STEPS :: 1024
+
+// hdr_exact at HDR_STEPS even steps of 0..DISPLAY_MAX: it is too slow to run
+// for every pixel.
+@(private = "file")
+hdr_table: [HDR_STEPS + 1]f32
+
+@(private = "file", init)
+hdr_table_init :: proc "contextless" () {
+	for &value, i in hdr_table {
+		value = hdr_exact(f32(i) * DISPLAY_MAX / HDR_STEPS)
+	}
+}
+
+// Display value (sRGB 0..1) to the linear HDR value the tonemap curve maps to
+// it, so scenery comes out the colour it was chosen as.
+@(private)
+hdr_exact :: proc "contextless" (v: f32) -> f32 {
+	d := v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4)
+	// Solves d = x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14) for x >= 0.
+	a := 2.51 - 2.43 * d
+	b := 0.03 - 0.59 * d
+	return (-b + math.sqrt(b * b + 4 * a * 0.14 * d)) / (2 * a)
+}
+
+@(private)
 hdr_from_display :: proc(color: vmath.Vec3) -> vmath.Vec3 {
 	result: vmath.Vec3
 	for c in 0 ..< 3 {
-		v := clamp(color[c], 0, 0.98)
-		d := v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4)
-		// Solves d = x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14) for x >= 0.
-		a := 2.51 - 2.43 * d
-		b := 0.03 - 0.59 * d
-		result[c] = (-b + math.sqrt(b * b + 4 * a * 0.14 * d)) / (2 * a)
+		at := clamp(color[c], 0, DISPLAY_MAX) * (HDR_STEPS / DISPLAY_MAX)
+		i := min(int(at), HDR_STEPS - 1)
+		result[c] = math.lerp(hdr_table[i], hdr_table[i + 1], at - f32(i))
 	}
 	return result
 }
@@ -261,84 +298,99 @@ floor_tint :: proc(style: Style) -> vmath.Vec3 {
 	return {}
 }
 
+// The scenery, display encoded, at POINTS pixels of row `y`, from `x0` on and
+// SPACING apart.
+@(private = "file")
+scenery_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (colors: [POINTS]vmath.Vec3) {
+	ground := ctx.backdrop.ground
+	width, height := ctx.fb.width, ctx.fb.height
+	tint := floor_tint(ctx.backdrop.style)
+	// Offset against the camera's jitter, as the geometry moves with it.
+	ndc_y := 1 - (f32(y) + 0.5 - ctx.jitter.y) / f32(height) * 2
+	shade: [POINTS]f32 // share of the floor at each point
+	light: [4]simd.f32x8
+	wanted: u32
+	for lane in 0 ..< POINTS {
+		ndc_x := (f32(x0 + lane * SPACING) + 0.5 - ctx.jitter.x) / f32(width) * 2 - 1
+		ray := ctx.forward + ctx.right * ndc_x + ctx.up * ndc_y
+		direction := vmath.normalize(ray)
+		colors[lane] = sky_color(ctx, direction, {ndc_x, ndc_y})
+		if ctx.floor <= 0 || ray.y >= 0 {
+			continue
+		}
+
+		t := (ground.height - ctx.eye.y) / ray.y
+		hit := ctx.eye + ray * t
+		reach := math.hypot(hit.x - ground.center.x, hit.z - ground.center.z) / ground.radius
+		// The floor dissolves into the backdrop a few radii out.
+		alpha := ctx.floor * (1 - math.smoothstep(f32(0.9), 3.2, reach))
+		if alpha <= 0 {
+			continue
+		}
+
+		pool := 1 - math.smoothstep(f32(0), 2.2, reach)
+		surface := tint * (0.82 + 0.38 * pool)
+		surface *= 1 - 0.72 * contact_at(ground, hit.x, hit.z)
+		colors[lane] = mix(colors[lane], surface, alpha)
+		shade[lane] = alpha
+		if ctx.shadow != nil {
+			clip := vmath.mul(ctx.shadow.view, vmath.Vec4{hit.x, hit.y, hit.z, 1})
+			// Empty texels hold the far plane, depth 0, so a receiver beyond it
+			// would read as shadowed: keep the floor just in front.
+			clip.z = max(clip.z, 0.03)
+			for c in 0 ..< 4 {
+				light[c] = simd.replace(light[c], lane, clip[c])
+			}
+			wanted |= 1 << uint(lane)
+		}
+	}
+	if wanted != 0 {
+		up := [3]simd.f32x8{0, 1, 0}
+		visible := shadows.soft_visibility_lanes(
+			ctx.shadow,
+			light,
+			up,
+			ctx.backdrop.sun_toward,
+			wanted,
+		)
+		for lane in 0 ..< POINTS {
+			if wanted & (1 << uint(lane)) != 0 {
+				colors[lane] *= 1 - 0.45 * shade[lane] * (1 - visible[lane])
+			}
+		}
+	}
+	return colors
+}
+
 @(private = "file")
 backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	fb := ctx.fb
-	ground := ctx.backdrop.ground
-	width, height := fb.width, fb.height
-	tint := floor_tint(ctx.backdrop.style)
-	for y in band * BAND_ROWS ..< min((band + 1) * BAND_ROWS, height) {
-		// Offset against the camera's jitter, as the geometry moves with it.
-		ndc_y := 1 - (f32(y) + 0.5 - ctx.jitter.y) / f32(height) * 2
-		for x0 := 0; x0 < width; x0 += 8 {
-			count := min(8, width - x0)
-			colors: [8]vmath.Vec3
-			shade: [8]f32 // share of the floor in each pixel
-			light: [4]simd.f32x8
-			wanted: u32
-			for lane in 0 ..< count {
-				ndc_x := (f32(x0 + lane) + 0.5 - ctx.jitter.x) / f32(width) * 2 - 1
-				ray := ctx.forward + ctx.right * ndc_x + ctx.up * ndc_y
-				direction := vmath.normalize(ray)
-				colors[lane] = sky_color(ctx, direction, {ndc_x, ndc_y})
-				if ctx.floor <= 0 || ray.y >= 0 {
-					continue
+	width := fb.width
+	top := band * BAND_ROWS
+	bottom := min(top + BAND_ROWS, fb.height)
+	for x0 := 0; x0 < width; x0 += RUN {
+		below := scenery_points(ctx, x0, top)
+		for y0 := top; y0 < bottom; y0 += SPACING {
+			above := below
+			below = scenery_points(ctx, x0, y0 + SPACING)
+			for y in y0 ..< min(y0 + SPACING, bottom) {
+				v := f32(y - y0) / SPACING
+				for dx in 0 ..< min(RUN, width - x0) {
+					i, u := dx / SPACING, f32(dx % SPACING) / SPACING
+					color := mix(mix(above[i], above[i + 1], u), mix(below[i], below[i + 1], u), v)
+					// A little noise hides the banding of slow gradients.
+					seed := u32(x0 + dx) * 1973 + u32(y) * 9277
+					seed = (seed << 13) ~ seed
+					noise := f32((seed * (seed * seed * 15731 + 789221) + 1376312589) >> 24) / 255
+					hdr := hdr_from_display(color + (noise - 0.5) / 255)
+					at := (y * width + x0 + dx) * 3
+					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = hdr.x, hdr.y, hdr.z
 				}
-
-				t := (ground.height - ctx.eye.y) / ray.y
-				hit := ctx.eye + ray * t
-				reach :=
-					math.hypot(hit.x - ground.center.x, hit.z - ground.center.z) / ground.radius
-				// The floor dissolves into the backdrop a few radii out.
-				alpha := ctx.floor * (1 - math.smoothstep(f32(0.9), 3.2, reach))
-				if alpha <= 0 {
-					continue
-				}
-
-				pool := 1 - math.smoothstep(f32(0), 2.2, reach)
-				surface := tint * (0.82 + 0.38 * pool)
-				surface *= 1 - 0.72 * contact_at(ground, hit.x, hit.z)
-				colors[lane] = mix(colors[lane], surface, alpha)
-				shade[lane] = alpha
-				if ctx.shadow != nil {
-					clip := vmath.mul(ctx.shadow.view, vmath.Vec4{hit.x, hit.y, hit.z, 1})
-					// Empty texels hold the far plane, depth 0, so a receiver beyond
-					// it would read as shadowed: keep the floor just in front.
-					clip.z = max(clip.z, 0.03)
-					for c in 0 ..< 4 {
-						light[c] = simd.replace(light[c], lane, clip[c])
-					}
-					wanted |= 1 << uint(lane)
-				}
-			}
-			if wanted != 0 {
-				up := [3]simd.f32x8{0, 1, 0}
-				visible := shadows.soft_visibility_lanes(
-					ctx.shadow,
-					light,
-					up,
-					ctx.backdrop.sun_toward,
-					wanted,
-				)
-				for lane in 0 ..< count {
-					if wanted & (1 << uint(lane)) != 0 {
-						colors[lane] *= 1 - 0.45 * shade[lane] * (1 - visible[lane])
-					}
-				}
-			}
-			for lane in 0 ..< count {
-				// A little noise hides the banding of slow gradients.
-				seed := u32(x0 + lane) * 1973 + u32(y) * 9277
-				seed = (seed << 13) ~ seed
-				noise := f32((seed * (seed * seed * 15731 + 789221) + 1376312589) >> 24) / 255
-				hdr := hdr_from_display(colors[lane] + (noise - 0.5) / 255)
-				i := (y * width + x0 + lane) * 3
-				fb.hdr[i], fb.hdr[i + 1], fb.hdr[i + 2] = hdr.x, hdr.y, hdr.z
 			}
 		}
-		for &depth in fb.depth[y * width:][:width] {
-			depth = 0
-		}
+	}
+	for &depth in fb.depth[top * width:bottom * width] {
+		depth = 0
 	}
 }
 
