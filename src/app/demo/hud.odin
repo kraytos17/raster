@@ -177,7 +177,7 @@ draw_model_card :: proc(hud: ^Hud, d: ^State) {
 
 @(private = "file")
 draw_render_card :: proc(hud: ^Hud, d: ^State) {
-	refined := d.refined_ns != 0
+	refined := d.refined_ns != 0 && d.leaving_ns == 0
 	shown := d.refined_size if refined else d.texture_size
 	size := fmt.tprintf("%d×%d", shown.x, shown.y)
 	if refined && d.settings.supersample {

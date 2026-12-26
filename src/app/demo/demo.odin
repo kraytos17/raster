@@ -4,6 +4,7 @@ package demo
 // scenery, debug views and an on-screen overlay.
 
 import "core:fmt"
+import "core:math"
 import "src:app/cli"
 import "src:app/desktop"
 import "src:app/scene"
@@ -20,6 +21,19 @@ TURNTABLE_DELAY_NS :: 5_000_000_000
 
 @(private = "file")
 TURNTABLE_RATE :: 0.28 // radians per second
+
+// How long the turntable takes to reach that rate.
+@(private = "file")
+TURNTABLE_EASE_NS :: 1_500_000_000
+
+// Nobody is steering the turntable, and it is slow: it trades frame rate for a
+// picture as sharp as the resting one.
+@(private = "file")
+TURNTABLE_FPS :: 30
+
+// How long the refined picture takes to give way once the turntable moves.
+@(private = "file")
+FADE_OUT_NS :: 400_000_000
 
 // How long the view has to rest before it is refined.
 @(private = "file")
@@ -66,6 +80,9 @@ State :: struct {
 	refined:      ^sdl3.Texture, // its average, drawn over `texture`
 	refined_size: [2]int,
 	refined_ns:   u64, // when the refined picture began to appear, 0 = not shown
+	leaving_ns:   u64, // when it began to fade away again, 0 = it has not
+	turning_ns:   u64, // when the turntable set off, 0 = it is not turning
+	turn_scaler:  resolution.Scaler, // the render size while it turns
 	fonts:        Fonts,
 	tiles:        ^tiled.Renderer,
 	options:      cli.Options,
@@ -129,6 +146,7 @@ switch_model :: proc(d: ^State, index: int) -> bool {
 		d.toast_length = 0
 		// The new model starts at full size, and fades in once it is drawn.
 		d.scaler.level, d.scaler.sample_count = 0, 0
+		d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
 		d.loaded_ns = 0
 		d.fresh = true
 		// The variant argument names a variant of the first model only.
@@ -191,14 +209,18 @@ upload :: proc(
 @(private = "file")
 refine :: proc(d: ^State) -> scene.Failure {
 	target := REFINE_SAMPLES if d.settings.supersample else 1
-	// A new model's first picture was supersampled outright.
-	if (d.supersampled && d.settings.supersample) || d.refine.count >= target {
+	if d.refine.count >= target {
 		return {}
 	}
 	if err := framebuffer.accumulator_fit(&d.refine, d.fb.width, d.fb.height); err != .None {
 		return {"refining failed", err}
 	}
+	// These are full size frames, so they tell what size the turntable can keep.
+	if d.refine.count == 0 {
+		d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
+	}
 
+	start := sdl3.GetTicksNS()
 	// The offsets smooth the edges; the filter is only for a lone image.
 	frame, failure := render_frame(
 		d,
@@ -211,6 +233,9 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if failure.what != "" {
 		return failure
 	}
+	if d.refine.count < resolution.WINDOW {
+		resolution.record(&d.turn_scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+	}
 
 	tiled.accumulate(&d.refine, frame.color, d.tiles)
 	if d.refine.count < min(SHOW_SAMPLES, target) {
@@ -219,8 +244,8 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.what != "" {
 		return failure
 	}
-	if d.refined_ns == 0 {
-		d.refined_ns = sdl3.GetTicksNS()
+	if d.refined_ns == 0 || d.leaving_ns != 0 {
+		d.refined_ns, d.leaving_ns = sdl3.GetTicksNS(), 0
 	}
 	return {}
 }
@@ -271,8 +296,10 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		return refine(d) if resting && shaded else {}
 	}
 
+	turning := d.turning_ns != 0 && !animating
+	scaler := &d.turn_scaler if turning else &d.scaler
 	// The debug views are cheap enough to draw at full size all the time.
-	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, resting || !shaded)
+	width, height := resolution.extent(scaler, d.fb.width, d.fb.height, resting || !shaded)
 	// Only behind a load: it takes several times an ordinary frame.
 	supersample :=
 		d.fresh &&
@@ -290,12 +317,19 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		return failure
 	}
 
-	// The picture changed: what was refined is stale.
-	d.refine.count, d.refined_ns = 0, 0
+	// The picture changed: what was refined is stale. The turntable starts so
+	// slowly that it can fade away instead of vanishing.
+	d.refine.count = 0
+	if !turning || d.dirty {
+		d.refined_ns, d.leaving_ns = 0, 0
+	} else if d.refined_ns != 0 && d.leaving_ns == 0 {
+		d.leaving_ns = sdl3.GetTicksNS()
+	}
+
 	d.frame_ms = f32(f64(sdl3.GetTicksNS() - start) * 1e-6)
 	if !resting {
 		if shaded {
-			resolution.record(&d.scaler, f64(d.frame_ms))
+			resolution.record(scaler, f64(d.frame_ms))
 		}
 
 		d.history[d.history_next] = d.frame_ms
@@ -321,8 +355,16 @@ present :: proc(d: ^State) {
 		sdl3.RenderTexture(d.renderer, d.texture, nil, nil)
 	}
 	if d.refined_ns != 0 {
-		age := f64(sdl3.GetTicksNS() - d.refined_ns) / FADE_IN_NS
-		sdl3.SetTextureAlphaMod(d.refined, u8(255 * min(age, 1)))
+		now := sdl3.GetTicksNS()
+		shown := min(f64(now - d.refined_ns) / FADE_IN_NS, 1)
+		if d.leaving_ns != 0 {
+			shown *= max(1 - f64(now - d.leaving_ns) / FADE_OUT_NS, 0)
+			if shown == 0 {
+				d.refined_ns, d.leaving_ns = 0, 0
+			}
+		}
+
+		sdl3.SetTextureAlphaMod(d.refined, u8(255 * shown))
 		sdl3.RenderTexture(d.renderer, d.refined, nil, nil)
 	}
 
@@ -429,6 +471,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	d.fb = fb
 	// Sized for the display's rate: slower frames come out at uneven intervals.
 	d.scaler = resolution.init(resolution.MAX_FPS, !options.fixed_size)
+	d.turn_scaler = resolution.init(TURNTABLE_FPS, !options.fixed_size)
 	d.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {
 		return false
@@ -476,7 +519,14 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		if !held &&
 		   d.settings.turntable &&
 		   d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
-			orbit_rotate(&d.orbit, TURNTABLE_RATE * dt, 0)
+			if d.turning_ns == 0 {
+				d.turning_ns = d.now_ns
+			}
+
+			age := f32(f64(d.now_ns - d.turning_ns) / TURNTABLE_EASE_NS)
+			orbit_rotate(&d.orbit, TURNTABLE_RATE * math.smoothstep(f32(0), 1, age) * dt, 0)
+		} else {
+			d.turning_ns = 0
 		}
 
 		moving := orbit_step(&d.orbit, dt, held)

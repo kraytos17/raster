@@ -166,8 +166,10 @@ display's real pixel density.
 | `H`, `F1` | Help |
 | `Esc` | Close help, then quit |
 
-The turntable starts after five idle seconds. While the view moves, the demo
-lowers the render resolution as needed to hold 60 frames per second. Once it
+The turntable starts after five idle seconds, easing up to speed while the
+resting picture fades away. While you move the view, the demo lowers the render
+resolution as needed to hold 60 frames per second; the turntable, which nobody is
+steering, holds 30 and so stays sharper. Once it
 rests, full-resolution frames offset within a pixel are averaged, one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
