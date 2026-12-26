@@ -60,6 +60,7 @@ Settings :: struct {
 	backdrop:     backdrops.Style,
 	floor:        bool,
 	soft_shadows: bool,
+	coarse:       bool, // variable-rate shading of moving frames
 	environment:  bool, // image-based lighting
 	antialias:    bool,
 	supersample:  bool,
@@ -311,7 +312,10 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
 	start := sdl3.GetTicksNS()
+	// Only while moving: a resting view is refined from fully shaded frames.
+	d.tiles.state.use_coarse_shading = d.settings.coarse && !resting
 	frame, failure := render_frame(d, width, height, supersample, {}, d.settings.antialias)
+	d.tiles.state.use_coarse_shading = false
 	if failure.what == "" {
 		failure = upload(d, &d.texture, &d.texture_size, frame)
 	}

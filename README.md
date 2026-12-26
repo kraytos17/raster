@@ -155,6 +155,7 @@ display's real pixel density.
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
 | `X` | Supersampling of a resting view |
+| `C` | Variable-rate shading of moving frames (experimental, off by default): smooth areas are shaded once per 2x2 pixels. It looks the same but is not faster on the sample models |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
 | `V` | Next material variant |

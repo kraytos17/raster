@@ -11,7 +11,7 @@ import "src:raster"
 import "src:shade"
 import "src:texture"
 
-@(private = "file")
+@(private)
 TILE_QUADS :: RASTER_TILE_SIZE / 2
 
 // Up to four triangles visible in one 2x2 quad. Weights are the perspective
@@ -93,14 +93,20 @@ rasterize_prepared_deferred :: proc(
 
 // Shades the recorded pixels and empties the buffer. Mip LODs come from the
 // uvs of a triangle's whole quad, as in forward shading, so pixels are shaded
-// together only where those match.
+// together only where those match. `coarse` shades smooth areas at a lower rate,
+// see coarse.odin; it needs the HDR plane.
 shade_deferred_tile :: proc(
 	fb: ^framebuffer.Framebuffer,
 	shader: ^shade.Shader,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
+	coarse := false,
 ) {
+	if coarse && fb.hdr != nil {
+		shade_coarse(fb, shader, region, buffer, shading)
+	}
+
 	batch: shade.Quad_Batch = ---
 	shade.quad_batch_init(&batch, fb, shader, shading)
 	for won, index in buffer.won {
@@ -175,7 +181,7 @@ same_uvs :: #force_inline proc(a, b: [2]simd.f32x4) -> bool {
 }
 
 // Takes the pixels of `from` where `mask` is set.
-@(private = "file")
+@(private)
 merge_samples :: #force_inline proc(to, from: ^shade.Quad_Samples, mask: simd.u32x4) {
 	Lanes :: [shade.QUAD_SAMPLE_COUNT]simd.f32x4
 	to_lanes, from_lanes := (^Lanes)(to), (^Lanes)(from)

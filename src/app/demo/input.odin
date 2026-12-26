@@ -66,6 +66,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 			d.input_ns = 0
 			return
 		}
+	case sdl3.K_C:
+		toggle(d, &s.coarse, "variable-rate shading while moving")
+		// Comparing by eye needs the turntable to carry on.
+		if d.turning_ns != 0 {
+			d.input_ns = 0
+		}
+		return
 	case sdl3.K_SPACE:
 		toggle(d, &s.paused, "animation paused")
 	case sdl3.K_TAB:
