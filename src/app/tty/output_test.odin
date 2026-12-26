@@ -4,6 +4,7 @@ import "core:strings"
 import "core:testing"
 import "src:framebuffer"
 import "src:term/caps"
+import "src:term/cells"
 
 // What two different frames in `protocol` are written as.
 @(private = "file")
@@ -23,7 +24,11 @@ two_frames :: proc(
 	out.protocol = protocol
 	out.use_shm = use_shm
 
-	grid := Cell_Grid{10, 6, 2}
+	grid := Cell_Grid {
+		cols   = 10,
+		rows   = 6,
+		aspect = 2,
+	}
 	encode_frame(&out, &frame, grid, .Quadrant, nil, frame.width, frame.height)
 	first = strings.clone(strings.to_string(out.builder), context.temp_allocator)
 	strings.builder_reset(&out.builder)
@@ -33,6 +38,58 @@ two_frames :: proc(
 	encode_frame(&out, &frame, grid, .Quadrant, nil, frame.width, frame.height)
 	second = strings.clone(strings.to_string(out.builder), context.temp_allocator)
 	return first, second
+}
+
+// Image protocols that scale into cells render those cells' pixels, the bottom
+// row left free; everything else, and a terminal that reports no pixel size,
+// follows the cell count.
+@(test)
+test_render_size_matches_the_terminal_pixels :: proc(t: ^testing.T) {
+	sized := Cell_Grid {
+		cols   = 200,
+		rows   = 50,
+		aspect = 20.0 / 9,
+		xpixel = 1800,
+		ypixel = 1000,
+	}
+	unsized := sized
+	unsized.xpixel, unsized.ypixel = 0, 0
+	by_cells: [2]int
+	by_cells.x, by_cells.y = cells.render_size(sized.cols, sized.rows, sized.aspect)
+
+	Case :: struct {
+		protocol: caps.Protocol,
+		grid:     Cell_Grid,
+		want:     [2]int,
+	}
+	cases := []Case {
+		{.Kitty, sized, {1800, 980}},
+		{.ITerm2, sized, {1800, 980}},
+		{.Sixel, sized, by_cells},
+		{.Unicode, sized, by_cells},
+		{.Kitty, unsized, by_cells},
+	}
+	for c in cases {
+		width, height := render_size(c.protocol, c.grid)
+		testing.expectf(t, [2]int{width, height} == c.want, "%v: %dx%d", c.protocol, width, height)
+	}
+
+	huge := Cell_Grid {
+		cols   = 800,
+		rows   = 200,
+		aspect = 2,
+		xpixel = 8000,
+		ypixel = 4000,
+	}
+	width, height := render_size(.Kitty, huge)
+	testing.expectf(t, width * height <= MAX_IMAGE_PIXELS, "%dx%d", width, height)
+	testing.expectf(
+		t,
+		abs(f32(width) / f32(height) - 8000.0 / 3980) < 0.01,
+		"%dx%d",
+		width,
+		height,
+	)
 }
 
 @(test)

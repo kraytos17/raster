@@ -254,6 +254,11 @@ The best available protocol is chosen in this order:
 Under tmux, image sequences are wrapped in tmux passthrough. Where the terminal
 supports synchronized output, each frame appears atomically.
 
+With `kitty` and `iterm2`, frames are rendered at the terminal window's own pixel
+size (up to 3840×2160), if the terminal reports it, so images are as sharp as in
+the window. The other protocols, characters included, size the frame from the
+number of cells.
+
 #### Glyph modes (`unicode` protocol)
 
 | `--glyphs` | Sub-pixels per cell | Notes |

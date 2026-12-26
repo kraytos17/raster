@@ -1,6 +1,7 @@
 package tty
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import executors "src:executor"
 import "src:framebuffer"
@@ -13,19 +14,50 @@ import sixels "src:term/sixel"
 // The size of the terminal in cells and the height to width ratio of a cell.
 @(private)
 Cell_Grid :: struct {
-	cols, rows: int,
-	aspect:     f32,
+	cols, rows:     int,
+	aspect:         f32,
+	xpixel, ypixel: int, // size of the whole grid; 0 if the terminal does not say
+}
+
+// Most pixels rendered for an image protocol: a 4K screen.
+@(private)
+MAX_IMAGE_PIXELS :: 3840 * 2160
+
+// The size to render at. Kitty and iTerm2 stretch an image over the cells it is
+// given, so they get those cells' own pixels when the terminal reports them, and
+// nothing is stretched. Otherwise the size follows the number of cells.
+@(private)
+render_size :: proc(protocol: caps.Protocol, grid: Cell_Grid) -> (width, height: int) {
+	scaled := protocol == .Kitty || protocol == .ITerm2
+	if !scaled || grid.xpixel <= 0 || grid.ypixel <= 0 {
+		return cells.render_size(grid.cols, grid.rows, grid.aspect)
+	}
+
+	cols, rows := cells.grid(grid.cols, grid.rows)
+	width = max(cols * grid.xpixel / max(grid.cols, 1), 32)
+	height = max(rows * grid.ypixel / max(grid.rows, 1), 24)
+	if width * height > MAX_IMAGE_PIXELS {
+		shrink := math.sqrt(f64(MAX_IMAGE_PIXELS) / f64(width * height))
+		width, height = int(f64(width) * shrink), int(f64(height) * shrink)
+	}
+	return width, height
 }
 
 @(private)
 query_cell_grid :: proc() -> Cell_Grid {
-	grid := Cell_Grid{80, 24, 2}
+	grid := Cell_Grid {
+		cols   = 80,
+		rows   = 24,
+		aspect = 2,
+	}
+
 	size := query_terminal_size()
 	if size.ok {
 		grid.cols, grid.rows = size.cols, size.rows
 		if size.xpixel > 0 && size.ypixel > 0 {
 			measured := (f32(size.ypixel) / f32(size.rows)) / (f32(size.xpixel) / f32(size.cols))
 			grid.aspect = clamp(measured, 1.2, 3.5)
+			grid.xpixel, grid.ypixel = size.xpixel, size.ypixel
 		}
 	}
 	return grid

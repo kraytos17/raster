@@ -75,7 +75,7 @@ run :: proc(
 	keys := make([dynamic]input.Key, 0, 32)
 	defer delete(keys)
 
-	grid := Cell_Grid{-1, -1, -1}
+	grid: Cell_Grid // no terminal matches the empty one
 	presented := 0
 	loop_start := time.tick_now()
 	rendered_at := loop_start
@@ -94,9 +94,9 @@ run :: proc(
 
 		new_grid := query_cell_grid()
 		grid_changed := new_grid.cols != grid.cols || new_grid.rows != grid.rows
-		if grid_changed || new_grid.aspect != grid.aspect {
+		if new_grid != grid {
 			grid = new_grid
-			width, height := cells.render_size(grid.cols, grid.rows, grid.aspect)
+			width, height := render_size(output.protocol, grid)
 			if width != fb.width || height != fb.height {
 				if resize_err := framebuffer.set_size(fb, width, height); resize_err != .None {
 					failure = {"framebuffer resize failed", resize_err}
