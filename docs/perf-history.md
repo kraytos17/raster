@@ -881,3 +881,61 @@ Loaded texels are unchanged (`bench gltf` checksums). `bench gltf` wall time on
 | Lantern | 307 ms | 116 ms |
 | Avocado | 170 ms | 78 ms |
 | Duck (one texture) | 15 ms | 15 ms |
+
+## Whole-program profile
+
+i5-11320H, 8 threads, `performance` governor, `-o:speed -microarch:x86-64-v3`,
+`bench frame` medians of 5 runs, `perf record --call-graph=dwarf` on the same
+commands.
+
+### Frame stages, ms
+
+| Scene | Size | Total | Shadow | Draw | Present |
+|---|---|---|---|---|---|
+| DamagedHelmet | 1920x1080 | 15.3 | | 14.4 | 0.77 |
+| BrainStem (animated, pose 0.46) | 1920x1080 | 14.0 | 2.1 | 10.5 | 0.80 |
+| Duck | 1920x1080 | 4.9 | | 4.2 | 0.70 |
+| BoomBox | 1920x1080 | 15.3 | | 14.4 | 0.82 |
+| `obj` | 1920x1080 | 15.4 | | 13.9 | 1.37 |
+| StainedGlassLamp (transmissive 24.1) | 1920x1080 | 31.5 | | 6.4 | 0.76 |
+| DamagedHelmet | 3840x2160 | 55.0 | | 51.9 | 3.2 |
+| BrainStem | 3840x2160 | 36.6 | 2.1 | 30.5 | 3.2 |
+
+Workers 1, 2, 4, 8 at 1920x1080: DamagedHelmet 62, 34, 19, 18 ms; BrainStem
+44, 25, 19, 14 ms. About 6.7 of 8 threads are busy. A frame makes 5 (still) to
+9 (animated) executor dispatches; a sleeping worker takes 20-85 us to wake, and
+the caller waits 35-150 us for the last tile.
+
+### Hot spots
+
+- Stills: trilinear sampling 35%, quad shading 10%, deferred raster 6%.
+- Animated: deferred raster 18%, shading 11%, tile worker 9%, tonemap 6%.
+- Transmissive: the frame copy and its mip chain are built serially every
+  frame, 9-10 ms at 1920x1080.
+- Terminal cells: `box_average` is 16% of the frame with its software
+  `math.ceil` (another 5%).
+- Terminal PNG images (no shared memory): deflate 16%, PNG filtering 4%.
+- Demo: trilinear 26%, backdrop sky points 9%.
+- Load: mip building is 21-42%, PNG unfiltering up to 46%.
+
+### Allocations and memory
+
+Frame loops allocate next to nothing (window, terminal, `bench frame`). The demo
+makes about 1200 allocations a frame inside SDL and SDL_ttf, which do not show
+in CPU samples. Peak heap: BrainStem 106 MB, DamagedHelmet 201 MB, FlightHelmet
+650 MB (textures 360 MB, the rest decode buffers).
+
+Load wall time and peak RSS: FlightHelmet 0.6-1.1 s, 780 MB; DamagedHelmet
+0.11 s, 200 MB; BrainStem 0.05 s, 50 MB. A 4096x2048 panorama takes 31 ms to
+read and 0.35 s to convolve.
+
+### Candidates
+
+To try, in order of expected gain: transmission texture, cell downsampling,
+PNG compression, mip building, parallel posing (at most 0.35 ms), spinning
+before workers sleep (at most 0.6 ms).
+
+Not worth changing: serial bloom scan, shadow bounds and bin prefix sums (under
+0.1%); bind-pose copies of static meshes (under 1% of memory); panorama
+convolution (under 0.5 s). Larger items left open: the animated shadow pass,
+backdrop sky points, `log2` in mip selection (2%), decode buffers during load.
