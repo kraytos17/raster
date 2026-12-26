@@ -12,6 +12,7 @@ import pbrs "src:pbr"
 import "src:raster"
 import "src:shade"
 import "src:shadow"
+import "src:texture"
 
 // One mesh with its textures and material, drawn in list order.
 Draw :: struct {
@@ -410,6 +411,7 @@ Renderer :: struct {
 	antialiased: [dynamic]u32, // antialias output, reused between frames
 	occlusion:   Occlusion_Buffers,
 	bloom:       Bloom_Buffers,
+	captured:    texture.Texture, // capture_frame's copy, reused between frames
 }
 
 renderer_init :: proc(
@@ -424,6 +426,7 @@ renderer_init :: proc(
 
 renderer_destroy :: proc(renderer: ^Renderer) {
 	delete(renderer.antialiased)
+	texture.destroy(&renderer.captured)
 	occlusion_destroy(&renderer.occlusion)
 	bloom_destroy(&renderer.bloom)
 	state_destroy(&renderer.state)

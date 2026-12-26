@@ -430,27 +430,9 @@ test_animated_scenes_refresh_the_shadow_map :: proc(t: ^testing.T) {
 		testing.expect_value(t, count, 3)
 		rendered := slice.any_of_proc(
 			scene.renderer.state.shadow_map.depth,
-			proc(depth: f32) -> bool {return depth != 0},
+			proc(depth: f32) -> bool { return depth != 0 },
 		)
 		testing.expect_value(t, rendered, animated)
-	}
-}
-
-// The transmission source is the frame so far, HDR values clamped to white.
-@(test)
-test_transmission_texture_copies_the_clamped_frame :: proc(t: ^testing.T) {
-	for hdr in ([]bool{false, true}) {
-		fb, err := framebuffer.init_ex(1, 1, hdr)
-		testing.expect_value(t, err, framebuffer.Error.None)
-		defer framebuffer.destroy(&fb)
-		fb.color[0] = 0xFF123456
-		if hdr {
-			copy(fb.hdr, []f32{7, -1, 0.5})
-		}
-		tex, ok := make_transmission_texture(&fb)
-		testing.expect(t, ok, "texture built")
-		defer texture.destroy(&tex)
-		testing.expect_value(t, tex.levels[0].texels[0], u32(hdr ? 0xFFFF0080 : 0xFF123456))
 	}
 }
 

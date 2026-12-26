@@ -6,42 +6,11 @@ import meshes "src:mesh"
 import "src:pbr"
 import "src:shade"
 import shadows "src:shadow"
-import "src:texture"
 import "src:tiled"
 
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
 // environment keeps the flat ambient fill.
-// Builds a mipmapped texture from the framebuffer's current contents for
-// screen-space transmission sampling. HDR values are clamped to [0, 1].
-// The caller owns the result and must texture_destroy it.
-make_transmission_texture :: proc(
-	fb: ^framebuffer.Framebuffer,
-	allocator := context.allocator,
-) -> (
-	texture.Texture,
-	bool,
-) {
-	pixels := make([]u32, fb.width * fb.height, allocator)
-	if fb.hdr != nil {
-		for i in 0 ..< fb.width * fb.height {
-			r := u32(clamp(fb.hdr[i * 3], 0, 1) * 255 + 0.5)
-			g := u32(clamp(fb.hdr[i * 3 + 1], 0, 1) * 255 + 0.5)
-			b := u32(clamp(fb.hdr[i * 3 + 2], 0, 1) * 255 + 0.5)
-			pixels[i] = 0xFF000000 | r << 16 | g << 8 | b
-		}
-	} else {
-		copy(pixels, fb.color)
-	}
-
-	tex, tex_err := texture.init(fb.width, fb.height, pixels, allocator = allocator)
-	delete(pixels, allocator)
-	if tex_err != .None {
-		return {}, false
-	}
-	return tex, true
-}
-
 // Renders `mesh` from `camera` in either shading mode, serially: the reference
 // the tiled renderer is tested against. Returns false on a clip error or when a
 // bound PBR texture has the wrong shape or color space.

@@ -259,11 +259,7 @@ gltf_frame :: proc(
 		timings.draw_ms = lap_ms(&tick)
 	}
 	if has_transmissive {
-		trans_tex, trans_ok := make_transmission_texture(fb)
-		defer if trans_ok {
-			texture.destroy(&trans_tex)
-		}
-
+		source, source_ok := tiled.capture_frame(frame.renderer, fb)
 		clear(&draws)
 		for i in 0 ..< len(frame.submeshes^) {
 			sub := &frame.submeshes^[i]
@@ -273,8 +269,8 @@ gltf_frame :: proc(
 			}
 
 			draw := submesh_draw(frame, sub, active_material)
-			if trans_ok {
-				draw.textures.transmission = (^texture.Texture)(rawptr(&trans_tex))
+			if source_ok {
+				draw.textures.transmission = source
 			}
 			append(&draws, draw)
 		}

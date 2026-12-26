@@ -113,7 +113,6 @@ clamp_level :: proc(tex: ^Texture, level: int) -> int {
 
 @(private = "file")
 build_mips :: proc(tex: ^Texture) -> Error {
-	srgb := tex.color_space == .Srgb
 	for {
 		source := tex.levels[len(tex.levels) - 1]
 		if source.width <= 1 && source.height <= 1 {
@@ -126,61 +125,57 @@ build_mips :: proc(tex: ^Texture) -> Error {
 		if dest_err != .None {
 			return dest_err
 		}
-		for y in 0 ..< next_height {
-			srow0 := layout_row_part(source.layout, source.width, min(y * 2, source.height - 1))
-			srow1 := layout_row_part(
-				source.layout,
-				source.width,
-				min(y * 2 + 1, source.height - 1),
-			)
 
-			drow := layout_row_part(dst.layout, next_width, y)
-			for x in 0 ..< next_width {
-				sums: [4]u32
-				linear_sums: [4]f32
-				sample_count: u32
-				for dy in 0 ..< 2 {
-					srow := srow0 if dy == 0 else srow1
-					for dx in 0 ..< 2 {
-						source_x := min(x * 2 + dx, source.width - 1)
-						texel := source.texels[srow + layout_col_part(source.layout, source_x)]
-						for channel in 0 ..< 4 {
-							shift := u32(channel * 8)
-							byte := (texel >> shift) & 0xFF
-							sums[channel] += byte
-							value := f32(byte)
-							if srgb && channel < 3 {
-								value = color.byte_to_linear(byte)
-							}
-							linear_sums[channel] += value
-						}
-						sample_count += 1
-					}
-				}
-
-				result: u32
-				if srgb {
-					// color.encode_byte is the table form of
-					// quantize_channel(linear_to_srgb(x) * 255) on [0, 1],
-					// which the average of decoded bytes stays within.
-					for channel in 0 ..< 3 {
-						shift := u32(channel * 8)
-						average := linear_sums[channel] / f32(sample_count)
-						result |= color.encode_byte(average) << shift
-					}
-
-					alpha := color.quantize(f32(sums[3]) / f32(sample_count) / 255 * 255)
-					result |= (alpha & 0xFF) << 24
-				} else {
-					for channel in 0 ..< 4 {
-						shift := u32(channel * 8)
-						result |= ((sums[channel] / sample_count) & 0xFF) << shift
-					}
-				}
-				dst.texels[drow + layout_col_part(dst.layout, x)] = result
-			}
-		}
 		append(&tex.levels, dst)
+		mip_rows(tex, len(tex.levels) - 1, 0, next_height)
 	}
 	return .None
+}
+
+// Box-filters rows [first, last) of mip `level` from the level above it. Rows
+// are independent, so callers may split them across threads.
+mip_rows :: proc(tex: ^Texture, level, first, last: int) {
+	source, dst := tex.levels[level - 1], tex.levels[level]
+	srgb := tex.color_space == .Srgb
+	for y in first ..< last {
+		srow0 := layout_row_part(source.layout, source.width, min(y * 2, source.height - 1))
+		srow1 := layout_row_part(source.layout, source.width, min(y * 2 + 1, source.height - 1))
+		drow := layout_row_part(dst.layout, dst.width, y)
+		for x in 0 ..< dst.width {
+			left := layout_col_part(source.layout, min(x * 2, source.width - 1))
+			right := layout_col_part(source.layout, min(x * 2 + 1, source.width - 1))
+			a, b := source.texels[srow0 + left], source.texels[srow0 + right]
+			c, d := source.texels[srow1 + left], source.texels[srow1 + right]
+			result := average_srgb(a, b, c, d) if srgb else average_bytes(a, b, c, d)
+			dst.texels[drow + layout_col_part(dst.layout, x)] = result
+		}
+	}
+}
+
+// The rounded-down average of each byte, two channels at a time in 16 bits.
+@(private = "file")
+average_bytes :: #force_inline proc(a, b, c, d: u32) -> u32 {
+	MASK :: 0x00FF_00FF
+	even := (a & MASK) + (b & MASK) + (c & MASK) + (d & MASK)
+	odd := (a >> 8 & MASK) + (b >> 8 & MASK) + (c >> 8 & MASK) + (d >> 8 & MASK)
+	return even >> 2 & MASK | (odd >> 2 & MASK) << 8
+}
+
+// Colour averaged in linear light, alpha as stored.
+@(private = "file")
+average_srgb :: #force_inline proc(a, b, c, d: u32) -> (result: u32) {
+	// color.encode_byte is the table form of
+	// quantize_channel(linear_to_srgb(x) * 255) on [0, 1], which the average of
+	// decoded bytes stays within.
+	for shift in ([3]u32{0, 8, 16}) {
+		sum :=
+			color.byte_to_linear(a >> shift & 0xFF) +
+			color.byte_to_linear(b >> shift & 0xFF) +
+			color.byte_to_linear(c >> shift & 0xFF) +
+			color.byte_to_linear(d >> shift & 0xFF)
+		result |= color.encode_byte(sum / 4) << shift
+	}
+
+	alpha := (a >> 24) + (b >> 24) + (c >> 24) + (d >> 24)
+	return result | (color.quantize(f32(alpha) / 4 / 255 * 255) & 0xFF) << 24
 }
