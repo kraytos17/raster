@@ -66,6 +66,7 @@ Settings :: struct {
 	soft_shadows: bool,
 	environment:  bool, // image-based lighting
 	occlusion:    bool, // ambient occlusion
+	bloom:        bool,
 	antialias:    bool,
 	supersample:  bool,
 	turntable:    bool,

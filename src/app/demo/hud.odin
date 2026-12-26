@@ -98,7 +98,7 @@ HELP := [][2]string {
 	{"[ ]", "turn the sun"},
 	{"K / E", "soft shadows / environment light"},
 	{"A / X", "anti-aliasing / supersampling"},
-	{"O", "ambient occlusion"},
+	{"O / L", "ambient occlusion / bloom"},
 	{"space, tab", "pause / next animation"},
 	{"V", "material variant"},
 	{"T / R", "turntable / reset view"},
@@ -194,6 +194,9 @@ draw_render_card :: proc(hud: ^Hud, d: ^State) {
 	}
 	if d.settings.occlusion {
 		size = fmt.tprintf("%s · AO", size)
+	}
+	if d.settings.bloom {
+		size = fmt.tprintf("%s · bloom", size)
 	}
 
 	lines := [3]Line {

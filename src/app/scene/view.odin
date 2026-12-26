@@ -91,7 +91,11 @@ present :: proc(
 	renderer: ^tiled.Renderer,
 	frame, samples: ^framebuffer.Framebuffer,
 	supersample, antialias: bool,
+	bloom := false,
 ) -> Failure {
+	if bloom {
+		tiled.bloom(samples if supersample else frame, renderer)
+	}
 	if supersample {
 		tiled.supersample(samples, frame.color, renderer)
 	} else {

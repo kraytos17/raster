@@ -312,7 +312,8 @@ render_frame :: proc(
 		return frame, failure
 	}
 	if d.settings.view == .Final || d.settings.view == .Clay {
-		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias)
+		bloom := d.settings.bloom
+		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias, bloom)
 	} else if antialias {
 		// Already display pixels: only the edges need smoothing.
 		pixels, ok := tiled.antialias(&frame, d.tiles)

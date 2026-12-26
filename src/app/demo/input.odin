@@ -139,6 +139,8 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		toggle(d, &s.environment, "environment lighting")
 	case sdl3.K_O:
 		toggle(d, &s.occlusion, "ambient occlusion")
+	case sdl3.K_L:
+		toggle(d, &s.bloom, "bloom")
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
 	case sdl3.K_X:

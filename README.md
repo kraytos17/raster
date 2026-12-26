@@ -161,6 +161,7 @@ display's real pixel density.
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
 | `O` | Ambient occlusion on / off (off by default: it costs frame time) |
+| `L` | Bloom on / off: bright light bleeds into its surroundings (off by default) |
 | `X` | Supersampling of a resting view |
 | `-` / `=` | Exposure of a dropped panorama |
 | `I` | Read a dropped picture as a panorama, or back |
