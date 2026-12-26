@@ -181,6 +181,17 @@ Backdrop_Ctx :: struct {
 	shadow:             ^shadows.Soft, // nil = no cast shadow
 	eye:                vmath.Vec3,
 	forward, right, up: vmath.Vec3, // right and up span the view plane at depth 1
+	floor:              f32, // how much of the floor shows, 0 to 1
+}
+
+// How much of the floor a view shows. It fades out, with its shadow, as the eye
+// sinks to floor level, and once the view tips far enough over the top that the
+// floor would hang like a ceiling. `up` is the view's up vector.
+@(private)
+floor_strength :: proc(eye, up: vmath.Vec3, ground: ^Ground) -> f32 {
+	// Height of the eye over the floor, as a share of its distance to the model.
+	above := (eye.y - ground.height) / max(vmath.length(eye - ground.center), 1e-6)
+	return math.smoothstep(f32(0), 0.15, above) * math.smoothstep(f32(-0.35), 0, up.y)
 }
 
 // Display colour (sRGB 0..1) to the linear HDR value the tonemap curve maps to
@@ -268,7 +279,7 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 				ray := ctx.forward + ctx.right * ndc_x + ctx.up * ndc_y
 				direction := vmath.normalize(ray)
 				colors[lane] = sky_color(ctx, direction, {ndc_x, ndc_y})
-				if ground == nil || ray.y >= 0 || ctx.eye.y <= ground.height {
+				if ctx.floor <= 0 || ray.y >= 0 {
 					continue
 				}
 
@@ -277,7 +288,7 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 				reach :=
 					math.hypot(hit.x - ground.center.x, hit.z - ground.center.z) / ground.radius
 				// The floor dissolves into the backdrop a few radii out.
-				alpha := 1 - math.smoothstep(f32(0.9), 3.2, reach)
+				alpha := ctx.floor * (1 - math.smoothstep(f32(0.9), 3.2, reach))
 				if alpha <= 0 {
 					continue
 				}
@@ -350,6 +361,9 @@ draw :: proc(
 		forward  = direction,
 		right    = right * (half * f32(fb.width) / f32(fb.height)),
 		up       = up * half,
+	}
+	if backdrop.ground != nil {
+		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)
 	}
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS
