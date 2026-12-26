@@ -3,6 +3,7 @@ package window
 import "core:fmt"
 import "core:math"
 import "src:app/cli"
+import "src:app/desktop"
 import scenes "src:app/scene"
 import cameras "src:camera"
 import "src:framebuffer"
@@ -19,6 +20,7 @@ run :: proc(
 	options: cli.Options,
 ) -> bool {
 	camera := initial_camera
+	desktop.prepare()
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
 		return false
@@ -41,6 +43,7 @@ run :: proc(
 
 	defer sdl3.DestroyWindow(window)
 	defer sdl3.DestroyRenderer(renderer)
+	desktop.set_icon(window)
 
 	target: ^sdl3.Texture // sized to the rendered frame
 	target_size: [2]int

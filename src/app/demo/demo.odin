@@ -5,6 +5,7 @@ package demo
 
 import "core:fmt"
 import "src:app/cli"
+import "src:app/desktop"
 import "src:app/scene"
 import backdrops "src:backdrop"
 import "src:framebuffer"
@@ -261,6 +262,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		fmt.eprintln("raster-odin: no models in assets/models; run `just fetch-models`")
 		return false
 	}
+	desktop.prepare()
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
 		return false
@@ -281,6 +283,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyWindow(d.window)
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
+	desktop.set_icon(d.window)
 
 	// Paces the loop while nothing needs rendering.
 	sdl3.SetRenderVSync(d.renderer, 1)
