@@ -21,7 +21,7 @@ step_model :: proc(d: ^State, step: int) {
 		from := d.index
 		if d.wanted_model >= 0 {
 			from = d.wanted_model
-		} else if d.loader.thread != nil {
+		} else if d.loader.thread != nil && d.loader.request.kind == .Model {
 			from, _ = slice.linear_search(d.models[:], d.loader.request.path)
 		}
 
@@ -75,6 +75,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 			d.input_ns = 0
 			return
 		}
+	case sdl3.K_BACKSPACE:
+		if !d.has_picture {
+			return
+		}
+
+		remove_picture(d)
+		toast(d, "picture removed")
 	case sdl3.K_SPACE:
 		toggle(d, &s.paused, "animation paused")
 	case sdl3.K_TAB:
@@ -131,9 +138,14 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 @(private = "file")
 open_path :: proc(d: ^State, path: string) {
 	lower := strings.to_lower(path, context.temp_allocator)
+	if is_picture(lower) {
+		delete(d.wanted_picture)
+		d.wanted_picture = strings.clone(path)
+		return
+	}
 	if !strings.has_suffix(lower, ".glb") && !strings.has_suffix(lower, ".gltf") {
 		name := path[strings.last_index_byte(path, '/') + 1:]
-		toast(d, "cannot open %s: drop .glb or .gltf", name)
+		toast(d, "cannot open %s: drop .glb, .gltf, .png, .jpg, .webp or .tga", name)
 		return
 	}
 	for model, i in d.models {

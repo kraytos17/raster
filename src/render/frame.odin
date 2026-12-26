@@ -87,6 +87,8 @@ Frame :: struct {
 	// The caller has drawn a backdrop and cleared depth, so keep the frame.
 	keep_backdrop: bool,
 	clay:          bool, // plain white surfaces, to show lighting on its own
+	// Shown in place of every base colour, cut-out materials aside.
+	base_override: ^texture.Texture,
 	debug_view:    tiled.Debug_View, // .None shades normally
 }
 
@@ -113,6 +115,11 @@ submesh_draw :: proc(frame: Frame, sub: ^gltf.Submesh, material: ^materials.Load
 	}
 
 	bind_submesh_textures(material, &draw.textures, frame.white, frame.lights)
+	// A cut-out keeps its own picture, whose alpha is its shape.
+	if frame.base_override != nil && material.factors.alpha_mode != .Mask {
+		draw.textures.base = frame.base_override
+		draw.material.base_color = {1, 1, 1}
+	}
 	if frame.clay {
 		clay := pbr.material_default()
 		clay.perceptual_roughness = 0.55

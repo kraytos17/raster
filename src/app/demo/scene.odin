@@ -66,8 +66,8 @@ Model :: struct {
 	sun_steps: int,
 }
 
-// Every binary glTF in the model directory, the helmet first. The text ones
-// there are test fixtures.
+// Every binary glTF in the model directory, the helmet first, and the test
+// shape last. The text glTF files there are test fixtures.
 @(private)
 list_models :: proc(models: ^[dynamic]string) {
 	infos, err := os.read_all_directory_by_path(MODEL_DIR, context.temp_allocator)
@@ -90,10 +90,15 @@ list_models :: proc(models: ^[dynamic]string) {
 			break
 		}
 	}
+	append(models, strings.clone(scene.TEST_SHAPE))
 }
 
 @(private)
 model_name :: proc(path: string) -> string {
+	if path == scene.TEST_SHAPE {
+		return "Test sphere"
+	}
+
 	name := path
 	if slash := strings.last_index_byte(name, '/'); slash >= 0 {
 		name = name[slash + 1:]
@@ -256,6 +261,7 @@ draw_scene :: proc(
 			anim_index = d.anim_index,
 			keep_backdrop = true,
 			clay = settings.view == .Clay,
+			base_override = &d.picture if d.has_picture else nil,
 			debug_view = debug,
 		},
 		camera,

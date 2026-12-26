@@ -354,14 +354,40 @@ build_texture :: proc(
 	defer if owned {
 		delete(data, doc.allocator)
 	}
+
+	pixels, width, height, decode_err := decode_image(
+		data,
+		doc.allocator,
+		doc_scratch_allocator(doc),
+	)
+	if decode_err != .None {
+		return {}, decode_err
+	}
+
+	defer delete(pixels, doc.allocator)
+	return texture_from_pixels(doc, pixels, width, height, color_space, sampler_state)
+}
+
+// Decodes a PNG, JPEG or WebP file to 0xAARRGGBB pixels, row by row from the
+// top. `scratch` holds the decoder's working copy.
+decode_image :: proc(
+	data: []byte,
+	allocator := context.allocator,
+	scratch := context.temp_allocator,
+) -> (
+	pixels: []u32,
+	width, height: int,
+	err: asset.Error,
+) {
 	if webps.is_webp(data) {
-		pixels, width, height, webp_err := webps.decode_webp(data, doc.allocator)
+		bytes, wide, high, webp_err := webps.decode_webp(data, allocator)
 		if webp_err != .None {
-			return {}, webp_err
+			return nil, 0, 0, webp_err
 		}
 
-		defer delete(pixels, doc.allocator)
-		return texture_from_pixels(doc, pixels, width, height, 4, 8, color_space, sampler_state)
+		defer delete(bytes, allocator)
+		pixels, err = image_pixels_to_u32(bytes, wide, high, 4, 8, allocator)
+		return pixels, wide, high, err
 	}
 
 	is_png :=
@@ -369,7 +395,7 @@ build_texture :: proc(
 	is_jpeg := len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8
 	if is_png {
 		if len(data) < 24 {
-			return {}, .MalformedImage
+			return nil, 0, 0, .MalformedImage
 		}
 
 		png_width := u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
@@ -380,23 +406,23 @@ build_texture :: proc(
 		   png_width > 16384 ||
 		   png_height > 16384 ||
 		   u64(png_width) * u64(png_height) > 64_000_000 {
-			return {}, .UnsupportedGltf
+			return nil, 0, 0, .UnsupportedGltf
 		}
 	}
 
-	decode_storage := make([]byte, len(data) + 8192, doc_scratch_allocator(doc))
-	defer delete(decode_storage, doc_scratch_allocator(doc))
+	decode_storage := make([]byte, len(data) + 8192, scratch)
+	defer delete(decode_storage, scratch)
 	decode_data := decode_storage[:len(data)]
 	copy(decode_data, data)
 
 	img: ^image.Image
 	img_err: image.Error
 	if is_png {
-		img, img_err = png.load_from_bytes(decode_data, {.alpha_add_if_missing}, doc.allocator)
+		img, img_err = png.load_from_bytes(decode_data, {.alpha_add_if_missing}, allocator)
 	} else if is_jpeg {
-		img, img_err = jpeg.load_from_bytes(decode_data, {.alpha_add_if_missing}, doc.allocator)
+		img, img_err = jpeg.load_from_bytes(decode_data, {.alpha_add_if_missing}, allocator)
 	} else {
-		return {}, .UnsupportedGltf
+		return nil, 0, 0, .UnsupportedGltf
 	}
 	if img_err != nil || img == nil {
 		if img != nil {
@@ -406,14 +432,13 @@ build_texture :: proc(
 				jpeg.destroy(img)
 			}
 		}
-		return {}, .MalformedImage
+		return nil, 0, 0, .MalformedImage
 	}
 	defer if is_png { png.destroy(img) } else { jpeg.destroy(img) }
 
 	// load_from_bytes can leave img.width unset; the PNG header in the
 	// metadata always carries the coded dimensions.
-	width := img.width
-	height := img.height
+	width, height = img.width, img.height
 	if is_png {
 		if info, ok := img.metadata.(^image.PNG_Info); ok && info != nil {
 			if width == 0 {
@@ -424,16 +449,15 @@ build_texture :: proc(
 			}
 		}
 	}
-	return texture_from_pixels(
-		doc,
+	pixels, err = image_pixels_to_u32(
 		img.pixels[:],
 		width,
 		height,
 		img.channels,
 		img.depth,
-		color_space,
-		sampler_state,
+		allocator,
 	)
+	return pixels, width, height, err
 }
 
 // EXT_texture_webp's source replaces the plain one when present.
@@ -461,31 +485,18 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 	return index, .None
 }
 
-// Decoded image bytes to a tiled texture with the glTF sampler applied.
+// Decoded pixels to a tiled texture with the glTF sampler applied.
 @(private = "file")
 texture_from_pixels :: proc(
 	doc: ^Doc,
-	image_pixels: []byte,
-	width, height, channels, depth: int,
+	pixels: []u32,
+	width, height: int,
 	color_space: texture.Color_Space,
 	sampler: Texture_Sampler_State,
 ) -> (
 	texture.Texture,
 	asset.Error,
 ) {
-	pixels, pixels_err := image_pixels_to_u32(
-		image_pixels,
-		width,
-		height,
-		channels,
-		depth,
-		doc.allocator,
-	)
-	if pixels_err != .None {
-		return {}, pixels_err
-	}
-
-	defer delete(pixels, doc.allocator)
 	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, color_space, doc.allocator)
 	if tex_err != .None {
 		return {}, manifest.map_authored_error(tex_err)

@@ -8,6 +8,7 @@ import cameras "src:camera"
 import environments "src:environment"
 import "src:gltf"
 import meshes "src:mesh"
+import "src:pbr"
 import "src:render"
 import "src:targa"
 import "src:texture"
@@ -126,6 +127,53 @@ destroy :: proc(loaded: ^Assets) {
 	delete(loaded.lights)
 }
 
+// A path that stands for a built-in sphere with a checker, to try pictures on.
+TEST_SHAPE :: "builtin:sphere"
+
+@(private = "file")
+test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
+	mesh := meshes.load_obj("assets/models/clipping_sphere.obj") or_return
+	// The file runs its texture coordinates from the bottom and leftward as seen
+	// from outside; pictures read from the top and rightward.
+	for &uv in mesh.uvs {
+		uv = {1 - uv.x, 1 - uv.y}
+	}
+
+	meshes.compute_tangent_frames(&mesh)
+	image, image_err := targa.load("assets/textures/checker.tga")
+	if image_err != .None {
+		meshes.destroy(&mesh)
+		return nil, image_err
+	}
+
+	defer delete(image.pixels)
+	checker, texture_err := texture.init(
+		image.width,
+		image.height,
+		image.pixels,
+		.Tiled_4x4,
+		.Srgb,
+	)
+	if texture_err != .None {
+		meshes.destroy(&mesh)
+		return nil, .AllocationFailed
+	}
+
+	checker.mag_filter, checker.min_filter = .Linear, .Linear_Mipmap_Linear
+	append(
+		&submeshes,
+		gltf.Submesh {
+			mesh = mesh,
+			material = {
+				factors = pbr.material_default(),
+				base_color_texture = checker,
+				has_base_color_texture = true,
+			},
+		},
+	)
+	return submeshes, .None
+}
+
 @(private)
 load_gltf_scene :: proc(
 	options: cli.Options,
@@ -133,12 +181,18 @@ load_gltf_scene :: proc(
 	renderer: ^tiled.Renderer,
 	camera: ^cameras.Camera,
 ) -> bool {
-	submeshes, load_err := gltf.load(
-		options.gltf_path,
-		authored_camera = &loaded.authored_cam,
-		lights = &loaded.lights,
-		variant_names = &loaded.variant_names,
-	)
+	submeshes: [dynamic]gltf.Submesh
+	load_err: asset.Error
+	if options.gltf_path == TEST_SHAPE {
+		submeshes, load_err = test_shape()
+	} else {
+		submeshes, load_err = gltf.load(
+			options.gltf_path,
+			authored_camera = &loaded.authored_cam,
+			lights = &loaded.lights,
+			variant_names = &loaded.variant_names,
+		)
+	}
 	if load_err != .None {
 		loaded.error = load_err
 		fmt.eprintln(

@@ -12,6 +12,7 @@ import "src:app/scene"
 import backdrops "src:backdrop"
 import "src:framebuffer"
 import "src:resolution"
+import tx "src:texture"
 import "src:tiled"
 import "vendor:sdl3"
 import "vendor:sdl3/ttf"
@@ -73,50 +74,53 @@ Settings :: struct {
 
 @(private)
 State :: struct {
-	window:       ^sdl3.Window,
-	renderer:     ^sdl3.Renderer,
-	texture:      ^sdl3.Texture,
-	texture_size: [2]int,
-	refine:       framebuffer.Accumulator, // the resting view
-	refined:      ^sdl3.Texture, // its average, drawn over `texture`
-	refined_size: [2]int,
-	refined_ns:   u64, // when the refined picture began to appear, 0 = not shown
-	leaving_ns:   u64, // when it began to fade away again, 0 = it has not
-	turning_ns:   u64, // when the turntable set off, 0 = it is not turning
-	drawn_ns:     u64, // when the last moving frame was drawn, 0 = none just was
-	turn_scaler:  resolution.Scaler, // the render size while it turns
-	fonts:        Fonts,
-	tiles:        ^tiled.Renderer,
-	options:      cli.Options,
-	models:       [dynamic]string,
-	index:        int,
-	model:        ^Model, // on the heap: the renderer points into it
-	fb, samples:  framebuffer.Framebuffer,
-	orbit:        Orbit,
-	settings:     Settings,
-	scaler:       resolution.Scaler,
-	anim_time:    f32,
-	anim_index:   int,
-	anim_count:   int,
-	running:      bool,
-	dirty:        bool, // the frame on screen is out of date
-	supersampled: bool, // the frame on screen
-	moving:       bool, // the frame on screen was drawn on the move
-	frame_ms:     f32, // cost of the frame on screen
-	history:      [HISTORY_FRAMES]f32,
-	history_next: int,
-	now_ns:       u64,
-	input_ns:     u64, // last interaction
-	changed_ns:   u64, // last time the image moved
-	loaded_ns:    u64,
-	fresh:        bool, // the model has not been drawn yet
-	toast:        [160]u8,
-	toast_length: int,
-	toast_until:  u64,
-	wanted_model: int, // index to load once the loader is free, or -1
-	dropped:      bool, // wanted_model was added for this switch
-	loader:       Loader,
-	screenshot:   bool,
+	window:         ^sdl3.Window,
+	renderer:       ^sdl3.Renderer,
+	texture:        ^sdl3.Texture,
+	texture_size:   [2]int,
+	refine:         framebuffer.Accumulator, // the resting view
+	refined:        ^sdl3.Texture, // its average, drawn over `texture`
+	refined_size:   [2]int,
+	refined_ns:     u64, // when the refined picture began to appear, 0 = not shown
+	leaving_ns:     u64, // when it began to fade away again, 0 = it has not
+	turning_ns:     u64, // when the turntable set off, 0 = it is not turning
+	drawn_ns:       u64, // when the last moving frame was drawn, 0 = none just was
+	turn_scaler:    resolution.Scaler, // the render size while it turns
+	fonts:          Fonts,
+	tiles:          ^tiled.Renderer,
+	options:        cli.Options,
+	models:         [dynamic]string,
+	index:          int,
+	model:          ^Model, // on the heap: the renderer points into it
+	fb, samples:    framebuffer.Framebuffer,
+	orbit:          Orbit,
+	settings:       Settings,
+	scaler:         resolution.Scaler,
+	anim_time:      f32,
+	anim_index:     int,
+	anim_count:     int,
+	running:        bool,
+	dirty:          bool, // the frame on screen is out of date
+	supersampled:   bool, // the frame on screen
+	moving:         bool, // the frame on screen was drawn on the move
+	frame_ms:       f32, // cost of the frame on screen
+	history:        [HISTORY_FRAMES]f32,
+	history_next:   int,
+	now_ns:         u64,
+	input_ns:       u64, // last interaction
+	changed_ns:     u64, // last time the image moved
+	loaded_ns:      u64,
+	fresh:          bool, // the model has not been drawn yet
+	toast:          [160]u8,
+	toast_length:   int,
+	toast_until:    u64,
+	wanted_model:   int, // index to load once the loader is free, or -1
+	dropped:        bool, // wanted_model was added for this switch
+	loader:         Loader,
+	wanted_picture: string, // to load once the loader is free, or ""; owned
+	picture:        tx.Texture, // shown on the model while has_picture
+	has_picture:    bool,
+	screenshot:     bool,
 }
 
 @(private)
@@ -127,25 +131,71 @@ toast :: proc(d: ^State, format: string, args: ..any) {
 	d.toast_until = sdl3.GetTicksNS() + 2_200_000_000
 }
 
-// Starts loading the wanted model, once the loader is free. The current one stays
-// on screen, and usable, until it is ready.
+// Starts loading what is wanted, once the loader is free: a model before the
+// picture that is to go on it. The current one stays on screen, and usable,
+// until it is ready.
 @(private = "file")
 start_wanted :: proc(d: ^State) {
-	if d.wanted_model < 0 || d.loader.thread != nil {
+	if d.loader.thread != nil || d.wanted_model < 0 && d.wanted_picture == "" {
 		return
 	}
 
 	// A toast about something else would hide what is happening.
 	d.toast_length = 0
-	loader_start(&d.loader, d.models[d.wanted_model], d.dropped, d.options)
-	d.wanted_model, d.dropped = -1, false
+	if d.wanted_model >= 0 {
+		request := Request{.Model, d.models[d.wanted_model], d.dropped}
+		loader_start(&d.loader, request, d.options)
+		d.wanted_model, d.dropped = -1, false
+	} else {
+		loader_start(&d.loader, {.Picture, d.wanted_picture, true}, d.options)
+		delete(d.wanted_picture)
+		d.wanted_picture = ""
+	}
 }
 
-// Takes what the loader finished: the new model replaces the current one, which
-// stays on failure.
+@(private)
+remove_picture :: proc(d: ^State) {
+	tx.destroy(&d.picture)
+	d.has_picture = false
+	d.dirty = true
+}
+
+// Takes what the loader finished.
+@(private = "file")
+adopt :: proc(d: ^State) -> bool {
+	defer loader_release(&d.loader)
+	switch d.loader.request.kind {
+	case .Model:
+		return adopt_model(d)
+	case .Picture:
+		return adopt_picture(d)
+	}
+	return false
+}
+
+@(private = "file")
+adopt_picture :: proc(d: ^State) -> bool {
+	name := model_name(d.loader.request.path)
+	if d.loader.error != .None {
+		reason := error_text(d.loader.error)
+		if d.loader.error == .MalformedImage {
+			reason = "the picture is damaged"
+		}
+		toast(d, "could not load %s: %s", name, reason)
+		return false
+	}
+
+	remove_picture(d)
+	d.picture, d.loader.picture = d.loader.picture, {}
+	d.has_picture = true
+	toast(d, "picture applied, Backspace to restore")
+	d.input_ns = sdl3.GetTicksNS()
+	return true
+}
+
+// The new model replaces the current one, which stays on failure.
 @(private = "file")
 adopt_model :: proc(d: ^State) -> bool {
-	defer loader_release(&d.loader)
 	request := d.loader.request
 	index, found := slice.linear_search(d.models[:], request.path)
 	assert(found)
@@ -172,6 +222,8 @@ adopt_model :: proc(d: ^State) -> bool {
 
 	d.model, d.loader.result = d.loader.result, nil
 	d.index = index
+	remove_picture(d)
+
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground
 	d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
@@ -205,7 +257,7 @@ load_first :: proc(d: ^State) -> bool {
 		// Say what is happening: loading can take a moment.
 		present(d)
 		loader_wait(&d.loader)
-		if adopt_model(d) {
+		if adopt(d) {
 			return true
 		}
 		// An explicit request that fails is an error, not a cue to show another.
@@ -437,6 +489,8 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 	defer {
 		loader_destroy(&d.loader)
+		delete(d.wanted_picture)
+		tx.destroy(&d.picture)
 		model_destroy(d.model)
 		free(d.model)
 		for path in d.models {
@@ -463,10 +517,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			append(&d.models, fmt.aprint(options.gltf_path))
 		}
 	}
-	if len(d.models) == 0 {
-		fmt.eprintln("raster-odin: no models in assets/models; run `just fetch-models`")
-		return false
-	}
+
 	desktop.prepare()
 	if !sdl3.Init({.VIDEO}) {
 		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
@@ -552,7 +603,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 		start_wanted(d)
 		if loader_poll(&d.loader) {
-			adopt_model(d)
+			adopt(d)
 			previous_ns = sdl3.GetTicksNS()
 		}
 

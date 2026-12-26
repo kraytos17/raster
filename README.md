@@ -121,7 +121,9 @@ just demo --gltf path/to/model.glb      # start on your own model
 An orbit viewer over every `.glb` in `assets/models`, with a backdrop, a floor
 that catches shadows, and an on-screen overlay. The floor fades away when you
 look from underneath. You can also drop a `.glb` or `.gltf` file onto the window;
-it loads in the background while the current model stays on screen.
+it loads in the background while the current model stays on screen. Drop a
+PNG, JPEG, WebP or TGA picture to see it on the model, or on the test sphere at
+the end of the model list; `Backspace` takes it off again.
 
 The overlay shows the model and its triangle and mesh counts, the active view
 and render size, and a frame-rate graph with marks at 60 and 30 frames per
@@ -156,6 +158,7 @@ display's real pixel density.
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
 | `X` | Supersampling of a resting view |
+| `Backspace` | Remove a dropped picture |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
 | `V` | Next material variant |

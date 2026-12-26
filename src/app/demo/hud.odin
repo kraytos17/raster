@@ -88,6 +88,8 @@ HELP := [][2]string {
 	{"wheel, ↑ ↓", "zoom"},
 	{"← →", "previous / next model"},
 	{"drop a .glb", "open it"},
+	{"drop a picture", "put it on the model"},
+	{"backspace", "remove the picture"},
 	{"1 – 7", "views: final, clay, albedo, normals,"},
 	{"", "roughness+metal, wireframe, depth"},
 	{"B / G", "backdrop / floor"},

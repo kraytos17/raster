@@ -8,9 +8,17 @@ import "core:strings"
 import "core:thread"
 import "src:app/cli"
 import "src:asset"
+import "src:texture"
+
+@(private)
+Request_Kind :: enum {
+	Model,
+	Picture,
+}
 
 @(private)
 Request :: struct {
+	kind:    Request_Kind,
 	path:    string, // owned by the loader
 	dropped: bool, // the path was added to the list for this request
 }
@@ -21,29 +29,39 @@ Loader :: struct {
 	done:    bool, // set by the thread, atomic
 	request: Request,
 	options: cli.Options,
-	result:  ^Model, // nil if the load failed
+	result:  ^Model, // nil unless a model loaded
+	picture: texture.Texture, // empty unless a picture loaded
 	error:   asset.Error,
 }
 
-// Starts loading the model at `path`. The loader must be idle.
+// Starts loading what `request` names; its path is copied. The loader must be
+// idle.
 @(private)
-loader_start :: proc(loader: ^Loader, path: string, dropped: bool, options: cli.Options) {
+loader_start :: proc(loader: ^Loader, request: Request, options: cli.Options) {
 	loader^ = {
-		request = {strings.clone(path), dropped},
+		request = request,
 		options = options,
-		result  = new(Model),
 	}
+
+	loader.request.path = strings.clone(request.path)
 	loader.thread = thread.create_and_start_with_data(loader, load_worker)
 }
 
 @(private = "file")
 load_worker :: proc(data: rawptr) {
 	loader := (^Loader)(data)
-	ok: bool
-	ok, loader.error = model_load(loader.result, loader.options, loader.request.path)
-	if !ok {
-		free(loader.result)
-		loader.result = nil
+	switch loader.request.kind {
+	case .Model:
+		model := new(Model)
+		ok: bool
+		ok, loader.error = model_load(model, loader.options, loader.request.path)
+		if ok {
+			loader.result = model
+		} else {
+			free(model)
+		}
+	case .Picture:
+		loader.picture, loader.error = picture_texture(loader.request.path)
 	}
 	intrinsics.atomic_store(&loader.done, true)
 }
@@ -80,6 +98,7 @@ loader_release :: proc(loader: ^Loader) {
 		free(loader.result)
 	}
 
+	texture.destroy(&loader.picture)
 	delete(loader.request.path)
 	loader^ = {}
 }
