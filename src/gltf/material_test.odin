@@ -1,480 +1,249 @@
 package gltf
 
-import "core:strings"
+import "core:fmt"
+import "core:slice"
 import "core:testing"
 import "src:asset"
+import mats "src:material"
 import "src:pbr"
 import "src:vmath"
 
-@(test)
-test_gltf_color0_vec3 :: proc(t: ^testing.T) {
-	bin := color_triangle_bin(false)
-	defer delete(bin)
-	glb := build_glb(color_triangle_json(len(bin), false, 3), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, len(mesh.colors), 3)
-	testing.expect_value(t, mesh.colors[0], vmath.Vec4{1, 0, 0, 1})
-	testing.expect_value(t, mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
-	testing.expect_value(t, mesh.colors[2], vmath.Vec4{0, 0, 1, 1})
+@(private = "file")
+Slot :: enum {
+	Base,
+	Metallic_Roughness,
+	Normal,
+	Emissive,
+	Occlusion,
 }
 
-@(test)
-test_gltf_color0_vec4_alpha_preserved :: proc(t: ^testing.T) {
-	bin := color_triangle_bin(true)
-	defer delete(bin)
-	glb := build_glb(color_triangle_json(len(bin), true, 3), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, len(mesh.colors), 3)
-	testing.expect_value(t, mesh.colors[0], vmath.Vec4{1, 0, 0, 0.5})
-	testing.expect_value(t, mesh.colors[1], vmath.Vec4{0, 1, 0, 0.25})
-	testing.expect_value(t, mesh.colors[2], vmath.Vec4{0, 0, 1, 0.75})
-}
-
-@(test)
-test_gltf_color0_count_mismatch :: proc(t: ^testing.T) {
-	bin := color_triangle_bin(false)
-	defer delete(bin)
-	glb := build_glb(color_triangle_json(len(bin), false, 2), bin)
-	defer delete(glb)
-
-	_, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_color0_grouped_buckets :: proc(t: ^testing.T) {
-	bin := color_triangle_bin(false)
-	defer delete(bin)
-	base := color_triangle_json(len(bin), false, 3)
-	two := strings_replace(
-		base,
-		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0}]`,
-		`"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0},{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":1}]`,
-	)
-	two = strings_replace(
-		two,
-		`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],`,
-		`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}},{"pbrMetallicRoughness":{"metallicFactor":0.5}}],`,
-	)
-	glb := build_glb(two, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 2)
-	testing.expect_value(t, len(submeshes[0].mesh.colors), 3)
-	testing.expect_value(t, submeshes[0].mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
-	testing.expect_value(t, len(submeshes[1].mesh.colors), 3)
-	testing.expect_value(t, submeshes[1].mesh.colors[1], vmath.Vec4{0, 1, 0, 1})
-}
-
-@(test)
-test_gltf_color0_absent_is_white :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	glb := build_glb(triangle_json(len(bin), len(png), "", ""), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, len(mesh.colors), len(mesh.positions))
-	for color in mesh.colors {
-		testing.expect_value(t, color, vmath.Vec4{1, 1, 1, 1})
+@(private = "file")
+slots :: proc(m: ^mats.Loaded) -> (set: bit_set[Slot]) {
+	if m.has_base_color_texture {
+		set += {.Base}
 	}
+	if m.has_metallic_roughness_texture {
+		set += {.Metallic_Roughness}
+	}
+	if m.has_normal_map_texture {
+		set += {.Normal}
+	}
+	if m.has_emissive_texture {
+		set += {.Emissive}
+	}
+	if m.has_occlusion_texture {
+		set += {.Occlusion}
+	}
+	return
 }
 
 @(test)
-test_gltf_emissive_factor_and_texture :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"emissiveFactor":[0.5,0.25,0.125],"emissiveTexture":{"index":0}}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
+test_core_material_properties :: proc(t: ^testing.T) {
+	Case :: struct {
+		material: string,
+		slots:    bit_set[Slot],
+		change:   proc(f: ^pbr.Material),
+	}
+	unchanged :: proc(f: ^pbr.Material) {  }
+	cases := []Case {
+		{
+			`,"emissiveFactor":[0.5,0.25,0.125]`,
+			{.Base},
+			proc(f: ^pbr.Material) { f.emissive = {0.5, 0.25, 0.125} },
+		},
+		{
+			`,"emissiveFactor":[0.5,0.25,0.125],"emissiveTexture":{"index":0}`,
+			{.Base, .Emissive},
+			proc(f: ^pbr.Material) { f.emissive = {0.5, 0.25, 0.125} },
+		},
+		// normalTexture sits on the material, not in pbrMetallicRoughness.
+		{`,"normalTexture":{"index":0}`, {.Base, .Normal}, unchanged},
+		{
+			`,"occlusionTexture":{"index":0,"strength":0.5}`,
+			{.Base, .Occlusion},
+			proc(f: ^pbr.Material) { f.occlusion_strength = 0.5 },
+		},
+		// The default strength is 1.
+		{
+			`,"occlusionTexture":{"index":0}`,
+			{.Base, .Occlusion},
+			proc(f: ^pbr.Material) { f.occlusion_strength = 1 },
+		},
+		{`,"doubleSided":true`, {.Base}, proc(f: ^pbr.Material) { f.double_sided = true }},
+		{`,"alphaMode":"MASK","alphaCutoff":0.25`, {.Base}, proc(f: ^pbr.Material) {
+				f.alpha_mode = .Mask
+				f.alpha_cutoff = 0.25
+			}},
+		{`,"alphaMode":"BLEND"`, {.Base}, proc(f: ^pbr.Material) { f.alpha_mode = .Blend }},
+	}
 
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3{0.5, 0.25, 0.125})
-	testing.expect(t, material.has_emissive_texture, "emissive texture loaded")
-	testing.expect_value(t, material.emissive_texture.levels[0].width, 1)
-	testing.expect_value(t, material.emissive_texture.levels[0].height, 1)
-}
+	plain, ok := load_ok(t, triangle_glb())
+	if !ok {
+		return
+	}
+	defer destroy(&plain)
+	base := plain[0].material.factors
+	testing.expect_value(t, base.alpha_mode, pbr.Alpha_Mode.Opaque)
+	testing.expect_value(t, base.double_sided, false)
 
-// glTF puts normalTexture on the material itself, not under
-// pbrMetallicRoughness.
-@(test)
-test_gltf_normal_texture_on_material :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"normalTexture":{"index":0}}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect(t, material.has_normal_map_texture, "normal map loaded")
-	testing.expect_value(t, material.normal_map_texture.levels[0].width, 1)
-}
-
-@(test)
-test_gltf_emissive_factor_only :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"emissiveFactor":[0.5,0.25,0.125]}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3{0.5, 0.25, 0.125})
-	testing.expect(t, !material.has_emissive_texture, "no emissive texture")
-}
-
-@(test)
-test_gltf_emissive_factor_too_many_components :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"emissiveFactor":[0.5,0.25,0.125,1]}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	_, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_occlusion_texture_with_strength :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0,"strength":0.5}}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.occlusion_strength, f32(0.5))
-	testing.expect(t, material.has_occlusion_texture, "occlusion texture loaded")
-	testing.expect_value(t, material.occlusion_texture.levels[0].width, 1)
-	testing.expect_value(t, material.occlusion_texture.levels[0].height, 1)
-}
-
-@(test)
-test_gltf_occlusion_default_strength :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0}}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.occlusion_strength, f32(1))
-	testing.expect(t, material.has_occlusion_texture, "occlusion texture loaded")
-}
-
-@(test)
-test_gltf_occlusion_texture_not_object :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"occlusionTexture":5}]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	_, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_image_pixels_rgba16 :: proc(t: ^testing.T) {
-	// u16 LE samples: R=0xFF00 G=0x8000 B=0x1234 A=0xFFFF -> hi bytes FF 80 12 FF.
-	pixels := []byte{0x00, 0xFF, 0x00, 0x80, 0x34, 0x12, 0xFF, 0xFF}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 4, 16)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0xFFFF8012))
-}
-
-@(test)
-test_gltf_image_pixels_rgb8 :: proc(t: ^testing.T) {
-	pixels := []byte{255, 128, 0}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 3, 8)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0xFFFF8000))
-}
-
-@(test)
-test_gltf_image_pixels_rgb16 :: proc(t: ^testing.T) {
-	// u16 LE samples: R=0xFFFF G=0x0000 B=0x8000 -> FF 00 80, alpha inserted.
-	pixels := []byte{0xFF, 0xFF, 0x00, 0x00, 0x00, 0x80}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 3, 16)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0xFFFF0080))
-}
-
-@(test)
-test_gltf_image_pixels_gray8 :: proc(t: ^testing.T) {
-	pixels := []byte{128}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 1, 8)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0xFF808080))
-}
-
-@(test)
-test_gltf_image_pixels_gray16 :: proc(t: ^testing.T) {
-	pixels := []byte{0x00, 0x80}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 1, 16)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0xFF808080))
-}
-
-@(test)
-test_gltf_image_pixels_gray_alpha8 :: proc(t: ^testing.T) {
-	pixels := []byte{200, 128}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 2, 8)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, result[0], u32(0x80C8C8C8))
-}
-
-@(test)
-test_gltf_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
-	pixels := []byte{1, 2, 3, 4, 5}
-	result, err := image_pixels_to_u32(pixels, 1, 1, 5, 8)
-	defer delete(result)
-	testing.expect_value(t, err, asset.Error.UnsupportedGltf)
-	testing.expect(t, result == nil, "bad format rejected with nil result")
-}
-
-@(test)
-test_gltf_double_sided :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	parse_ds :: proc(
-		t: ^testing.T,
-		bin: []byte,
-		png: []byte,
-		extra: string,
-	) -> (
-		bool,
-		asset.Error,
-	) {
-		extra_part := strings.concatenate([]string{",", extra}, context.temp_allocator)
-		if extra == "" {
-			extra_part = ""
-		}
-		json_text := strings_replace(
-			triangle_json(len(bin), len(png), "", ""),
-			`"baseColorTexture":{"index":0}}}]`,
-			strings.concatenate(
-				[]string{`"baseColorTexture":{"index":0}}`, extra_part, `}]`},
-				context.temp_allocator,
-			),
-		)
-		glb := build_glb(json_text, bin)
-		defer delete(glb)
-		submeshes, err := parse(glb, ".")
-		if err != .None {
-			return false, err
-		}
+	for c in cases {
+		submeshes := load_ok(t, triangle_glb({material = c.material})) or_continue
 		defer destroy(&submeshes)
-		testing.expect_value(t, len(submeshes), 1)
-		return submeshes[0].material.factors.double_sided, .None
+		want := base
+		c.change(&want)
+		got := submeshes[0].material.factors
+		testing.expectf(t, got == want, "%s: %v", c.material, got)
+		testing.expect_value(t, slots(&submeshes[0].material), c.slots)
 	}
-
-	ds_true, err_true := parse_ds(t, bin, png, `"doubleSided":true`)
-	testing.expect_value(t, err_true, asset.Error.None)
-	testing.expect(t, ds_true, "doubleSided true parsed")
-
-	ds_default, err_default := parse_ds(t, bin, png, "")
-	testing.expect_value(t, err_default, asset.Error.None)
-	testing.expect(t, !ds_default, "doubleSided defaults false")
-
-	_, err_bad := parse_ds(t, bin, png, `"doubleSided":5`)
-	testing.expect_value(t, err_bad, asset.Error.MalformedGltf)
 }
 
 @(test)
-test_gltf_alpha_cutoff :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	parse_alpha :: proc(
-		t: ^testing.T,
-		bin: []byte,
-		png: []byte,
-		extra: string,
-		factor_alpha: bool,
-	) -> (
-		pbr.Material,
-		asset.Error,
-	) {
-		extra_part := strings.concatenate([]string{",", extra}, context.temp_allocator)
-		if extra == "" {
-			extra_part = ""
-		}
-		json_text := strings_replace(
-			triangle_json(len(bin), len(png), "", ""),
-			`"baseColorTexture":{"index":0}}}]`,
-			strings.concatenate(
-				[]string{`"baseColorTexture":{"index":0}}`, extra_part, `}]`},
-				context.temp_allocator,
-			),
-		)
-		if factor_alpha {
-			json_text = strings_replace(
-				json_text,
-				`"baseColorFactor":[1,0.5,0.25,1]`,
-				`"baseColorFactor":[1,0.5,0.25,0.75]`,
-			)
-		}
-		glb := build_glb(json_text, bin)
-		defer delete(glb)
-		submeshes, err := parse(glb, ".")
-		if err != .None {
-			return {}, err
-		}
-		defer destroy(&submeshes)
-		testing.expect_value(t, len(submeshes), 1)
-		return submeshes[0].material.factors, .None
-	}
-
-	mask_factors, mask_err := parse_alpha(
-		t,
-		bin,
-		png,
-		`"alphaMode":"MASK","alphaCutoff":0.25`,
-		true,
+test_metallic_roughness_texture_and_alpha_factor :: proc(t: ^testing.T) {
+	glb := triangle_glb(
+		{
+			base_color = `[1,0.5,0.25,0.75]`,
+			texture_info = `},"metallicRoughnessTexture":{"index":0`,
+		},
 	)
-	testing.expect_value(t, mask_err, asset.Error.None)
-	testing.expect_value(t, mask_factors.alpha_mode, pbr.Alpha_Mode.Mask)
-	testing.expect_value(t, mask_factors.alpha_cutoff, f32(0.25))
-	testing.expect_value(t, mask_factors.alpha, f32(0.75))
-
-	blend_factors, blend_err := parse_alpha(t, bin, png, `"alphaMode":"BLEND"`, false)
-	testing.expect_value(t, blend_err, asset.Error.None)
-	testing.expect_value(t, blend_factors.alpha_mode, pbr.Alpha_Mode.Blend)
-
-	_, water_err := parse_alpha(t, bin, png, `"alphaMode":"WATER"`, false)
-	testing.expect_value(t, water_err, asset.Error.MalformedGltf)
-
-	default_factors, default_err := parse_alpha(t, bin, png, "", false)
-	testing.expect_value(t, default_err, asset.Error.None)
-	testing.expect_value(t, default_factors.alpha_mode, pbr.Alpha_Mode.Opaque)
-	testing.expect_value(t, default_factors.alpha, f32(1))
+	submeshes, ok := load_ok(t, glb)
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	want := bit_set[Slot]{.Base, .Metallic_Roughness}
+	testing.expect_value(t, slots(&submeshes[0].material), want)
+	testing.expect_value(t, submeshes[0].material.factors.alpha, 0.75)
 }
 
 @(test)
-test_gltf_authored_camera_extracted :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(authored_camera_json(false), bin)
-	defer delete(glb)
+test_rejects_malformed_materials :: proc(t: ^testing.T) {
+	cases := []string {
+		`,"emissiveFactor":[0.5,0.25,0.125,1]`,
+		`,"occlusionTexture":5`,
+		`,"doubleSided":5`,
+		`,"alphaMode":"WATER"`,
+		`,"normalTexture":{"index":1}`,
+	}
+	for c in cases {
+		expect_rejected(t, triangle_glb({material = c}), .MalformedGltf, c)
+	}
+}
 
-	cam: Authored_Camera
-	submeshes, err := parse(glb, ".", authored_camera = &cam)
-	testing.expect_value(t, err, asset.Error.None)
+// COLOR_0 per primitive, surviving the split into one submesh per material.
+@(test)
+test_vertex_colors :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	rgb := add_accessor(&f, []f32{1, 0, 0, 0, 1, 0, 0, 0, 1}, "VEC3")
+	rgba := add_accessor(&f, []f32{1, 0, 0, 0.5, 0, 1, 0, 0.25, 0, 0, 1, 0.75}, "VEC4")
+	primitives := fmt.tprintf(
+		`{{"primitives":[` +
+		`{{"attributes":{{"POSITION":0,"COLOR_0":%d}},"material":0}},` +
+		`{{"attributes":{{"POSITION":0,"COLOR_0":%d}},"material":1}},` +
+		`{{"attributes":{{"POSITION":0}},"material":2}}]}}`,
+		rgb,
+		rgba,
+	)
+	glb := scene_glb(&f, `{"mesh":0}`, primitives, `,"materials":[{},{},{}]`)
+	submeshes, ok := load_ok(t, glb, 3)
+	if !ok {
+		return
+	}
 	defer destroy(&submeshes)
-	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 5})
-	testing.expect_value(t, cam.forward, vmath.Vec3{0, 0, -1})
-	testing.expect_value(t, cam.fov_y, f32(0.5))
-	testing.expect_value(t, cam.near, f32(0.1))
-	testing.expect_value(t, cam.far, f32(50))
+	want := [3][3]vmath.Vec4 {
+		{{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}},
+		{{1, 0, 0, 0.5}, {0, 1, 0, 0.25}, {0, 0, 1, 0.75}},
+		{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}},
+	}
+	for &colors, i in want {
+		got := submeshes[i].mesh.colors[:]
+		testing.expectf(t, slice.equal(got, colors[:]), "submesh %d: %v", i, got)
+	}
 }
 
 @(test)
-test_gltf_authored_camera_orthographic_skipped :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(authored_camera_json(true), bin)
-	defer delete(glb)
+test_vertex_color_count_mismatch_rejected :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	colors := add_accessor(&f, []f32{1, 0, 0, 0, 1, 0}, "VEC3")
+	primitive := fmt.tprintf(
+		`{{"primitives":[{{"attributes":{{"POSITION":0,"COLOR_0":%d}}}}]}}`,
+		colors,
+	)
+	glb := scene_glb(&f, `{"mesh":0}`, primitive)
+	expect_rejected(t, glb, .MalformedGltf, "two colors for three vertices")
+}
 
-	cam: Authored_Camera
-	submeshes, err := parse(glb, ".", authored_camera = &cam)
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, cam.fov_y, f32(0))
-	testing.expect_value(t, cam.position, vmath.Vec3{0, 0, 0})
+// The 8-bit RGB(A) paths convert four pixels at a time; every width from 1 to
+// 9 exercises the vector body and the scalar tail of each layout.
+@(test)
+test_image_pixels_convert_to_argb :: proc(t: ^testing.T) {
+	for channels in 1 ..= 4 {
+		for depth in ([]int{8, 16}) {
+			for width in 1 ..= 9 {
+				size := depth / 8
+				pixels := make([]byte, width * channels * size, context.temp_allocator)
+				for &b, i in pixels {
+					b = byte(i * 7 + 3)
+				}
+				got, err := image_pixels_to_u32(
+					pixels,
+					width,
+					1,
+					channels,
+					depth,
+					context.temp_allocator,
+				)
+				testing.expect_value(t, err, asset.Error.None)
+				for pixel, x in got {
+					// 16-bit samples keep their high (second) byte.
+					sample: [4]u32
+					for c in 0 ..< channels {
+						sample[c] = u32(pixels[(x * channels + c) * size + size - 1])
+					}
+					r, g, b, a := sample[0], sample[0], sample[0], u32(255)
+					if channels == 2 {
+						a = sample[1]
+					} else if channels >= 3 {
+						g, b = sample[1], sample[2]
+						if channels == 4 {
+							a = sample[3]
+						}
+					}
+					want := a << 24 | r << 16 | g << 8 | b
+					testing.expectf(
+						t,
+						pixel == want,
+						"%d channels, depth %d, width %d, pixel %d: %08x != %08x",
+						channels,
+						depth,
+						width,
+						x,
+						pixel,
+						want,
+					)
+				}
+			}
+		}
+	}
+}
+
+@(test)
+test_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
+	Case :: struct {
+		width, height, channels, depth, length: int,
+	}
+	cases := []Case {
+		{1, 1, 5, 8, 5},
+		{1, 1, 0, 8, 0},
+		{1, 1, 4, 4, 2},
+		{0, 1, 4, 8, 0},
+		{1, -1, 4, 8, 4},
+		{2, 1, 4, 8, 4},
+		{1, 1, 3, 8, 4},
+	}
+	for c in cases {
+		pixels := make([]byte, c.length, context.temp_allocator)
+		result, err := image_pixels_to_u32(pixels, c.width, c.height, c.channels, c.depth)
+		testing.expectf(t, err == .UnsupportedGltf, "%v: %v", c, err)
+		testing.expectf(t, result == nil, "%v returned pixels", c)
+	}
 }

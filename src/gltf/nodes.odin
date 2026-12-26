@@ -95,6 +95,16 @@ visit_node_inner :: proc(
 		if prim_err != .None {
 			return prim_err
 		}
+		// Targets without default weights start at zero, and still animate.
+		if len(morph_weights) == 0 && len(primitives) > 0 {
+			if first, is_object := as_object(primitives[0]); is_object {
+				if value, has_targets := field(first, "targets"); has_targets {
+					if targets, is_array := as_array(value); is_array {
+						morph_weights = make([]f32, len(targets), context.temp_allocator)
+					}
+				}
+			}
+		}
 		for primitive_value in primitives {
 			primitive, prim_ok := as_object(primitive_value)
 			if !prim_ok {

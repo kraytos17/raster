@@ -44,7 +44,8 @@ test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
 
 @(test)
 test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
-	u := vec4(0.05, 1.31, -0.6, 2.75)
+	// Zero wraps to texel -0.5, left of the first one.
+	u := vec4(0, 1.31, -0.6, 2.75)
 	v := vec4(0.12, -0.3, 0.93, 1.4)
 	base_x, base_y, frac_x, frac_y := bilinear_coordinates4(repeat4(u), repeat4(v), 64, 32)
 	au := simd.to_array(u)
@@ -105,7 +106,7 @@ test_perturb_matches_scalar :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
+test_reflection_matches_scalar :: proc(t: ^testing.T) {
 	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0.3, -0.4, 0.5}}
 	d := [4]vmath.Vec3{{0, 0, -1}, {0.1, 0.2, -0.9}, {-1, 0, 0}, {0, 0, 1}}
 	nx := vec4(n[0].x, n[1].x, n[2].x, n[3].x)
@@ -131,20 +132,52 @@ test_reflection_and_octahedral_match_scalar :: proc(t: ^testing.T) {
 		testing.expect_value(t, grz[lane], n[lane].z * twice - d[lane].z)
 	}
 
-	eu, ev := octahedral_encode(nx, ny, nz)
-	gu := simd.to_array(eu)
-	gv := simd.to_array(ev)
-	for lane in 0 ..< 4 {
-		want := pbr.octahedral_encode(n[lane])
-		testing.expect_value(t, gu[lane], want.x)
-		testing.expect_value(t, gv[lane], want.y)
+}
+
+@(test)
+test_octahedral_matches_scalar_in_every_octant :: proc(t: ^testing.T) {
+	directions := [12]vmath.Vec3 {
+		{0.6, 0.2, 0.2},
+		{-0.6, 0.2, 0.2},
+		{0.2, -0.6, 0.2},
+		{-0.2, -0.6, 0.2},
+		{0.6, 0.2, -0.2},
+		{-0.6, 0.2, -0.2},
+		{0.2, -0.6, -0.2},
+		{-0.2, -0.6, -0.2},
+		{0, 0, -1},
+		{0, 0, 0},
+		{1, 0, 0},
+		{0, -1, 0},
+	}
+	for first := 0; first < len(directions); first += 4 {
+		d := directions[first:][:4]
+		u, v := octahedral_encode(
+			vec4(d[0].x, d[1].x, d[2].x, d[3].x),
+			vec4(d[0].y, d[1].y, d[2].y, d[3].y),
+			vec4(d[0].z, d[1].z, d[2].z, d[3].z),
+		)
+		got_u, got_v := simd.to_array(u), simd.to_array(v)
+		for lane in 0 ..< 4 {
+			want := pbr.octahedral_encode(d[lane])
+			testing.expectf(
+				t,
+				got_u[lane] == want.x && got_v[lane] == want.y,
+				"%v: %v %v, not %v",
+				d[lane],
+				got_u[lane],
+				got_v[lane],
+				want,
+			)
+		}
 	}
 }
 
 @(test)
 test_dfg_matches_scalar_fit :: proc(t: ^testing.T) {
-	vd := vec4(0.0, 0.25, 0.7, 1.0)
-	rough := vec4(0.0, 0.3, 0.65, 1.0)
+	// The outer lanes are out of range and clamp like the scalar fit.
+	vd := vec4(-0.5, 0.25, 0.7, 1.5)
+	rough := vec4(-1, 0.3, 0.65, 2)
 	gx, gy := brdf_dfg(vd, rough)
 	agx := simd.to_array(gx)
 	agy := simd.to_array(gy)
@@ -181,15 +214,28 @@ test_light_and_pack_match_scalar :: proc(t: ^testing.T) {
 		testing.expect_value(t, alb[lane], ab[lane] * gain)
 	}
 
-	packed := quantize_pack(lr, lg, lb)
+	expect_quantized(t, lr, lg, lb)
+	// Below zero, above one and either side of a rounding step.
+	expect_quantized(
+		t,
+		vec4(-1, 2, 0.5 / 255, 0.49 / 255),
+		vec4(1.5, -0.25, 1, 0),
+		vec4(100, 1, -100, 0.5),
+	)
+}
+
+@(private = "file")
+expect_quantized :: proc(t: ^testing.T, red, green, blue: simd.f32x4) {
+	r, g, b := simd.to_array(red), simd.to_array(green), simd.to_array(blue)
+	packed := quantize_pack(red, green, blue)
 	for lane in 0 ..< 4 {
 		quantize :: proc(value: f32) -> u32 {
 			clamped := clamp(value, 0, 1)
 			return u32(clamped * 255 + 0.5) & 0xFF
 		}
-		shift_r := quantize(alr[lane]) << 16
-		shift_g := quantize(alg[lane]) << 8
-		shift_b := quantize(alb[lane])
+		shift_r := quantize(r[lane]) << 16
+		shift_g := quantize(g[lane]) << 8
+		shift_b := quantize(b[lane])
 		want := 0xFF000000 | shift_r | shift_g | shift_b
 		testing.expect_value(t, packed[lane], want)
 	}

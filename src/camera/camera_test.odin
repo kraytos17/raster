@@ -5,60 +5,47 @@ import "core:testing"
 import "src:vmath"
 
 @(test)
-test_free_look_movement_speed_scales_with_focus :: proc(t: ^testing.T) {
-	near := Camera {
-		position  = {0, 0, 0.1},
-		focus     = {0, 0, 0},
-		has_focus = true,
-	}
-	testing.expect(t, abs(movement_speed(near) - 0.08) < 1e-6, "sub-unit focus speed")
+test_movement_speed_follows_the_distance_to_the_subject :: proc(t: ^testing.T) {
+	cases := []struct {
+		position, focus: vmath.Vec3,
+		has_focus:       bool,
+		want:            f32,
+	} {
 
-	far := Camera {
-		position  = {0, 0, 2},
-		focus     = {0, 0, 0},
-		has_focus = true,
-	}
-	testing.expect(t, abs(movement_speed(far) - 1.6) < 1e-6, "unit-scale focus speed")
 
-	unfocused := Camera {
-		position = {0, 0, 3.5},
+		// Focused: a share of the distance to the focus at any scale.
+		{{0, 0, 0.1}, {}, true, 0.08},
+		{{0, 3, 2}, {0, 3, 0}, true, 1.6},
+		{{0, 0, 100}, {}, true, 80},
+		// Unfocused: from the origin, within 2.5..20.
+		{{0, 0, 3.5}, {9, 9, 9}, false, 2.8},
+		{{0, 0, 0.1}, {}, false, 2.5},
+		{{0, 0, 100}, {}, false, 20},
 	}
-	testing.expect(t, abs(movement_speed(unfocused) - 2.8) < 1e-6, "origin-based speed")
-
-	// Held-W simulation at Avocado scale: 120 steps of 1/60 s must not
-	// tunnel through the focus plane (the old 2.5 u/s floor crossed the
-	// 0.065 framed distance in about two frames).
-	cam := Camera {
-		position  = {0, 0.031, 0.065},
-		focus     = {0, 0.031, 0},
-		has_focus = true,
+	for c in cases {
+		got := movement_speed({position = c.position, focus = c.focus, has_focus = c.has_focus})
+		testing.expectf(t, abs(got - c.want) < 1e-5, "%v: %v", c, got)
 	}
-	previous_z := cam.position.z
-	for _ in 0 ..< 120 {
-		step := movement_speed(cam) * (1.0 / 60.0)
-		cam.position.z -= step
-		testing.expect(t, cam.position.z < previous_z, "held W keeps approaching")
-		previous_z = cam.position.z
-	}
-	testing.expect(t, cam.position.z > 0.005, "held W does not tunnel through subject")
 }
 
 @(test)
-test_free_look_camera_from_forward :: proc(t: ^testing.T) {
+test_from_forward_round_trips_through_direction :: proc(t: ^testing.T) {
 	cam := from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
 	testing.expect_value(t, cam.yaw, f32(0))
 	testing.expect_value(t, cam.pitch, f32(0))
 	testing.expect_value(t, cam.focus, vmath.Vec3{0, 0, 4})
 	testing.expect(t, cam.has_focus, "authored camera has focus")
-	testing.expect_value(t, cam.fov_y, f32(0.5))
-	testing.expect_value(t, cam.near_plane, f32(0.1))
-	testing.expect_value(t, cam.far_plane, f32(50))
+	testing.expect_value(t, [3]f32{cam.fov_y, cam.near_plane, cam.far_plane}, [3]f32{0.5, 0.1, 50})
 
-	left := from_forward({0, 0, 0}, {-1, 0, 0}, 0, 0, 0)
-	testing.expect(t, abs(left.yaw - (-1.5707964)) < 1e-6, "forward -X yaw")
-
-	up := from_forward({0, 0, 0}, {0, 1, 0}, 0, 0, 0)
-	testing.expect(t, abs(up.pitch - 1.5707964) < 1e-6, "forward +Y pitch")
+	forwards := []vmath.Vec3{{-1, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0, -1, 0}, {2, -3, 6}}
+	for f in forwards {
+		forward := vmath.normalize(f)
+		got, _ := direction(from_forward({}, forward, 1, 0.1, 10))
+		testing.expectf(t, vmath.length(got - forward) < 1e-6, "%v came back %v", forward, got)
+	}
+	// Rounding can leave a unit vector a hair over 1 long.
+	over := from_forward({}, {0, 1.0000001, 0}, 1, 0.1, 10)
+	testing.expect(t, abs(over.pitch - math.PI / 2) < 1e-6, "clamped asin")
 }
 
 // Tipping the view over the top or under the bottom never jumps: forward and up
@@ -77,4 +64,38 @@ test_view_basis_is_continuous_through_every_pitch :: proc(t: ^testing.T) {
 			previous = up
 		}
 	}
+}
+
+// Every corner is inside 85% of the view, and the camera is no farther than the
+// tightest corner needs.
+@(test)
+test_framed_camera_fits_the_bounds :: proc(t: ^testing.T) {
+	boxes := [][2]vmath.Vec3 {
+		{{-1, -1, -1}, {1, 1, 1}},
+		{{2, 3, 4}, {10, 4, 5}}, // wide, off centre
+		{{-0.01, -3, 0}, {0.01, 3, 0}}, // tall and flat
+		{{0, 0, -5}, {0.1, 0.1, 5}}, // deep
+	}
+	half := math.tan(f32(DEFAULT_FOV_Y) / 2)
+	for box in boxes {
+		for aspect in ([]f32{0.5, 1, 2.4}) {
+			cam := framed(box[0], box[1], aspect)
+			center := (box[0] + box[1]) * 0.5
+			testing.expect_value(t, cam.focus, center)
+			testing.expect_value(t, cam.position.xy, center.xy)
+			testing.expect(t, cam.has_focus, "framed cameras orbit their subject")
+			fill: f32
+			for i in 0 ..< 8 {
+				corner := vmath.Vec3{box[i & 1].x, box[i >> 1 & 1].y, box[i >> 2 & 1].z}
+				ahead := cam.position.z - corner.z
+				testing.expectf(t, ahead > 0, "%v behind the eye", corner)
+				x := abs(corner.x - cam.position.x) / (ahead * half * aspect)
+				y := abs(corner.y - cam.position.y) / (ahead * half)
+				fill = max(fill, x, y)
+			}
+			testing.expectf(t, abs(fill - 0.85) < 1e-4, "%v aspect %v: %v", box, aspect, fill)
+		}
+	}
+	// A single point still keeps the eye off it.
+	testing.expect_value(t, framed({1, 1, 1}, {1, 1, 1}, 1).position, vmath.Vec3{1, 1, 1.01})
 }

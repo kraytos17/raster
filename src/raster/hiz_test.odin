@@ -1,48 +1,8 @@
 package raster
 
-import cm "core:math"
+import "core:math"
+import "core:slice"
 import "core:testing"
-
-@(test)
-test_depth_hierarchy_ranges_match_brute_force_on_partial_tile :: proc(t: ^testing.T) {
-	WIDTH :: 33
-	HEIGHT :: 19
-	depth := make([]f32, WIDTH * HEIGHT)
-	defer delete(depth)
-	for y in 0 ..< HEIGHT {
-		for x in 0 ..< WIDTH {
-			depth[y * WIDTH + x] = f32((x * 13 + y * 7) % 97 + 1) / 100
-		}
-	}
-
-	region := Raster_Region{16, 16, 32, 19}
-	hiz: HiZ_Pyramid
-	depth_hierarchy_build(&hiz, depth, WIDTH, region)
-	queries := [4]Raster_Region {
-		{16, 16, 32, 19},
-		{16, 16, 20, 19},
-		{20, 17, 31, 18},
-		{0, 0, WIDTH, HEIGHT}, // clamps to the valid tile region
-	}
-	for query in queries {
-		actual, valid := depth_hierarchy_min_rect(&hiz, query)
-		testing.expect(t, valid, "intersecting range is valid")
-		minimum := f32(1e30)
-		for y in max(query.min_y, region.min_y) ..< min(query.max_y, region.max_y) {
-			for x in max(query.min_x, region.min_x) ..< min(query.max_x, region.max_x) {
-				minimum = min(minimum, depth[y * WIDTH + x])
-			}
-		}
-		testing.expect_value(t, actual, minimum)
-	}
-	depth[16 * WIDTH + 20] = cm.sqrt(f32(-1))
-	depth_hierarchy_build(&hiz, depth, WIDTH, region)
-	minimum, valid := depth_hierarchy_min_rect(&hiz, Raster_Region{16, 16, 24, 17})
-	testing.expect(t, valid, "NaN query is valid")
-	testing.expect_value(t, minimum, f32(0))
-	_, empty_valid := depth_hierarchy_min_rect(&hiz, Raster_Region{18, 17, 18, 19})
-	testing.expect(t, !empty_valid, "empty query has no minimum")
-}
 
 @(test)
 test_depth_hierarchy_updates_minimum_after_last_low_leaf :: proc(t: ^testing.T) {
@@ -128,7 +88,7 @@ test_depth_hierarchy_culling_is_conservative :: proc(t: ^testing.T) {
 	testing.expect(t, count.calls > 0, "hole admits a visible sample")
 
 	uncertain := far
-	uncertain.z_ndc[0] = cm.sqrt(f32(-1))
+	uncertain.z_ndc[0] = math.nan_f32()
 	testing.expect(
 		t,
 		!depth_hierarchy_culls_triangle(&hiz, uncertain),
@@ -220,4 +180,42 @@ test_depth_hierarchy_min_rect_matches_brute_force_exhaustively :: proc(t: ^testi
 			}
 		}
 	}
+}
+
+// A sample that cannot be trusted never proves anything occluded.
+@(test)
+test_depth_hierarchy_ignores_non_finite_and_outside_samples :: proc(t: ^testing.T) {
+	region := Raster_Region{0, 0, 16, 16}
+	depth: [16 * 16]f32
+	slice.fill(depth[:], 0.5)
+	depth[0] = math.nan_f32()
+	depth[1] = math.inf_f32(1)
+	hiz: HiZ_Pyramid
+	depth_hierarchy_build(&hiz, depth[:], 16, region)
+	for x in 0 ..< 2 {
+		minimum, valid := depth_hierarchy_min_rect(&hiz, Raster_Region{x, 0, x + 1, 1})
+		testing.expect(t, valid)
+		testing.expect_value(t, minimum, f32(0))
+	}
+
+	pyramid := hiz.min_depth
+	depth_hierarchy_update_pixel(&hiz, 0, 0, math.nan_f32())
+	depth_hierarchy_update_pixel(&hiz, 0, 0, math.inf_f32(1))
+	depth_hierarchy_update_pixel(&hiz, 16, 0, 0.9)
+	depth_hierarchy_update_pixel(&hiz, 0, -1, 0.9)
+	depth_hierarchy_update_pixel(&hiz, 2, 2, 0.25) // farther than stored
+	testing.expect(t, hiz.min_depth == pyramid, "pyramid unchanged")
+}
+
+// Interpolation may round a coplanar sample just above the stored depth, so a
+// triangle at the stored depth must be left to the per-pixel test.
+@(test)
+test_depth_hierarchy_does_not_cull_at_the_stored_depth :: proc(t: ^testing.T) {
+	depth: [16 * 16]f32
+	slice.fill(depth[:], 0.8)
+	hiz: HiZ_Pyramid
+	depth_hierarchy_build(&hiz, depth[:], 16, Raster_Region{0, 0, 16, 16})
+	tri, err := make_screen_triangle({2, 2}, {2, 14}, {14, 2}, {1, 1, 1}, {0.8, 0.8, 0.8})
+	testing.expect_value(t, err, Setup_Error.None)
+	testing.expect(t, !depth_hierarchy_culls_triangle(&hiz, tri), "coplanar triangle kept")
 }

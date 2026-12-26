@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "src:color"
+import executors "src:executor"
 import "src:framebuffer"
 
 @(private = "file")
@@ -219,32 +220,193 @@ test_presenter_render_size_fills_grid_and_caps_pixels :: proc(t: ^testing.T) {
 	testing.expect(t, tiny_w >= 32 && tiny_h >= 24, "minimum size enforced")
 }
 
+// A reduced frame is laid out by the full size, not its own rounded one.
 @(test)
-test_encode_frame_reduced_size_keeps_layout :: proc(t: ^testing.T) {
-	fb := make_test_fb(t, 400, 320)
-	defer framebuffer.destroy(&fb)
-	for &pixel in fb.color {
+test_encode_reduced_frame_keeps_the_full_size_layout :: proc(t: ^testing.T) {
+	full := make_test_fb(t, 400, 100)
+	defer framebuffer.destroy(&full)
+	for &pixel in full.color {
 		pixel = 0xFF336699
 	}
+	full.color[0] = 0xFFFF0000 // the bar color
+	// 200x52 is not quite 4:1.
+	view := framebuffer.view(&full, 200, 52)
 
-	view := framebuffer.view(&fb, 200, 160)
-	for mode in Mode {
-		full, reduced := init(), init()
-		defer destroy(&full)
-		defer destroy(&reduced)
-		full_builder, reduced_builder := strings.builder_make(), strings.builder_make()
-		defer strings.builder_destroy(&full_builder)
-		defer strings.builder_destroy(&reduced_builder)
-		encode(&full, &fb, 100, 41, 2, mode, &full_builder)
-		encode(&reduced, &view, 100, 41, 2, mode, &reduced_builder, nil, 400, 320)
-		testing.expect(t, strings.builder_len(full_builder) > 0, "frame encoded")
-		testing.expectf(
-			t,
-			strings.to_string(full_builder) == strings.to_string(reduced_builder),
-			"%v layout differs",
-			mode,
-		)
+	p, reduced := init(), init()
+	defer destroy(&p)
+	defer destroy(&reduced)
+	a, b := strings.builder_make(), strings.builder_make()
+	defer strings.builder_destroy(&a)
+	defer strings.builder_destroy(&b)
+	encode(&p, &full, 100, 41, 2, .Half, &a)
+	encode(&reduced, &view, 100, 41, 2, .Half, &b, nil, 400, 100)
+
+	// Every cell but the one holding the odd corner pixel agrees.
+	differing := 0
+	for i in 0 ..< 100 * 40 {
+		differing += 1 if p.cells[i] != reduced.cells[i] else 0
 	}
+	testing.expectf(t, differing <= 1, "%d cells differ", differing)
+}
+
+// Each subpixel position maps to its own glyph: quadrants and braille dots.
+@(test)
+test_encode_maps_each_subpixel_to_its_glyph_position :: proc(t: ^testing.T) {
+	Case :: struct {
+		mode:          Mode,
+		width, height: int,
+		lit:           []int,
+		glyph:         string,
+		fg, bg:        int, // gray levels
+	}
+	cases := []Case {
+		{.Quadrant, 2, 2, {0}, "▘", 255, 0},
+		{.Quadrant, 2, 2, {1}, "▝", 255, 0},
+		{.Quadrant, 2, 2, {2}, "▖", 255, 0},
+		// Bottom right is always background.
+		{.Quadrant, 2, 2, {3}, "▛", 0, 255},
+		{.Quadrant, 2, 2, {0, 1}, "▀", 255, 0},
+		{.Quadrant, 2, 2, {0, 2}, "▌", 255, 0},
+		{.Quadrant, 2, 2, {1, 2}, "▞", 255, 0},
+		{.Half, 2, 2, {0, 1}, "▀", 255, 0},
+		{.Braille, 2, 4, {0}, "⠁", 255, 0},
+		{.Braille, 2, 4, {1}, "⠈", 255, 0},
+		{.Braille, 2, 4, {2}, "⠂", 255, 0},
+		{.Braille, 2, 4, {3}, "⠐", 255, 0},
+		{.Braille, 2, 4, {4}, "⠄", 255, 0},
+		{.Braille, 2, 4, {5}, "⠠", 255, 0},
+		{.Braille, 2, 4, {6}, "⡀", 255, 0},
+		{.Braille, 2, 4, {7}, "⢀", 255, 0},
+	}
+	for c in cases {
+		fb := make_test_fb(t, c.width, c.height)
+		defer framebuffer.destroy(&fb)
+		for &pixel in fb.color {
+			pixel = 0xFF000000
+		}
+		for i in c.lit {
+			fb.color[i] = 0xFFFFFFFF
+		}
+
+		p := init()
+		defer destroy(&p)
+		// One cell, its subpixels one to a pixel: square for blocks, 1:2 braille.
+		aspect := f32(2 if c.mode == .Braille else 1)
+		encoded := encode_to_string(&p, &fb, 1, 2, aspect, c.mode)
+		defer delete(encoded)
+		want := fmt.tprintf(
+			"\x1b[1;1H\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%s",
+			c.fg,
+			c.fg,
+			c.fg,
+			c.bg,
+			c.bg,
+			c.bg,
+			c.glyph,
+		)
+		testing.expectf(t, encoded == want, "%v %v: got %q", c.mode, c.lit, encoded)
+	}
+}
+
+@(test)
+test_reset_redraws_every_cell :: proc(t: ^testing.T) {
+	fb := make_test_fb(t, 4, 4)
+	defer framebuffer.destroy(&fb)
+	for &pixel, i in fb.color {
+		pixel = 0xFF000000 | u32(i) * 0x0F0F0F
+	}
+
+	p := init()
+	defer destroy(&p)
+	first := encode_to_string(&p, &fb, 2, 3, 2)
+	defer delete(first)
+	reset(&p)
+	again := encode_to_string(&p, &fb, 2, 3, 2)
+	defer delete(again)
+	testing.expect(t, len(first) > 0, "cells written")
+	testing.expect_value(t, again, first)
+}
+
+@(test)
+test_fit_centers_the_image_and_keeps_its_aspect :: proc(t: ^testing.T) {
+	Case :: struct {
+		fb_w, fb_h, cols, rows: int,
+		want:                   [4]int, // origin x, y, used w, h in cells
+	}
+	cases := []Case {
+		{400, 100, 100, 41, {0, 13, 100, 13}},
+		{100, 400, 100, 41, {40, 0, 20, 40}},
+		// Too thin to fill a cell still shows one.
+		{1000, 1, 10, 11, {0, 4, 10, 1}},
+		// A one-row terminal has no row to give up.
+		{2, 1, 1, 1, {0, 0, 1, 1}},
+		{2, 1, 0, 0, {0, 0, 1, 1}},
+	}
+	for c in cases {
+		x, y, w, h := fit(c.fb_w, c.fb_h, c.cols, c.rows, 2, 1, 1)
+		got := [4]int{x, y, w, h}
+		testing.expectf(t, got == c.want, "%v: got %v", c, got)
+	}
+}
+
+@(test)
+test_unknown_cell_aspect_is_taken_as_two :: proc(t: ^testing.T) {
+	for aspect in ([]f32{0, -1}) {
+		w, h := render_size(100, 41, aspect)
+		testing.expect_value(t, [2]int{w, h}, [2]int{400, 320})
+		x, y, used_w, used_h := fit(400, 100, 100, 41, aspect, 1, 1)
+		testing.expect_value(t, [4]int{x, y, used_w, used_h}, [4]int{0, 13, 100, 13})
+	}
+}
+
+@(test)
+test_encode_empty_framebuffer_writes_nothing :: proc(t: ^testing.T) {
+	p := init()
+	defer destroy(&p)
+	empty: framebuffer.Framebuffer
+	encoded := encode_to_string(&p, &empty, 10, 5, 2)
+	defer delete(encoded)
+	testing.expect_value(t, encoded, "")
+}
+
+@(test)
+test_encode_on_an_executor_matches_serial :: proc(t: ^testing.T) {
+	fb := make_test_fb(t, 331, 197)
+	defer framebuffer.destroy(&fb)
+	for &pixel, i in fb.color {
+		pixel = 0xFF000000 | u32(i) * 2654435761 >> 8
+	}
+
+	executor: executors.Executor
+	testing.expect(t, executors.init(&executor, 4), "executor")
+	defer executors.destroy(&executor)
+	for mode in Mode {
+		serial, threaded := init(), init()
+		defer destroy(&serial)
+		defer destroy(&threaded)
+		a, b := strings.builder_make(), strings.builder_make()
+		defer strings.builder_destroy(&a)
+		defer strings.builder_destroy(&b)
+		encode(&serial, &fb, 90, 31, 2, mode, &a)
+		encode(&threaded, &fb, 90, 31, 2, mode, &b, &executor)
+		testing.expectf(t, strings.to_string(a) == strings.to_string(b), "%v differs", mode)
+	}
+}
+
+// Grids wider than three digits still address every column.
+@(test)
+test_encode_addresses_columns_beyond_999 :: proc(t: ^testing.T) {
+	fb := make_test_fb(t, 2004, 2)
+	defer framebuffer.destroy(&fb)
+	p := init()
+	defer destroy(&p)
+	first := encode_to_string(&p, &fb, 1002, 2, 2)
+	defer delete(first)
+
+	fb.color[2003] = 0xFFFFFFFF
+	changed := encode_to_string(&p, &fb, 1002, 2, 2)
+	defer delete(changed)
+	testing.expectf(t, strings.has_prefix(changed, "\x1b[1;1002H"), "got %q", changed)
 }
 
 @(test)

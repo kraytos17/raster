@@ -5,7 +5,6 @@ package gltf
 
 import "core:fmt"
 import "core:testing"
-import "src:asset"
 import "src:vmath"
 
 @(private = "file")
@@ -180,11 +179,8 @@ compressed_triangle :: proc(count: int, declared: bool) -> []byte {
 
 @(test)
 test_meshopt_glb_loads :: proc(t: ^testing.T) {
-	glb := compressed_triangle(3, true)
-	defer delete(glb)
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	if err != .None {
+	submeshes, ok := load_ok(t, compressed_triangle(3, true))
+	if !ok {
 		return
 	}
 	defer destroy(&submeshes)
@@ -193,13 +189,6 @@ test_meshopt_glb_loads :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
 	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
 
-	wrong := compressed_triangle(4, true)
-	defer delete(wrong)
-	_, wrong_err := parse(wrong, ".")
-	testing.expect_value(t, wrong_err, asset.Error.MalformedGltf)
-
-	undeclared := compressed_triangle(3, false)
-	defer delete(undeclared)
-	_, undeclared_err := parse(undeclared, ".")
-	testing.expect_value(t, undeclared_err, asset.Error.MalformedGltf)
+	expect_rejected(t, compressed_triangle(4, true), .MalformedGltf, "wrong element count")
+	expect_rejected(t, compressed_triangle(3, false), .MalformedGltf, "undeclared extension")
 }

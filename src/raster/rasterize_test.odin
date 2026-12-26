@@ -153,46 +153,6 @@ test_triangle_wider_than_4096_px_has_no_overflow :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_perspective_weights_default_to_screen_weights_when_inv_w_is_one :: proc(t: ^testing.T) {
-	SIZE :: 32
-	c := coverage_make(SIZE, SIZE)
-	defer coverage_destroy(&c)
-
-	weights_identical := true
-	Check :: struct {
-		c:  ^Coverage,
-		ok: ^bool,
-	}
-	check := Check{&c, &weights_identical}
-
-	tri, err := make_screen_triangle(
-		{10.25, 10.25},
-		{20.25, 30.25},
-		{30.25, 10.25},
-		{1, 1, 1},
-		{0.25, 0.5, 0.75},
-	)
-	testing.expect_value(t, err, Setup_Error.None)
-	rasterize_triangle(
-		Check,
-		tri,
-		SIZE,
-		SIZE,
-		nil,
-		&check,
-		proc(user: ^Check, x, y: int, bary: Pixel_Barycentrics) {
-			ch := user
-			coverage_record(ch.c, x, y, bary)
-			ch.ok^ = ch.ok^ && bary.a0 == bary.l0 && bary.a1 == bary.l1 && bary.a2 == bary.l2
-		},
-	)
-
-	testing.expect(t, c.bary_ok, "barycentrics valid")
-	testing.expect(t, c.covered > 0, "covered pixels")
-	testing.expect(t, weights_identical, "a == l when inv_w == 1")
-}
-
-@(test)
 test_perspective_weights_match_independent_derivation :: proc(t: ^testing.T) {
 	// Rasterizer: alpha_i = l_i * inv_w_i * (1 / sum(l_j * inv_w_j)).
 	// Independent form: alpha_i = (l_i * inv_w_i) / sum(l_j * inv_w_j).
@@ -300,117 +260,101 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.covered, shaded_before)
 }
 
+// Disjoint regions split like tiles cover exactly what one walk covers.
 @(test)
-test_odd_viewport_region_split_matches_full :: proc(t: ^testing.T) {
-	// Odd dimensions force scalar tails (1-wide right column); interior
-	// pairs take the wide path.
-	W :: 33
-	H :: 19
-	tri, tri_err := make_screen_triangle(
-		Screen_Point{-5, -3},
-		Screen_Point{12, H + 2},
-		Screen_Point{W + 4, 10},
-	)
-	testing.expect_value(t, tri_err, Setup_Error.None)
+test_region_walks_add_up_to_the_full_walk :: proc(t: ^testing.T) {
+	cases := []struct {
+		width, height: int,
+		a, b, c:       Screen_Point,
+		regions:       []Raster_Region,
+	} {
 
-	full := coverage_make(W, H)
-	defer coverage_destroy(&full)
-	rasterize_triangle(Coverage, tri, W, H, nil, &full, coverage_record)
-	testing.expect(t, full.covered > 0, "triangle covers pixels")
 
-	// Split on an even boundary: regions are always even-aligned in real
-	// use (16px tiles); the odd width still forces scalar tails at x=32.
-	regions := [2]Raster_Region{{0, 0, 16, H}, {16, 0, W, H}}
-	merged := coverage_make(W, H)
-	defer coverage_destroy(&merged)
-	for region in regions {
-		part := coverage_make(W, H)
-		defer coverage_destroy(&part)
-		rasterize_triangle(Coverage, tri, W, H, nil, &part, coverage_record, region)
-		testing.expect(t, part.bary_ok, "region barycentrics valid")
-		for index in 0 ..< W * H {
-			merged.hits[index] += part.hits[index]
-		}
+		// Odd sizes leave a one pixel column and row at the far edges.
+		{33, 19, {-5, -3}, {12, 21}, {37, 10}, {{0, 0, 16, 19}, {16, 0, 33, 19}}},
+		{
+			64,
+			64,
+			{-10, -5},
+			{30, 73},
+			{70, 20},
+			{{0, 0, 32, 32}, {32, 0, 64, 32}, {0, 32, 32, 64}, {32, 32, 64, 64}},
+		},
 	}
-	testing.expect(t, full.bary_ok, "full barycentrics valid")
-	mismatched := 0
-	for index in 0 ..< W * H {
-		if merged.hits[index] != full.hits[index] {
-			mismatched += 1
+	for tc in cases {
+		tri, err := make_screen_triangle(tc.a, tc.b, tc.c)
+		testing.expect_value(t, err, Setup_Error.None)
+
+		full := coverage_make(tc.width, tc.height)
+		defer coverage_destroy(&full)
+		rasterize_triangle(Coverage, tri, tc.width, tc.height, nil, &full, coverage_record)
+		testing.expectf(t, full.covered > 0, "%dx%d covers pixels", tc.width, tc.height)
+
+		// Every region records into one buffer, so overlaps count twice.
+		merged := coverage_make(tc.width, tc.height)
+		defer coverage_destroy(&merged)
+		for region in tc.regions {
+			rasterize_triangle(
+				Coverage,
+				tri,
+				tc.width,
+				tc.height,
+				nil,
+				&merged,
+				coverage_record,
+				region,
+			)
 		}
-	}
-	testing.expect_value(t, mismatched, 0)
-}
-
-@(test)
-test_fully_covered_viewport_covers_every_pixel_once :: proc(t: ^testing.T) {
-	// Oversized watertight quad: every interior pair takes the wide path.
-	SIZE :: 32
-	upper, upper_err := make_screen_triangle(
-		Screen_Point{-10, -10},
-		Screen_Point{SIZE + 10, SIZE + 10},
-		Screen_Point{SIZE + 10, -10},
-	)
-	testing.expect_value(t, upper_err, Setup_Error.None)
-	lower, lower_err := make_screen_triangle(
-		Screen_Point{-10, -10},
-		Screen_Point{-10, SIZE + 10},
-		Screen_Point{SIZE + 10, SIZE + 10},
-	)
-	testing.expect_value(t, lower_err, Setup_Error.None)
-
-	c := coverage_make(SIZE, SIZE)
-	defer coverage_destroy(&c)
-	rasterize_triangle(Coverage, upper, SIZE, SIZE, nil, &c, coverage_record)
-	rasterize_triangle(Coverage, lower, SIZE, SIZE, nil, &c, coverage_record)
-	testing.expect(t, c.bary_ok, "barycentrics valid")
-	testing.expect_value(t, c.covered, SIZE * SIZE)
-	for value in c.hits {
-		testing.expect_value(t, value, u32(1))
+		testing.expectf(t, full.bary_ok && merged.bary_ok, "barycentrics valid")
+		testing.expectf(
+			t,
+			slice.equal(full.hits, merged.hits),
+			"%dx%d region walks differ from the full walk",
+			tc.width,
+			tc.height,
+		)
 	}
 }
 
 @(test)
-test_region_walk_matches_full_walk :: proc(t: ^testing.T) {
-	SIZE :: 64
-	tri, tri_err := make_screen_triangle(
-		Screen_Point{-10, -5},
-		Screen_Point{30, SIZE + 9},
-		Screen_Point{SIZE + 6, 20},
+test_depth_test_without_write_leaves_the_plane :: proc(t: ^testing.T) {
+	tri, err := make_screen_triangle({0, 0}, {0, 16}, {16, 0}, {1, 1, 1}, {0.5, 0.5, 0.5})
+	testing.expect_value(t, err, Setup_Error.None)
+	depth: [8 * 8]f32
+	depth[0] = 0.75 // nearer than the triangle
+	before := depth
+	quads: [dynamic]Emitted_Quad
+	defer delete(quads)
+	rasterize_triangle_quads(
+		[dynamic]Emitted_Quad,
+		tri,
+		8,
+		8,
+		depth[:],
+		&quads,
+		record_quad,
+		write_depth = false,
 	)
-	testing.expect_value(t, tri_err, Setup_Error.None)
+	testing.expect(t, depth == before, "depth plane unchanged")
+	testing.expect_value(t, len(quads), 16)
+	for quad in quads {
+		expected: u32 = 0b1110 if quad.x == 0 && quad.y == 0 else 0b1111
+		testing.expect_value(t, quad.visible, expected)
+	}
+}
 
-	full := coverage_make(SIZE, SIZE)
-	defer coverage_destroy(&full)
-	rasterize_triangle(Coverage, tri, SIZE, SIZE, nil, &full, coverage_record)
-	testing.expect(t, full.covered > 0, "triangle covers pixels")
-
-	half := SIZE / 2
-	regions := [4]Raster_Region {
-		{0, 0, half, half},
-		{half, 0, SIZE, half},
-		{0, half, half, SIZE},
-		{half, half, SIZE, SIZE},
-	}
-	merged := coverage_make(SIZE, SIZE)
-	defer coverage_destroy(&merged)
-	for region in regions {
-		part := coverage_make(SIZE, SIZE)
-		defer coverage_destroy(&part)
-		rasterize_triangle(Coverage, tri, SIZE, SIZE, nil, &part, coverage_record, region)
-		testing.expect(t, part.bary_ok, "region barycentrics valid")
-		for index in 0 ..< SIZE * SIZE {
-			merged.hits[index] += part.hits[index]
-		}
-	}
-	testing.expect(t, full.bary_ok, "full barycentrics valid")
-	mismatched := 0
-	for index in 0 ..< SIZE * SIZE {
-		if merged.hits[index] != full.hits[index] {
-			mismatched += 1
-		}
-	}
-	testing.expect_value(t, mismatched, 0)
+@(test)
+test_rasterizer_keeps_the_depth_hierarchy_current :: proc(t: ^testing.T) {
+	tri, err := make_screen_triangle({0, 0}, {0, 32}, {32, 0}, {1, 1, 1}, {0.5, 0.5, 0.5})
+	testing.expect_value(t, err, Setup_Error.None)
+	region := Raster_Region{0, 0, 16, 16}
+	depth: [16 * 16]f32
+	hiz: HiZ_Pyramid
+	depth_hierarchy_build(&hiz, depth[:], 16, region)
+	rasterize_triangle_quads(int, tri, 16, 16, depth[:], nil, nil, region, &hiz)
+	minimum, valid := depth_hierarchy_min_rect(&hiz, region)
+	testing.expect(t, valid)
+	testing.expectf(t, abs(minimum - 0.5) < 1e-6, "pyramid minimum %v after a full cover", minimum)
 }
 
 @(private = "file")

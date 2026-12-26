@@ -1,0 +1,78 @@
+package demo
+
+import "core:strings"
+import "core:testing"
+import "src:app/scene"
+import "src:gltf"
+import "src:vmath"
+
+@(test)
+test_model_name_is_the_file_name_without_extension :: proc(t: ^testing.T) {
+	cases := [][2]string {
+		{"assets/models/Duck.glb", "Duck"},
+		{"Duck.glb", "Duck"},
+		{"/a.b/two.part.gltf", "two.part"},
+		{"/a.b/plain", "plain"},
+		{"dir/.hidden", ".hidden"},
+		{scene.TEST_SHAPE, "Test sphere"},
+	}
+	for c in cases {
+		testing.expect_value(t, model_name(c[0]), c[1])
+	}
+}
+
+// Only binary glTF files are offered, and the built-in shape after them.
+@(test)
+test_model_list_ends_with_the_test_shape :: proc(t: ^testing.T) {
+	models: [dynamic]string
+	defer {
+		for path in models {
+			delete(path)
+		}
+		delete(models)
+	}
+	list_models(&models)
+	testing.expect(t, len(models) > 0, "never empty")
+	testing.expect_value(t, models[len(models) - 1], scene.TEST_SHAPE)
+	for path in models[:len(models) - 1] {
+		testing.expectf(t, strings.has_suffix(path, ".glb"), "%s", path)
+	}
+}
+
+@(test)
+test_turning_the_sun_goes_round_and_keeps_other_lights :: proc(t: ^testing.T) {
+	model: Model
+	defer delete(model.lights)
+	defer delete(model.assets.lights)
+	append(
+		&model.assets.lights,
+		gltf.Light{kind = .Directional, color = {1, 1, 1}, intensity = 2, direction = {0, -1, -1}},
+		gltf.Light{kind = .Point, color = {1, 0, 0}, intensity = 3, position = {1, 2, 3}},
+	)
+	append(&model.lights, ..model.assets.lights[:])
+	home := sun(&model)
+
+	// A quarter turn about the vertical.
+	turn_sun(&model, 6)
+	quarter := sun(&model)
+	testing.expect(t, abs(quarter.y - home.y) < 1e-5, "height kept")
+	testing.expectf(t, abs(vmath.dot(quarter, home) - home.y * home.y) < 1e-5, "%v", quarter)
+	testing.expect_value(t, len(model.lights), 2)
+	testing.expect_value(t, model.lights[1], model.assets.lights[1])
+
+	turn_sun(&model, -7)
+	turn_sun(&model, 1)
+	testing.expect_value(t, len(model.lights), 2)
+	testing.expect_value(t, model.lights[0], model.assets.lights[0])
+}
+
+// A panorama's sun stands in for the model's own.
+@(test)
+test_sky_sun_replaces_the_models :: proc(t: ^testing.T) {
+	model: Model
+	defer delete(model.lights)
+	sky := vmath.normalize(vmath.Vec3{1, 1, 0})
+	model.sky_sun = sky
+	turn_sun(&model, 0)
+	testing.expectf(t, vmath.length(sun(&model) - sky) < 1e-5, "got %v", sun(&model))
+}

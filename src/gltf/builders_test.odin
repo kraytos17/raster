@@ -1,287 +1,364 @@
 package gltf
 
+// Shared fixtures. A document is assembled from typed arrays; everything built
+// here lives in the temp allocator, which the runner frees after each test.
+
 import "core:encoding/base64"
+import "core:encoding/endian"
 import "core:fmt"
-import "core:mem"
+import "core:slice"
 import "core:strings"
 import "core:testing"
+import "src:asset"
+import "src:vmath"
 
-@(private = "file")
-TEST_PNG_1X1_B64 :: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJRU5ErkJggg=="
-
-@(private = "file")
-put_u32_le :: proc(dst: []byte, offset: int, value: u32) {
-	dst[offset] = u8(value)
-	dst[offset + 1] = u8(value >> 8)
-	dst[offset + 2] = u8(value >> 16)
-	dst[offset + 3] = u8(value >> 24)
+cat :: proc(parts: ..string) -> string {
+	return strings.concatenate(parts, context.temp_allocator)
 }
 
-@(private)
-put_f32s :: proc(dst: []byte, offset: int, values: []f32) {
-	mem.copy(&dst[offset], raw_data(values), len(values) * size_of(f32))
+replaced :: proc(source, old, new: string) -> string {
+	result, _ := strings.replace(source, old, new, 1, context.temp_allocator)
+	return result
 }
 
-@(private)
-put_u16s :: proc(dst: []byte, offset: int, values: []u16) {
-	mem.copy(&dst[offset], raw_data(values), len(values) * size_of(u16))
+// The binary chunk and the bufferViews and accessors that describe it.
+Fixture :: struct {
+	bin:       [dynamic]byte,
+	views:     [dynamic]string,
+	accessors: [dynamic]string,
 }
 
-@(private)
+fixture :: proc() -> Fixture {
+	return {
+		make([dynamic]byte, context.temp_allocator),
+		make([dynamic]string, context.temp_allocator),
+		make([dynamic]string, context.temp_allocator),
+	}
+}
+
+// Appends the data as the next bufferView, aligned to 4, and returns its index.
+add_view :: proc(f: ^Fixture, data: []$T, extra := "") -> int {
+	for len(f.bin) % 4 != 0 {
+		append(&f.bin, 0)
+	}
+	bytes := slice.to_bytes(data)
+	append(
+		&f.views,
+		fmt.tprintf(
+			`{{"buffer":0,"byteOffset":%d,"byteLength":%d%s}}`,
+			len(f.bin),
+			len(bytes),
+			extra,
+		),
+	)
+	append(&f.bin, ..bytes)
+	return len(f.views) - 1
+}
+
+// Appends the data as a view and a tightly packed accessor over all of it.
+add_accessor :: proc(f: ^Fixture, data: []$T, type: string, extra := "") -> int {
+	when T == f32 {
+		component_type :: 5126
+	} else when T == u8 {
+		component_type :: 5121
+	} else when T == u16 {
+		component_type :: 5123
+	} else when T == u32 {
+		component_type :: 5125
+	} else {
+		#panic("unsupported component type")
+	}
+	components: int
+	switch type {
+	case "SCALAR":
+		components = 1
+	case "VEC2":
+		components = 2
+	case "VEC3":
+		components = 3
+	case "VEC4":
+		components = 4
+	case "MAT4":
+		components = 16
+	}
+	view := add_view(f, data)
+	append(
+		&f.accessors,
+		fmt.tprintf(
+			`{{"bufferView":%d,"componentType":%d,"count":%d,"type":"%s"%s}}`,
+			view,
+			component_type,
+			len(data) / components,
+			type,
+			extra,
+		),
+	)
+	return len(f.accessors) - 1
+}
+
+// The document's JSON; `body` holds the top-level members besides asset,
+// buffers, bufferViews and accessors.
+document_json :: proc(f: ^Fixture, body: string) -> string {
+	return cat(
+		`{"asset":{"version":"2.0"},`,
+		body,
+		fmt.tprintf(`,"buffers":[{{"byteLength":%d}}],"bufferViews":[`, len(f.bin)),
+		strings.join(f.views[:], ",", context.temp_allocator),
+		`],"accessors":[`,
+		strings.join(f.accessors[:], ",", context.temp_allocator),
+		`]}`,
+	)
+}
+
+// One scene over the given nodes and meshes (JSON array contents).
+scene_json :: proc(f: ^Fixture, nodes, meshes: string, extra := "", roots := "0") -> string {
+	return document_json(
+		f,
+		cat(
+			`"scene":0,"scenes":[{"nodes":[`,
+			roots,
+			`]}],"nodes":[`,
+			nodes,
+			`],"meshes":[`,
+			meshes,
+			`]`,
+			extra,
+		),
+	)
+}
+
+scene_glb :: proc(f: ^Fixture, nodes, meshes: string, extra := "", roots := "0") -> []u8 {
+	return build_glb(scene_json(f, nodes, meshes, extra, roots), f.bin[:])
+}
+
 build_glb :: proc(json_text: string, bin: []byte) -> []u8 {
 	json_padded := (len(json_text) + 3) / 4 * 4
 	bin_padded := (len(bin) + 3) / 4 * 4
-	total := 12 + 8 + json_padded + 8 + bin_padded
-	out := make([]u8, total)
-	copy(out[0:4], "glTF")
-	put_u32_le(out, 4, 2)
-	put_u32_le(out, 8, u32(total))
-	put_u32_le(out, 12, u32(json_padded))
-	put_u32_le(out, 16, 0x4E4F534A)
-	copy(out[20:20 + len(json_text)], json_text)
-	for index in 20 + len(json_text) ..< 20 + json_padded {
-		out[index] = ' '
-	}
+	out := make([]u8, 12 + 8 + json_padded + 8 + bin_padded, context.temp_allocator)
+	copy(out, "glTF")
+	endian.unchecked_put_u32le(out[4:], 2)
+	endian.unchecked_put_u32le(out[8:], u32(len(out)))
+	endian.unchecked_put_u32le(out[12:], u32(json_padded))
+	endian.unchecked_put_u32le(out[16:], 0x4E4F534A)
+	slice.fill(out[20:20 + json_padded], ' ')
+	copy(out[20:], json_text)
 	bin_header := 20 + json_padded
-	put_u32_le(out, bin_header, u32(bin_padded))
-	put_u32_le(out, bin_header + 4, 0x004E4942)
-	copy(out[bin_header + 8:bin_header + 8 + len(bin)], bin)
+	endian.unchecked_put_u32le(out[bin_header:], u32(bin_padded))
+	endian.unchecked_put_u32le(out[bin_header + 4:], 0x004E4942)
+	copy(out[bin_header + 8:], bin)
 	return out
 }
 
-// Triangle geometry (36 B positions, 36 B normals, 24 B uvs, 6 B indices)
-// followed by the optional PNG payload.
-@(private)
-triangle_bin :: proc(png: []byte) -> []byte {
-	bin := make([]byte, 102 + len(png))
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	put_u16s(bin, 96, []u16{0, 1, 2})
-	copy(bin[102:], png)
-	return bin
-}
-
-@(private)
-triangle_json :: proc(
-	bin_length: int,
-	png_length: int,
-	node_extra: string,
-	primitive_extra: string,
-) -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,`,
-			`"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0`,
-			node_extra,
-			`}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0`,
-			primitive_extra,
-			`}]}],`,
-			`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,1],"metallicFactor":0.25,"roughnessFactor":0.5,"baseColorTexture":{"index":0}}}],`,
-			`"textures":[{"source":0}],`,
-			`"images":[{"bufferView":4,"mimeType":"image/png"}],`,
-			`"buffers":[{"byteLength":`,
-			fmt.tprintf("%d", bin_length),
-			`}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":102,"byteLength":`,
-			fmt.tprintf("%d", png_length),
-			`}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-test_png_bytes :: proc(t: ^testing.T) -> []byte {
-	decoded, err := base64.decode(TEST_PNG_1X1_B64)
-	testing.expect(t, err == nil, "1x1 png base64 decodes")
+// A 1x1 opaque image.
+png_bytes :: proc() -> []byte {
+	PNG ::
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNg" +
+		"YGBgAAAABQABeqhXUAAAAABJRU5ErkJggg=="
+	decoded, _ := base64.decode(PNG, allocator = context.temp_allocator)
 	return decoded
 }
 
-@(private)
-strings_replace :: proc(source, old, new: string) -> string {
-	parts := make([dynamic]string, 0, 4, context.temp_allocator)
-	rest := source
-	for {
-		index := index_of(rest, old)
-		if index < 0 {
-			append(&parts, rest)
-			break
-		}
-		append(&parts, rest[:index], new)
-		rest = rest[index + len(old):]
-	}
-	return strings.concatenate(parts[:], context.temp_allocator)
+// Accessors 0 positions (0,0,0) (1,0,0) (0,1,0), 1 normals +Z, 2 uvs, 3
+// indices.
+triangle_geometry :: proc() -> Fixture {
+	f := fixture()
+	add_accessor(&f, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3")
+	add_accessor(&f, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1}, "VEC3")
+	add_accessor(&f, []f32{0, 0, 1, 0, 0, 1}, "VEC2")
+	add_accessor(&f, []u16{0, 1, 2}, "SCALAR")
+	return f
 }
 
-@(private = "file")
-index_of :: proc(text, needle: string) -> int {
-	if len(needle) == 0 || len(text) < len(needle) {
-		return -1
-	}
-	for index in 0 ..= len(text) - len(needle) {
-		if text[index:index + len(needle)] == needle {
-			return index
-		}
-	}
-	return -1
+ATTRIBUTES :: `"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3`
+PRIMITIVE :: `{` + ATTRIBUTES + `}`
+MESH :: `{"primitives":[` + PRIMITIVE + `]}`
+
+// Extra JSON spliced into the textured triangle; each starts with a comma
+// except `textures`, which replaces the texture list.
+Triangle :: struct {
+	root:         string,
+	node:         string,
+	primitive:    string,
+	material:     string,
+	texture_info: string,
+	base_color:   string, // replaces material 0's baseColorFactor
+	materials:    string, // further materials after the first
+	textures:     string,
+	images:       string, // further images after the first
+	image:        []byte, // PNG when nil
 }
 
-@(private)
-color_triangle_bin :: proc(vec4: bool) -> []byte {
-	color_len := 48 if vec4 else 36
-	bin := make([]byte, 96 + color_len + 6)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	if vec4 {
-		put_f32s(bin, 96, []f32{1, 0, 0, 0.5, 0, 1, 0, 0.25, 0, 0, 1, 0.75})
-	} else {
-		put_f32s(bin, 96, []f32{1, 0, 0, 0, 1, 0, 0, 0, 1})
+// Material 0: base color (1, ½, ¼), metallic ¼, roughness ½, textured.
+triangle_glb :: proc(spec: Triangle = {}) -> []u8 {
+	f := triangle_geometry()
+	image := spec.image
+	if image == nil {
+		image = png_bytes()
 	}
-	put_u16s(bin, 96 + color_len, []u16{0, 1, 2})
-	return bin
-}
-
-@(private)
-color_triangle_json :: proc(bin_length: int, vec4: bool, color_count: int) -> string {
-	color_len := 48 if vec4 else 36
-	color_type := "VEC4" if vec4 else "VEC3"
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4},"indices":3,"material":0}]}],`,
-			`"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],`,
-			`"buffers":[{"byteLength":`,
-			fmt.tprintf("%d", bin_length),
-			`}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":`,
-			fmt.tprintf("%d", 96 + color_len),
-			`,"byteLength":6},` + `{"buffer":0,"byteOffset":96,"byteLength":`,
-			fmt.tprintf("%d", color_len),
-			`}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":`,
-			fmt.tprintf("%d", color_count),
-			`,"type":"`,
-			color_type,
-			`"}]}`,
-		},
-		context.temp_allocator,
+	image_view := add_view(&f, image)
+	textures := spec.textures if spec.textures != "" else `[{"source":0}]`
+	base_color := spec.base_color if spec.base_color != "" else `[1,0.5,0.25,1]`
+	extra := cat(
+		`,"materials":[{"pbrMetallicRoughness":{"baseColorFactor":`,
+		base_color,
+		`,`,
+		`"metallicFactor":0.25,"roughnessFactor":0.5,"baseColorTexture":{"index":0`,
+		spec.texture_info,
+		`}}`,
+		spec.material,
+		`}`,
+		spec.materials,
+		`],"textures":`,
+		textures,
+		fmt.tprintf(`,"images":[{{"bufferView":%d,"mimeType":"image/png"}}`, image_view),
+		spec.images,
+		`]`,
+		spec.root,
+	)
+	return scene_glb(
+		&f,
+		cat(`{"mesh":0`, spec.node, `}`),
+		cat(`{"primitives":[{`, ATTRIBUTES, `,"material":0`, spec.primitive, `}]}`),
+		extra,
 	)
 }
 
-@(private)
-authored_camera_bin :: proc() -> []byte {
-	bin := make([]byte, 102)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	put_u16s(bin, 96, []u16{0, 1, 2})
-	return bin
+// Three vertices on two joints at (10,0,0) and (0,20,0), weighted (1,0),
+// (½,½) and (0,1), all under a mesh node 5 up in z. Accessors: 0 positions,
+// 1 normals, 2 joints, 3 weights, 4 indices, 5 inverse bind matrices, 6 key
+// times {0, 2}, 7 joint 0 translation keys (10,0,0) and (20,0,0).
+skin_geometry :: proc() -> Fixture {
+	f := fixture()
+	add_accessor(&f, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3")
+	add_accessor(&f, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1}, "VEC3")
+	add_accessor(&f, []u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}, "VEC4")
+	add_accessor(&f, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0}, "VEC4")
+	add_accessor(&f, []u16{0, 1, 2}, "SCALAR")
+	add_accessor(
+		&f,
+		[]f32 {
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+			0,
+			0,
+			0,
+			0,
+			1,
+		},
+		"MAT4",
+	)
+	add_accessor(&f, []f32{0, 2}, "SCALAR")
+	add_accessor(&f, []f32{10, 0, 0, 20, 0, 0}, "VEC3")
+	return f
 }
 
-@(private)
-authored_camera_json :: proc(orthographic: bool) -> string {
-	cam := `{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0.1,"zfar":50}}`
-	if !orthographic {
-		cam = `{"type":"perspective","perspective":{"yfov":0.5,"znear":0.1,"zfar":50}}`
+SKIN_ATTRIBUTES :: `"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3`
+SLIDE_ANIMATION ::
+	`{"samplers":[{"input":6,"output":7}],` +
+	`"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}`
+
+skinned_glb :: proc(
+	f: ^Fixture,
+	animations := "",
+	attributes := SKIN_ATTRIBUTES,
+	node_extra := "",
+	primitive_extra := "",
+) -> []u8 {
+	extra := `,"skins":[{"joints":[1,2],"inverseBindMatrices":5}]`
+	if animations != "" {
+		extra = cat(extra, `,"animations":[`, animations, `]`)
 	}
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],`,
-			`"nodes":[{"mesh":0},{"camera":0,"translation":[0,0,5]}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"cameras":[`,
-			cam,
-			`],`,
-			`"buffers":[{"byteLength":102}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
+	return scene_glb(
+		f,
+		cat(
+			`{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]`,
+			node_extra,
+			`},{"translation":[10,0,0]},{"translation":[0,20,0]}`,
+		),
+		cat(`{"primitives":[{"attributes":{`, attributes, `},"indices":4`, primitive_extra, `}]}`),
+		extra,
 	)
 }
 
-@(private)
-punctual_lights_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2,3]}],`,
-			`"nodes":[{"mesh":0},{"extensions":{"KHR_lights_punctual":{"light":0}},"translation":[1,2,3]},{"extensions":{"KHR_lights_punctual":{"light":1}},"translation":[0,5,0]},{"extensions":{"KHR_lights_punctual":{"light":2}}}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","color":[1,0.5,0.25],"intensity":2},{"type":"point","color":[0,1,0],"intensity":3,"range":7},{"type":"spot","intensity":4,"spot":{"innerConeAngle":0.25,"outerConeAngle":1.0}}]}},`,
-			`"extensionsRequired":["KHR_lights_punctual"],`,
-			`"buffers":[{"byteLength":102}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
+// Parses a GLB that must load into `count` submeshes. On true the caller owns
+// the result.
+load_ok :: proc(
+	t: ^testing.T,
+	glb: []u8,
+	count := 1,
+	loc := #caller_location,
+) -> (
+	submeshes: [dynamic]Submesh,
+	ok: bool,
+) {
+	err: asset.Error
+	submeshes, err = parse(glb, ".")
+	ok = err == .None && len(submeshes) == count
+	testing.expectf(
+		t,
+		ok,
+		"load: %v with %d submeshes, want %d",
+		err,
+		len(submeshes),
+		count,
+		loc = loc,
 	)
+	if !ok && err == .None {
+		destroy(&submeshes)
+	}
+	return
 }
 
-@(private)
-variants_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[` +
-			`{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0,"extensions":{"KHR_materials_variants":{"mappings":[{"material":1,"variant":0},{"material":2,"variant":1}]}}},` +
-			`{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}` +
-			`],`,
-			`"materials":[{},{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}}],`,
-			`"extensions":{"KHR_materials_variants":{"variants":[{"name":"A"},{"name":"B"}]}},`,
-			`"extensionsRequired":["KHR_materials_variants"],`,
-			`"buffers":[{"byteLength":102}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
-	)
+expect_rejected :: proc(
+	t: ^testing.T,
+	glb: []u8,
+	want: asset.Error,
+	label: string,
+	loc := #caller_location,
+) {
+	submeshes, err := parse(glb, ".")
+	testing.expectf(t, err == want, "%s: got %v, want %v", label, err, want, loc = loc)
+	if err == .None {
+		destroy(&submeshes)
+	}
+}
+
+expect_near :: proc(t: ^testing.T, got, want: vmath.Vec3, loc := #caller_location) {
+	close := abs(got.x - want.x) < 1e-5 && abs(got.y - want.y) < 1e-5 && abs(got.z - want.z) < 1e-5
+	testing.expectf(t, close, "got %v, want %v", got, want, loc = loc)
+}
+
+expect_positions :: proc(
+	t: ^testing.T,
+	got: []vmath.Vec3,
+	want: []vmath.Vec3,
+	label: any,
+	loc := #caller_location,
+) {
+	testing.expectf(t, slice.equal(got, want), "%v: got %v, want %v", label, got, want, loc = loc)
 }

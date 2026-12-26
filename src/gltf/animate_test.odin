@@ -1,179 +1,256 @@
 package gltf
 
-import "core:fmt"
-import "core:math"
 import "core:mem"
-import "core:strings"
 import "core:testing"
 import "src:asset"
 import "src:vmath"
 
 @(test)
-test_sampler_segment_edges :: proc(t: ^testing.T) {
-	empty := Sampler {
-		components    = 3,
-		interpolation = .Linear,
+test_sampler_segment :: proc(t: ^testing.T) {
+	Case :: struct {
+		times: []f32,
+		time:  f32,
+		index: int,
+		alpha: f32,
 	}
-	index, alpha := sampler_segment(&empty, 1)
-	testing.expect_value(t, index, 0)
-	testing.expect_value(t, alpha, f32(0))
-
-	single := Sampler {
-		times         = []f32{2},
-		output        = []f32{1, 2, 3},
-		components    = 3,
-		interpolation = .Linear,
+	keys := []f32{0, 1, 2, 4}
+	cases := []Case {
+		{nil, 1, 0, 0},
+		{{2}, 99, 0, 0},
+		{keys, -5, 0, 0},
+		{keys, 0, 0, 0},
+		{keys, 3, 2, 0.5},
+		{keys, 4, 3, 0},
+		{keys, 99, 3, 0},
+		// A duplicated key time picks the later key.
+		{{0, 1, 1, 2}, 1, 2, 0},
 	}
-	index, alpha = sampler_segment(&single, 99)
-	testing.expect_value(t, index, 0)
-	testing.expect_value(t, alpha, f32(0))
-
-	sampler := Sampler {
-		times         = []f32{0, 1, 2, 4},
-		output        = []f32{0, 0, 0, 1, 1, 1, 2, 2, 2, 4, 4, 4},
-		components    = 3,
-		interpolation = .Linear,
+	for c in cases {
+		sampler := Sampler {
+			times      = c.times,
+			components = 1,
+		}
+		index, alpha := sampler_segment(&sampler, c.time)
+		testing.expectf(
+			t,
+			index == c.index && alpha == c.alpha,
+			"%v at %v: %d, %v",
+			c.times,
+			c.time,
+			index,
+			alpha,
+		)
 	}
-	index, alpha = sampler_segment(&sampler, -5)
-	testing.expect_value(t, index, 0)
-	testing.expect_value(t, alpha, f32(0))
-
-	index, alpha = sampler_segment(&sampler, 3)
-	testing.expect_value(t, index, 2)
-	testing.expect_value(t, alpha, f32(0.5))
-
-	index, alpha = sampler_segment(&sampler, 4)
-	testing.expect_value(t, index, 3)
-	testing.expect_value(t, alpha, f32(0))
-
-	index, alpha = sampler_segment(&sampler, 99)
-	testing.expect_value(t, index, 3)
-	testing.expect_value(t, alpha, f32(0))
-
-	dup := Sampler {
-		times         = []f32{0, 1, 1, 2},
-		output        = []f32{0, 1, 2, 3},
-		components    = 1,
-		interpolation = .Linear,
-	}
-	index, alpha = sampler_segment(&dup, 1)
-	testing.expect_value(t, index, 2)
-	testing.expect_value(t, alpha, f32(0))
 }
 
 @(test)
-test_slerp_midpoint_and_sign_flip :: proc(t: ^testing.T) {
-	a := vmath.Vec4{0, 0, 0, 1}
-	testing.expect_value(t, slerp(a, a, 0.5), a)
-	testing.expect_value(t, slerp(a, {0, 0, 0, -1}, 0.5), a)
-
-	b := vmath.Vec4{0, 0, 0.7071068, 0.7071068}
-	mid := slerp(a, b, 0.5)
-	testing.expect(t, abs(mid.z - 0.3826834) < 1e-5, "slerp midpoint z is sin(pi/8)")
-	testing.expect(t, abs(mid.w - 0.9238795) < 1e-5, "slerp midpoint w is cos(pi/8)")
-}
-
-@(test)
-test_sample_all_linear_and_step :: proc(t: ^testing.T) {
-	sampler := Sampler {
-		times         = []f32{0, 2},
-		output        = []f32{0, 0, 0, 2, 4, 6},
-		components    = 3,
-		interpolation = .Linear,
+test_sample_linear_and_step :: proc(t: ^testing.T) {
+	Case :: struct {
+		interpolation: Anim_Interpolation,
+		time:          f32,
+		want:          [3]f32,
 	}
-	out: [3]f32
-	sample_all(&sampler, 1, out[:])
-	testing.expect_value(t, out, [3]f32{1, 2, 3})
-
-	sampler.interpolation = .Step
-	sample_all(&sampler, 1.9, out[:])
-	testing.expect_value(t, out, [3]f32{0, 0, 0})
-
-	sample_all(&sampler, 2, out[:])
-	testing.expect_value(t, out, [3]f32{2, 4, 6})
+	cases := []Case {
+		{.Linear, 0.5, {0.5, 1, 1.5}},
+		{.Linear, 5, {2, 4, 6}},
+		{.Step, 1.9, {0, 0, 0}},
+		{.Step, 2, {2, 4, 6}},
+	}
+	for c in cases {
+		sampler := Sampler {
+			times         = {0, 2},
+			output        = {0, 0, 0, 2, 4, 6},
+			components    = 3,
+			interpolation = c.interpolation,
+		}
+		weights: [3]f32
+		sample_all(&sampler, c.time, weights[:])
+		testing.expectf(t, weights == c.want, "%v: %v", c, weights)
+		testing.expectf(t, sample_vec(&sampler, c.time).xyz == c.want, "vec %v", c)
+	}
 }
 
+// Node channels and morph weights sample cubic splines separately; both scale
+// the tangents by the key spacing.
 @(test)
-test_sample_cubic_smoothstep_midpoint :: proc(t: ^testing.T) {
+test_sample_cubic_spline :: proc(t: ^testing.T) {
 	sampler := Sampler {
-		times         = []f32{0, 1},
-		// Per key: [inTangent, value, outTangent] with comps=1.
-		output        = []f32{0, 0, 0, 0, 1, 0},
+		times         = {0, 2},
+		// Per key: in-tangent, value, out-tangent. The outermost two are unused.
+		output        = {100, 1, 8, 16, 3, 100},
 		components    = 1,
 		interpolation = .CubicSpline,
 	}
-	testing.expect_value(t, sample_cubic(&sampler, 0).x, f32(0))
-	mid := sample_cubic(&sampler, 0.5)
-	testing.expect(t, abs(mid.x - 0.5) < 1e-6, "cubic midpoint is smoothstep(0.5)")
-	testing.expect_value(t, sample_cubic(&sampler, 1).x, f32(1))
-	testing.expect_value(t, sample_cubic(&sampler, 5).x, f32(1))
-	testing.expect(
+	Case :: struct {
+		time, want: f32,
+	}
+	for c in ([]Case{{-1, 1}, {0, 1}, {0.5, 2.0625}, {2, 3}, {5, 3}}) {
+		weight: [1]f32
+		sample_all(&sampler, c.time, weight[:])
+		testing.expectf(t, weight[0] == c.want, "weight at %v: %v", c.time, weight[0])
+		value := sample_vec(&sampler, c.time).x
+		testing.expectf(t, value == c.want, "value at %v: %v", c.time, value)
+	}
+}
+
+@(test)
+test_sample_rotation :: proc(t: ^testing.T) {
+	// Identity to a quarter turn about Z.
+	quarter := []f32{0, 0, 0, 1, 0, 0, 0.7071068, 0.7071068}
+	// The same rotation written with the opposite sign.
+	negated := []f32{0, 0, 0, 1, 0, 0, -0.7071068, -0.7071068}
+	// Zero tangents around a half turn: the raw midpoint is not unit length.
+	cubic := []f32{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}
+	Case :: struct {
+		output:        []f32,
+		interpolation: Anim_Interpolation,
+		want:          vmath.Vec4,
+	}
+	cases := []Case {
+		{quarter, .Linear, {0, 0, 0.3826834, 0.9238795}},
+		{negated, .Linear, {0, 0, 0.3826834, 0.9238795}},
+		{quarter, .Step, {0, 0, 0, 1}},
+		{cubic, .CubicSpline, {0, 0, 0.7071068, 0.7071068}},
+	}
+	for c in cases {
+		sampler := Sampler {
+			times         = {0, 1},
+			output        = c.output,
+			components    = 4,
+			interpolation = c.interpolation,
+		}
+		got := sample_rotation(&sampler, 0.5)
+		delta := got - c.want
+		testing.expectf(
+			t,
+			abs(delta.x) + abs(delta.y) + abs(delta.z) + abs(delta.w) < 1e-5,
+			"%v: %v, want %v",
+			c.interpolation,
+			got,
+			c.want,
+		)
+	}
+	// Nearly parallel ends with opposite signs take the short way too.
+	identity := vmath.Vec4{0, 0, 0, 1}
+	testing.expect_value(t, slerp(identity, -identity, 0.5), identity)
+}
+
+@(test)
+test_skinned_animation_poses :: proc(t: ^testing.T) {
+	f := skin_geometry()
+	submeshes, ok := load_ok(t, skinned_glb(&f, SLIDE_ANIMATION))
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	sub := &submeshes[0]
+	// Loaded in the rest pose.
+	expect_positions(t, sub.mesh.positions[:], {{10, 0, 5}, {6, 10, 5}, {0, 21, 5}}, "rest")
+	testing.expect_value(t, sub.mesh.normals[1], vmath.Vec3{0, 0, 1})
+
+	Case :: struct {
+		time:      f32,
+		joint_x:   f32,
+		blended_x: f32,
+	}
+	// Two second loop: negative times and times past the end wrap.
+	cases := []Case{{1, 15, 8.5}, {0, 10, 6}, {3, 15, 8.5}, {-0.5, 17.5, 9.75}, {2, 10, 6}}
+	for c in cases {
+		apply_animation(sub, c.time)
+		expect_positions(
+			t,
+			sub.mesh.positions[:],
+			{{c.joint_x, 0, 5}, {c.blended_x, 10, 5}, {0, 21, 5}},
+			c.time,
+		)
+	}
+}
+
+@(test)
+test_skinned_animation_cubic_spline :: proc(t: ^testing.T) {
+	f := skin_geometry()
+	// Keys 10 and 20 with zero tangents.
+	output := add_accessor(
+		&f,
+		[]f32{0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0},
+		"VEC3",
+	)
+	testing.expect_value(t, output, 8)
+	animation := replaced(
+		SLIDE_ANIMATION,
+		`"output":7`,
+		`"output":8,"interpolation":"CUBICSPLINE"`,
+	)
+	submeshes, ok := load_ok(t, skinned_glb(&f, animation))
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	apply_animation(&submeshes[0], 0.5)
+	// u = ¼: ease in, short of the linear 12.5.
+	expect_positions(
 		t,
-		!math.is_nan(mid.y) && !math.is_inf(mid.y) && !math.is_nan(mid.z) && !math.is_inf(mid.z),
-		"untouched components stay default",
+		submeshes[0].mesh.positions[:],
+		{{11.5625, 0, 5}, {6.78125, 10, 5}, {0, 21, 5}},
+		"cubic",
 	)
 }
 
 @(test)
-test_gltf_skinning_blends_positions :: proc(t: ^testing.T) {
-	bin := skin_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(skin_triangle_json(true), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
+test_animation_selection :: proc(t: ^testing.T) {
+	f := skin_geometry()
+	lift := add_accessor(&f, []f32{0, 20, 0, 0, 40, 0}, "VEC3")
+	testing.expect_value(t, lift, 8)
+	second := replaced(
+		replaced(SLIDE_ANIMATION, `"output":7`, `"output":8`),
+		`"node":1`,
+		`"node":2`,
+	)
+	submeshes, ok := load_ok(t, skinned_glb(&f, cat(SLIDE_ANIMATION, ",", second)))
+	if !ok {
+		return
+	}
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, len(mesh.positions), 3)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{10, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{6, 10, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 21, 0})
-	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3{0, 0, 1})
+	sub := &submeshes[0]
+	slid := []vmath.Vec3{{15, 0, 5}, {8.5, 10, 5}, {0, 21, 5}}
+	lifted := []vmath.Vec3{{10, 0, 5}, {6, 15, 5}, {0, 31, 5}}
+
+	apply_animation(sub, 1, 0)
+	expect_positions(t, sub.mesh.positions[:], slid, "first")
+	apply_animation(sub, 1, 1)
+	expect_positions(t, sub.mesh.positions[:], lifted, "second")
+	// Out of range indices keep the current pose.
+	for index in ([]int{-1, 2}) {
+		apply_animation(sub, 0.25, index)
+		expect_positions(t, sub.mesh.positions[:], lifted, index)
 	}
 }
 
+// Submeshes of one skin share a rig, which is evaluated once per wrapped time.
 @(test)
-test_gltf_animation_reskins_at_time :: proc(t: ^testing.T) {
-	bin := skin_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
+test_shared_rig_is_evaluated_once_per_time :: proc(t: ^testing.T) {
+	f := skin_geometry()
+	submeshes, ok := load_ok(t, skinned_glb(&f, SLIDE_ANIMATION))
+	if !ok {
+		return
+	}
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
 	sub := &submeshes[0]
-	testing.expect_value(t, len(sub.parts), 1)
-	testing.expect(t, sub.parts[0].rig.has_anim, "animation parsed")
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
+	rig := sub.parts[0].rig
 
 	apply_animation(sub, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	apply_animation(sub, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-
 	apply_animation(sub, 3)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
+	testing.expect_value(t, rig.eval_count, 1)
+	apply_animation(sub, 0.5)
+	testing.expect_value(t, rig.eval_count, 2)
 }
 
 // Everything a load returns lives in the allocator it was given, whatever
 // context.allocator is, including what rigs share.
 @(test)
-test_gltf_load_honors_its_allocator :: proc(t: ^testing.T) {
-	bin := skin_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_anim_json(), bin)
-	defer delete(glb)
+test_load_honors_its_allocator :: proc(t: ^testing.T) {
+	f := skin_geometry()
+	glb := skinned_glb(&f, SLIDE_ANIMATION)
 
 	track: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&track, context.allocator)
@@ -185,366 +262,4 @@ test_gltf_load_honors_its_allocator :: proc(t: ^testing.T) {
 	destroy(&submeshes, allocator)
 	testing.expect_value(t, len(track.allocation_map), 0)
 	testing.expect_value(t, len(track.bad_free_array), 0)
-}
-
-@(test)
-test_gltf_animation_cache_shared_across_submeshes :: proc(t: ^testing.T) {
-	bin := skin_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	rig := submeshes[0].parts[0].rig
-	testing.expect(t, rig != nil, "skin rig built")
-	testing.expect_value(t, rig.eval_count, 0)
-
-	// Shallow copies share the rig pointer and bind/mesh dynamics; the
-	// copies are never destroyed individually (delete header only).
-	subs := make([dynamic]Submesh, 0, context.allocator)
-	defer delete(subs)
-	append(&subs, submeshes[0])
-	append(&subs, submeshes[0])
-
-	apply_animation(&subs[0], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-	apply_animation(&subs[1], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-	testing.expect_value(t, subs[1].mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, subs[1].mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, subs[1].mesh.positions[2], vmath.Vec3{0, 21, 5})
-
-	apply_animation(&subs[0], 1)
-	testing.expect_value(t, rig.eval_count, 1)
-
-	apply_animation(&subs[0], 0.5)
-	testing.expect_value(t, rig.eval_count, 2)
-
-	// 2.5 wraps to 0.5 (duration 2): cache key is the wrapped time.
-	apply_animation(&subs[1], 2.5)
-	testing.expect_value(t, rig.eval_count, 2)
-}
-
-@(test)
-test_gltf_animation_cubicspline_reskins :: proc(t: ^testing.T) {
-	bin := skin_cubic_bin()
-	defer delete(bin)
-	glb := build_glb(skin_cubic_json(6), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect_value(t, len(sub.parts), 1)
-	testing.expect_value(
-		t,
-		sub.parts[0].rig.anims[0].samplers[0].interpolation,
-		Anim_Interpolation.CubicSpline,
-	)
-
-	// t=0.5 is u=0.25 with zero tangents: x = 0.84375*10 + 0.15625*20
-	// = 11.5625 (linear would give 12.5).
-	apply_animation(sub, 0.5)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{11.5625, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6.78125, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-}
-
-@(test)
-test_gltf_multi_animation_selection :: proc(t: ^testing.T) {
-	bin := skin_multi_anim_bin()
-	defer delete(bin)
-	glb := build_glb(skin_multi_anim_json(), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	sub := &submeshes[0]
-	testing.expect_value(t, len(sub.parts), 1)
-	testing.expect_value(t, len(sub.parts[0].rig.anims), 2)
-
-	apply_animation(sub, 1, 0)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{15, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{8.5, 10, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 21, 5})
-	testing.expect_value(t, sub.parts[0].rig.eval_count, 1)
-
-	apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{6, 15, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
-	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
-
-	apply_animation(sub, 1, 1)
-	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
-
-	apply_animation(sub, 1, 5)
-	testing.expect_value(t, sub.parts[0].rig.eval_count, 2)
-	testing.expect_value(t, sub.mesh.positions[0], vmath.Vec3{10, 0, 5})
-	testing.expect_value(t, sub.mesh.positions[2], vmath.Vec3{0, 31, 5})
-}
-
-@(private)
-skin_triangle_bin :: proc() -> []byte {
-	bin := make([]byte, 266)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
-	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
-	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
-	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	put_f32s(bin, 132, identity[:])
-	put_f32s(bin, 196, identity[:])
-	put_u16s(bin, 260, []u16{0, 1, 2})
-	return bin
-}
-
-@(private)
-skin_triangle_json :: proc(with_weights: bool) -> string {
-	weights_attr := `,"WEIGHTS_0":3` if with_weights else ""
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0,"skin":0,"children":[1,2]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
-			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2`,
-			weights_attr,
-			`},"indices":4}]}],`,
-			`"buffers":[{"byteLength":266}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
-			`{"buffer":0,"byteOffset":260,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-skin_anim_bin :: proc() -> []byte {
-	bin := make([]byte, 298)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
-	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
-	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
-	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	put_f32s(bin, 132, identity[:])
-	put_f32s(bin, 196, identity[:])
-	put_u16s(bin, 260, []u16{0, 1, 2})
-	put_f32s(bin, 266, []f32{0, 2})
-	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
-	return bin
-}
-
-@(private)
-skin_anim_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
-			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
-			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
-			`"buffers":[{"byteLength":298}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
-			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
-			`{"buffer":0,"byteOffset":274,"byteLength":24}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
-			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
-			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-skin_cubic_bin :: proc() -> []byte {
-	bin := make([]byte, 346)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
-	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
-	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
-	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	put_f32s(bin, 132, identity[:])
-	put_f32s(bin, 196, identity[:])
-	put_u16s(bin, 260, []u16{0, 1, 2})
-	put_f32s(bin, 266, []f32{0, 2})
-	// Per key: [inTangent, value, outTangent], zero tangents.
-	put_f32s(bin, 274, []f32{0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0})
-	return bin
-}
-
-@(private)
-skin_cubic_json :: proc(output_count: int) -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
-			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
-			`"animations":[{"samplers":[{"input":6,"interpolation":"CUBICSPLINE","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
-			`"buffers":[{"byteLength":346}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
-			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
-			`{"buffer":0,"byteOffset":274,"byteLength":72}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
-			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
-			`{"bufferView":7,"componentType":5126,"count":`,
-			fmt.tprintf("%d", output_count),
-			`,"type":"VEC3"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-skin_morph_anim_bin :: proc() -> []byte {
-	bin := make([]byte, 342)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
-	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
-	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
-	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	put_f32s(bin, 132, identity[:])
-	put_f32s(bin, 196, identity[:])
-	put_u16s(bin, 260, []u16{0, 1, 2})
-	put_f32s(bin, 266, []f32{0, 2})
-	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
-	put_f32s(bin, 298, []f32{0, 0, 5, 0, 0, 5, 0, 0, 5})
-	put_f32s(bin, 334, []f32{0, 1})
-	return bin
-}
-
-@(private)
-skin_morph_anim_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0,"skin":0,"weights":[0],"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
-			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
-			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7},{"input":6,"interpolation":"LINEAR","output":9}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}},{"sampler":1,"target":{"node":0,"path":"weights"}}]}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4,"targets":[{"POSITION":8}]}]}],`,
-			`"buffers":[{"byteLength":342}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
-			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
-			`{"buffer":0,"byteOffset":274,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":298,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":334,"byteLength":8}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
-			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
-			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"},` +
-			`{"bufferView":8,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":9,"componentType":5126,"count":2,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-skin_multi_anim_bin :: proc() -> []byte {
-	bin := make([]byte, 322)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	joints := [12]u8{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}
-	mem.copy(&bin[72], raw_data(joints[:]), len(joints))
-	put_f32s(bin, 84, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0})
-	identity := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	put_f32s(bin, 132, identity[:])
-	put_f32s(bin, 196, identity[:])
-	put_u16s(bin, 260, []u16{0, 1, 2})
-	put_f32s(bin, 266, []f32{0, 2})
-	put_f32s(bin, 274, []f32{10, 0, 0, 20, 0, 0})
-	put_f32s(bin, 298, []f32{0, 20, 0, 0, 40, 0})
-	return bin
-}
-
-@(private)
-skin_multi_anim_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0,"skin":0,"children":[1,2],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1]},{"translation":[10,0,0]},{"translation":[0,20,0]}],`,
-			`"skins":[{"joints":[1,2],"inverseBindMatrices":5,"skeleton":1}],`,
-			`"animations":[{"samplers":[{"input":6,"interpolation":"LINEAR","output":7}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]},{"samplers":[{"input":6,"interpolation":"LINEAR","output":8}],"channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3},"indices":4}]}],`,
-			`"buffers":[{"byteLength":322}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":84,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":132,"byteLength":128},` +
-			`{"buffer":0,"byteOffset":260,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":266,"byteLength":8},` +
-			`{"buffer":0,"byteOffset":274,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":298,"byteLength":24}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},` +
-			`{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"},` +
-			`{"bufferView":7,"componentType":5126,"count":2,"type":"VEC3"},` +
-			`{"bufferView":8,"componentType":5126,"count":2,"type":"VEC3"}]}`,
-		},
-		context.temp_allocator,
-	)
 }

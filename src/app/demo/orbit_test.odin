@@ -73,3 +73,93 @@ test_drag_keeps_its_direction_upside_down :: proc(t: ^testing.T) {
 	inverted := sideways(math.PI - 0.3)
 	testing.expectf(t, upright * inverted > 0, "upright %v, inverted %v", upright, inverted)
 }
+
+@(private = "file")
+test_orbit :: proc() -> Orbit {
+	home := Orbit_Pose {
+		yaw      = -0.5,
+		pitch    = -0.2,
+		distance = 4,
+	}
+	return {pose = home, goal = home, home = home, radius = 1}
+}
+
+@(test)
+test_zoom_stops_at_both_ends :: proc(t: ^testing.T) {
+	orbit := test_orbit()
+	orbit_zoom(&orbit, 1)
+	testing.expect(t, orbit.goal.distance < orbit.home.distance, "forward comes closer")
+
+	orbit_zoom(&orbit, 100)
+	near := orbit.goal.distance
+	testing.expectf(t, near > 0.2, "inside the model: %v", near)
+	orbit_zoom(&orbit, 1)
+	testing.expect_value(t, orbit.goal.distance, near)
+
+	orbit_zoom(&orbit, -100)
+	testing.expect_value(t, orbit.goal.distance, orbit.home.distance * 4)
+}
+
+// Reset does not unwind the turns made so far.
+@(test)
+test_reset_takes_the_shortest_way_home :: proc(t: ^testing.T) {
+	orbit := test_orbit()
+	orbit.pose.yaw += 3 * math.TAU + 1
+	orbit.pose.pitch -= 2 * math.TAU - 0.5
+	orbit.pose.distance = 9
+	orbit.pose.target = {1, 2, 3}
+	orbit_reset(&orbit)
+
+	testing.expect(t, abs(orbit.goal.yaw - orbit.pose.yaw) <= math.PI, "yaw")
+	testing.expect(t, abs(orbit.goal.pitch - orbit.pose.pitch) <= math.PI, "pitch")
+	off := math.remainder(orbit.goal.yaw - orbit.home.yaw, f32(math.TAU))
+	testing.expectf(t, abs(off) < 1e-3, "same view as home, off by %v", off)
+	testing.expect_value(t, orbit.goal.distance, orbit.home.distance)
+	testing.expect_value(t, orbit.goal.target, orbit.home.target)
+}
+
+@(test)
+test_easing_arrives_at_the_goal_and_stops :: proc(t: ^testing.T) {
+	orbit := test_orbit()
+	testing.expect(t, !orbit_step(&orbit, 0.016), "at rest")
+	orbit_rotate(&orbit, 1, 0.3)
+	orbit_zoom(&orbit, -2)
+
+	steps := 0
+	for steps < 500 && orbit_step(&orbit, 0.016) {
+		steps += 1
+		testing.expect(t, orbit.pose.yaw <= orbit.goal.yaw, "no overshoot")
+	}
+	testing.expectf(t, steps > 1 && steps < 500, "%d steps", steps)
+	testing.expect_value(t, orbit.pose, orbit.goal)
+}
+
+// A stalled frame moves no further than a slow one, and a drag keeps up.
+@(test)
+test_easing_step_is_bounded_and_faster_while_dragging :: proc(t: ^testing.T) {
+	moved :: proc(dt: f32, dragging: bool) -> f32 {
+		orbit := test_orbit()
+		orbit_rotate(&orbit, 1, 0)
+		orbit_step(&orbit, dt, dragging)
+		return orbit.pose.yaw - orbit.home.yaw
+	}
+	testing.expect_value(t, moved(10, false), moved(1.0 / 30, false))
+	testing.expect(t, moved(10, false) < 0.9, "not a jump to the goal")
+	testing.expect(t, moved(0.016, true) > moved(0.016, false), "drag follows the pointer")
+}
+
+@(test)
+test_pan_moves_the_target_in_the_view_plane :: proc(t: ^testing.T) {
+	orbit := test_orbit()
+	forward, up := camera.direction(orbit_camera(orbit))
+	right := vmath.cross(forward, up)
+	orbit_pan(&orbit, 0.1, 0)
+	moved := orbit.goal.target
+	testing.expect(t, vmath.dot(moved, right) < 0, "drag right, look left")
+	testing.expect(t, abs(vmath.dot(moved, up)) < 1e-5, "no vertical move")
+	testing.expect(t, abs(vmath.dot(moved, forward)) < 1e-5, "no depth move")
+
+	orbit = test_orbit()
+	orbit_pan(&orbit, 0, 0.1)
+	testing.expect(t, vmath.dot(orbit.goal.target, up) > 0, "drag down, look up")
+}

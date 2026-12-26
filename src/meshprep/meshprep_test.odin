@@ -74,6 +74,157 @@ cover :: proc(
 	return covered, len(prepared)
 }
 
+@(private = "file")
+transformed :: proc(
+	mvp: ^vmath.Mat4,
+	position: vmath.Vec3,
+	uv: vmath.Vec2,
+	normal: vmath.Vec3,
+	tangent: vmath.Vec4,
+) -> raster.Clip_Vertex {
+	return {pos = vmath.mul(mvp^, vmath.Vec4{position.x, position.y, position.z, 1})}
+}
+
+// Seen from the origin down -Z: facing, facing away, cut by the left edge, cut by
+// the near plane, out of sight and edge-on.
+@(private = "file")
+assorted_mesh :: proc() -> (mesh: meshes.Mesh) {
+	append(
+		&mesh.positions,
+		..[]vmath.Vec3 {
+			{-1, -1, -4},
+			{1, -1, -4},
+			{0, 1, -4},
+			{-1, -1, -5},
+			{0, 1, -5},
+			{1, -1, -5},
+			{-9, -1, -4},
+			{0, -1, -4},
+			{0, 0.5, -4},
+			{-1, -1, -3},
+			{1, -1, -3},
+			{0, -1, 3},
+			{50, 0, -4},
+			{51, 0, -4},
+			{50, 1, -4},
+			{0, 0, -2},
+			{0, 0.5, -2},
+			{0, 1, -2},
+		},
+	)
+	for i in 0 ..< len(mesh.positions) {
+		append(&mesh.indices, u32(i))
+		append(&mesh.normals, vmath.Vec3{0, 0, 1})
+		append(&mesh.uvs, vmath.Vec2{})
+	}
+	return mesh
+}
+
+@(private = "file")
+mesh_delete :: proc(mesh: ^meshes.Mesh) {
+	delete(mesh.positions)
+	delete(mesh.normals)
+	delete(mesh.uvs)
+	delete(mesh.indices)
+}
+
+// The depth pass and the chunked colour pass set up exactly what the plain colour
+// pass does, so their depths agree bit for bit.
+@(test)
+test_depth_and_chunked_passes_match_the_plain_pass :: proc(t: ^testing.T) {
+	mesh := assorted_mesh()
+	defer mesh_delete(&mesh)
+	mvp := vmath.perspective_reverse_z(1, 1.5, 0.5, 100)
+	chunks := meshes.make_chunks(&mesh, 1)
+	defer delete(chunks)
+
+	for double_sided in ([2]bool{false, true}) {
+		plain, chunked: [dynamic]shade.Prepared_Triangle
+		depth: [dynamic]shade.Shadow_Triangle
+		defer delete(plain)
+		defer delete(chunked)
+		defer delete(depth)
+		stats: shade.Stats
+		testing.expect(
+			t,
+			prepare_mesh(
+				vmath.Mat4,
+				transformed,
+				&mvp,
+				&mesh,
+				64,
+				48,
+				1,
+				&plain,
+				nil,
+				double_sided,
+			),
+		)
+		testing.expect(t, prepare_depth_range(mvp, &mesh, 64, 48, 0, 99, &depth, double_sided))
+		testing.expect(
+			t,
+			prepare_mesh_chunked(
+				vmath.Mat4,
+				transformed,
+				&mvp,
+				&mesh,
+				64,
+				48,
+				1,
+				mvp,
+				chunks[:],
+				&chunked,
+				&stats,
+				double_sided,
+			),
+		)
+
+		// One for the facing triangle, more where clipping splits one.
+		testing.expectf(t, len(plain) >= 3, "%d prepared", len(plain))
+		testing.expect_value(t, len(depth), len(plain))
+		testing.expect_value(t, len(chunked), len(plain))
+		for tri, i in plain {
+			testing.expectf(t, depth[i].setup == tri.setup, "depth triangle %d", i)
+			testing.expectf(t, chunked[i].setup == tri.setup, "chunked triangle %d", i)
+		}
+		testing.expect_value(t, stats.source_chunks, 6)
+		testing.expect_value(t, stats.frustum_rejected_chunks, 1)
+		// The rejected chunk's triangle is never looked at.
+		testing.expect_value(t, stats.source_triangles, 5)
+		testing.expect_value(t, stats.prepared_triangles, u64(len(plain)))
+	}
+}
+
+@(test)
+test_back_faces_need_double_sided :: proc(t: ^testing.T) {
+	mesh := assorted_mesh()
+	defer mesh_delete(&mesh)
+	mvp := vmath.perspective_reverse_z(1, 1.5, 0.5, 100)
+	prepared: [dynamic]shade.Prepared_Triangle
+	defer delete(prepared)
+	// The second source triangle only.
+	for double_sided in ([2]bool{false, true}) {
+		testing.expect(
+			t,
+			prepare_mesh_range(
+				vmath.Mat4,
+				transformed,
+				&mvp,
+				&mesh,
+				64,
+				48,
+				1,
+				1,
+				2,
+				&prepared,
+				nil,
+				double_sided,
+			),
+		)
+		testing.expect_value(t, len(prepared), 1 if double_sided else 0)
+	}
+}
+
 @(test)
 test_line_has_no_gaps :: proc(t: ^testing.T) {
 	// Both directions, shallow and steep.

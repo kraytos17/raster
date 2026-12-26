@@ -44,6 +44,22 @@ test_fixed_point_rounding_ties_to_even_and_saturates :: proc(t: ^testing.T) {
 	testing.expect_value(t, to_fixed(134217728.0), min(i32))
 }
 
+// Floor, not truncation: negative coordinates round down too.
+@(test)
+test_pixel_floor_rounds_down :: proc(t: ^testing.T) {
+	divisions := [][3]i32{{7, 2, 3}, {-7, 2, -4}, {7, -2, -4}, {-7, -2, 3}, {-8, 2, -4}, {0, 5, 0}}
+	for c in divisions {
+		got := floor_div(c[0], c[1])
+		testing.expectf(t, got == c[2], "floor_div(%d, %d) = %d", c[0], c[1], got)
+	}
+	for pixel in i32(-3) ..= 3 {
+		center := pixel_center(pixel)
+		testing.expect_value(t, pixel_floor(center), pixel)
+		testing.expect_value(t, pixel_floor(center + 15), pixel)
+		testing.expect_value(t, pixel_floor(center - 1), pixel - 1)
+	}
+}
+
 @(test)
 test_edge_function_deltas_are_exact :: proc(t: ^testing.T) {
 	// Triangle A(1,1) B(9,1) C(1,5) in pixels; all values hand-derived.
@@ -72,6 +88,7 @@ test_edge_function_deltas_are_exact :: proc(t: ^testing.T) {
 	testing.expect_value(t, edge_function(ax, ay, bx, by, px + 16, py), e01 + step_x_01)
 	testing.expect_value(t, edge_function(ax, ay, bx, by, px, py + 16), e01 + step_y_01)
 
+	testing.expect_value(t, edge_step_y(bx, cx), i64(-2048))
 	step_x_12 := edge_step_x(by, cy)
 	testing.expect_value(t, step_x_12, i64(-1024))
 	testing.expect_value(t, edge_function(bx, by, cx, cy, px + 16, py), e12 + step_x_12)

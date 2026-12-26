@@ -207,6 +207,11 @@ load_buffer :: proc(
 
 			defer delete(path)
 			if key == "ibl_manifest" {
+				if material.has_environment {
+					destroy(&material)
+					return {}, .MalformedMaterial
+				}
+
 				env, env_err := environments.load(path)
 				if env_err != .None {
 					destroy(&material)

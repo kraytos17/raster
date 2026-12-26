@@ -6,103 +6,197 @@ import "core:testing"
 import "src:vmath"
 
 @(test)
-test_grid_mesh_layout :: proc(t: ^testing.T) {
+test_grid_is_a_flat_upward_facing_sheet :: proc(t: ^testing.T) {
 	mesh := make_grid(2, 3, 30, -0.5, -90, 8)
 	defer destroy(&mesh)
-
-	testing.expect_value(t, len(mesh.indices), 2 * 3 * 6) // 2 tris/cell, 3 indices each
+	testing.expect_value(t, len(mesh.indices), 2 * 3 * 6)
 	testing.expect_value(t, len(mesh.positions), 3 * 4)
-	testing.expect_value(t, len(mesh.normals), 3 * 4)
-	testing.expect_value(t, len(mesh.uvs), 3 * 4)
-	testing.expect_value(t, len(mesh.tangents), 3 * 4)
 
-	for position in mesh.positions {
-		testing.expect_value(t, position.y, f32(0))
-		testing.expect(t, position.x >= -30 && position.x <= 30, "x within extent")
+	mins, maxs := mesh.positions[0], mesh.positions[0]
+	for p in mesh.positions {
+		for c in 0 ..< 3 {
+			mins[c], maxs[c] = min(mins[c], p[c]), max(maxs[c], p[c])
+		}
 	}
-	for normal in mesh.normals {
-		testing.expect_value(t, normal, vmath.Vec3{0, 1, 0})
+	testing.expect_value(t, mins, vmath.Vec3{-30, 0, -90})
+	testing.expect_value(t, maxs, vmath.Vec3{30, 0, -0.5})
+	uv_max: vmath.Vec2
+	for uv in mesh.uvs {
+		uv_max = {max(uv_max.x, uv.x), max(uv_max.y, uv.y)}
 	}
-	for tangent in mesh.tangents {
-		testing.expect_value(t, tangent, vmath.Vec4{1, 0, 0, -1})
+	testing.expect_value(t, uv_max, vmath.Vec2{8, 8})
+
+	for i := 0; i < len(mesh.indices); i += 3 {
+		a := mesh.positions[mesh.indices[i]]
+		face := vmath.cross(
+			mesh.positions[mesh.indices[i + 1]] - a,
+			mesh.positions[mesh.indices[i + 2]] - a,
+		)
+		testing.expect(t, face.y > 0, "wound toward +Y")
 	}
 
-	// Corners: u/v extremes map to extent and repeat extremes.
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-30, 0, -90})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{30, 0, -90})
-	testing.expect_value(t, mesh.positions[9], vmath.Vec3{-30, 0, -0.5})
-	testing.expect_value(t, mesh.uvs[0], vmath.Vec2{0, 0})
-	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{8, 0})
-	testing.expect_value(t, mesh.uvs[11], vmath.Vec2{8, 8})
+	// The written tangents are what the geometry and UVs imply.
+	written := slice.clone(mesh.tangents[:])
+	defer delete(written)
+	compute_tangent_frames(&mesh)
+	for tangent, i in mesh.tangents {
+		testing.expect_value(t, written[i], tangent)
+		testing.expect_value(t, mesh.normals[i], vmath.Vec3{0, 1, 0})
+	}
+}
 
-	// Winding of the first cell.
-	testing.expect(
-		t,
-		slice.equal(mesh.indices[0:6], []u32{3, 4, 1, 3, 1, 0}),
-		"first cell winding",
-	)
+// The tiled grid draws the same triangles in another order.
+@(test)
+test_tiled_grid_reorders_the_same_triangles :: proc(t: ^testing.T) {
+	plain := make_grid(5, 4, 30, -0.5, -90, 8)
+	defer destroy(&plain)
+	tiled := make_grid_tiled(5, 4, 30, -0.5, -90, 8, 2)
+	defer destroy(&tiled)
+	testing.expect(t, slice.equal(tiled.positions[:], plain.positions[:]), "vertices")
+	testing.expect_value(t, len(tiled.indices), len(plain.indices))
 
-	empty := make_grid(0, 3, 30, -0.5, -90, 8)
-	defer destroy(&empty)
-	testing.expect_value(t, len(empty.indices), 0)
-	testing.expect_value(t, len(empty.positions), 0)
+	triangles :: proc(mesh: ^Mesh) -> [][3]u32 {
+		out := make([][3]u32, len(mesh.indices) / 3)
+		for &tri, i in out {
+			tri = {mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2]}
+		}
+		slice.sort_by(out, proc(a, b: [3]u32) -> bool {
+			return a.x < b.x if a.x != b.x else (a.y < b.y if a.y != b.y else a.z < b.z)
+		})
+		return out
+	}
+	a, b := triangles(&plain), triangles(&tiled)
+	defer delete(a)
+	defer delete(b)
+	testing.expect(t, slice.equal(a, b), "same triangle set")
+	// The first tile is 2x2 quads: its second row starts before the first row ends.
+	testing.expect(t, !slice.equal(tiled.indices[:], plain.indices[:]), "tile order")
 }
 
 @(test)
-test_tiled_grid_and_chunks :: proc(t: ^testing.T) {
+test_degenerate_grid_sizes_build_nothing :: proc(t: ^testing.T) {
+	meshes := []Mesh {
+		make_grid(0, 3, 1, 0, -1, 1),
+		make_grid(3, 0, 1, 0, -1, 1),
+		make_grid_tiled(0, 3, 1, 0, -1, 1, 8),
+		make_grid_tiled(3, 0, 1, 0, -1, 1, 8),
+		make_grid_tiled(3, 3, 1, 0, -1, 1, 0),
+	}
+	for &mesh in meshes {
+		testing.expect_value(t, len(mesh.indices), 0)
+		testing.expect_value(t, len(mesh.positions), 0)
+		destroy(&mesh)
+	}
+}
+
+// Consecutive ranges cover the mesh, the last one short, each inside its sphere.
+@(test)
+test_chunks_cover_the_mesh_within_their_bounds :: proc(t: ^testing.T) {
 	mesh := make_grid(2, 3, 30, -0.5, -90, 8)
 	defer destroy(&mesh)
-
-	tiled := make_grid_tiled(2, 3, 30, -0.5, -90, 8, 8)
-	defer destroy(&tiled)
-	// Same vertices as the untiled grid, same triangle count, different order.
-	testing.expect_value(t, len(tiled.indices), len(mesh.indices))
-	testing.expect_value(t, len(tiled.positions), len(mesh.positions))
-	for i in 0 ..< len(tiled.positions) {
-		testing.expect_value(t, tiled.positions[i], mesh.positions[i])
-	}
-
-	// Degenerate requested sizes build nothing.
-	zero_chunk := make_grid_tiled(0, 3, 30, -0.5, -90, 8, 8)
-	defer destroy(&zero_chunk)
-	testing.expect_value(t, len(zero_chunk.indices), 0)
-
-	chunks := make_chunks(&mesh, 4)
+	chunks := make_chunks(&mesh, 5)
 	defer delete(chunks)
-	testing.expect_value(t, len(chunks), 3) // 12 tris in chunks of 4
-	testing.expect(t, valid_chunks(chunks[:], 12), "chunks cover the mesh exactly")
+	testing.expect_value(t, len(chunks), 3)
 	for chunk, index in chunks {
-		testing.expect_value(t, chunk.first_triangle, index * 4)
-		testing.expect_value(t, chunk.triangle_count, 4)
-		testing.expect(t, chunk.bounds_radius >= 0, "non-negative radius")
+		testing.expect_value(t, chunk.first_triangle, index * 5)
+		testing.expect_value(t, chunk.triangle_count, 5 if index < 2 else 2)
+		for vertex in mesh.indices[chunk.first_triangle * 3:][:chunk.triangle_count * 3] {
+			distance := vmath.length(mesh.positions[vertex] - chunk.bounds_center)
+			testing.expect(t, distance <= chunk.bounds_radius * 1.000001, "vertex outside")
+		}
+		testing.expect(t, chunk.bounds_radius < 50, "sphere far larger than the range")
 	}
+	testing.expect(t, valid_chunks(chunks[:], 12), "chunks cover the mesh exactly")
 
-	empty_chunks := make_chunks(&mesh, 0)
-	defer delete(empty_chunks)
-	testing.expect_value(t, len(empty_chunks), 0)
-	testing.expect(t, valid_chunks(empty_chunks[:], 0), "empty is vacuously valid")
-	testing.expect(t, !valid_chunks(chunks[:1], 12), "partial coverage is invalid")
+	for bad in ([][2]int{{0, 0}, {12, 1}, {11, 2}}) {
+		testing.expect_value(t, make_bounds(&mesh, bad.x, bad.y).triangle_count, 0)
+	}
+	none := make_chunks(&mesh, 0)
+	defer delete(none)
+	testing.expect_value(t, len(none), 0)
+}
 
-	// A small chunk around the origin survives identity; a far-away one is
-	// rejected; NaN radius keeps the chunk conservatively.
-	identity := vmath.Mat4{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
-	near_chunk := Chunk {
-		first_triangle = 0,
-		triangle_count = 1,
-		bounds_center  = {0, 0, 0.5},
+@(test)
+test_valid_chunks_rejects_gaps_and_bad_bounds :: proc(t: ^testing.T) {
+	good := Chunk {
+		triangle_count = 4,
 		bounds_radius  = 1,
 	}
-	testing.expect(t, !chunk_outside_clip_frustum(identity, near_chunk), "near chunk kept")
+	second := good
+	second.first_triangle = 4
+	testing.expect(t, valid_chunks({}, 0), "no chunks")
+	testing.expect(t, valid_chunks({}, 8), "no chunks draws unchunked")
+	testing.expect(t, valid_chunks({good, second}, 8), "exact cover")
+	testing.expect(t, !valid_chunks({good}, 8), "short")
+	testing.expect(t, !valid_chunks({good, second}, 7), "long")
+	testing.expect(t, !valid_chunks({second, good}, 8), "out of order")
+	testing.expect(t, !valid_chunks({good, good}, 8), "overlap")
 
-	far_chunk := Chunk {
-		first_triangle = 0,
-		triangle_count = 1,
-		bounds_center  = {10000, 0, 0},
-		bounds_radius  = 1,
+	empty, negative, nan, far := good, good, good, good
+	empty.triangle_count = 0
+	negative.bounds_radius = -1
+	nan.bounds_radius = cm.nan_f32()
+	far.bounds_center.z = cm.inf_f32(1)
+	for bad, i in ([]Chunk{empty, negative, nan, far}) {
+		testing.expectf(t, !valid_chunks({bad}, bad.triangle_count), "bad chunk %d", i)
 	}
-	testing.expect(t, chunk_outside_clip_frustum(identity, far_chunk), "far chunk rejected")
+}
 
-	bad := near_chunk
-	bad.bounds_radius = cm.sqrt(f32(-1))
-	testing.expect(t, !chunk_outside_clip_frustum(identity, bad), "NaN radius keeps chunk")
+// Rejected only when the whole sphere is beyond one plane; anything doubtful is
+// kept.
+@(test)
+test_chunk_frustum_rejection_is_conservative :: proc(t: ^testing.T) {
+	sphere :: proc(center: vmath.Vec3, radius: f32 = 1) -> Chunk {
+		return {triangle_count = 1, bounds_center = center, bounds_radius = radius}
+	}
+	// Under the identity the frustum is x, y in -1..1 and z in 0..1.
+	cases := []struct {
+		chunk:   Chunk,
+		guard:   f32,
+		outside: bool,
+	} {
+		{sphere({0, 0, 0.5}), 1, false},
+		{sphere({-2.1, 0, 0.5}), 1, true},
+		{sphere({2.1, 0, 0.5}), 1, true},
+		{sphere({0, -2.1, 0.5}), 1, true},
+		{sphere({0, 2.1, 0.5}), 1, true},
+		{sphere({0, 0, -1.1}), 1, true},
+		{sphere({0, 0, 2.1}), 1, true},
+		// Still touching.
+		{sphere({-1.9, 0, 0.5}), 1, false},
+		{sphere({1.9, 0, 0.5}), 1, false},
+		{sphere({0, -1.9, 0.5}), 1, false},
+		{sphere({0, 1.9, 0.5}), 1, false},
+		{sphere({0, 0, -0.9}), 1, false},
+		{sphere({0, 0, 1.9}), 1, false},
+		// The guard band widens the sides only.
+		{sphere({2.1, 0, 0.5}), 2, false},
+		{sphere({-2.1, 0, 0.5}), 2, false},
+		{sphere({0, -2.1, 0.5}), 2, false},
+		{sphere({0, 2.1, 0.5}), 2, false},
+		{sphere({0, 0, 2.1}), 2, true},
+		// Bad numbers keep the chunk.
+		{sphere({100, 0, 0}, cm.nan_f32()), 1, false},
+		{sphere({100, 0, 0}, -1), 1, false},
+		{sphere({cm.inf_f32(1), 0, 0}), 1, false},
+		{sphere({100, 0, 0}), 0.5, false},
+		{sphere({100, 0, 0}), cm.nan_f32(), false},
+	}
+	for c in cases {
+		got := chunk_outside_clip_frustum(vmath.identity(), c.chunk, c.guard)
+		testing.expectf(
+			t,
+			got == c.outside,
+			"%v r%v guard %v: %v",
+			c.chunk.bounds_center,
+			c.chunk.bounds_radius,
+			c.guard,
+			got,
+		)
+	}
+
+	// A scaled and moved model: the sphere is judged after the transform.
+	move := vmath.translation4f({10, 0, 0})
+	testing.expect(t, chunk_outside_clip_frustum(move, sphere({0, 0, 0.5})), "moved out")
+	testing.expect(t, !chunk_outside_clip_frustum(move, sphere({-10, 0, 0.5})), "moved in")
 }

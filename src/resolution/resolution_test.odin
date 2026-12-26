@@ -67,3 +67,39 @@ test_resolution_scaler_extent :: proc(t: ^testing.T) {
 	width, height = extent(&s, 101, 77, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{86, 66})
 }
+
+@(test)
+test_resolution_scaler_decides_once_per_window :: proc(t: ^testing.T) {
+	s := init(60, true)
+	for _ in 0 ..< WINDOW - 1 {
+		record(&s, 1000)
+	}
+	testing.expect_value(t, s.level, 0)
+	record(&s, 1000)
+	testing.expect_value(t, s.level, len(SCALES) - 1)
+}
+
+// A few slow frames do not lower the resolution.
+@(test)
+test_resolution_scaler_ignores_spikes :: proc(t: ^testing.T) {
+	s := init(60, true)
+	for i in 0 ..< WINDOW {
+		record(&s, 1000 if i < WINDOW / 2 - 1 else 1)
+	}
+	testing.expect_value(t, s.level, 0)
+}
+
+@(test)
+test_resolution_budget_is_capped_at_the_highest_frame_rate :: proc(t: ^testing.T) {
+	testing.expect_value(t, init(240, true).budget_ms, init(MAX_FPS, true).budget_ms)
+	testing.expect_value(t, init(0, true).budget_ms, init(MAX_FPS, true).budget_ms)
+	testing.expect_value(t, init(MAX_FPS / 2, true).budget_ms, 2 * init(0, true).budget_ms)
+}
+
+@(test)
+test_resolution_extent_has_a_floor :: proc(t: ^testing.T) {
+	s := init(60, true)
+	s.level = len(SCALES) - 1
+	width, height := extent(&s, 40, 30, false)
+	testing.expect_value(t, [2]int{width, height}, [2]int{32, 24})
+}

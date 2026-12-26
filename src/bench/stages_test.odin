@@ -3,56 +3,55 @@ package main
 import "core:slice"
 import "core:testing"
 
-// Fixed dims keep the run instant; the bench itself covers large viewports.
-STAGE_TEST_WIDTH :: 64
+// Small dims keep the run instant; the bench itself covers large viewports.
+@(private = "file")
+WIDTH :: 64
 
-STAGE_TEST_HEIGHT :: 48
+@(private = "file")
+HEIGHT :: 48
 
+// The stages are only comparable if they all visit the same pixels.
 @(test)
-test_stage_triangle_setup :: proc(t: ^testing.T) {
-	tri, ok := make_raster_stage_triangle(STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT)
+test_stages_agree_on_coverage :: proc(t: ^testing.T) {
+	tri, ok := make_raster_stage_triangle(WIDTH, HEIGHT)
 	testing.expect(t, ok, "stage triangle must set up")
-	testing.expect_value(t, tri.z_ndc, [3]f32{1, 1, 1})
+
+	// Reversed Z: a cleared buffer passes and the depth written marks coverage.
+	depth := make([]f32, WIDTH * HEIGHT, context.temp_allocator)
+	counters: Raster_Stage_Counters
+	raster_stage_render(tri, WIDTH, HEIGHT, depth, .No_Op, &counters)
+	testing.expect_value(t, counters, Raster_Stage_Counters{})
+	written := u64(slice.count(depth, 1))
+
+	raster_stage_render(tri, WIDTH, HEIGHT, nil, .Mask_Count, &counters)
+	raster_stage_render(tri, WIDTH, HEIGHT, nil, .Quad_Count, &counters)
+	// Half of the 62x46 box the right triangle spans, give or take its edges.
+	testing.expectf(t, written > 1350 && written < 1500, "%d pixels", written)
+	testing.expect_value(t, counters.mask_visits, written)
+	testing.expectf(
+		t,
+		counters.quads * 4 >= written && counters.quads * 2 < written,
+		"%d quads",
+		counters.quads,
+	)
+
+	// Counters accumulate across calls.
+	once := counters
+	raster_stage_render(tri, WIDTH, HEIGHT, nil, .Mask_Count, &counters)
+	raster_stage_render(tri, WIDTH, HEIGHT, nil, .Quad_Count, &counters)
+	testing.expect_value(t, counters.mask_visits, 2 * once.mask_visits)
+	testing.expect_value(t, counters.quads, 2 * once.quads)
 }
 
 @(test)
-test_stage_counters_cover_and_repeat :: proc(t: ^testing.T) {
-	tri, ok := make_raster_stage_triangle(STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT)
+test_stage_occluded_triangle_is_rejected :: proc(t: ^testing.T) {
+	tri, ok := make_raster_stage_triangle(WIDTH, HEIGHT)
 	testing.expect(t, ok, "stage triangle must set up")
 
+	depth := make([]f32, WIDTH * HEIGHT, context.temp_allocator)
+	slice.fill(depth, 2)
 	counters: Raster_Stage_Counters
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, nil, .Mask_Count, &counters)
-	testing.expect(t, counters.mask_visits > 0, "mask stage must visit lanes")
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, nil, .Quad_Count, &counters)
-	testing.expect(t, counters.quads > 0, "count stage must see quads")
-
-	// Deterministic: a second identical run accumulates the same deltas.
-	second: Raster_Stage_Counters
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, nil, .Mask_Count, &second)
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, nil, .Quad_Count, &second)
-	testing.expect_value(t, second, counters)
-}
-
-@(test)
-test_stage_reject_writes_nothing :: proc(t: ^testing.T) {
-	tri, ok := make_raster_stage_triangle(STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT)
-	testing.expect(t, ok, "stage triangle must set up")
-
-	depth := make([]f32, STAGE_TEST_WIDTH * STAGE_TEST_HEIGHT, context.temp_allocator)
-	slice.fill(depth, 1.0)
-	counters: Raster_Stage_Counters
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, depth, .No_Op, &counters)
-	for value in depth {
-		testing.expect_value(t, value, f32(1.0))
-	}
-
-	slice.fill(depth, 0.0)
-	raster_stage_render(tri, STAGE_TEST_WIDTH, STAGE_TEST_HEIGHT, depth, .No_Op, &counters)
-	writes := 0
-	for value in depth {
-		if value > 0.0 {
-			writes += 1
-		}
-	}
-	testing.expect(t, writes > 0, "pass stage must write depth")
+	raster_stage_render(tri, WIDTH, HEIGHT, depth, .Mask_Count, &counters)
+	testing.expect_value(t, counters.mask_visits, u64(0))
+	testing.expect_value(t, slice.count(depth, 2), len(depth))
 }

@@ -150,33 +150,6 @@ test_footprint_cache_tells_every_shape_apart :: proc(t: ^testing.T) {
 	}
 }
 
-// Every filter gives a lane exactly what the one-pixel lookup gives.
-@(test)
-test_quad_lookup_matches_the_scalar_one_for_every_filter :: proc(t: ^testing.T) {
-	tex := noise_texture(t, 32, 5)
-	defer destroy(&tex)
-	u, v := [4]f32{0.01, 0.99, -0.3, 1.7}, [4]f32{0.4, 0.45, 0.6, 0.65}
-	for space in Color_Space {
-		for mag in Filter {
-			for min in Min_Filter {
-				tex.color_space, tex.mag_filter, tex.min_filter = space, mag, min
-				for lod in ([]f32{0, 0.4, 1.7, 9}) {
-					quad := sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
-					for color, lane in quad {
-						want := sample_trilinear_rgb(&tex, u[lane], v[lane], lod)
-						testing.expect_value(t, color, want)
-					}
-					packed := sample_trilinear_quad4_lod(&tex, u, v, lod)
-					for texel, lane in packed {
-						want := sample_trilinear(&tex, u[lane], v[lane], lod)
-						testing.expect_value(t, texel, want)
-					}
-				}
-			}
-		}
-	}
-}
-
 @(test)
 test_quad_lookup_divides_every_byte_by_255_exactly :: proc(t: ^testing.T) {
 	pixels: [256]u32

@@ -21,6 +21,11 @@ component_size :: proc(component_type: int) -> (int, bool) {
 	return 0, false
 }
 
+// Most elements an accessor without a buffer view, all zeros and sparse
+// overrides, may declare.
+@(private = "file")
+MAX_UNBACKED_COUNT :: 1 << 24
+
 @(private = "file")
 component_count :: proc(type_name: string) -> (int, asset.Error) {
 	switch type_name {
@@ -71,6 +76,10 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	info.count = count
 	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
+		// No bytes back these elements, so nothing else bounds their number.
+		if count > MAX_UNBACKED_COUNT {
+			return {}, .UnsupportedGltf
+		}
 		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
 			return {}, .MalformedGltf
 		}
@@ -180,13 +189,20 @@ accessor_f32 :: proc(
 	}
 
 	packed := info.component_size * info.components
+	// Checked before anything is sized by a count the file claims.
+	if info.buffer_index >= 0 &&
+	   !accessor_in_bounds(
+			   doc.buffers[info.buffer_index].data,
+			   info.offset,
+			   info.count,
+			   info.stride,
+			   packed,
+		   ) {
+		return nil, 0, 0, .MalformedGltf
+	}
 	values = make([]f32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
-			delete(values, doc.allocator)
-			return nil, 0, 0, .MalformedGltf
-		}
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
@@ -244,13 +260,19 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 		return nil, .MalformedGltf
 	}
 
+	if info.buffer_index >= 0 &&
+	   !accessor_in_bounds(
+			   doc.buffers[info.buffer_index].data,
+			   info.offset,
+			   info.count,
+			   info.stride,
+			   info.component_size,
+		   ) {
+		return nil, .MalformedGltf
+	}
 	values = make([]u32, info.count, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, info.component_size) {
-			delete(values, doc.allocator)
-			return nil, .MalformedGltf
-		}
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + info.component_size > len(buffer) {
@@ -312,13 +334,19 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 	}
 
 	packed := info.component_size * info.components
+	if info.buffer_index >= 0 &&
+	   !accessor_in_bounds(
+			   doc.buffers[info.buffer_index].data,
+			   info.offset,
+			   info.count,
+			   info.stride,
+			   packed,
+		   ) {
+		return nil, 0, .MalformedGltf
+	}
 	values = make([]u32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
-		if !accessor_in_bounds(buffer, info.offset, info.count, info.stride, packed) {
-			delete(values, doc.allocator)
-			return nil, 0, .MalformedGltf
-		}
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
@@ -389,6 +417,9 @@ accessor_mat4s :: proc(
 	if view_index < 0 {
 		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
 			return nil, 0, .MalformedGltf
+		}
+		if count_value > MAX_UNBACKED_COUNT {
+			return nil, 0, .UnsupportedGltf
 		}
 
 		values = make([]vmath.Mat4, count_value, doc.allocator)

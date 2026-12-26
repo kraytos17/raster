@@ -2,87 +2,101 @@ package gltf
 
 import "core:fmt"
 import "core:slice"
-import "core:strings"
 import "core:testing"
-import "src:asset"
 import "src:mesh"
 
-// Four positions drawn by the primitives of one mesh, all with one material.
+// Four corner positions drawn by the primitives of one mesh, all with one
+// material. Accessor 1 lists the corners in the order 3, 0, 1, 2.
 @(private = "file")
-load_primitives :: proc(primitives: string) -> ([dynamic]Submesh, asset.Error) {
-	bin := make([]byte, 48)
-	defer delete(bin)
-	positions := [4][3]f32{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}
-	copy(bin, slice.to_bytes(positions[:]))
-	json_text := fmt.aprintf(
-		`{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],` +
-		`"meshes":[{{"primitives":[%s]}}],"materials":[{{}}],` +
-		`"accessors":[{{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",` +
-		`"min":[-1,-1,0],"max":[1,1,0]}}],` +
-		`"bufferViews":[{{"buffer":0,"byteLength":48}}],"buffers":[{{"byteLength":48}}]}}`,
-		primitives,
+corners_glb :: proc(primitives: string) -> []u8 {
+	f := fixture()
+	add_accessor(&f, []f32{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, "VEC3")
+	add_accessor(&f, []u16{3, 0, 1, 2}, "SCALAR")
+	add_accessor(&f, []u16{0, 1}, "SCALAR")
+	return scene_glb(
+		&f,
+		`{"mesh":0}`,
+		cat(`{"primitives":[`, primitives, `]}`),
+		`,"materials":[{}]`,
 	)
-	defer delete(json_text)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-	return parse(glb, ".")
 }
 
+// Every mode becomes a triangle list; points and lines as degenerate triangles.
 @(test)
-test_gltf_point_and_line_modes :: proc(t: ^testing.T) {
+test_primitive_modes_become_triangle_lists :: proc(t: ^testing.T) {
 	Case :: struct {
 		mode:     int,
 		topology: mesh.Topology,
 		indices:  []u32,
+		indexed:  []u32,
 	}
 	cases := []Case {
-		{0, .Points, {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3}},
-		{1, .Lines, {0, 1, 1, 2, 3, 3}},
-		{2, .Lines, {0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 0, 0}},
-		{3, .Lines, {0, 1, 1, 1, 2, 2, 2, 3, 3}},
+		{0, .Points, {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3}, {3, 3, 3, 0, 0, 0, 1, 1, 1, 2, 2, 2}},
+		{1, .Lines, {0, 1, 1, 2, 3, 3}, {3, 0, 0, 1, 2, 2}},
+		{2, .Lines, {0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 0, 0}, {3, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3}},
+		{3, .Lines, {0, 1, 1, 1, 2, 2, 2, 3, 3}, {3, 0, 0, 0, 1, 1, 1, 2, 2}},
+		// Odd strip triangles swap their first two vertices to keep the winding.
+		{5, .Triangles, {0, 1, 2, 2, 1, 3}, {3, 0, 1, 1, 0, 2}},
+		{6, .Triangles, {0, 1, 2, 0, 2, 3}, {3, 0, 1, 3, 1, 2}},
 	}
 	for c in cases {
-		buffer: [128]byte
-		primitive := fmt.bprintf(
-			buffer[:],
-			`{{"attributes":{{"POSITION":0}},"material":0,"mode":%d}}`,
-			c.mode,
-		)
-		submeshes, err := load_primitives(primitive)
-		testing.expect_value(t, err, asset.Error.None)
-		defer destroy(&submeshes)
-		testing.expect_value(t, len(submeshes), 1)
-		if len(submeshes) != 1 {
-			continue
+		for indexed in ([]bool{false, true}) {
+			want := c.indexed if indexed else c.indices
+			primitive := fmt.tprintf(
+				`{{"attributes":{{"POSITION":0}},"material":0,"mode":%d%s}}`,
+				c.mode,
+				`,"indices":1` if indexed else "",
+			)
+			submeshes, ok := load_ok(t, corners_glb(primitive))
+			if !ok {
+				continue
+			}
+			defer destroy(&submeshes)
+			testing.expect_value(t, submeshes[0].mesh.topology, c.topology)
+			got := submeshes[0].mesh.indices[:]
+			testing.expectf(
+				t,
+				slice.equal(got, want),
+				"mode %d indexed %v: %v",
+				c.mode,
+				indexed,
+				got,
+			)
+			// Lines and points without normals are unlit.
+			testing.expect_value(t, submeshes[0].material.factors.unlit, c.topology != .Triangles)
 		}
-		testing.expect_value(t, submeshes[0].mesh.topology, c.topology)
-		testing.expectf(
-			t,
-			slice.equal(submeshes[0].mesh.indices[:], c.indices),
-			"mode %d: %v",
-			c.mode,
-			submeshes[0].mesh.indices,
-		)
-		testing.expect(t, submeshes[0].material.factors.unlit, "no normals: unlit")
 	}
 }
 
 @(test)
-test_gltf_lines_do_not_share_a_submesh_with_triangles :: proc(t: ^testing.T) {
-	primitives := strings.concatenate(
-		{
-			`{"attributes":{"POSITION":0},"material":0},`,
-			`{"attributes":{"POSITION":0},"material":0,"mode":3}`,
-		},
+test_primitives_too_short_to_draw_are_empty :: proc(t: ^testing.T) {
+	for mode in ([]int{1, 2, 3, 5, 6}) {
+		// Two indices for the triangle modes, one for lines.
+		f := fixture()
+		add_accessor(&f, []f32{0, 0, 0, 1, 0, 0}, "VEC3")
+		add_accessor(&f, []u16{0, 1}, "SCALAR")
+		add_accessor(&f, []u16{0}, "SCALAR")
+		primitive := fmt.tprintf(
+			`{{"primitives":[{{"attributes":{{"POSITION":0}},"mode":%d,"indices":%d}}]}}`,
+			mode,
+			1 if mode >= 5 else 2,
+		)
+		glb := scene_glb(&f, `{"mesh":0}`, primitive)
+		expect_rejected(t, glb, .EmptyMesh, fmt.tprintf("mode %d", mode))
+	}
+}
+
+@(test)
+test_lines_do_not_share_a_submesh_with_triangles :: proc(t: ^testing.T) {
+	glb := corners_glb(
+		`{"attributes":{"POSITION":0},"material":0,"mode":5},` +
+		`{"attributes":{"POSITION":0},"material":0,"mode":3}`,
 	)
-	defer delete(primitives)
-	submeshes, err := load_primitives(primitives)
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 2)
-	if len(submeshes) != 2 {
+	submeshes, ok := load_ok(t, glb, 2)
+	if !ok {
 		return
 	}
+	defer destroy(&submeshes)
 	testing.expect_value(t, submeshes[0].mesh.topology, mesh.Topology.Triangles)
 	testing.expect(t, !submeshes[0].material.factors.unlit, "triangles stay lit")
 	testing.expect_value(t, submeshes[1].mesh.topology, mesh.Topology.Lines)

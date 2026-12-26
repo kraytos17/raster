@@ -11,7 +11,7 @@ feed_text :: proc(parser: ^Parser, text: string, keys: ^[dynamic]Key) {
 
 @(private = "file")
 expect_keys :: proc(t: ^testing.T, keys: [dynamic]Key, want: []Key, label: string) {
-	testing.expect(t, slice.equal(keys[:], want), label)
+	testing.expectf(t, slice.equal(keys[:], want), "%s: got %v, want %v", label, keys[:], want)
 }
 
 @(test)
@@ -109,4 +109,100 @@ test_input_malformed_and_runaway_sequences_resync :: proc(t: ^testing.T) {
 	feed_text(&parser, runaway, &keys)
 	testing.expect_value(t, len(keys), 0)
 	testing.expect_value(t, parser.length, 0)
+	feed_text(&parser, "w", &keys)
+	expect_keys(t, keys, {.Forward}, "keys decode again after a runaway")
+}
+
+// A read can end anywhere inside a sequence; the next one completes it.
+@(test)
+test_input_sequences_decode_however_reads_split_them :: proc(t: ^testing.T) {
+	Case :: struct {
+		text: string,
+		want: []Key,
+	}
+	cases := []Case {
+		{"\x1b[A", {.Forward}},
+		{"\x1bOD", {.Left}},
+		{"\x1b[<65;120;40M", {.Wheel_Back}},
+		{"\x1b[1;5B", {.Back}},
+	}
+	for c in cases {
+		for split in 1 ..< len(c.text) {
+			parser: Parser
+			keys := make([dynamic]Key)
+			defer delete(keys)
+
+			start := time.tick_now()
+			feed_text(&parser, c.text[:split], &keys)
+			testing.expectf(t, len(keys) == 0, "%q: early key at %d", c.text, split)
+			// Only a lone ESC may time out; a longer prefix keeps waiting.
+			if split > 1 {
+				tick(&parser, &keys, start)
+				tick(&parser, &keys, time.tick_add(start, time.Second))
+			}
+			feed_text(&parser, c.text[split:], &keys)
+			testing.expectf(
+				t,
+				slice.equal(keys[:], c.want),
+				"%q split at %d: %v",
+				c.text,
+				split,
+				keys[:],
+			)
+			testing.expect_value(t, parser.length, 0)
+		}
+	}
+}
+
+@(test)
+test_input_escape_followed_by_a_key_is_that_key :: proc(t: ^testing.T) {
+	parser: Parser
+	keys := make([dynamic]Key)
+	defer delete(keys)
+
+	// Alt-w arrives as ESC w.
+	feed_text(&parser, "\x1bw", &keys)
+	tick(&parser, &keys, time.tick_now())
+	expect_keys(t, keys, {.Forward}, "Alt-key")
+	testing.expect_value(t, parser.length, 0)
+}
+
+@(test)
+test_input_escape_timeout_restarts_after_new_bytes :: proc(t: ^testing.T) {
+	parser: Parser
+	keys := make([dynamic]Key)
+	defer delete(keys)
+
+	start := time.tick_now()
+	feed_text(&parser, "\x1b", &keys)
+	tick(&parser, &keys, start)
+	feed_text(&parser, "[A\x1b", &keys)
+	clear(&keys)
+
+	// The second ESC is new: the first one's age does not count.
+	later := time.tick_add(start, time.Second)
+	tick(&parser, &keys, later)
+	testing.expect_value(t, len(keys), 0)
+	tick(&parser, &keys, time.tick_add(later, ESCAPE_TIMEOUT))
+	expect_keys(t, keys, {.Quit}, "second ESC")
+}
+
+@(test)
+test_input_upper_case_tab_and_modified_wheel :: proc(t: ^testing.T) {
+	parser: Parser
+	keys := make([dynamic]Key)
+	defer delete(keys)
+
+	feed_text(&parser, "WASDEQG\t", &keys)
+	expect_keys(
+		t,
+		keys,
+		{.Forward, .Left, .Back, .Right, .Rise, .Fall, .Toggle_Glyphs, .Next_Animation},
+		"caps lock and tab",
+	)
+	clear(&keys)
+
+	// Modifier bits add to the wheel's button number.
+	feed_text(&parser, "\x1b[<68;1;1M\x1b[<81;1;1M", &keys)
+	expect_keys(t, keys, {.Wheel_Forward, .Wheel_Back}, "shift and control wheel")
 }

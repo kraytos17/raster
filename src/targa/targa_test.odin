@@ -1,98 +1,148 @@
 package targa
 
+import "core:os"
+import "core:path/filepath"
 import "core:testing"
 import "src:asset"
 
-// Mirrors "TGA loader converts BGR and normalizes bottom-left origin".
+// Rows and columns are stored from whichever corner the descriptor names; the
+// image always comes out top-left first, from B,G,R bytes.
 @(test)
-test_tga_bottom_left_origin :: proc(t: ^testing.T) {
-	// Source rows in bottom-left-origin order: red, green, blue, white.
+test_parse_normalizes_every_origin :: proc(t: ^testing.T) {
+	R, G, B, W := u32(0xFFFF0000), u32(0xFF00FF00), u32(0xFF0000FF), u32(0xFFFFFFFF)
+	// File order: red, green, blue, white.
 	bgr := [4][3]byte{{0, 0, 255}, {0, 255, 0}, {255, 0, 0}, {255, 255, 255}}
-	data := make_tga_2x2(0, bgr)
-	defer delete(data)
-	image, err := parse(data)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, image.width, 2)
-	testing.expect_value(t, image.height, 2)
-	defer delete(image.pixels)
-	testing.expect_value(t, image.pixels[1 * 2 + 0], u32(0xFFFF0000))
-	testing.expect_value(t, image.pixels[1 * 2 + 1], u32(0xFF00FF00))
-	testing.expect_value(t, image.pixels[0 * 2 + 0], u32(0xFF0000FF))
-	testing.expect_value(t, image.pixels[0 * 2 + 1], u32(0xFFFFFFFF))
-}
-
-// Mirrors "TGA loader normalizes top-right origin and rejects malformed payload".
-@(test)
-test_tga_top_right_origin_and_rejects :: proc(t: ^testing.T) {
-	bgr := [4][3]byte{{0, 0, 255}, {0, 255, 0}, {255, 0, 0}, {255, 255, 255}}
-	data := make_tga_2x2(0x30, bgr) // top + right origin
-	defer delete(data)
-	image, err := parse(data)
-	testing.expect_value(t, err, asset.Error.None)
-	defer delete(image.pixels)
-	testing.expect_value(t, image.pixels[0 * 2 + 0], u32(0xFF00FF00))
-	testing.expect_value(t, image.pixels[0 * 2 + 1], u32(0xFFFF0000))
-	testing.expect_value(t, image.pixels[1 * 2 + 0], u32(0xFFFFFFFF))
-	testing.expect_value(t, image.pixels[1 * 2 + 1], u32(0xFF0000FF))
-
-	_, err = parse(data[:20])
-	testing.expect_value(t, err, asset.Error.MalformedImage)
-
-	unsupported := make([]byte, len(data))
-	defer delete(unsupported)
-	copy(unsupported, data)
-	unsupported[2] = 10 // RLE true-color is intentionally unsupported.
-	_, err = parse(unsupported)
-	testing.expect_value(t, err, asset.Error.UnsupportedFormat)
-}
-
-@(test)
-test_tga_writer_round_trips_exactly :: proc(t: ^testing.T) {
-	pixels := []u32{0x00123456, 0xFF000000, 0xFF00FF00, 0x800000FF, 0xFFFFFFFF, 0xFFFF0000}
-	image := Image {
-		width  = 3,
-		height = 2,
-		pixels = pixels,
+	cases := []struct {
+		descriptor: byte,
+		want:       [4]u32,
+	} {
+		{0x00, {B, W, R, G}}, // bottom-left
+		{0x10, {W, B, G, R}}, // bottom-right
+		{0x20, {R, G, B, W}}, // top-left
+		{0x30, {G, R, W, B}}, // top-right
 	}
-	bytes, err := serialize(image)
+	for c in cases {
+		data := make_tga_2x2(c.descriptor, bgr)
+		defer delete(data)
+		image, err := parse(data)
+		testing.expect_value(t, err, asset.Error.None)
+		defer delete(image.pixels)
+		testing.expect_value(t, [2]int{image.width, image.height}, [2]int{2, 2})
+		for want, i in c.want {
+			got := image.pixels[i]
+			testing.expectf(t, got == want, "%02x pixel %d: %08x", c.descriptor, i, got)
+		}
+	}
+}
+
+@(test)
+test_parse_reads_alpha_after_the_image_id :: proc(t: ^testing.T) {
+	data: [18 + 3 + 4]byte
+	data[0] = 3 // id length
+	data[2], data[12], data[14], data[16] = 2, 1, 1, 32
+	data[18], data[19], data[20] = 'i', 'd', '!'
+	data[21], data[22], data[23], data[24] = 0x11, 0x22, 0x33, 0x44
+	image, err := parse(data[:])
 	testing.expect_value(t, err, asset.Error.None)
-	defer delete(bytes)
-	testing.expect_value(t, len(bytes), 18 + len(pixels) * 4)
-	reloaded, reload_err := parse(bytes)
-	testing.expect_value(t, reload_err, asset.Error.None)
+	defer delete(image.pixels)
+	testing.expect_value(t, len(image.pixels), 1)
+	testing.expect_value(t, image.pixels[0], u32(0x44332211))
+}
+
+@(test)
+test_parse_rejects_malformed_and_unsupported_files :: proc(t: ^testing.T) {
+	// A valid 30-byte file with one byte changed, cut to `length`.
+	cases := []struct {
+		name:   string,
+		offset: int,
+		value:  byte,
+		length: int,
+		want:   asset.Error,
+	} {
+		{"empty", 0, 0, 0, .MalformedImage},
+		{"short header", 0, 0, 17, .MalformedImage},
+		{"one byte short", 0, 0, 29, .MalformedImage},
+		{"id past the end", 0, 1, 30, .MalformedImage},
+		{"color map", 1, 1, 30, .UnsupportedFormat},
+		{"run length encoded", 2, 10, 30, .UnsupportedFormat},
+		{"zero width", 12, 0, 30, .UnsupportedFormat},
+		{"zero height", 14, 0, 30, .UnsupportedFormat},
+		{"16 bits", 16, 16, 30, .UnsupportedFormat},
+		{"larger than the file", 13, 0xFF, 30, .MalformedImage},
+	}
+	for c in cases {
+		data := make_tga_2x2(0, {})
+		defer delete(data)
+		data[c.offset] = c.value
+		image, err := parse(data[:c.length])
+		testing.expectf(t, err == c.want, "%s: %v, want %v", c.name, err, c.want)
+		testing.expectf(t, image.pixels == nil, "%s: pixels returned", c.name)
+		delete(image.pixels)
+	}
+}
+
+@(test)
+test_written_file_round_trips_exactly :: proc(t: ^testing.T) {
+	directory, dir_err := os.make_directory_temp("", "raster-targa-*", context.allocator)
+	testing.expect(t, dir_err == nil, "temp directory")
+	defer delete(directory)
+	defer os.remove_all(directory)
+	path, _ := filepath.join({directory, "image.tga"}, context.allocator)
+	defer delete(path)
+
+	// Width and height differ and one passes 255, so both header bytes count.
+	pixels := make([]u32, 300 * 2)
+	defer delete(pixels)
+	for &pixel, i in pixels {
+		pixel = u32(i) * 0x01030507
+	}
+	testing.expect_value(t, write(path, {300, 2, pixels}), asset.Error.None)
+	reloaded, err := load(path)
+	testing.expect_value(t, err, asset.Error.None)
 	defer delete(reloaded.pixels)
-	testing.expect_value(t, reloaded.width, image.width)
-	testing.expect_value(t, reloaded.height, image.height)
-	testing.expect(t, len(reloaded.pixels) == len(image.pixels), "pixel count")
-	for pixel, i in image.pixels {
-		testing.expect_value(t, reloaded.pixels[i], pixel)
+	testing.expect_value(t, [2]int{reloaded.width, reloaded.height}, [2]int{300, 2})
+	testing.expect_value(t, len(reloaded.pixels), len(pixels))
+	for pixel, i in reloaded.pixels {
+		testing.expect_value(t, pixel, pixels[i])
 	}
 
-	empty := Image{}
-	_, err = serialize(empty)
-	testing.expect_value(t, err, asset.Error.MalformedImage)
-
-	oversized := Image {
-		width  = 70000,
-		height = 2,
-	}
-	_, err = serialize(oversized)
-	testing.expect_value(t, err, asset.Error.MalformedImage)
+	absent, _ := filepath.join({directory, "absent.tga"}, context.allocator)
+	defer delete(absent)
+	_, missing := load(absent)
+	testing.expect_value(t, missing, asset.Error.FileNotFound)
+	testing.expect_value(t, write(directory, {300, 2, pixels}), asset.Error.FileWriteFailed)
 }
 
-@(private)
-make_tga_2x2 :: proc(descriptor: byte, bgr: [4][3]byte) -> (out: []byte) {
-	out = make([]byte, 18 + 2 * 2 * 3)
+@(test)
+test_serialize_rejects_sizes_the_header_cannot_hold :: proc(t: ^testing.T) {
+	pixels := make([]u32, 0x10000)
+	defer delete(pixels)
+	cases := []Image {
+		{},
+		{0, 1, nil},
+		{1, 0, nil},
+		{-1, -1, pixels[:1]},
+		{0x10000, 1, pixels},
+		{1, 0x10000, pixels},
+		{2, 2, pixels[:3]},
+	}
+	for image in cases {
+		bytes, err := serialize(image)
+		testing.expectf(t, err == .MalformedImage, "%dx%d: %v", image.width, image.height, err)
+		delete(bytes)
+	}
+}
+
+@(private = "file")
+make_tga_2x2 :: proc(descriptor: byte, bgr: [4][3]byte) -> []byte {
+	out := make([]byte, 18 + 2 * 2 * 3)
 	out[2] = 2 // uncompressed true-color
-	out[12] = 2 // width = 2, little-endian
-	out[14] = 2 // height = 2, little-endian
+	out[12] = 2 // width, little-endian
+	out[14] = 2 // height, little-endian
 	out[16] = 24
 	out[17] = descriptor
-	for pixel in 0 ..< 4 {
-		offset := 18 + pixel * 3
-		out[offset] = bgr[pixel][0]
-		out[offset + 1] = bgr[pixel][1]
-		out[offset + 2] = bgr[pixel][2]
+	for pixel, i in bgr {
+		out[18 + i * 3], out[19 + i * 3], out[20 + i * 3] = pixel[0], pixel[1], pixel[2]
 	}
 	return out
 }

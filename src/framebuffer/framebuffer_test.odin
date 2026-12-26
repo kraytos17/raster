@@ -6,12 +6,68 @@ import "core:testing"
 import colors "src:color"
 
 @(test)
-test_storage_is_cache_line_aligned :: proc(t: ^testing.T) {
-	fb, err := init(16, 8)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&fb)
-	testing.expect(t, uintptr(raw_data(fb.color)) % CACHE_LINE_SIZE == 0, "color aligned")
-	testing.expect(t, uintptr(raw_data(fb.depth)) % CACHE_LINE_SIZE == 0, "depth aligned")
+test_init_clears_to_opaque_black_and_zero_depth :: proc(t: ^testing.T) {
+	for use_hdr in ([2]bool{false, true}) {
+		fb, err := init_ex(5, 3, use_hdr)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&fb)
+		testing.expect_value(t, len(fb.color), 15)
+		testing.expect_value(t, len(fb.depth), 15)
+		testing.expect_value(t, len(fb.hdr), 45 if use_hdr else 0)
+		for color, i in fb.color {
+			testing.expect_value(t, color, u32(0xFF000000))
+			testing.expect_value(t, fb.depth[i], f32(0))
+		}
+		for value in fb.hdr {
+			testing.expect_value(t, value, f32(0))
+		}
+	}
+}
+
+@(test)
+test_init_rejects_bad_dimensions :: proc(t: ^testing.T) {
+	cases := []struct {
+		width, height: int,
+		use_hdr:       bool,
+		want:          Error,
+	} {
+		{0, 8, false, .Invalid_Dimensions},
+		{8, 0, false, .Invalid_Dimensions},
+		{-1, 8, false, .Invalid_Dimensions},
+		{8, -1, false, .Invalid_Dimensions},
+		{max(int), 2, false, .Invalid_Dimensions},
+		{max(int) / 2, 1, true, .Out_Of_Memory},
+	}
+	for c in cases {
+		fb, err := init_ex(c.width, c.height, c.use_hdr)
+		testing.expectf(t, err == c.want, "%dx%d: %v, want %v", c.width, c.height, err, c.want)
+		destroy(&fb)
+	}
+}
+
+// Storage stays cache-line aligned and cleared, keeps its HDR plane, and is
+// left alone by a zero or overflowing size.
+@(test)
+test_set_size_reallocates_cleared_aligned_planes :: proc(t: ^testing.T) {
+	for use_hdr in ([2]bool{false, true}) {
+		fb, err := init_ex(3, 2, use_hdr)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&fb)
+		fb.color[5] = 0xFF123456
+
+		testing.expect_value(t, set_size(&fb, 13, 7), Error.None)
+		testing.expect_value(t, set_size(&fb, 0, 9), Error.None)
+		testing.expect_value(t, set_size(&fb, 9, 0), Error.None)
+		testing.expect_value(t, set_size(&fb, max(int), 2), Error.Invalid_Dimensions)
+		testing.expect_value(t, [2]int{fb.width, fb.height}, [2]int{13, 7})
+		testing.expect_value(t, len(fb.color), 91)
+		testing.expect_value(t, len(fb.depth), 91)
+		testing.expect_value(t, len(fb.hdr), 273 if use_hdr else 0)
+		testing.expect_value(t, fb.color[5], u32(0xFF000000))
+		testing.expect(t, uintptr(raw_data(fb.color)) % CACHE_LINE_SIZE == 0, "color aligned")
+		testing.expect(t, uintptr(raw_data(fb.depth)) % CACHE_LINE_SIZE == 0, "depth aligned")
+		testing.expect(t, uintptr(raw_data(fb.hdr)) % CACHE_LINE_SIZE == 0, "hdr aligned")
+	}
 }
 
 @(test)
@@ -35,66 +91,36 @@ test_framebuffer_view_writes_only_its_pixels :: proc(t: ^testing.T) {
 	}
 }
 
-@(test)
-test_views_are_row_major :: proc(t: ^testing.T) {
-	fb, err := init(3, 2)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&fb)
-	testing.expect_value(t, len(fb.color), 6)
-	testing.expect_value(t, len(fb.depth), 6)
-
-	fb.color[1 * 3 + 2] = 0xFF123456
-	fb.depth[1 * 3 + 2] = 0.25
-	testing.expect_value(t, fb.color[1 * 3 + 2], u32(0xFF123456))
-	testing.expect_value(t, fb.depth[1 * 3 + 2], f32(0.25))
-	// Untouched texels keep clear values.
-	testing.expect_value(t, fb.color[0], u32(0xFF000000))
-	testing.expect_value(t, fb.depth[0], f32(0))
-}
-
-@(test)
-test_resize_is_safe_and_realigns :: proc(t: ^testing.T) {
-	fb, err := init(3, 2)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&fb)
-	fb.color[1 * 3 + 2] = 0xFF123456
-
-	testing.expect_value(t, set_size(&fb, 13, 7), Error.None)
-	testing.expect_value(t, fb.width, 13)
-	testing.expect_value(t, fb.height, 7)
-	testing.expect_value(t, len(fb.color), 91)
-	testing.expect_value(t, len(fb.depth), 91)
-	testing.expect(t, uintptr(raw_data(fb.color)) % CACHE_LINE_SIZE == 0, "color realigned")
-	testing.expect(t, uintptr(raw_data(fb.depth)) % CACHE_LINE_SIZE == 0, "depth realigned")
-	testing.expect_value(t, fb.color[6 * 13 + 12], u32(0xFF000000))
-	testing.expect_value(t, fb.depth[6 * 13 + 12], f32(0))
-
-	// Zero extents keep the existing storage.
-	testing.expect_value(t, set_size(&fb, 0, 0), Error.None)
-	testing.expect_value(t, fb.width, 13)
-	testing.expect_value(t, fb.height, 7)
-}
-
-@(test)
-test_rejects_zero_dimensions :: proc(t: ^testing.T) {
-	_, err := init(0, 8)
-	testing.expect_value(t, err, Error.Invalid_Dimensions)
-	_, err = init(8, 0)
-	testing.expect_value(t, err, Error.Invalid_Dimensions)
-}
-
+// A tile is clipped to the frame, and one outside it changes nothing. With an HDR
+// plane the clear colour lands there, in linear light, and `color` is left alone.
 @(test)
 test_clear_tile_clears_only_its_tile :: proc(t: ^testing.T) {
-	fb, err := init(18, 17)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&fb)
-	clear_tile(&fb, 1, 1, 0xFFAABBCC, 0.75)
+	CLEAR :: u32(0xFFAABBCC)
+	tiles := [][2]int{{0, 0}, {1, 1}, {1, 0}, {2, 0}, {0, 2}, {5, 5}}
+	linear := [3]f32 {
+		colors.byte_to_linear(0xAA),
+		colors.byte_to_linear(0xBB),
+		colors.byte_to_linear(0xCC),
+	}
+	for use_hdr in ([2]bool{false, true}) {
+		for tile in tiles {
+			fb, err := init_ex(18, 17, use_hdr)
+			testing.expect_value(t, err, Error.None)
+			defer destroy(&fb)
+			clear_tile(&fb, tile.x, tile.y, CLEAR, 0.75)
 
-	testing.expect_value(t, fb.color[16 * 18 + 16], u32(0xFFAABBCC))
-	testing.expect_value(t, fb.depth[16 * 18 + 16], f32(0.75))
-	testing.expect_value(t, fb.color[15 * 18 + 15], u32(0xFF000000))
-	testing.expect_value(t, fb.depth[15 * 18 + 15], f32(0))
-	testing.expect_value(t, fb.color[0], u32(0xFF000000))
+			for depth, i in fb.depth {
+				inside := i % 18 / TILE_SIZE == tile.x && i / 18 / TILE_SIZE == tile.y
+				want_color := CLEAR if inside && !use_hdr else 0xFF000000
+				ok := depth == (0.75 if inside else 0) && fb.color[i] == want_color
+				if use_hdr {
+					got := [3]f32{fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2]}
+					ok &&= got == (linear if inside else [3]f32{})
+				}
+				testing.expectf(t, ok, "hdr %v tile %v pixel %d", use_hdr, tile, i)
+			}
+		}
+	}
 }
 
 @(test)
@@ -124,66 +150,47 @@ test_tile_is_clear_detects_any_change :: proc(t: ^testing.T) {
 	testing.expect(t, !tile_is_clear(&plain, 0, 0, CLEAR), "no HDR plane")
 }
 
+// Display bytes of the filmic curve: NaN, infinities and negatives are black,
+// huge values white, and each channel keeps its place.
 @(test)
-test_clear_tile_ignores_outside_extent :: proc(t: ^testing.T) {
-	fb, err := init(18, 17)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&fb)
-	fb.color[16 * 18 + 16] = 0xFFAABBCC
-	fb.depth[16 * 18 + 16] = 0.5
-
-	clear_tile(&fb, 2, 1, 0xFF010203, 0.25)
-	testing.expect_value(t, fb.color[16 * 18 + 16], u32(0xFFAABBCC))
-	testing.expect_value(t, fb.depth[16 * 18 + 16], f32(0.5))
-}
-
-@(test)
-test_framebuffer_hdr_plane_lifecycle :: proc(t: ^testing.T) {
-	hdr_fb, hdr_err := init_ex(4, 1, true)
-	testing.expect_value(t, hdr_err, Error.None)
-	defer destroy(&hdr_fb)
-	testing.expect(t, hdr_fb.hdr != nil, "hdr plane allocated")
-	testing.expect_value(t, len(hdr_fb.hdr), 12)
-	for value in hdr_fb.hdr {
-		testing.expect_value(t, value, f32(0))
+test_tonemap_pinned_values :: proc(t: ^testing.T) {
+	nan, inf := cm.nan_f32(), cm.inf_f32(1)
+	cases := []struct {
+		hdr:  [3]f32,
+		want: u32,
+	} {
+		{{0, 0, 0}, 0xFF000000},
+		{{1, 1, 1}, 0xFFE8E8E8},
+		{{-1, 2, 100}, 0xFF00F5FF},
+		{{nan, 0.5, 0.25}, 0xFF00CEA5},
+		{{inf, -inf, 1e30}, 0xFF0000FF},
 	}
-
-	testing.expect_value(t, set_size(&hdr_fb, 2, 2), Error.None)
-	testing.expect(t, hdr_fb.hdr != nil, "hdr plane survives resize")
-	testing.expect_value(t, len(hdr_fb.hdr), 12)
-
-	plain_fb, plain_err := init(4, 1)
-	testing.expect_value(t, plain_err, Error.None)
-	defer destroy(&plain_fb)
-	testing.expect(t, plain_fb.hdr == nil, "plain framebuffer has no hdr plane")
+	// Once through the scalar path, once through the eight-pixel one.
+	for width in ([2]int{1, 8}) {
+		fb, err := init_ex(width, 1, true)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&fb)
+		for c in cases {
+			value := c.hdr
+			for i in 0 ..< width {
+				copy(fb.hdr[i * 3:][:3], value[:])
+			}
+			tonemap(&fb)
+			for color in fb.color {
+				testing.expectf(t, color == c.want, "%v: %08x, want %08x", c.hdr, color, c.want)
+			}
+		}
+	}
 }
 
 @(test)
-test_present_tonemap_aces_values :: proc(t: ^testing.T) {
-	fb, err := init_ex(4, 1, true)
+test_tonemap_without_hdr_keeps_the_colour_plane :: proc(t: ^testing.T) {
+	fb, err := init(9, 1)
 	testing.expect_value(t, err, Error.None)
 	defer destroy(&fb)
-	copy(fb.hdr, []f32{0, 0, 0, 1, 1, 1, -1, 2, 100, cm.sqrt(f32(-1)), 0.5, 0.25})
+	fb.color[8] = 0xFF123456
 	tonemap(&fb)
-
-	testing.expect_value(t, fb.color[0], u32(0xFF000000))
-
-	aces :: proc(x: f32) -> f32 {
-		return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
-	}
-	expected_one := colors.pack(
-		{
-			colors.from_linear(aces(1)) * 255,
-			colors.from_linear(aces(1)) * 255,
-			colors.from_linear(aces(1)) * 255,
-			255,
-		},
-	)
-	testing.expect_value(t, fb.color[1], expected_one)
-	testing.expect_value(t, (fb.color[2] >> 16) & 0xFF, u32(0))
-	testing.expect_value(t, fb.color[2] & 0xFF, u32(255))
-	testing.expect_value(t, (fb.color[3] >> 16) & 0xFF, u32(0))
-	testing.expect(t, fb.color[1] != fb.color[2], "tonemap distinguishes values")
+	testing.expect_value(t, fb.color[8], u32(0xFF123456))
 }
 
 // Blocks repeated from the previous one are copied; the result must still equal
@@ -205,37 +212,8 @@ test_present_tonemap_repeated_blocks_match_single_pixels :: proc(t: ^testing.T) 
 	// values sit in two identical neighbouring blocks.
 	fb.hdr[19 * 3 + 2] = 0.1
 	for i in ([]int{48, 56}) {
-		fb.hdr[i * 3] = cm.sqrt(f32(-1))
+		fb.hdr[i * 3] = cm.nan_f32()
 		fb.hdr[i * 3 + 1] = cm.inf_f32(1)
-	}
-	tonemap(&fb)
-
-	differing := 0
-	for color, i in fb.color {
-		copy(single.hdr, fb.hdr[i * 3:][:3])
-		tonemap(&single)
-		if color != single.color[0] {
-			differing += 1
-		}
-	}
-	testing.expect_value(t, differing, 0)
-	testing.expect(t, fb.color[19] != fb.color[18], "the changed pixel is visible")
-}
-
-// Every pixel of an eight-pixel block keeps its own channels.
-@(test)
-test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
-	state := rand.create(7)
-	context.random_generator = rand.default_random_generator(&state)
-	fb, err := init_ex(512, 1, true)
-	single, single_err := init_ex(1, 1, true)
-	testing.expect_value(t, err, Error.None)
-	testing.expect_value(t, single_err, Error.None)
-	defer destroy(&fb)
-	defer destroy(&single)
-	for &value in fb.hdr {
-		// Below zero through well into the highlights, dense in the dark.
-		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
 	}
 	tonemap(&fb)
 
@@ -246,6 +224,49 @@ test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
 		differing += 1 if color != single.color[0] else 0
 	}
 	testing.expect_value(t, differing, 0)
+	testing.expect(t, fb.color[19] != fb.color[18], "the changed pixel is visible")
+}
+
+// Every pixel of an eight-pixel block keeps its own channels, whichever way the
+// rows are split between workers.
+@(test)
+test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
+	state := rand.create(7)
+	context.random_generator = rand.default_random_generator(&state)
+	fb, err := init_ex(171, 3, true)
+	single, single_err := init_ex(1, 1, true)
+	testing.expect_value(t, err, Error.None)
+	testing.expect_value(t, single_err, Error.None)
+	defer destroy(&fb)
+	defer destroy(&single)
+	for &value in fb.hdr {
+		// Below zero through well into the highlights, dense in the dark.
+		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
+	}
+	tonemap_rows(&fb, 1, 3)
+	for color in fb.color[:171] {
+		testing.expect_value(t, color, u32(0xFF000000))
+	}
+	tonemap_rows(&fb, 0, 1)
+
+	differing := 0
+	for color, i in fb.color {
+		copy(single.hdr, fb.hdr[i * 3:][:3])
+		tonemap(&single)
+		differing += 1 if color != single.color[0] else 0
+	}
+	testing.expect_value(t, differing, 0)
+}
+
+@(test)
+test_fit_samples_doubles_and_tracks_the_size :: proc(t: ^testing.T) {
+	samples: Framebuffer
+	defer destroy(&samples)
+	for size in ([][2]int{{5, 3}, {5, 3}, {7, 2}, {2, 7}}) {
+		testing.expect_value(t, fit_samples(&samples, size.x, size.y), Error.None)
+		testing.expect_value(t, [2]int{samples.width, samples.height}, size * 2)
+		testing.expect_value(t, len(samples.hdr), size.x * size.y * 4 * 3)
+	}
 }
 
 // Black and overexposed samples average to half the light, not half the code.
@@ -279,7 +300,8 @@ test_present_supersampled_matches_single_pixels :: proc(t: ^testing.T) {
 		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
 	}
 	out: [13 * 3]u32
-	supersample_rows(&samples, out[:], 0, 3)
+	supersample_rows(&samples, out[:], 1, 3)
+	supersample_rows(&samples, out[:], 0, 1)
 
 	differing := 0
 	for color, i in out {

@@ -1,520 +1,422 @@
 package gltf
 
 import "core:testing"
-import "src:asset"
+import mats "src:material"
+import "src:pbr"
 import "src:texture"
 import "src:vmath"
 
-@(test)
-test_gltf_clearcoat_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":0.75,"clearcoatRoughnessFactor":0.25,"clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0}}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_clearcoat"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.clearcoat, f32(0.75))
-	testing.expect_value(t, material.factors.clearcoat_roughness, f32(0.25))
-	testing.expect(t, material.has_clearcoat_texture, "clearcoat texture loaded")
-	testing.expect(
-		t,
-		material.has_clearcoat_roughness_texture,
-		"clearcoat roughness texture loaded",
-	)
-	testing.expect_value(t, material.clearcoat_texture.levels[0].width, 1)
-	testing.expect_value(t, material.clearcoat_roughness_texture.levels[0].height, 1)
+@(private = "file")
+Slot :: enum {
+	Clearcoat,
+	Clearcoat_Roughness,
+	Specular,
+	Specular_Color,
+	Sheen_Color,
+	Sheen_Roughness,
+	Anisotropy,
+	Iridescence,
+	Iridescence_Thickness,
+	Transmission,
 }
 
-@(test)
-test_gltf_specular_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_specular":{"specularFactor":0.5,"specularColorFactor":[0.25,0.5,0.75],"specularTexture":{"index":0},"specularColorTexture":{"index":0}}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_specular"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.specular_factor, f32(0.5))
-	testing.expect_value(t, material.factors.specular_color_factor, vmath.Vec3{0.25, 0.5, 0.75})
-	testing.expect(t, material.has_specular_texture, "specular texture loaded")
-	testing.expect(t, material.has_specular_color_texture, "specular color texture loaded")
-	testing.expect_value(t, material.specular_texture.levels[0].width, 1)
-	testing.expect_value(t, material.specular_color_texture.levels[0].height, 1)
+@(private = "file")
+slots :: proc(m: ^mats.Loaded) -> (set: bit_set[Slot]) {
+	if m.has_clearcoat_texture {
+		set += {.Clearcoat}
+	}
+	if m.has_clearcoat_roughness_texture {
+		set += {.Clearcoat_Roughness}
+	}
+	if m.has_specular_texture {
+		set += {.Specular}
+	}
+	if m.has_specular_color_texture {
+		set += {.Specular_Color}
+	}
+	if m.has_sheen_color_texture {
+		set += {.Sheen_Color}
+	}
+	if m.has_sheen_roughness_texture {
+		set += {.Sheen_Roughness}
+	}
+	if m.has_anisotropy_texture {
+		set += {.Anisotropy}
+	}
+	if m.has_iridescence_texture {
+		set += {.Iridescence}
+	}
+	if m.has_iridescence_thickness_texture {
+		set += {.Iridescence_Thickness}
+	}
+	if m.has_transmission_texture {
+		set += {.Transmission}
+	}
+	return
 }
 
-@(test)
-test_gltf_sheen_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_sheen":{"sheenColorFactor":[0.75,0.5,0.25],"sheenRoughnessFactor":0.5,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_sheen"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.sheen_color_factor, vmath.Vec3{0.75, 0.5, 0.25})
-	testing.expect_value(t, material.factors.sheen_roughness_factor, f32(0.5))
-	testing.expect(t, material.has_sheen_color_texture, "sheen color texture loaded")
-	testing.expect(t, material.has_sheen_roughness_texture, "sheen roughness texture loaded")
-	testing.expect_value(t, material.sheen_color_texture.levels[0].width, 1)
-	testing.expect_value(t, material.sheen_roughness_texture.levels[0].height, 1)
-}
-
-@(test)
-test_gltf_ior_and_emissive_strength :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"emissiveFactor":[0.5,0.25,1],"extensions":{"KHR_materials_ior":{"ior":2},"KHR_materials_emissive_strength":{"emissiveStrength":4}}}]`,
-	)
-	required := strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_ior","KHR_materials_emissive_strength"]`,
-	)
-	glb := build_glb(required, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.ior, f32(2))
-	testing.expect_value(t, material.factors.emissive, vmath.Vec3{2, 1, 4})
-
-	bad_json := strings_replace(json_text, `"ior":2`, `"ior":0.5`)
-	bad_glb := build_glb(bad_json, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_sampler_wrap_modes :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	base_json := triangle_json(len(bin), len(png), "", "")
-	plain := strings_replace(
-		base_json,
-		`"textures":[{"source":0}],`,
-		`"textures":[{"source":0,"sampler":0}],"samplers":[{"wrapS":33071,"wrapT":33648}],`,
-	)
-	glb := build_glb(plain, bin)
-	defer delete(glb)
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	testing.expect_value(
-		t,
-		submeshes[0].material.base_color_texture.wrap_s,
-		texture.Wrap.Clamp_To_Edge,
-	)
-	testing.expect_value(
-		t,
-		submeshes[0].material.base_color_texture.wrap_t,
-		texture.Wrap.Mirrored_Repeat,
-	)
-
-	bad_mode := strings_replace(plain, `"wrapS":33071`, `"wrapS":9999`)
-	bad_glb := build_glb(bad_mode, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.MalformedGltf)
-
-	missing := strings_replace(plain, `"sampler":0`, `"sampler":5`)
-	missing_glb := build_glb(missing, bin)
-	defer delete(missing_glb)
-	_, missing_err := parse(missing_glb, ".")
-	testing.expect_value(t, missing_err, asset.Error.MalformedGltf)
-
-	default_glb := build_glb(base_json, bin)
-	defer delete(default_glb)
-	default_subs, default_err := parse(default_glb, ".")
-	testing.expect_value(t, default_err, asset.Error.None)
-	defer destroy(&default_subs)
-	testing.expect_value(
-		t,
-		default_subs[0].material.base_color_texture.wrap_s,
-		texture.Wrap.Repeat,
-	)
-	testing.expect_value(
-		t,
-		default_subs[0].material.base_color_texture.wrap_t,
-		texture.Wrap.Repeat,
+// The textured triangle with material 0 carrying `extensions`, all required.
+@(private = "file")
+extended_glb :: proc(names, extensions: string, material := "") -> []u8 {
+	return triangle_glb(
+		{
+			root = cat(`,"extensionsRequired":[`, names, `]`),
+			material = cat(material, `,"extensions":{`, extensions, `}`),
+		},
 	)
 }
 
 @(test)
-test_gltf_sampler_anisotropy :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	base_json := triangle_json(len(bin), len(png), "", "")
-	plain := strings_replace(
-		base_json,
-		`"textures":[{"source":0}],`,
-		`"textures":[{"source":0,"sampler":0}],"samplers":[{"anisotropy":8}],`,
-	)
-	glb := build_glb(plain, bin)
-	defer delete(glb)
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, submeshes[0].material.base_color_texture.anisotropy, f32(8))
-
-	clamped := strings_replace(plain, `"anisotropy":8`, `"anisotropy":99`)
-	clamped_glb := build_glb(clamped, bin)
-	defer delete(clamped_glb)
-	clamped_subs, clamped_err := parse(clamped_glb, ".")
-	testing.expect_value(t, clamped_err, asset.Error.None)
-	defer destroy(&clamped_subs)
-	testing.expect_value(t, clamped_subs[0].material.base_color_texture.anisotropy, f32(16))
-
-	default_glb := build_glb(base_json, bin)
-	defer delete(default_glb)
-	default_subs, default_err := parse(default_glb, ".")
-	testing.expect_value(t, default_err, asset.Error.None)
-	defer destroy(&default_subs)
-	testing.expect_value(t, default_subs[0].material.base_color_texture.anisotropy, f32(1))
-}
-
-@(test)
-test_gltf_sampler_filter_modes :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	base_json := triangle_json(len(bin), len(png), "", "")
-	plain := strings_replace(
-		base_json,
-		`"textures":[{"source":0}],`,
-		`"textures":[{"source":0,"sampler":0}],"samplers":[{"magFilter":9728,"minFilter":9984}],`,
-	)
-	glb := build_glb(plain, bin)
-	defer delete(glb)
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	testing.expect_value(
-		t,
-		submeshes[0].material.base_color_texture.mag_filter,
-		texture.Filter.Nearest,
-	)
-	testing.expect_value(
-		t,
-		submeshes[0].material.base_color_texture.min_filter,
-		texture.Min_Filter.Nearest_Mipmap_Nearest,
-	)
-
-	// Names as in the glTF specification.
-	MIXED :: [?]struct {
-		value:    string,
-		expected: texture.Min_Filter,
-	}{{"9985", .Linear_Mipmap_Nearest}, {"9986", .Nearest_Mipmap_Linear}}
-	for mode in MIXED {
-		mode_glb := build_glb(strings_replace(plain, "9984", mode.value), bin)
-		defer delete(mode_glb)
-		mode_submeshes, mode_err := parse(mode_glb, ".")
-		testing.expect_value(t, mode_err, asset.Error.None)
-		defer destroy(&mode_submeshes)
-		testing.expect_value(
-			t,
-			mode_submeshes[0].material.base_color_texture.min_filter,
-			mode.expected,
-		)
+test_material_extensions :: proc(t: ^testing.T) {
+	Case :: struct {
+		names:      string,
+		extensions: string,
+		material:   string,
+		slots:      bit_set[Slot],
+		change:     proc(f: ^pbr.Material),
+	}
+	cases := []Case {
+		{
+			`"KHR_materials_clearcoat"`,
+			`"KHR_materials_clearcoat":{"clearcoatFactor":0.75,"clearcoatRoughnessFactor":0.25,` +
+			`"clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0}}`,
+			"",
+			{.Clearcoat, .Clearcoat_Roughness},
+			proc(f: ^pbr.Material) {
+				f.clearcoat = 0.75
+				f.clearcoat_roughness = 0.25
+			},
+		},
+		{
+			`"KHR_materials_specular"`,
+			`"KHR_materials_specular":{"specularFactor":0.5,` +
+			`"specularColorFactor":[0.25,0.5,0.75],"specularTexture":{"index":0},` +
+			`"specularColorTexture":{"index":0}}`,
+			"",
+			{.Specular, .Specular_Color},
+			proc(f: ^pbr.Material) {
+				f.specular_factor = 0.5
+				f.specular_color_factor = {0.25, 0.5, 0.75}
+			},
+		},
+		{
+			`"KHR_materials_sheen"`,
+			`"KHR_materials_sheen":{"sheenColorFactor":[0.75,0.5,0.25],` +
+			`"sheenRoughnessFactor":0.5,` +
+			`"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}`,
+			"",
+			{.Sheen_Color, .Sheen_Roughness},
+			proc(f: ^pbr.Material) {
+				f.sheen_color_factor = {0.75, 0.5, 0.25}
+				f.sheen_roughness_factor = 0.5
+			},
+		},
+		{
+			`"KHR_materials_ior","KHR_materials_emissive_strength"`,
+			`"KHR_materials_ior":{"ior":2},` +
+			`"KHR_materials_emissive_strength":{"emissiveStrength":4}`,
+			`,"emissiveFactor":[0.5,0.25,1]`,
+			{},
+			proc(f: ^pbr.Material) {
+				f.ior = 2
+				f.emissive = {2, 1, 4}
+			},
+		},
+		{
+			`"KHR_materials_unlit"`,
+			`"KHR_materials_unlit":{}`,
+			"",
+			{},
+			proc(f: ^pbr.Material) { f.unlit = true },
+		},
+		{
+			`"KHR_materials_transmission","KHR_materials_volume"`,
+			`"KHR_materials_transmission":{"transmissionFactor":0.8,` +
+			`"transmissionTexture":{"index":0}},"KHR_materials_volume":` +
+			`{"attenuationColor":[0.5,0.25,0.125],"attenuationDistance":0.5}`,
+			"",
+			{.Transmission},
+			proc(f: ^pbr.Material) {
+				f.transmission = 0.8
+				f.attenuation_color = {0.5, 0.25, 0.125}
+				f.attenuation_distance = 0.5
+			},
+		},
+		{
+			`"KHR_materials_iridescence"`,
+			`"KHR_materials_iridescence":{"iridescenceFactor":0.75,"iridescenceIor":1.6,` +
+			`"iridescenceThicknessMinimum":200,"iridescenceThicknessMaximum":600,` +
+			`"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}`,
+			"",
+			{.Iridescence, .Iridescence_Thickness},
+			proc(f: ^pbr.Material) {
+				f.iridescence = 0.75
+				f.iridescence_ior = 1.6
+				f.iridescence_thickness_minimum = 200
+				f.iridescence_thickness_maximum = 600
+			},
+		},
+		{
+			`"KHR_materials_anisotropy"`,
+			`"KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyRotation":1.25,` +
+			`"anisotropyTexture":{"index":0}}`,
+			"",
+			{.Anisotropy},
+			proc(f: ^pbr.Material) {
+				f.anisotropy = 0.5
+				f.anisotropy_rotation = 1.25
+			},
+		},
 	}
 
-	bad_mag := strings_replace(plain, `"magFilter":9728`, `"magFilter":9999`)
-	bad_glb := build_glb(bad_mag, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.MalformedGltf)
+	plain, ok := load_ok(t, triangle_glb())
+	if !ok {
+		return
+	}
+	defer destroy(&plain)
 
-	default_glb := build_glb(base_json, bin)
-	defer delete(default_glb)
-	default_subs, default_err := parse(default_glb, ".")
-	testing.expect_value(t, default_err, asset.Error.None)
-	defer destroy(&default_subs)
-	testing.expect_value(
-		t,
-		default_subs[0].material.base_color_texture.mag_filter,
-		texture.Filter.Linear,
-	)
-	testing.expect_value(
-		t,
-		default_subs[0].material.base_color_texture.min_filter,
-		texture.Min_Filter.Linear_Mipmap_Linear,
+	for c in cases {
+		submeshes := load_ok(t, extended_glb(c.names, c.extensions, c.material)) or_continue
+		defer destroy(&submeshes)
+		got := submeshes[0].material.factors
+		want := plain[0].material.factors
+		c.change(&want)
+		// Values derived from the authored ones are not part of the file.
+		want.iridescence_thickness = got.iridescence_thickness
+		want.anisotropy_direction = got.anisotropy_direction
+		testing.expectf(t, got == want, "%s: %v", c.names, got)
+		testing.expect_value(t, slots(&submeshes[0].material), c.slots)
+	}
+}
+
+@(test)
+test_rejects_out_of_range_extension_values :: proc(t: ^testing.T) {
+	cases := []string {
+		`"KHR_materials_ior":{"ior":0.5}`,
+		`"KHR_materials_volume":{"attenuationDistance":0}`,
+		`"KHR_materials_iridescence":{"iridescenceFactor":1,"iridescenceIor":0.5}`,
+	}
+	for c in cases {
+		expect_rejected(t, extended_glb("", c), .MalformedGltf, c)
+	}
+}
+
+@(test)
+test_sampler_settings :: proc(t: ^testing.T) {
+	sampled :: proc(sampler: string) -> []u8 {
+		return triangle_glb(
+			{textures = cat(`[{"source":0,"sampler":0}],"samplers":[{`, sampler, `}]`)},
+		)
+	}
+	Settings :: struct {
+		wrap_s, wrap_t: texture.Wrap,
+		mag:            texture.Filter,
+		min:            texture.Min_Filter,
+		anisotropy:     f32,
+	}
+	defaults := Settings{.Repeat, .Repeat, .Linear, .Linear_Mipmap_Linear, 1}
+	Case :: struct {
+		sampler: string,
+		want:    Settings,
+	}
+	cases := []Case {
+		{``, defaults},
+		{
+			`"wrapS":33071,"wrapT":33648`,
+			{.Clamp_To_Edge, .Mirrored_Repeat, .Linear, .Linear_Mipmap_Linear, 1},
+		},
+		{
+			`"magFilter":9728,"minFilter":9984`,
+			{.Repeat, .Repeat, .Nearest, .Nearest_Mipmap_Nearest, 1},
+		},
+		{`"minFilter":9985`, {.Repeat, .Repeat, .Linear, .Linear_Mipmap_Nearest, 1}},
+		{`"minFilter":9986`, {.Repeat, .Repeat, .Linear, .Nearest_Mipmap_Linear, 1}},
+		{`"anisotropy":8`, {.Repeat, .Repeat, .Linear, .Linear_Mipmap_Linear, 8}},
+		{`"anisotropy":99`, {.Repeat, .Repeat, .Linear, .Linear_Mipmap_Linear, 16}},
+		{`"anisotropy":0`, defaults},
+	}
+	for c in cases {
+		submeshes := load_ok(t, sampled(c.sampler)) or_continue
+		defer destroy(&submeshes)
+		tex := &submeshes[0].material.base_color_texture
+		got := Settings{tex.wrap_s, tex.wrap_t, tex.mag_filter, tex.min_filter, tex.anisotropy}
+		testing.expectf(t, got == c.want, "{%s}: %v", c.sampler, got)
+	}
+
+	for bad in ([]string{`"wrapS":9999`, `"magFilter":9999`, `"minFilter":9999`}) {
+		expect_rejected(t, sampled(bad), .MalformedGltf, bad)
+	}
+	missing := triangle_glb({textures = `[{"source":0,"sampler":5}]`})
+	expect_rejected(t, missing, .MalformedGltf, "sampler out of range")
+}
+
+// A directional, a point and a spot light on nodes 1 to 3; node 4 is a child of
+// the first that is rotated to look along +X.
+@(private = "file")
+LIGHTS_EXTRA ::
+	`,"extensionsRequired":["KHR_lights_punctual"],` +
+	`"extensions":{"KHR_lights_punctual":{"lights":[` +
+	`{"type":"directional","color":[1,0.5,0.25],"intensity":2,"range":9},` +
+	`{"type":"point","color":[0,1,0],"intensity":3,"range":7},` +
+	`{"type":"spot","intensity":4,"spot":{"innerConeAngle":0.25,"outerConeAngle":1.0}}]}}`
+
+@(private = "file")
+lights_json :: proc(f: ^Fixture) -> string {
+	light :: `{"extensions":{"KHR_lights_punctual":{"light":`
+	return scene_json(
+		f,
+		`{"mesh":0},` +
+		light +
+		`0}},"translation":[1,2,3],"children":[4]},` +
+		light +
+		`1}},"translation":[0,5,0]},` +
+		light +
+		`2}}},` +
+		light +
+		`0}},"rotation":[0,-0.7071068,0,0.7071068],"translation":[0,0,1]}`,
+		MESH,
+		LIGHTS_EXTRA,
+		"0,1,2,3",
 	)
 }
 
 @(test)
-test_gltf_unlit_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_unlit":{}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_unlit"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	testing.expect(t, submeshes[0].material.factors.unlit, "unlit flag set")
-}
-
-@(test)
-test_gltf_transmission_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_transmission":{"transmissionFactor":0.8,"transmissionTexture":{"index":0}},"KHR_materials_volume":{"attenuationColor":[0.5,0.25,0.125],"attenuationDistance":0.5}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_transmission","KHR_materials_volume"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.transmission, f32(0.8))
-	testing.expect(t, material.has_transmission_texture, "transmission texture loaded")
-	testing.expect_value(t, material.factors.attenuation_color, vmath.Vec3{0.5, 0.25, 0.125})
-	testing.expect_value(t, material.factors.attenuation_distance, f32(0.5))
-
-	bad_dist := strings_replace(json_text, `"attenuationDistance":0.5`, `"attenuationDistance":0`)
-	bad_glb := build_glb(bad_dist, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_iridescence_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_iridescence":{"iridescenceFactor":0.75,"iridescenceIor":1.6,"iridescenceThicknessMinimum":200,"iridescenceThicknessMaximum":600,"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_iridescence"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.iridescence, f32(0.75))
-	testing.expect_value(t, material.factors.iridescence_ior, f32(1.6))
-	testing.expect_value(t, material.factors.iridescence_thickness_minimum, f32(200))
-	testing.expect_value(t, material.factors.iridescence_thickness_maximum, f32(600))
-	testing.expect(t, material.has_iridescence_texture, "iridescence texture loaded")
-	testing.expect(
-		t,
-		material.has_iridescence_thickness_texture,
-		"iridescence thickness texture loaded",
-	)
-
-	bad_ior := strings_replace(json_text, `"iridescenceIor":1.6`, `"iridescenceIor":0.5`)
-	bad_glb := build_glb(bad_ior, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_anisotropy_extension :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}}}]`,
-		`"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyRotation":1.25,"anisotropyTexture":{"index":0}}}}]`,
-	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_materials_anisotropy"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	material := &submeshes[0].material
-	testing.expect_value(t, material.factors.anisotropy, f32(0.5))
-	testing.expect_value(t, material.factors.anisotropy_rotation, f32(1.25))
-	testing.expect(t, material.has_anisotropy_texture, "anisotropy texture loaded")
-	testing.expect_value(t, material.anisotropy_texture.levels[0].width, 1)
-}
-
-@(test)
-test_gltf_other_required_extension_rejected :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	_, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.UnsupportedGltf)
-}
-
-@(test)
-test_gltf_punctual_lights :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(punctual_lights_json(), bin)
-	defer delete(glb)
+test_punctual_lights :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	json_text := lights_json(&f)
 
 	lights: [dynamic]Light
 	defer delete(lights)
-	submeshes, err := parse(glb, ".", lights = &lights)
-	testing.expect_value(t, err, asset.Error.None)
+	submeshes, err := parse(build_glb(json_text, f.bin[:]), ".", lights = &lights)
+	testing.expect_value(t, err, nil)
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(lights), 3)
+	if !testing.expect_value(t, len(lights), 4) {
+		return
+	}
+	// Depth first: the first light, its child, then the other roots.
 	testing.expect_value(t, lights[0].kind, Light_Kind.Directional)
 	testing.expect_value(t, lights[0].color, vmath.Vec3{1, 0.5, 0.25})
-	testing.expect_value(t, lights[0].intensity, f32(2))
-	testing.expect_value(t, lights[0].direction, vmath.Vec3{0, 0, -1})
+	testing.expect_value(t, lights[0].intensity, 2)
+	testing.expect_value(t, lights[0].range, 0)
 	testing.expect_value(t, lights[0].position, vmath.Vec3{1, 2, 3})
-	testing.expect_value(t, lights[1].kind, Light_Kind.Point)
-	testing.expect_value(t, lights[1].position, vmath.Vec3{0, 5, 0})
-	testing.expect_value(t, lights[1].range, f32(7))
-	testing.expect_value(t, lights[2].kind, Light_Kind.Spot)
-	testing.expect_value(t, lights[2].inner_cone, f32(0.25))
-	testing.expect_value(t, lights[2].outer_cone, f32(1.0))
+	testing.expect_value(t, lights[0].direction, vmath.Vec3{0, 0, -1})
+	testing.expect_value(t, lights[1].position, vmath.Vec3{1, 2, 4})
+	expect_near(t, lights[1].direction, {1, 0, 0})
+	testing.expect_value(t, lights[2].kind, Light_Kind.Point)
+	testing.expect_value(t, lights[2].position, vmath.Vec3{0, 5, 0})
+	testing.expect_value(t, lights[2].range, 7)
+	testing.expect_value(t, lights[3].kind, Light_Kind.Spot)
+	testing.expect_value(t, lights[3].inner_cone, 0.25)
+	testing.expect_value(t, lights[3].outer_cone, 1)
 
-	bad_type := strings_replace(punctual_lights_json(), `"type":"directional"`, `"type":"laser"`)
-	bad_type_glb := build_glb(bad_type, bin)
-	defer delete(bad_type_glb)
-	_, type_err := parse(bad_type_glb, ".", lights = &lights)
-	testing.expect_value(t, type_err, asset.Error.MalformedGltf)
+	// A spot with only an outer angle narrower than 45 degrees allows as an inner angle, and
+	// one with no angles at all.
+	Spot :: struct {
+		spot:         string,
+		inner, outer: f32,
+	}
+	for c in ([]Spot{{`{"outerConeAngle":0.5}`, 0, 0.5}, {`{}`, 0, 0.7853982}}) {
+		clear(&lights)
+		text := replaced(json_text, `{"innerConeAngle":0.25,"outerConeAngle":1.0}`, c.spot)
+		spot, spot_err := parse(build_glb(text, f.bin[:]), ".", lights = &lights)
+		if testing.expectf(t, spot_err == .None, "%s: %v", c.spot, spot_err) {
+			testing.expect_value(t, lights[3].inner_cone, c.inner)
+			testing.expect_value(t, lights[3].outer_cone, c.outer)
+			destroy(&spot)
+		}
+	}
 
-	bad_index := strings_replace(punctual_lights_json(), `"light":0`, `"light":9`)
-	bad_index_glb := build_glb(bad_index, bin)
-	defer delete(bad_index_glb)
-	_, index_err := parse(bad_index_glb, ".", lights = &lights)
-	testing.expect_value(t, index_err, asset.Error.MalformedGltf)
+	Case :: struct {
+		old, new: string,
+	}
+	bad := []Case {
+		{`"type":"directional"`, `"type":"laser"`},
+		{`"light":0`, `"light":9`},
+		{`"intensity":2`, `"intensity":-1`},
+		{`"range":7`, `"range":-1`},
+		{`"innerConeAngle":0.25`, `"innerConeAngle":1.25`},
+		{`"outerConeAngle":1.0`, `"outerConeAngle":2.0`},
+		{`"innerConeAngle":0.25`, `"innerConeAngle":-0.25`},
+	}
+	for c in bad {
+		clear(&lights)
+		edited := build_glb(replaced(json_text, c.old, c.new), f.bin[:])
+		rejected, bad_err := parse(edited, ".", lights = &lights)
+		testing.expectf(t, bad_err == .MalformedGltf, "%s: %v", c.new, bad_err)
+		if bad_err == .None {
+			destroy(&rejected)
+		}
+	}
+}
 
-	bad_intensity := strings_replace(punctual_lights_json(), `"intensity":2`, `"intensity":-1`)
-	bad_intensity_glb := build_glb(bad_intensity, bin)
-	defer delete(bad_intensity_glb)
-	_, intensity_err := parse(bad_intensity_glb, ".", lights = &lights)
-	testing.expect_value(t, intensity_err, asset.Error.MalformedGltf)
+@(private = "file")
+camera_glb :: proc(camera: string) -> []u8 {
+	f := triangle_geometry()
+	return scene_glb(
+		&f,
+		`{"mesh":0},{"translation":[1,0,0],"children":[2]},{"camera":0,"translation":[0,0,5]}`,
+		MESH,
+		cat(`,"cameras":[`, camera, `]`),
+		"0,1",
+	)
 }
 
 @(test)
-test_gltf_material_variants :: proc(t: ^testing.T) {
-	bin := authored_camera_bin()
-	defer delete(bin)
-	glb := build_glb(variants_json(), bin)
-	defer delete(glb)
+test_authored_camera :: proc(t: ^testing.T) {
+	PERSPECTIVE :: `{"type":"perspective","perspective":{"yfov":0.5,"znear":0.1,"zfar":50}}`
+	cam: Authored_Camera
+	submeshes, err := parse(camera_glb(PERSPECTIVE), ".", authored_camera = &cam)
+	testing.expect_value(t, err, nil)
+	defer destroy(&submeshes)
+	testing.expect_value(t, cam, Authored_Camera{{1, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50})
+
+	// Orthographic cameras are not used.
+	unused: Authored_Camera
+	ortho := camera_glb(
+		`{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0.1,"zfar":50}}`,
+	)
+	ortho_submeshes, ortho_err := parse(ortho, ".", authored_camera = &unused)
+	testing.expect_value(t, ortho_err, nil)
+	defer destroy(&ortho_submeshes)
+	testing.expect_value(t, unused, Authored_Camera{})
+
+	bad := []string {
+		`{"type":"fisheye"}`,
+		`{"type":"perspective"}`,
+		`{"type":"perspective","perspective":{"yfov":0,"znear":0.1}}`,
+		`{"type":"perspective","perspective":{"yfov":1,"znear":-1}}`,
+	}
+	for c in bad {
+		rejected, bad_err := parse(camera_glb(c), ".", authored_camera = &unused)
+		testing.expectf(t, bad_err == .MalformedGltf, "%s: %v", c, bad_err)
+		if bad_err == .None {
+			destroy(&rejected)
+		}
+	}
+}
+
+@(test)
+test_material_variants :: proc(t: ^testing.T) {
+	variants :: proc(second_variant: string) -> []u8 {
+		f := triangle_geometry()
+		mapped := cat(
+			`{`,
+			ATTRIBUTES,
+			`,"material":0,"extensions":{"KHR_materials_variants":{"mappings":[`,
+			`{"material":1,"variant":0},{"material":2,"variant":`,
+			second_variant,
+			`}]}}}`,
+		)
+		return scene_glb(
+			&f,
+			`{"mesh":0}`,
+			cat(`{"primitives":[`, mapped, `,{`, ATTRIBUTES, `,"material":0}]}`),
+			`,"materials":[{},{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},` +
+			`{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}}],` +
+			`"extensions":{"KHR_materials_variants":{"variants":[{"name":"A"},{"name":"B"}]}},` +
+			`"extensionsRequired":["KHR_materials_variants"]`,
+		)
+	}
 
 	names: [dynamic]string
 	defer {
@@ -523,50 +425,30 @@ test_gltf_material_variants :: proc(t: ^testing.T) {
 		}
 		delete(names)
 	}
-	submeshes, err := parse(glb, ".", variant_names = &names)
-	testing.expect_value(t, err, asset.Error.None)
+	submeshes, err := parse(variants("1"), ".", variant_names = &names)
+	testing.expect_value(t, err, nil)
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 2)
-	testing.expect_value(t, len(names), 2)
+	if !testing.expect_value(t, len(submeshes), 2) || !testing.expect_value(t, len(names), 2) {
+		return
+	}
 	testing.expect_value(t, names[0], "A")
 	testing.expect_value(t, names[1], "B")
 
-	mapped_index := -1
-	plain_index := -1
-	for i in 0 ..< len(submeshes) {
-		if len(submeshes[i].variant_present) == 2 && submeshes[i].variant_present[0] {
-			mapped_index = i
-		} else {
-			plain_index = i
+	mapped, plain := &submeshes[0], &submeshes[1]
+	if len(mapped.variant_present) == 0 || !mapped.variant_present[0] {
+		mapped, plain = plain, mapped
+	}
+	default_material, default_ok := variant_material(mapped, -1)
+	testing.expect(t, default_ok && default_material == &mapped.material)
+	for want, variant in ([]vmath.Vec3{{1, 0, 0}, {0, 1, 0}}) {
+		material, present := variant_material(mapped, variant)
+		if testing.expectf(t, present, "variant %d", variant) {
+			testing.expect_value(t, material.factors.base_color, want)
 		}
 	}
-	testing.expect(t, mapped_index >= 0 && plain_index >= 0, "both primitives bucketed")
+	// A primitive without a mapping is not drawn in a variant.
+	_, plain_present := variant_material(plain, 0)
+	testing.expect(t, !plain_present)
 
-	mapped := &submeshes[mapped_index]
-	default_material, default_ok := variant_material(mapped, -1)
-	testing.expect(
-		t,
-		default_ok && default_material == &mapped.material,
-		"default variant material",
-	)
-	variant_a, a_ok := variant_material(mapped, 0)
-	testing.expect(t, a_ok, "variant A present")
-	testing.expect_value(t, variant_a.factors.base_color, vmath.Vec3{1, 0, 0})
-	variant_b, b_ok := variant_material(mapped, 1)
-	testing.expect(t, b_ok, "variant B present")
-	testing.expect_value(t, variant_b.factors.base_color, vmath.Vec3{0, 1, 0})
-
-	plain := &submeshes[plain_index]
-	_, plain_ok := variant_material(plain, 0)
-	testing.expect(t, !plain_ok, "unmapped primitive skipped for variant")
-
-	duplicate := strings_replace(
-		variants_json(),
-		`{"material":2,"variant":1}`,
-		`{"material":2,"variant":0}`,
-	)
-	dup_glb := build_glb(duplicate, bin)
-	defer delete(dup_glb)
-	_, dup_err := parse(dup_glb, ".")
-	testing.expect_value(t, dup_err, asset.Error.MalformedGltf)
+	expect_rejected(t, variants("0"), .MalformedGltf, "one variant mapped twice")
 }

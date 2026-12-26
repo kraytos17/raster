@@ -243,20 +243,21 @@ light_node_search :: proc(
 					light.range = f32(range_value)
 				}
 				if light.kind == .Spot {
-					light.inner_cone = 0.7853982
-					light.outer_cone = 1.5707963
+					// The extension's defaults: no inner cone, 45 degrees outer.
+					light.inner_cone = 0
+					light.outer_cone = 0.7853982
 					if spot_value, has_spot := field(light_obj, "spot"); has_spot {
 						spot_obj, spot_ok := as_object(spot_value)
 						if !spot_ok {
 							return .MalformedGltf
 						}
 
-						inner, inner_err := factor_number(spot_obj, "innerConeAngle", 0.7853982)
+						inner, inner_err := factor_number(spot_obj, "innerConeAngle", 0)
 						if inner_err != .None {
 							return inner_err
 						}
 
-						outer, outer_err := factor_number(spot_obj, "outerConeAngle", 1.5707963)
+						outer, outer_err := factor_number(spot_obj, "outerConeAngle", 0.7853982)
 						if outer_err != .None {
 							return outer_err
 						}

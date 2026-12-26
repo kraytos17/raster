@@ -1,9 +1,46 @@
 package tiled
 
 import "core:math"
+import "core:slice"
 import "core:testing"
 import "src:camera"
 import "src:framebuffer"
+
+// A radius that reaches nothing, and pixels that show nothing, stay as they were,
+// including in frames of one pixel or odd size.
+@(test)
+test_occlusion_leaves_empty_pixels_and_bad_radii_alone :: proc(t: ^testing.T) {
+	renderer: Renderer
+	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
+	defer renderer_destroy(&renderer)
+	for size in ([][2]int{{1, 1}, {33, 17}}) {
+		fb, err := framebuffer.init_ex(size.x, size.y, true)
+		testing.expect_value(t, err, framebuffer.Error.None)
+		defer framebuffer.destroy(&fb)
+		slice.fill(fb.hdr, 2)
+
+		// Ragged depth that would occlude, with every third pixel empty.
+		for &depth, i in fb.depth {
+			depth = i % 3 == 0 ? 0 : 0.02 + f32(i % 5) * 0.001
+		}
+		for radius in ([]f32{0, -1, math.nan_f32()}) {
+			ambient_occlusion(&fb, {}, &renderer, radius)
+			testing.expectf(t, slice.all_of(fb.hdr, f32(2)), "%v radius %v", size, radius)
+		}
+		ambient_occlusion(&fb, {}, &renderer, 0.5)
+		for depth, i in fb.depth {
+			value := fb.hdr[i * 3]
+			testing.expectf(
+				t,
+				depth == 0 ? value == 2 : value > 0 && value <= 2,
+				"%v pixel %d: %v",
+				size,
+				i,
+				value,
+			)
+		}
+	}
+}
 
 // A floor meeting a wall, drawn straight into the depth plane: the crease
 // darkens, the open floor and a lone flat wall do not.

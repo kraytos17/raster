@@ -94,6 +94,21 @@ test_antialias_turns_a_stair_step_into_a_ramp :: proc(t: ^testing.T) {
 	}
 }
 
+// Detail below the contrast threshold is left alone; a lone bright pixel is not.
+@(test)
+test_antialias_ignores_faint_detail :: proc(t: ^testing.T) {
+	color, out: [W * H]u32
+	slice.fill(color[:], 0xFF404040)
+	at := 5 * W + 11
+	color[at] = 0xFF4F4F4F
+	smooth(color[:], out[:], W, H)
+	testing.expect(t, out == color, "15 levels of contrast")
+
+	color[at] = WHITE
+	smooth(color[:], out[:], W, H)
+	testing.expect(t, out[at] != WHITE, "lone pixel is softened")
+}
+
 @(test)
 test_antialias_matches_the_single_pixel_filter :: proc(t: ^testing.T) {
 	for size in ([][2]int{{1, 1}, {2, 2}, {3, 3}, {9, 3}, {10, 4}, {33, 24}}) {
@@ -107,7 +122,14 @@ test_antialias_matches_the_single_pixel_filter :: proc(t: ^testing.T) {
 			state = state * 1664525 + 1013904223
 			pixel = state | 0xFF000000
 		}
-		smooth(color, out, width, height)
+		// In two row ranges, as workers do.
+		fb := Framebuffer {
+			width  = width,
+			height = height,
+			color  = color,
+		}
+		antialias_rows(&fb, out, height / 2, height)
+		antialias_rows(&fb, out, 0, height / 2)
 		for y in 0 ..< height {
 			for x in 0 ..< width {
 				i := y * width + x

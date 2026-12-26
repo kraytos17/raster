@@ -2,552 +2,344 @@ package gltf
 
 import "core:fmt"
 import "core:slice"
-import "core:strings"
 import "core:testing"
 import "src:asset"
-import meshes "src:mesh"
 import "src:pbr"
 import "src:vmath"
 
 @(test)
-test_gltf_interleaved_accessors :: proc(t: ^testing.T) {
-	// Per-vertex position+normal pairs, stride 24, no indices/material/uvs.
-	bin := make([]byte, 72)
-	interleaved := [18]f32{0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1}
-	put_f32s(bin, 0, interleaved[:])
-	defer delete(bin)
-	json_text :=
-		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],` +
-		`"nodes":[{"mesh":0}],` +
-		`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],` +
-		`"buffers":[{"byteLength":72}],` +
-		`"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":72,"byteStride":24}],` +
-		`"accessors":[` +
-		`{"bufferView":0,"byteOffset":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-		`{"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}]}`
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	material := &submeshes[0].material
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
-	testing.expect_value(t, mesh.normals[2], vmath.Vec3{0, 0, 1})
-	testing.expect_value(t, mesh.uvs[1], vmath.Vec2{0, 0})
-	testing.expect_value(t, mesh.indices[2], u32(2))
-	testing.expect_value(t, material.factors, pbr.material_default())
-}
-
-@(test)
-test_gltf_texcoord1_and_selection :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := texcoord_triangle_bin(png)
-	defer delete(bin)
-
-	parse_tc :: proc(
-		t: ^testing.T,
-		bin: []byte,
-		png: []byte,
-		with_texcoord: bool,
-	) -> (
-		pbr.Material,
-		[dynamic]vmath.Vec2,
-		asset.Error,
-	) {
-		glb := build_glb(texcoord_triangle_json(len(bin), len(png), with_texcoord), bin)
-		defer delete(glb)
-		submeshes, err := parse(glb, ".")
-		if err != .None {
-			return {}, nil, err
-		}
-		defer destroy(&submeshes)
-		testing.expect_value(t, len(submeshes), 1)
-		uv1s := make([dynamic]vmath.Vec2, 0, context.allocator)
-		append(&uv1s, ..submeshes[0].mesh.uv1s[:])
-		return submeshes[0].material.factors, uv1s, .None
-	}
-
-	factors, uv1s, err := parse_tc(t, bin, png, true)
-	defer delete(uv1s)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, factors.base_texcoord, 1)
-	testing.expect_value(t, len(uv1s), 3)
-	testing.expect_value(t, uv1s[1], vmath.Vec2{0.5, 0.5})
-
-	default_factors, default_uv1s, default_err := parse_tc(t, bin, png, false)
-	defer delete(default_uv1s)
-	testing.expect_value(t, default_err, asset.Error.None)
-	testing.expect_value(t, default_factors.base_texcoord, 0)
-}
-
-@(test)
-test_gltf_uv_transform_parse_and_precedence :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-	json_text := strings_replace(
-		triangle_json(len(bin), len(png), "", ""),
-		`"baseColorTexture":{"index":0}`,
-		`"baseColorTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5],"rotation":0.5,"scale":[2,3],"texCoord":1}}}`,
+test_interleaved_accessors_follow_stride_and_offset :: proc(t: ^testing.T) {
+	f := fixture()
+	// Position and normal pairs, 24 bytes apart.
+	view := add_view(
+		&f,
+		[]f32{0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0},
+		`,"byteStride":24`,
 	)
-	json_text = strings_replace(
-		json_text,
-		`"asset":{"version":"2.0"}`,
-		`"asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform"]`,
-	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	factors := &submeshes[0].material.factors
-	testing.expect_value(t, factors.base_texcoord, 1)
-	testing.expect_value(
-		t,
-		factors.base_transform,
-		pbr.Uv_Transform{offset = {0.25, 0.5}, rotation = 0.5, scale = {2, 3}},
-	)
-}
-
-@(test)
-test_gltf_sparse_override_with_buffer :: proc(t: ^testing.T) {
-	mesh, err := parse_sparse_triangle(t, 1, false)
-	defer meshes.destroy(&mesh)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{5, 5, 5})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 0, 0})
-}
-
-@(test)
-test_gltf_sparse_override_without_buffer :: proc(t: ^testing.T) {
-	mesh, err := parse_sparse_triangle(t, 1, true)
-	defer meshes.destroy(&mesh)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{5, 5, 5})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 0, 0})
-}
-
-@(test)
-test_gltf_sparse_index_out_of_range :: proc(t: ^testing.T) {
-	mesh, err := parse_sparse_triangle(t, 7, false)
-	defer meshes.destroy(&mesh)
-	testing.expect_value(t, err, asset.Error.MalformedGltf)
-}
-
-@(test)
-test_gltf_triangle_strip_decomposes :: proc(t: ^testing.T) {
-	indices, err := parse_strip_triangle(t, 5)
-	defer delete(indices)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 2, 1, 3}), "strip decomposition")
-}
-
-@(test)
-test_gltf_triangle_fan_decomposes :: proc(t: ^testing.T) {
-	indices, err := parse_strip_triangle(t, 6)
-	defer delete(indices)
-	testing.expect_value(t, err, asset.Error.None)
-	testing.expect(t, slice.equal(indices[:], []u32{0, 1, 2, 0, 2, 3}), "fan decomposition")
-}
-
-@(test)
-test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
-	png := test_png_bytes(t)
-	defer delete(png)
-	bin := triangle_bin(png)
-	defer delete(bin)
-
-	parse_mode :: proc(
-		t: ^testing.T,
-		bin: []byte,
-		png: []byte,
-		mode_extra: string,
-	) -> asset.Error {
-		glb := build_glb(triangle_json(len(bin), len(png), "", mode_extra), bin)
-		defer delete(glb)
-		submeshes, err := parse(glb, ".")
-		if err != .None {
-			return err
-		}
-		defer destroy(&submeshes)
-		testing.expect_value(t, len(submeshes), 1)
-		testing.expect(
-			t,
-			slice.equal(submeshes[0].mesh.indices[:], []u32{0, 1, 2}),
-			"mode 4 indices unchanged",
+	for offset in ([]int{0, 12}) {
+		append(
+			&f.accessors,
+			fmt.tprintf(
+				`{{"bufferView":%d,"byteOffset":%d,"componentType":5126,"count":3,"type":"VEC3"}}`,
+				view,
+				offset,
+			),
 		)
-		return .None
 	}
-
-	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":4`), asset.Error.None)
-	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":7`), asset.Error.UnsupportedGltf)
-}
-
-@(test)
-test_gltf_int32_normalized_positions :: proc(t: ^testing.T) {
-	bin := int32_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(int32_triangle_json(true), bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
+	glb := scene_glb(&f, `{"mesh":0}`, `{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}`)
+	submeshes, ok := load_ok(t, glb)
+	if !ok {
+		return
+	}
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
 	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-1, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
+	expect_positions(t, mesh.positions[:], {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, "positions")
+	expect_positions(t, mesh.normals[:], {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}}, "normals")
+	// Without indices the vertices are drawn in order.
+	testing.expect(t, slice.equal(mesh.indices[:], []u32{0, 1, 2}))
+}
+
+// Three VEC3 positions stored as `data` with the given component type.
+@(private = "file")
+typed_positions :: proc(data: []$T, component_type: int, normalized: string) -> []u8 {
+	f := fixture()
+	view := add_view(&f, data)
+	append(
+		&f.accessors,
+		fmt.tprintf(
+			`{{"bufferView":%d,"componentType":%d,"count":3,"type":"VEC3"%s}}`,
+			view,
+			component_type,
+			normalized,
+		),
+	)
+	return scene_glb(
+		&f,
+		`{"mesh":0}`,
+		`{"primitives":[{"attributes":{"POSITION":0}}]}`,
+		`,"extensionsRequired":["KHR_mesh_quantization"]`,
+	)
 }
 
 @(test)
-test_gltf_quantized_attributes_raw :: proc(t: ^testing.T) {
-	bin := quantized_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(quantized_triangle_json(), bin)
-	defer delete(glb)
+test_integer_components_decode :: proc(t: ^testing.T) {
+	NORMALIZED :: `,"normalized":true`
+	Case :: struct {
+		label: string,
+		glb:   []u8,
+		want:  [3]vmath.Vec3,
+	}
+	// Signed types clamp their most negative value to -1.
+	cases := []Case {
+		{
+			"u8 normalized",
+			typed_positions([]u8{0, 0, 0, 255, 0, 0, 0, 51, 0}, 5121, NORMALIZED),
+			{{0, 0, 0}, {1, 0, 0}, {0, 0.2, 0}},
+		},
+		{
+			"i8 normalized",
+			typed_positions([]i8{-128, 0, 0, 127, 0, 0, 0, -127, 0}, 5120, NORMALIZED),
+			{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}},
+		},
+		{
+			"u16 normalized",
+			typed_positions([]u16{0, 0, 0, 65535, 0, 0, 0, 13107, 0}, 5123, NORMALIZED),
+			{{0, 0, 0}, {1, 0, 0}, {0, 0.2, 0}},
+		},
+		{
+			"i16 normalized",
+			typed_positions([]i16{-32768, 0, 0, 32767, 0, 0, 0, -32767, 0}, 5122, NORMALIZED),
+			{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}},
+		},
+		{
+			"i32 normalized",
+			typed_positions(
+				[]i32{min(i32), 0, 0, max(i32), 0, 0, 0, max(i32), 0},
+				5124,
+				NORMALIZED,
+			),
+			{{-1, 0, 0}, {1, 0, 0}, {0, 1, 0}},
+		},
+		{
+			"i16 quantized",
+			typed_positions([]i16{-100, 0, 0, 100, 0, 0, 0, 100, 0}, 5122, ""),
+			{{-100, 0, 0}, {100, 0, 0}, {0, 100, 0}},
+		},
+	}
+	for &c in cases {
+		submeshes, ok := load_ok(t, c.glb)
+		if !ok {
+			continue
+		}
+		defer destroy(&submeshes)
+		expect_positions(t, submeshes[0].mesh.positions[:], c.want[:], c.label)
+	}
 
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{-100, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{100, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 100, 0})
-	testing.expect_value(t, mesh.uvs[1], vmath.Vec2{255, 0})
-	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{0, 255})
+	unnormalized := typed_positions([]i32{0, 0, 0, 1, 0, 0, 0, 1, 0}, 5124, "")
+	expect_rejected(t, unnormalized, .UnsupportedGltf, "i32 unnormalized")
+	not_bool := typed_positions([]u8{0, 0, 0, 1, 0, 0, 0, 1, 0}, 5121, `,"normalized":1`)
+	expect_rejected(t, not_bool, .MalformedGltf, "normalized is not a boolean")
+}
 
-	int_normals := strings_replace(
-		quantized_triangle_json(),
-		`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}`,
-		`{"bufferView":1,"componentType":5120,"count":3,"type":"VEC3"}`,
+// Positions replaced at vertex 1 through a sparse accessor, with or without a
+// base view under it.
+@(private = "file")
+sparse_positions :: proc(indices: []$T, has_base: bool, count := 1) -> []u8 {
+	f := triangle_geometry()
+	index_view := add_view(&f, indices)
+	value_view := add_view(&f, []f32{5, 5, 5})
+	base := `"bufferView":0,` if has_base else ""
+	component_type := 5121 if T == u8 else 5123 if T == u16 else 5125
+	append(
+		&f.accessors,
+		fmt.tprintf(
+			`{{%s"componentType":5126,"count":3,"type":"VEC3","sparse":{{"count":%d,` +
+			`"indices":{{"bufferView":%d,"componentType":%d}},"values":{{"bufferView":%d}}}}}}`,
+			base,
+			count,
+			index_view,
+			component_type,
+			value_view,
+		),
 	)
-	int_normals = strings_replace(
-		int_normals,
-		`"byteLength":36},{"buffer":0,"byteOffset":56`,
-		`"byteLength":9},{"buffer":0,"byteOffset":56`,
+	return scene_glb(
+		&f,
+		`{"mesh":0}`,
+		`{"primitives":[{"attributes":{"POSITION":4},"indices":3}]}`,
 	)
-	bad_glb := build_glb(int_normals, bin)
-	defer delete(bad_glb)
-	_, bad_err := parse(bad_glb, ".")
-	testing.expect_value(t, bad_err, asset.Error.UnsupportedGltf)
 }
 
 @(test)
-test_gltf_sparse_normalized_values :: proc(t: ^testing.T) {
-	bin := make([]byte, 98)
-	defer delete(bin)
-	put_u16s(bin, 0, []u16{0, 0, 0, 32767, 0, 0, 0, 32767, 0})
-	put_u16s(bin, 20, []u16{1})
-	neg := transmute(u16)i16(-32767)
-	put_u16s(bin, 24, []u16{neg, neg, neg})
-	put_f32s(bin, 32, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 68, []f32{0, 0, 1, 0, 0, 1})
-	put_u16s(bin, 92, []u16{0, 1, 2})
+test_sparse_accessor_overrides_listed_elements :: proc(t: ^testing.T) {
+	Case :: struct {
+		label: string,
+		glb:   []u8,
+		want:  [3]vmath.Vec3,
+	}
+	cases := []Case {
+		{"u8 over a view", sparse_positions([]u8{1}, true), {{0, 0, 0}, {5, 5, 5}, {0, 1, 0}}},
+		{"u16 over a view", sparse_positions([]u16{1}, true), {{0, 0, 0}, {5, 5, 5}, {0, 1, 0}}},
+		{"u32 over a view", sparse_positions([]u32{1}, true), {{0, 0, 0}, {5, 5, 5}, {0, 1, 0}}},
+		{"over zeros", sparse_positions([]u16{1}, false), {{0, 0, 0}, {5, 5, 5}, {0, 0, 0}}},
+	}
+	for &c in cases {
+		submeshes, ok := load_ok(t, c.glb)
+		if !ok {
+			continue
+		}
+		defer destroy(&submeshes)
+		expect_positions(t, submeshes[0].mesh.positions[:], c.want[:], c.label)
+	}
 
-	json_text := strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"buffers":[{"byteLength":98}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":18},` +
-			`{"buffer":0,"byteOffset":20,"byteLength":2},` +
-			`{"buffer":0,"byteOffset":24,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":32,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":68,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":92,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5122,"normalized":true,"count":3,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":1,"componentType":5123},"values":{"bufferView":2}}},` +
-			`{"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
+	expect_rejected(t, sparse_positions([]u16{3}, true), .MalformedGltf, "index past count")
+	expect_rejected(t, sparse_positions([]u16{1}, true, 2), .MalformedGltf, "values past the end")
+
+	// With no view behind it, a count is bounded only by the loader.
+	f := triangle_geometry()
+	append(
+		&f.accessors,
+		`{"componentType":5126,"count":4000000000,"type":"VEC3","sparse":{"count":1,` +
+		`"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":0}}}`,
 	)
-	glb := build_glb(json_text, bin)
-	defer delete(glb)
-
-	submeshes, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	mesh := &submeshes[0].mesh
-	testing.expect_value(t, mesh.positions[0], vmath.Vec3{0, 0, 0})
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{-1, -1, -1})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
+	huge := scene_glb(&f, `{"mesh":0}`, `{"primitives":[{"attributes":{"POSITION":4}}]}`)
+	expect_rejected(t, huge, .UnsupportedGltf, "billions of unbacked elements")
+	expect_rejected(t, sparse_positions([]u16{1}, true, -1), .MalformedGltf, "negative count")
 }
 
 @(test)
-test_gltf_int32_unnormalized_rejected :: proc(t: ^testing.T) {
-	bin := int32_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(int32_triangle_json(false), bin)
-	defer delete(glb)
-
-	_, err := parse(glb, ".")
-	testing.expect_value(t, err, asset.Error.UnsupportedGltf)
-}
-
-@(private)
-texcoord_triangle_bin :: proc(png: []byte) -> []byte {
-	bin := make([]byte, 126 + len(png))
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 96, []f32{0.25, 0.75, 0.5, 0.5, 1, 0})
-	put_u16s(bin, 120, []u16{0, 1, 2})
-	copy(bin[126:], png)
-	return bin
-}
-
-@(private)
-texcoord_triangle_json :: proc(bin_length: int, png_length: int, with_texcoord: bool) -> string {
-	texcoord_part := `,"texCoord":1` if with_texcoord else ""
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,`,
-			`"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":4},"indices":3,"material":0}]}],`,
-			`"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0`,
-			texcoord_part,
-			`}}}],`,
-			`"textures":[{"source":0}],`,
-			`"images":[{"bufferView":5,"mimeType":"image/png"}],`,
-			`"buffers":[{"byteLength":`,
-			fmt.tprintf("%d", bin_length),
-			`}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":120,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":126,"byteLength":`,
-			fmt.tprintf("%d", png_length),
-			`}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},` +
-			`{"bufferView":4,"componentType":5126,"count":3,"type":"VEC2"}]}`,
-		},
-		context.temp_allocator,
-	)
+test_sparse_accessor_overrides_indices :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, values: []$T, component_type: int) {
+		f := triangle_geometry()
+		base := add_view(&f, []T{0, 0, 0})
+		at := add_view(&f, []u8{1, 2})
+		value_view := add_view(&f, values)
+		append(
+			&f.accessors,
+			fmt.tprintf(
+				`{{"bufferView":%d,"componentType":%d,"count":3,"type":"SCALAR","sparse":{{` +
+				`"count":2,"indices":{{"bufferView":%d,"componentType":5121}},` +
+				`"values":{{"bufferView":%d}}}}}}`,
+				base,
+				component_type,
+				at,
+				value_view,
+			),
+		)
+		glb := scene_glb(
+			&f,
+			`{"mesh":0}`,
+			`{"primitives":[{"attributes":{"POSITION":0},"indices":4}]}`,
+		)
+		submeshes, ok := load_ok(t, glb)
+		if !ok {
+			return
+		}
+		defer destroy(&submeshes)
+		got := submeshes[0].mesh.indices[:]
+		testing.expectf(t, slice.equal(got, []u32{0, 2, 1}), "%d: %v", component_type, got)
+	}
+	check(t, []u8{2, 1}, 5121)
+	check(t, []u16{2, 1}, 5123)
+	check(t, []u32{2, 1}, 5125)
 }
 
 @(private = "file")
-sparse_triangle_bin :: proc(sparse_index: u16) -> []byte {
-	bin := make([]byte, 118)
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	put_u16s(bin, 96, []u16{sparse_index})
-	put_f32s(bin, 100, []f32{5, 5, 5})
-	put_u16s(bin, 112, []u16{0, 1, 2})
-	return bin
-}
-
-@(private = "file")
-sparse_triangle_json :: proc(omit_base_view: bool) -> string {
-	base_view_part := `"bufferView":0,` if !omit_base_view else ""
-	sparse_part := `,"sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":4}}`
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"buffers":[{"byteLength":118}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":2},` +
-			`{"buffer":0,"byteOffset":100,"byteLength":12},` +
-			`{"buffer":0,"byteOffset":112,"byteLength":6}],`,
-			`"accessors":[` + `{`,
-			base_view_part,
-			`"componentType":5126,"count":3,"type":"VEC3"`,
-			sparse_part,
-			`},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
+indexed_triangle :: proc(indices: []$T, extra := "") -> []u8 {
+	f := triangle_geometry()
+	accessor := add_accessor(&f, indices, "SCALAR", extra)
+	primitive := fmt.tprintf(
+		`{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":%d}}]}}`,
+		accessor,
 	)
+	return scene_glb(&f, `{"mesh":0}`, primitive)
 }
 
-@(private)
-parse_sparse_triangle :: proc(
-	t: ^testing.T,
-	sparse_index: u16,
-	omit_base_view: bool,
-) -> (
-	mesh: meshes.Mesh,
-	err: asset.Error,
-) {
-	bin := sparse_triangle_bin(sparse_index)
-	defer delete(bin)
-	glb := build_glb(sparse_triangle_json(omit_base_view), bin)
-	defer delete(glb)
-	submeshes, parse_err := parse(glb, ".")
-	if parse_err != .None {
-		return {}, parse_err
+@(test)
+test_index_component_types :: proc(t: ^testing.T) {
+	glbs := [][]u8 {
+		indexed_triangle([]u8{2, 0, 1}),
+		indexed_triangle([]u16{2, 0, 1}),
+		indexed_triangle([]u32{2, 0, 1}),
+	}
+	for glb, i in glbs {
+		submeshes, ok := load_ok(t, glb)
+		if !ok {
+			continue
+		}
+		defer destroy(&submeshes)
+		got := submeshes[0].mesh.indices[:]
+		testing.expectf(t, slice.equal(got, []u32{2, 0, 1}), "case %d: %v", i, got)
+	}
+
+	expect_rejected(t, indexed_triangle([]u16{0, 1, 3}), .MalformedGltf, "index == vertex count")
+	// The high half of a 32-bit index is significant.
+	expect_rejected(t, indexed_triangle([]u32{0, 1, 0x10000}), .MalformedGltf, "u32 out of range")
+	expect_rejected(t, indexed_triangle([]f32{0, 1, 2}), .UnsupportedGltf, "float indices")
+	normalized := indexed_triangle([]u16{0, 1, 2}, `,"normalized":true`)
+	expect_rejected(t, normalized, .MalformedGltf, "normalized indices")
+}
+
+@(test)
+test_accessors_stay_inside_the_buffer :: proc(t: ^testing.T) {
+	Case :: struct {
+		label:    string,
+		accessor: string,
+	}
+	cases := []Case {
+		{"one element too many", `"bufferView":0,"count":4`},
+		{"huge count", `"bufferView":0,"count":4000000000`},
+		{"zero count", `"bufferView":0,"count":0`},
+		{"offset past the end", `"bufferView":0,"byteOffset":4,"count":3`},
+		{"negative offset", `"bufferView":0,"byteOffset":-4,"count":3`},
+		{"view out of range", `"bufferView":1,"count":3`},
+		{"no view and not sparse", `"count":3`},
+	}
+	for c in cases {
+		f := fixture()
+		add_view(&f, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+		append(&f.accessors, cat(`{"componentType":5126,"type":"VEC3",`, c.accessor, `}`))
+		glb := scene_glb(&f, `{"mesh":0}`, `{"primitives":[{"attributes":{"POSITION":0}}]}`)
+		expect_rejected(t, glb, .MalformedGltf, c.label)
+	}
+}
+
+@(test)
+test_texture_coordinate_set_is_selected :: proc(t: ^testing.T) {
+	Case :: struct {
+		texture_info: string,
+		texcoord:     int,
+		transform:    pbr.Uv_Transform,
+	}
+	identity := pbr.material_default().base_transform
+	cases := []Case {
+		{"", 0, identity},
+		{`,"texCoord":1`, 1, identity},
+		// KHR_texture_transform's texCoord wins over the texture info's.
+		{
+			`,"texCoord":0,"extensions":{"KHR_texture_transform":` +
+			`{"offset":[0.25,0.5],"rotation":0.5,"scale":[2,3],"texCoord":1}}`,
+			1,
+			{offset = {0.25, 0.5}, rotation = 0.5, scale = {2, 3}},
+		},
+	}
+	for c in cases {
+		submeshes, ok := load_ok(t, triangle_glb({texture_info = c.texture_info}))
+		if !ok {
+			continue
+		}
+		defer destroy(&submeshes)
+		factors := submeshes[0].material.factors
+		testing.expectf(t, factors.base_texcoord == c.texcoord, "%s", c.texture_info)
+		testing.expect_value(t, factors.base_transform, c.transform)
+	}
+}
+
+@(test)
+test_second_uv_set_is_loaded :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	second := add_accessor(&f, []f32{0.25, 0.75, 0.5, 0.5, 1, 0}, "VEC2")
+	primitive := fmt.tprintf(
+		`{{"primitives":[{{"attributes":{{"POSITION":0,"TEXCOORD_0":2,"TEXCOORD_1":%d}}}}]}}`,
+		second,
+	)
+	submeshes, ok := load_ok(t, scene_glb(&f, `{"mesh":0}`, primitive))
+	if !ok {
+		return
 	}
 	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	result := submeshes[0].mesh
-	submeshes[0].mesh = {}
-	return result, .None
+	got := submeshes[0].mesh.uv1s[:]
+	testing.expect(t, slice.equal(got, []vmath.Vec2{{0.25, 0.75}, {0.5, 0.5}, {1, 0}}))
+	testing.expect_value(t, submeshes[0].mesh.uvs[1], vmath.Vec2{1, 0})
 }
 
-@(private = "file")
-strip_triangle_bin :: proc() -> []byte {
-	bin := make([]byte, 136)
-	put_f32s(bin, 0, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0})
-	put_f32s(bin, 48, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 96, []f32{0, 0, 1, 0, 0, 1, 1, 1})
-	put_u16s(bin, 128, []u16{0, 1, 2, 3})
-	return bin
-}
-
-@(private = "file")
-strip_triangle_json :: proc(mode: int) -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"mode":`,
-			fmt.tprintf("%d", mode),
-			`}]}],`,
-			`"buffers":[{"byteLength":136}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":48,"byteLength":48},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":32},` +
-			`{"buffer":0,"byteOffset":128,"byteLength":8}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":4,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
+@(test)
+test_rejects_unnormalized_integer_normals :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	bytes := add_accessor(&f, []u8{0, 0, 1, 0, 0, 1, 0, 0, 1}, "VEC3")
+	primitive := fmt.tprintf(
+		`{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":%d}}}}]}}`,
+		bytes,
 	)
-}
-
-@(private)
-parse_strip_triangle :: proc(
-	t: ^testing.T,
-	mode: int,
-) -> (
-	indices: [dynamic]u32,
-	err: asset.Error,
-) {
-	bin := strip_triangle_bin()
-	defer delete(bin)
-	glb := build_glb(strip_triangle_json(mode), bin)
-	defer delete(glb)
-	submeshes, parse_err := parse(glb, ".")
-	if parse_err != .None {
-		return nil, parse_err
-	}
-	defer destroy(&submeshes)
-	testing.expect_value(t, len(submeshes), 1)
-	result := make([dynamic]u32, 0, context.allocator)
-	append(&result, ..submeshes[0].mesh.indices[:])
-	return result, .None
-}
-
-@(private)
-int32_triangle_bin :: proc() -> []byte {
-	bin := make([]byte, 102)
-	values := [9]i32{-2147483648, 0, 0, 2147483647, 0, 0, 0, 2147483647, 0}
-	for i in 0 ..< 9 {
-		u := u32(values[i])
-		bin[i * 4] = u8(u)
-		bin[i * 4 + 1] = u8(u >> 8)
-		bin[i * 4 + 2] = u8(u >> 16)
-		bin[i * 4 + 3] = u8(u >> 24)
-	}
-	put_f32s(bin, 36, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	put_f32s(bin, 72, []f32{0, 0, 1, 0, 0, 1})
-	put_u16s(bin, 96, []u16{0, 1, 2})
-	return bin
-}
-
-@(private)
-int32_triangle_json :: proc(normalized: bool) -> string {
-	normalized_part := `,"normalized":true` if normalized else ""
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"buffers":[{"byteLength":102}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":36,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":72,"byteLength":24},` +
-			`{"buffer":0,"byteOffset":96,"byteLength":6}],`,
-			`"accessors":[` + `{"bufferView":0,"componentType":5124,"count":3,"type":"VEC3"`,
-			normalized_part,
-			`},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
-	)
-}
-
-@(private)
-quantized_triangle_bin :: proc() -> []byte {
-	bin := make([]byte, 70)
-	put_u16s(bin, 0, []u16{transmute(u16)i16(-100), 0, 0, 100, 0, 0, 0, 100, 0})
-	put_f32s(bin, 20, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1})
-	bin[56] = 0
-	bin[57] = 0
-	bin[58] = 255
-	bin[59] = 0
-	bin[60] = 0
-	bin[61] = 255
-	put_u16s(bin, 64, []u16{0, 1, 2})
-	return bin
-}
-
-@(private)
-quantized_triangle_json :: proc() -> string {
-	return strings.concatenate(
-		[]string {
-			`{"asset":{"version":"2.0"},"extensionsRequired":["KHR_mesh_quantization"],"scene":0,"scenes":[{"nodes":[0]}],`,
-			`"nodes":[{"mesh":0}],`,
-			`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`,
-			`"buffers":[{"byteLength":70}],`,
-			`"bufferViews":[` +
-			`{"buffer":0,"byteOffset":0,"byteLength":18},` +
-			`{"buffer":0,"byteOffset":20,"byteLength":36},` +
-			`{"buffer":0,"byteOffset":56,"byteLength":6},` +
-			`{"buffer":0,"byteOffset":64,"byteLength":6}],`,
-			`"accessors":[` +
-			`{"bufferView":0,"componentType":5122,"count":3,"type":"VEC3"},` +
-			`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
-			`{"bufferView":2,"componentType":5121,"count":3,"type":"VEC2"},` +
-			`{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]}`,
-		},
-		context.temp_allocator,
-	)
+	glb := scene_glb(&f, `{"mesh":0}`, primitive)
+	expect_rejected(t, glb, asset.Error.UnsupportedGltf, "unnormalized u8 normals")
 }

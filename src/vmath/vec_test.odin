@@ -3,39 +3,29 @@ package vmath
 import "core:testing"
 
 @(test)
-test_dot_matches_scalar_order :: proc(t: ^testing.T) {
-	a := Vec3{0.2, 0.1, 1.0}
-	b := Vec3{-0.3, 0.4, 1.0}
-	// Independent derivation in the same add/mul order.
-	expected := a.x * b.x + a.y * b.y + a.z * b.z
-	testing.expect_value(t, dot(a, b), expected)
-	testing.expect_value(t, dot(Vec2{1, 2}, Vec2{3, 4}), f32(11))
+test_dot_and_cross_hand_cases :: proc(t: ^testing.T) {
+	testing.expect_value(t, dot(Vec2{1, 2}, Vec2{3, 5}), f32(13))
+	testing.expect_value(t, dot(Vec3{1, 2, 3}, Vec3{4, 5, 7}), f32(35))
+	testing.expect_value(t, dot(Vec4{1, 2, 3, 4}, Vec4{5, 6, 7, 9}), f32(74))
+	testing.expect_value(t, cross(Vec3{1, 0, 0}, Vec3{0, 1, 0}), Vec3{0, 0, 1})
+	testing.expect_value(t, cross(Vec3{0, 1, 0}, Vec3{1, 0, 0}), Vec3{0, 0, -1})
+	testing.expect_value(t, cross(Vec3{1, 2, 3}, Vec3{4, 5, 6}), Vec3{-3, 6, -3})
+	testing.expect_value(t, length(Vec3{2, 3, 6}), f32(7))
 }
 
+// Unit length, each component divided by the length; zero stays zero, not NaN.
 @(test)
-test_cross_matches_hand_case :: proc(t: ^testing.T) {
-	x := Vec3{1, 0, 0}
-	y := Vec3{0, 1, 0}
-	testing.expect_value(t, cross(x, y), Vec3{0, 0, 1})
-	testing.expect_value(t, cross(y, x), Vec3{0, 0, -1})
-}
-
-@(test)
-test_normalize_zero_stays_zero :: proc(t: ^testing.T) {
+test_normalize :: proc(t: ^testing.T) {
 	testing.expect_value(t, normalize(Vec3{}), Vec3{})
-	unit := normalize(Vec3{3, 0, 4})
-	testing.expect_value(t, unit.x, f32(0.6))
-	testing.expect_value(t, unit.z, f32(0.8))
-	// Unit length up to float rounding.
-	testing.expect(t, abs(length(unit) - 1.0) < 1e-6, "unit length")
+	testing.expect_value(t, normalize(Vec3{3, 0, -4}), Vec3{0.6, 0, -0.8})
+	testing.expect_value(t, normalize(Vec3{0, 0, 1e-12}), Vec3{0, 0, 1})
 }
 
 @(test)
-test_elementwise_arithmetic :: proc(t: ^testing.T) {
-	a := Vec3{1, 2, 3}
-	b := Vec3{4, 5, 6}
-	testing.expect_value(t, a + b, Vec3{5, 7, 9})
-	testing.expect_value(t, b - a, Vec3{3, 3, 3})
-	testing.expect_value(t, a * 2, Vec3{2, 4, 6})
-	testing.expect_value(t, a * b, Vec3{4, 10, 18})
+test_lerp_and_saturate :: proc(t: ^testing.T) {
+	testing.expect_value(t, lerp(Vec3{0, 2, 4}, Vec3{4, 2, 0}, 0.25), Vec3{1, 2, 3})
+	testing.expect_value(t, lerp(f32(2), f32(6), 1), f32(6))
+	for c in ([][2]f32{{-1, 0}, {0.25, 0.25}, {2, 1}}) {
+		testing.expectf(t, saturate(c.x) == c.y, "saturate(%v)", c.x)
+	}
 }

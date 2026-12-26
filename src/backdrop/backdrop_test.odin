@@ -1,8 +1,14 @@
 package backdrop
 
 import "core:math"
+import "core:slice"
 import "core:testing"
 import "src:camera"
+import environments "src:environment"
+import "src:framebuffer"
+import "src:gltf"
+import "src:tiled"
+import "src:vmath"
 
 @(test)
 test_display_to_hdr_table_matches_the_curve :: proc(t: ^testing.T) {
@@ -48,5 +54,146 @@ test_floor_fades_smoothly_around_an_orbit :: proc(t: ^testing.T) {
 			current,
 		)
 		previous = current
+	}
+}
+
+// A horizontal square of half width `half` at height `y`.
+@(private = "file")
+square :: proc(half, y: f32) -> (sub: gltf.Submesh) {
+	append(
+		&sub.mesh.positions,
+		vmath.Vec3{-half, y, -half},
+		vmath.Vec3{half, y, -half},
+		vmath.Vec3{half, y, half},
+		vmath.Vec3{-half, y, half},
+	)
+	append(&sub.mesh.indices, 0, 1, 2, 0, 2, 3)
+	return sub
+}
+
+@(private = "file")
+square_destroy :: proc(sub: ^gltf.Submesh) {
+	delete(sub.mesh.positions)
+	delete(sub.mesh.indices)
+}
+
+// The floor is under the lowest point, shaded by the closest thing over each
+// spot and open away from everything.
+@(test)
+test_ground_contact_shades_what_stands_on_the_floor :: proc(t: ^testing.T) {
+	// A small square on the floor, then a large one some way above it.
+	parts := [2]gltf.Submesh{square(1, 0.5), square(4, 3)}
+	defer for &part in parts {
+		square_destroy(&part)
+	}
+
+	mins, maxs := bounds(parts[:])
+	testing.expect_value(t, mins, vmath.Vec3{-4, 0.5, -4})
+	testing.expect_value(t, maxs, vmath.Vec3{4, 3, 4})
+
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+	testing.expect_value(t, ground.height, f32(0.5))
+	testing.expect_value(t, ground.center, vmath.Vec3{0, 1.75, 0})
+
+	size := int(math.sqrt(f32(len(ground.contact))))
+	at :: proc(ground: ^Ground, size: int, x, z: f32) -> f32 {
+		cell := proc(v, span: f32, size: int) -> int {
+			return int((v / span + 0.5) * f32(size))
+		}
+		return ground.contact[cell(z, ground.span, size) * size + cell(x, ground.span, size)]
+	}
+	testing.expectf(t, at(&ground, size, 0, 0) > 0.95, "under: %v", at(&ground, size, 0, 0))
+	faint := at(&ground, size, 3, 3)
+	testing.expectf(t, faint > 0.02 && faint < 0.2, "under the high one: %v", faint)
+	testing.expectf(t, at(&ground, size, 6, 6) < 0.01, "open: %v", at(&ground, size, 6, 6))
+	// Soft edge.
+	edge := at(&ground, size, 1, 0)
+	testing.expectf(t, edge > 0.2 && edge < 0.8, "edge: %v", edge)
+}
+
+@(private = "file")
+render :: proc(
+	t: ^testing.T,
+	width, height, workers: int,
+	cam: camera.Camera,
+	scenery: Scenery,
+) -> []f32 {
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, workers), "renderer")
+	defer tiled.renderer_destroy(&renderer)
+	fb, err := framebuffer.init_ex(width, height, true)
+	testing.expect_value(t, err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	slice.fill(fb.depth, 0.5)
+	slice.fill(fb.hdr, -1)
+
+	draw(&fb, cam, &renderer, scenery)
+	for depth in fb.depth {
+		testing.expect_value(t, depth, f32(0))
+	}
+	// The dither may take a black channel a hair below zero; -1 is what was there.
+	for value, i in fb.hdr {
+		testing.expectf(t, value > -0.01, "%v channel %d not written: %v", scenery.style, i, value)
+	}
+	return slice.clone(fb.hdr)
+}
+
+// Odd sizes, any worker count: the same pixels. A floor shows only below the
+// horizon, and Sky without an environment is the Studio sweep.
+@(test)
+test_draw_covers_the_frame_the_same_for_any_worker_count :: proc(t: ^testing.T) {
+	WIDTH :: 45
+	HEIGHT :: 31
+	// Level, right over the floor's middle: its mirror image behind the eye must
+	// not show in the sky.
+	cam := camera.Camera {
+		position = {0, 1, 0},
+	}
+	parts := [1]gltf.Submesh{square(1, 0)}
+	defer square_destroy(&parts[0])
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+
+	for style in Style {
+		scenery := Scenery {
+			style  = style,
+			ground = &ground,
+		}
+		one := render(t, WIDTH, HEIGHT, 1, cam, scenery)
+		defer delete(one)
+		four := render(t, WIDTH, HEIGHT, 4, cam, scenery)
+		defer delete(four)
+		testing.expectf(t, slice.equal(one, four), "%v: workers differ", style)
+
+		scenery.ground = nil
+		open := render(t, WIDTH, HEIGHT, 1, cam, scenery)
+		defer delete(open)
+		half := HEIGHT / 2 * WIDTH * 3
+		testing.expectf(t, slice.equal(one[:half], open[:half]), "%v: floor in the sky", style)
+		testing.expectf(t, !slice.equal(one[half:], open[half:]), "%v: no floor", style)
+	}
+
+	studio := render(t, WIDTH, HEIGHT, 1, cam, {style = .Studio})
+	defer delete(studio)
+	bare_sky := render(t, WIDTH, HEIGHT, 1, cam, {style = .Sky})
+	defer delete(bare_sky)
+	night := render(t, WIDTH, HEIGHT, 1, cam, {style = .Night})
+	defer delete(night)
+	testing.expect(t, slice.equal(studio, bare_sky), "Sky without an environment")
+	testing.expect(t, !slice.equal(studio, night), "Night")
+
+	// With surroundings, Sky shows them: red here.
+	texels := [1][4]f32{{4, 0, 0, 0}}
+	red, err := environments.init_floats({{1, 1, texels[:]}})
+	testing.expect(t, err == .None, "map")
+	environment := environments.Ibl {
+		backdrop = red,
+	}
+	defer environments.destroy_ibl(&environment)
+	sky := render(t, WIDTH, HEIGHT, 1, cam, {style = .Sky, environment = &environment})
+	defer delete(sky)
+	for i := 0; i < len(sky); i += 3 {
+		testing.expectf(t, sky[i] > 10 * sky[i + 2], "pixel %d is not red", i / 3)
 	}
 }

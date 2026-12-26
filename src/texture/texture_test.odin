@@ -4,56 +4,288 @@ import "core:testing"
 import "src:color"
 import "src:vmath"
 
+@(private = "file")
+SAMPLE_U :: [4]f32{-0.3, 0.4, 1.2, 2.6}
+
+@(private = "file")
+SAMPLE_V :: [4]f32{-0.2, 0.5, 1.3, 0.9}
+
+// A 4x4 ramp: every texel differs from its neighbours.
+@(private = "file")
+ramp_texture :: proc(t: ^testing.T, space: Color_Space) -> Texture {
+	pixels: [16]u32
+	for &pixel, i in pixels {
+		pixel = 0xFF000000 | u32(i) * 0x00101113
+	}
+	tex, err := init(4, 4, pixels[:], .Tiled_4x4, space)
+	testing.expect_value(t, err, Error.None)
+	return tex
+}
+
 @(test)
-test_morton_and_tiled_layouts_are_unique_and_exhaustive :: proc(t: ^testing.T) {
-	for layout in ([]Layout{.Morton, .Tiled_4x4}) {
-		span := layout_span(layout, 8, 8)
-		seen := make([]u8, span)
-		defer delete(seen)
-		for y in 0 ..< 8 {
-			for x in 0 ..< 8 {
-				idx := layout_index(layout, 8, 8, y, x)
-				testing.expectf(t, idx >= 0 && idx < span, "%v index in span", layout)
-				testing.expectf(t, seen[idx] == 0, "%v index unique", layout)
-				seen[idx] = 1
+test_layouts_give_every_texel_its_own_slot_in_the_span :: proc(t: ^testing.T) {
+	// 7x5 pads Morton to 8x8 and tiles to 2x2 blocks; 1x1 and 1x9 are the edges.
+	for size in ([][2]int{{8, 8}, {7, 5}, {1, 1}, {1, 9}}) {
+		for layout in Layout {
+			span := layout_span(layout, size.x, size.y)
+			testing.expectf(t, span >= size.x * size.y, "%v %v span %d", layout, size, span)
+			seen := make([]bool, span)
+			defer delete(seen)
+			for y in 0 ..< size.y {
+				for x in 0 ..< size.x {
+					index := layout_index(layout, size.x, size.y, y, x)
+					ok := index >= 0 && index < span && !seen[index]
+					testing.expectf(t, ok, "%v %v (%d, %d) index %d", layout, size, x, y, index)
+					if ok {
+						seen[index] = true
+					}
+				}
 			}
-		}
-		for value in seen {
-			testing.expectf(t, value == 1, "%v exhaustive", layout)
 		}
 	}
 }
 
 @(test)
-test_swizzled_layouts_bijective_for_padded_dimensions :: proc(t: ^testing.T) {
-	// 5x7 pads to 8x8 (Morton) or 2x2 tiles (4x4): 35 texels, not exhaustive.
-	for layout in ([]Layout{.Morton, .Tiled_4x4}) {
-		span := layout_span(layout, 7, 5)
-		seen := make([]u8, span)
-		defer delete(seen)
-		for y in 0 ..< 5 {
-			for x in 0 ..< 7 {
-				idx := layout_index(layout, 7, 5, y, x)
-				testing.expectf(t, seen[idx] == 0, "%v index unique", layout)
-				seen[idx] = 1
-			}
+test_mip_lod_follows_the_longer_derivative_and_stops_at_zero :: proc(t: ^testing.T) {
+	cases := []struct {
+		dx, dy: vmath.Vec2,
+		size:   [2]int,
+		lod:    f32,
+	} {
+		{{1, 0}, {0, 1}, {256, 256}, 8},
+		{{1, 0}, {0, 1}, {64, 64}, 6},
+		{{2.0 / 64, 0}, {0, 1.0 / 64}, {64, 64}, 1},
+		{{1.0 / 64, 0}, {0, 4.0 / 64}, {64, 64}, 2},
+		{{0, 2.0 / 16}, {0, 0}, {64, 16}, 1},
+		{{0.5 / 64, 0}, {0, 0.5 / 64}, {64, 64}, 0},
+		{{}, {}, {64, 64}, 0},
+	}
+	for c in cases {
+		lod := mip_lod({duv_dx = c.dx, duv_dy = c.dy}, c.size.x, c.size.y)
+		testing.expectf(t, lod == c.lod, "%v %v at %v: %v, not %v", c.dx, c.dy, c.size, lod, c.lod)
+	}
+}
+
+// Authored levels are used as given, and blend by the fractional LOD except
+// within 1/32 of a level.
+@(test)
+test_authored_levels_are_sampled_as_given_and_blended_by_lod :: proc(t: ^testing.T) {
+	base := []u32{0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000}
+	tail := []u32{0xFFFFFFFF}
+	chain := []Authored_Image{{2, 2, base}, {1, 1, tail}}
+	cases := []struct {
+		lod:           f32,
+		encoded, srgb: u32,
+	} {
+		{-1, 0xFF000000, 0xFF000000},
+		{0.02, 0xFF000000, 0xFF000000},
+		{0.0625, 0xFF101010, 0xFF474747},
+		{0.25, 0xFF404040, 0xFF898989},
+		{0.5, 0xFF808080, 0xFFBCBCBC},
+		{0.98, 0xFFFFFFFF, 0xFFFFFFFF},
+		{7, 0xFFFFFFFF, 0xFFFFFFFF},
+	}
+	for space in Color_Space {
+		tex, err := init_authored(chain, .Tiled_4x4, space)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&tex)
+		for c in cases {
+			want := c.srgb if space == .Srgb else c.encoded
+			got := sample_trilinear(&tex, 0.5, 0.5, c.lod)
+			testing.expectf(t, got == want, "%v lod %v: %08x, not %08x", space, c.lod, got, want)
 		}
-		count := 0
-		for value in seen {
-			count += int(value)
-		}
-		testing.expectf(t, count == 35, "%v covers 35 texels, got %d", layout, count)
+	}
+
+	// Each texel of a level comes back from its own row and column.
+	texels := []u32{0xFF000001, 0xFF000002, 0xFF000003, 0xFF000004}
+	tex, err := init_authored({{2, 2, texels}, {1, 1, tail}})
+	testing.expect_value(t, err, Error.None)
+	defer destroy(&tex)
+	tex.mag_filter = .Nearest
+	for want, i in texels {
+		u, v := 0.25 + 0.5 * f32(i % 2), 0.25 + 0.5 * f32(i / 2)
+		testing.expect_value(t, sample_trilinear(&tex, u, v, 0), want)
 	}
 }
 
 @(test)
-test_mip_lod_of_unit_derivatives_matches_size :: proc(t: ^testing.T) {
-	d := Quad_Derivatives {
-		duv_dx = {1, 0},
-		duv_dy = {0, 1},
+test_filters_select_the_texels_and_levels :: proc(t: ^testing.T) {
+	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
+	tex, err := init(2, 2, pixels)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(&tex)
+	// Level 1 is the gray average 0x7F.
+	cases := []struct {
+		mag:    Filter,
+		min:    Min_Filter,
+		lod:    f32,
+		result: u32,
+	} {
+		{.Linear, .Linear_Mipmap_Linear, 0, 0xFF404040},
+		{.Nearest, .Linear_Mipmap_Linear, 0, 0xFF000000},
+		{.Linear, .Linear, 3, 0xFF404040},
+		{.Linear, .Nearest, 3, 0xFF000000},
+		{.Linear, .Nearest_Mipmap_Nearest, 0.4, 0xFF000000},
+		{.Linear, .Nearest_Mipmap_Nearest, 0.6, 0xFF7F7F7F},
+		{.Linear, .Linear_Mipmap_Nearest, 0.4, 0xFF404040},
+		{.Linear, .Linear_Mipmap_Nearest, 0.6, 0xFF7F7F7F},
+		{.Linear, .Nearest_Mipmap_Linear, 0.5, 0xFF404040},
 	}
-	testing.expect_value(t, mip_lod(d, 256, 256), f32(8))
-	testing.expect_value(t, mip_lod(d, 64, 64), f32(6))
+	for c in cases {
+		tex.mag_filter, tex.min_filter = c.mag, c.min
+		got := sample_trilinear(&tex, 0.375, 0.5, c.lod)
+		testing.expectf(
+			t,
+			got == c.result,
+			"%v %v lod %v: %08x, not %08x",
+			c.mag,
+			c.min,
+			c.lod,
+			got,
+			c.result,
+		)
+	}
+}
+
+// Isotropic limits and filters that cannot take taps sample at the plain LOD.
+@(test)
+test_anisotropy_falls_back_to_isotropic :: proc(t: ^testing.T) {
+	derivatives := Quad_Derivatives {
+		duv_dx = {0.3, 0.1},
+		duv_dy = {0.05, 0.4},
+	}
+	cases := []struct {
+		anisotropy: f32,
+		mag:        Filter,
+		min:        Min_Filter,
+	} {
+		{0, .Linear, .Linear_Mipmap_Linear},
+		{1, .Linear, .Linear_Mipmap_Linear},
+		{16, .Nearest, .Linear_Mipmap_Linear},
+		{16, .Linear, .Linear_Mipmap_Nearest},
+	}
+	for space in Color_Space {
+		tex := ramp_texture(t, space)
+		defer destroy(&tex)
+		lod := mip_lod(derivatives, 4, 4)
+		for c in cases {
+			tex.anisotropy, tex.mag_filter, tex.min_filter = c.anisotropy, c.mag, c.min
+			u, v := SAMPLE_U, SAMPLE_V
+			testing.expectf(
+				t,
+				sample_trilinear_rgb_quad4(&tex, u, v, derivatives) ==
+				sample_trilinear_rgb_quad4_lod(&tex, u, v, lod),
+				"rgb %v %v",
+				space,
+				c,
+			)
+			testing.expectf(
+				t,
+				sample_trilinear_quad4(&tex, u, v, derivatives) ==
+				sample_trilinear_quad4_lod(&tex, u, v, lod),
+				"packed %v %v",
+				space,
+				c,
+			)
+		}
+	}
+}
+
+// The footprint is split into taps along its longer side, at the LOD of the
+// footprint divided by the capped axis ratio.
+@(test)
+test_anisotropy_averages_taps_along_the_major_axis :: proc(t: ^testing.T) {
+	cases := []struct {
+		dx, dy, major: vmath.Vec2,
+		anisotropy:    f32,
+		taps:          int,
+		lod:           f32,
+	} {
+		{{0.25, 0}, {0, 0.001}, {0.25, 0}, 16, 16, 0},
+		{{0.25, 0}, {0, 0.1}, {0.25, 0}, 16, 3, 0},
+		{{0, 0.1}, {0.25, 0}, {0.25, 0}, 16, 3, 0},
+		{{0.1, 0}, {0, 0.25}, {0, 0.25}, 16, 3, 0},
+		{{2, 0}, {0, 0.5}, {2, 0}, 2, 2, 2},
+	}
+	for space in Color_Space {
+		tex := ramp_texture(t, space)
+		defer destroy(&tex)
+		for c in cases {
+			tex.anisotropy = c.anisotropy
+			derivatives := Quad_Derivatives {
+				duv_dx = c.dx,
+				duv_dy = c.dy,
+			}
+			rgb: [4]vmath.Vec3
+			sums: [4][4]u32
+			for i in 0 ..< c.taps {
+				offset := c.major * ((f32(i) + 0.5) / f32(c.taps) - 0.5)
+				u, v := SAMPLE_U, SAMPLE_V
+				for lane in 0 ..< 4 {
+					u[lane] += offset.x
+					v[lane] += offset.y
+				}
+				for color, lane in sample_trilinear_rgb_quad4_lod(&tex, u, v, c.lod) {
+					rgb[lane] += color
+				}
+				for texel, lane in sample_trilinear_quad4_lod(&tex, u, v, c.lod) {
+					for channel in 0 ..< 4 {
+						sums[lane][channel] += (texel >> u32(8 * channel)) & 0xFF
+					}
+				}
+			}
+			scale := 1 / f32(c.taps)
+			got := sample_trilinear_rgb_quad4(&tex, SAMPLE_U, SAMPLE_V, derivatives)
+			for lane in 0 ..< 4 {
+				testing.expectf(
+					t,
+					got[lane] == rgb[lane] * scale,
+					"%v %v lane %d: %v, not %v",
+					space,
+					c,
+					lane,
+					got[lane],
+					rgb[lane] * scale,
+				)
+			}
+
+			// Packed results average the bytes; sRGB bytes cannot be averaged, so
+			// those sample once.
+			want: [4]u32
+			n := u32(c.taps)
+			for lane in 0 ..< 4 {
+				for channel in 0 ..< 4 {
+					want[lane] |= (sums[lane][channel] + n / 2) / n << u32(8 * channel)
+				}
+			}
+			if space == .Srgb {
+				lod := mip_lod(derivatives, 4, 4)
+				want = sample_trilinear_quad4_lod(&tex, SAMPLE_U, SAMPLE_V, lod)
+			}
+			packed := sample_trilinear_quad4(&tex, SAMPLE_U, SAMPLE_V, derivatives)
+			testing.expectf(t, packed == want, "%v %v: %08x, not %08x", space, c, packed, want)
+		}
+	}
+}
+
+@(test)
+test_init_rejects_bad_dimensions_and_pixel_counts :: proc(t: ^testing.T) {
+	cases := []struct {
+		width, height, pixels: int,
+		err:                   Error,
+	} {
+		{0, 2, 0, .Invalid_Dimensions},
+		{2, 0, 0, .Invalid_Dimensions},
+		{-1, -1, 1, .Invalid_Dimensions},
+		{2, 2, 3, .Pixel_Count_Mismatch},
+		{2, 2, 5, .Pixel_Count_Mismatch},
+	}
+	pixels: [8]u32
+	for c in cases {
+		tex, err := init(c.width, c.height, pixels[:c.pixels])
+		defer destroy(&tex)
+		testing.expectf(t, err == c.err, "%v: got %v", c, err)
+	}
 }
 
 @(test)
@@ -72,14 +304,6 @@ test_bilinear_blending_rounds_half_up_and_wraps :: proc(t: ^testing.T) {
 	testing.expect_value(t, sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFBFBFBF))
 }
 
-// Straightforward nearest sampling, the reference for wrap/filter expectations.
-nearest_texel :: proc(tex: ^Texture, u, v: f32, mip_level := 0) -> u32 {
-	mip := tex.levels[clamp_level(tex, mip_level)]
-	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
-	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
-	return mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
-}
-
 @(test)
 test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
 	cols := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
@@ -92,13 +316,17 @@ test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
 	testing.expect_value(t, sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, sample_trilinear(&tex, 1.5, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, sample_trilinear(&tex, -3, 0.5, 0), u32(0xFF000000))
-	testing.expect_value(t, nearest_texel(&tex, 1.1, 0.1), u32(0xFFFFFFFF))
-	testing.expect_value(t, nearest_texel(&tex, -0.9, 0.1), u32(0xFF000000))
+	tex.mag_filter = .Nearest
+	testing.expect_value(t, sample_trilinear(&tex, 1.1, 0.1, 0), u32(0xFFFFFFFF))
+	testing.expect_value(t, sample_trilinear(&tex, -0.9, 0.1, 0), u32(0xFF000000))
+	tex.mag_filter = .Linear
 
 	tex.wrap_s = .Mirrored_Repeat
 	testing.expect_value(t, sample_trilinear(&tex, 1.125, 0.5, 0), u32(0xFFFFFFFF))
 	testing.expect_value(t, sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFF000000))
-	testing.expect_value(t, nearest_texel(&tex, -0.9, 0.1), u32(0xFFFFFFFF))
+	tex.mag_filter = .Nearest
+	testing.expect_value(t, sample_trilinear(&tex, -0.9, 0.1, 0), u32(0xFFFFFFFF))
+	tex.mag_filter = .Linear
 
 	tex.wrap_s = .Repeat
 	testing.expect_value(t, sample_trilinear(&tex, -0.125, 0.5, 0), u32(0xFFBFBFBF))
@@ -113,219 +341,6 @@ test_wrap_modes_clamp_and_mirror :: proc(t: ^testing.T) {
 	testing.expect_value(t, sample_trilinear(&tex_t, 0.5, 0.875, 0), u32(0xFFFFFFFF))
 	tex_t.wrap_t = .Repeat
 	testing.expect_value(t, sample_trilinear(&tex_t, 0.5, 0.125, 0), u32(0xFF404040))
-}
-
-@(test)
-test_wrap_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
-	pixels: [16]u32
-	for i in 0 ..< 16 {
-		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
-	}
-	modes := [2][2]Wrap{{.Mirrored_Repeat, .Clamp_To_Edge}, {.Repeat, .Clamp_To_Edge}}
-	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
-	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
-	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, err := init(4, 4, pixels[:], .Tiled_4x4, space)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-
-		for mode in modes {
-			tex.wrap_s = mode[0]
-			tex.wrap_t = mode[1]
-			quad := sample_trilinear_quad4_lod(&tex, u, v, 0)
-			rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
-			for lane in 0 ..< 4 {
-				testing.expect_value(t, quad[lane], sample_trilinear(&tex, u[lane], v[lane], 0))
-				ref := sample_trilinear_linear(&tex, u[lane], v[lane], 0)
-				testing.expectf(
-					t,
-					rgb[lane] == vmath.Vec3{ref.x, ref.y, ref.z},
-					"lane %d space %v modes %v: got %v want %v",
-					lane,
-					space,
-					mode,
-					rgb[lane],
-					ref,
-				)
-			}
-		}
-	}
-}
-
-@(test)
-test_mag_nearest_overrides_bilinear :: proc(t: ^testing.T) {
-	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
-	tex, err := init(2, 2, pixels)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-
-	tex.mag_filter = .Nearest
-	testing.expect_value(t, sample_trilinear(&tex, 0.5, 0.5, 0), nearest_texel(&tex, 0.5, 0.5, 0))
-
-	tex.mag_filter = .Linear
-	testing.expect_value(t, sample_trilinear(&tex, 0.5, 0.5, 0), u32(0xFF808080))
-}
-
-@(test)
-test_min_linear_ignores_mips :: proc(t: ^testing.T) {
-	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
-	tex, err := init(2, 2, pixels)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-
-	tex.min_filter = .Linear
-	testing.expect_value(t, sample_trilinear(&tex, 0.375, 0.5, 3), u32(0xFF404040))
-	testing.expect_value(
-		t,
-		sample_trilinear(&tex, 0.375, 0.5, 3),
-		sample_trilinear(&tex, 0.375, 0.5, 0),
-	)
-}
-
-@(test)
-test_min_nearest_mipmap_nearest_rounds :: proc(t: ^testing.T) {
-	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF}
-	tex, err := init(2, 2, pixels)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-
-	tex.min_filter = .Nearest_Mipmap_Nearest
-	testing.expect_value(
-		t,
-		sample_trilinear(&tex, 0.375, 0.5, 0.6),
-		nearest_texel(&tex, 0.375, 0.5, 1),
-	)
-	testing.expect_value(
-		t,
-		sample_trilinear(&tex, 0.375, 0.5, 0.4),
-		nearest_texel(&tex, 0.375, 0.5, 0),
-	)
-}
-
-@(test)
-test_filter_modes_quad4_matches_scalar :: proc(t: ^testing.T) {
-	pixels: [16]u32
-	for i in 0 ..< 16 {
-		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
-	}
-	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
-	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
-	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, err := init(4, 4, pixels[:], .Tiled_4x4, space)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-
-		tex.mag_filter = .Nearest
-		quad := sample_trilinear_quad4_lod(&tex, u, v, 0)
-		rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, 0)
-		for lane in 0 ..< 4 {
-			testing.expect_value(t, quad[lane], sample_trilinear(&tex, u[lane], v[lane], 0))
-			testing.expect_value(t, rgb[lane], sample_trilinear_rgb(&tex, u[lane], v[lane], 0))
-		}
-	}
-}
-
-@(test)
-test_anisotropy_one_matches_isotropic :: proc(t: ^testing.T) {
-	pixels: [16]u32
-	for i in 0 ..< 16 {
-		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
-	}
-	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
-	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
-	derivs := Quad_Derivatives {
-		duv_dx = {0.3, 0.1},
-		duv_dy = {0.05, 0.4},
-	}
-	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, err := init(4, 4, pixels[:], .Tiled_4x4, space)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-
-		lod := mip_lod(derivs, 4, 4)
-		for value in ([2]f32{1, 0}) {
-			tex.anisotropy = value
-			rgb := sample_trilinear_rgb_quad4(&tex, u, v, derivs)
-			ref_rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
-			packed := sample_trilinear_quad4(&tex, u, v, derivs)
-			ref_packed := sample_trilinear_quad4_lod(&tex, u, v, lod)
-			for lane in 0 ..< 4 {
-				testing.expect_value(t, rgb[lane], ref_rgb[lane])
-				testing.expect_value(t, packed[lane], ref_packed[lane])
-			}
-		}
-	}
-}
-
-@(test)
-test_anisotropy_taps_along_major_axis :: proc(t: ^testing.T) {
-	pixels: [16]u32
-	for i in 0 ..< 16 {
-		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
-	}
-	tex, err := init(4, 4, pixels[:], .Tiled_4x4, .Encoded_Bytes)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-	tex.anisotropy = 16
-
-	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
-	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
-	derivs := Quad_Derivatives {
-		duv_dx = {0.25, 0},
-		duv_dy = {0, 0.001},
-	}
-	got := sample_trilinear_rgb_quad4(&tex, u, v, derivs)
-
-	expected: [4]vmath.Vec3
-	for i in 0 ..< 16 {
-		off_x := ((f32(i) + 0.5) / 16 - 0.5) * 0.25
-		u_off: [4]f32
-		for lane in 0 ..< 4 {
-			u_off[lane] = u[lane] + off_x
-		}
-		s := sample_trilinear_rgb_quad4_lod(&tex, u_off, v, 0)
-		for lane in 0 ..< 4 {
-			expected[lane] += s[lane]
-		}
-	}
-	for lane in 0 ..< 4 {
-		expected[lane] *= 1.0 / 16
-		testing.expect_value(t, got[lane], expected[lane])
-	}
-
-	iso := sample_trilinear_rgb_quad4_lod(&tex, u, v, mip_lod(derivs, 4, 4))
-	differs := false
-	for lane in 0 ..< 4 {
-		if got[lane] != iso[lane] {
-			differs = true
-		}
-	}
-	testing.expect(t, differs, "anisotropic taps differ from isotropic sample")
-}
-
-@(test)
-test_anisotropy_ineligible_filters_fall_back :: proc(t: ^testing.T) {
-	pixels: [16]u32
-	for i in 0 ..< 16 {
-		pixels[i] = 0xFF000000 | u32(i) * 0x00101113
-	}
-	tex, err := init(4, 4, pixels[:], .Tiled_4x4, .Encoded_Bytes)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-	tex.anisotropy = 16
-	tex.mag_filter = .Nearest
-
-	u := [4]f32{-0.3, 0.4, 1.2, 2.6}
-	v := [4]f32{-0.2, 0.5, 1.3, 0.9}
-	derivs := Quad_Derivatives {
-		duv_dx = {0.3, 0.1},
-		duv_dy = {0.05, 0.4},
-	}
-	got := sample_trilinear_rgb_quad4(&tex, u, v, derivs)
-	ref := sample_trilinear_rgb_quad4_lod(&tex, u, v, mip_lod(derivs, 4, 4))
-	for lane in 0 ..< 4 {
-		testing.expect_value(t, got[lane], ref[lane])
-	}
 }
 
 @(test)
@@ -482,6 +497,16 @@ test_init_mip_levels_match_reference :: proc(t: ^testing.T) {
 					source_w = tex.levels[level].width
 					source_h = tex.levels[level].height
 				}
+				last := tex.levels[len(tex.levels) - 1]
+				testing.expectf(
+					t,
+					last.width == 1 && last.height == 1,
+					"%dx%d chain ends at %dx%d",
+					width,
+					height,
+					last.width,
+					last.height,
+				)
 				if len(tex.levels) > 1 {
 					delete(source)
 				}
@@ -543,26 +568,6 @@ test_srgb_texture_filters_and_builds_mips_in_linear_light :: proc(t: ^testing.T)
 }
 
 @(test)
-test_mip_chain_reaches_1x1_and_nearest_wraps :: proc(t: ^testing.T) {
-	pixels := make([]u32, 16)
-	defer delete(pixels)
-	for index in 0 ..< 16 {
-		pixels[index] = index < 8 ? 0xFF000000 : 0xFFFFFFFF
-	}
-	tex, err := init(4, 4, pixels)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-
-	testing.expect_value(t, level_count(&tex), 3)
-	testing.expect_value(t, tex.levels[0].width, 4)
-	testing.expect_value(t, tex.levels[1].width, 2)
-	testing.expect_value(t, tex.levels[2].width, 1)
-	testing.expect_value(t, tex.levels[2].height, 1)
-	testing.expect_value(t, nearest_texel(&tex, 0.1, 0.1), u32(0xFF000000))
-	testing.expect_value(t, nearest_texel(&tex, 1.1, -0.9), u32(0xFF000000))
-}
-
-@(test)
 test_quad_uv_derivatives_are_exact_for_axis_aligned_quad :: proc(t: ^testing.T) {
 	uv := [2]#simd[4]f32{{0, 0.25, 0, 0.25}, {0, 0, 0.5, 0.5}}
 	d := quad_derivatives(uv)
@@ -570,92 +575,17 @@ test_quad_uv_derivatives_are_exact_for_axis_aligned_quad :: proc(t: ^testing.T) 
 	testing.expect_value(t, d.duv_dy, vmath.Vec2{0, 0.5})
 }
 
-@(test)
-test_invalid_inputs_are_rejected :: proc(t: ^testing.T) {
-	_, err := init(0, 2, []u32{})
-	testing.expect_value(t, err, Error.Invalid_Dimensions)
-	_, err = init(2, 2, []u32{0, 0, 0})
-	testing.expect_value(t, err, Error.Pixel_Count_Mismatch)
-}
-
-@(test)
-test_quad_trilinear_matches_four_scalar_samples :: proc(t: ^testing.T) {
-	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000}
-	tex, err := init(2, 2, pixels, .Row_Major, .Srgb)
-	testing.expect_value(t, err, Error.None)
-	defer destroy(&tex)
-
-	qu := [4]f32{0.125, 0.375, 0.625, 0.875}
-	qv := [4]f32{0.25, 0.5, 0.75, 1.25}
-	quad := sample_trilinear_quad4_lod(&tex, qu, qv, 0.5)
-	for lane in 0 ..< 4 {
-		testing.expect_value(t, quad[lane], sample_trilinear(&tex, qu[lane], qv[lane], 0.5))
-	}
-
-	// Uniform quad matches one scalar sample at the same point.
-	scalar := sample_trilinear(&tex, 0.37, 0.82, 0.35)
-	uniform := sample_trilinear_quad4_lod(
-		&tex,
-		{0.37, 0.37, 0.37, 0.37},
-		{0.82, 0.82, 0.82, 0.82},
-		0.35,
-	)
-	testing.expect_value(t, uniform[0], scalar)
-}
-
-@(test)
-test_rgb_quad4_matches_rgba_linear_sampler :: proc(t: ^testing.T) {
-	// RGB quad must equal the RGBA linear sampler's color channels exactly,
-	// in both color spaces and across a fractional LOD (two mip levels).
-	pixels := []u32 {
-		0xFF808080,
-		0xFF102030,
-		0x80FFFFFF,
-		0xFF000000,
-		0xFF40C0A0,
-		0xFF0A0B0C,
-		0x00123456,
-		0xFFFFFFFF,
-		0xFF7F7F7F,
-		0xFF101010,
-		0xFFE0E0E0,
-		0xFF203040,
-		0xFF506070,
-		0xFF8090A0,
-		0xFFB0C0D0,
-		0xFFD0E0F0,
-	}
-	for space in ([2]Color_Space{.Encoded_Bytes, .Srgb}) {
-		tex, err := init(4, 4, pixels, .Tiled_4x4, space)
-		testing.expect_value(t, err, Error.None)
-		defer destroy(&tex)
-
-		u := [4]f32{0.05, 0.31, 0.77, -0.6}
-		v := [4]f32{0.12, 0.5, 0.93, 1.4}
-		for lod in ([3]f32{0, 0.4, 1.5}) {
-			rgb := sample_trilinear_rgb_quad4_lod(&tex, u, v, lod)
-			for lane in 0 ..< 4 {
-				ref := sample_trilinear_linear(&tex, u[lane], v[lane], lod)
-				testing.expectf(
-					t,
-					rgb[lane] == vmath.Vec3{ref.x, ref.y, ref.z},
-					"lane %d lod %v space %v: got %v want %v",
-					lane,
-					lod,
-					space,
-					rgb[lane],
-					ref,
-				)
-			}
-		}
-	}
-}
-
 // Every filter, wrap mode, layout and colour space samples a quad exactly like
 // the scalar path, inside a texture, across its edges and between its levels.
 @(test)
 test_quad_samplers_match_the_scalar_ones_in_every_mode :: proc(t: ^testing.T) {
 	SIZES :: [?][2]int{{16, 16}, {5, 3}, {8, 32}, {1, 4}}
+	WRAP_PAIRS :: [?][2]Wrap {
+		{.Repeat, .Repeat},
+		{.Repeat, .Clamp_To_Edge},
+		{.Clamp_To_Edge, .Mirrored_Repeat},
+		{.Mirrored_Repeat, .Repeat},
+	}
 	pixels: [16 * 16]u32
 	state := u32(1)
 	for &pixel in pixels {
@@ -670,12 +600,9 @@ test_quad_samplers_match_the_scalar_ones_in_every_mode :: proc(t: ^testing.T) {
 				tex, err := init(size.x, size.y, pixels[:size.x * size.y], layout, space)
 				testing.expect_value(t, err, Error.None)
 				defer destroy(&tex)
-				for wrap in Wrap {
-					// A different mode on the other axis.
-					tex.wrap_s, tex.wrap_t = wrap, Wrap((int(wrap) + 1) % len(Wrap))
-					if wrap == .Mirrored_Repeat {
-						tex.wrap_s, tex.wrap_t = .Repeat, .Repeat
-					}
+				// Both on repeat, then every mode on either axis beside another.
+				for wraps in WRAP_PAIRS {
+					tex.wrap_s, tex.wrap_t = wraps[0], wraps[1]
 					for min_filter in Min_Filter {
 						for mag_filter in Filter {
 							tex.min_filter, tex.mag_filter = min_filter, mag_filter

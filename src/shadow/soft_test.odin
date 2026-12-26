@@ -274,3 +274,86 @@ test_soft_shadow_blocks_do_not_change_the_filter :: proc(t: ^testing.T) {
 	testing.expect_value(t, differing, 0)
 	testing.expect(t, lit > 1000 && shaded > 1000, "both outcomes occur")
 }
+
+@(test)
+test_soft_shadow_edge_on_and_outside_points :: proc(t: ^testing.T) {
+	depth := make([]f32, SOFT_SIZE * SOFT_SIZE)
+	defer delete(depth)
+	shadow := test_shadow(depth)
+	slice.fill(depth, 1)
+	// A surface edge-on to the sun gets none of it.
+	testing.expect_value(t, soft_visibility(&shadow, {0, 0, 2, 1}, {0.6, 0.8, 0}, TOWARD), f32(0))
+	// Points the map does not reach are lit.
+	outside := []vmath.Vec4 {
+		{-3, 0, 0.5, 1},
+		{3, 0, 0.5, 1},
+		{0, -3, 0.5, 1},
+		{0, 3, 0.5, 1},
+		{cm.nan_f32(), 0, 0.5, 1},
+	}
+	for clip in outside {
+		got := soft_visibility(&shadow, clip, TOWARD, TOWARD)
+		testing.expectf(t, got == 1, "%v: %v", clip, got)
+	}
+}
+
+@(test)
+test_soft_shadow_eight_lanes_match_single_lookups :: proc(t: ^testing.T) {
+	state := rand.create(5)
+	context.random_generator = rand.default_random_generator(&state)
+	depth := make([]f32, SOFT_SIZE * SOFT_SIZE)
+	defer delete(depth)
+	for &value in depth {
+		value = rand.float32()
+	}
+	shadow := test_shadow(depth)
+	differing := 0
+	for _ in 0 ..< 500 {
+		clips: [8]vmath.Vec4
+		light: [4][8]f32
+		normals: [3][8]f32
+		for lane in 0 ..< 8 {
+			clips[lane] = {
+				rand.float32_range(-1.05, 1.05),
+				rand.float32_range(-1.05, 1.05),
+				rand.float32(),
+				1,
+			}
+			for value, c in clips[lane] {
+				light[c][lane] = value
+			}
+			normals[2][lane] = 1
+		}
+		wanted := u32(rand.int_max(256))
+		got := soft_visibility_lanes(
+			&shadow,
+			transmute([4]#simd[8]f32)light,
+			transmute([3]#simd[8]f32)normals,
+			TOWARD,
+			wanted,
+		)
+		for lane in 0 ..< 8 {
+			expected: f32
+			if wanted & (1 << uint(lane)) != 0 {
+				expected = soft_visibility(&shadow, clips[lane], TOWARD, TOWARD)
+			}
+			differing += 1 if got[lane] != expected else 0
+		}
+	}
+	testing.expect_value(t, differing, 0)
+}
+
+// Reverse-Z: a cleared map is at the far plane everywhere.
+@(test)
+test_clear_map_removes_every_caster :: proc(t: ^testing.T) {
+	shadow := init()
+	defer destroy(&shadow)
+	testing.expect_value(t, len(shadow.depth), MAP_SIZE * MAP_SIZE)
+	slice.fill(shadow.depth, 0.5)
+	clear_map(&shadow)
+	left := 0
+	for value in shadow.depth {
+		left += 1 if value != 0 else 0
+	}
+	testing.expect_value(t, left, 0)
+}

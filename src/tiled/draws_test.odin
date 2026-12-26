@@ -7,29 +7,13 @@ import meshes "src:mesh"
 import "src:pbr"
 import "src:shade"
 import "src:texture"
-import "src:vmath"
-
-@(private = "file")
-draws_triangle :: proc(z, offset: f32) -> meshes.Mesh {
-	mesh: meshes.Mesh
-	append(
-		&mesh.positions,
-		vmath.Vec3{offset - 0.8, -0.8, z},
-		vmath.Vec3{offset + 0.8, -0.8, z},
-		vmath.Vec3{offset, 0.8, z},
-	)
-	append(&mesh.normals, vmath.Vec3{0, 0, 1}, vmath.Vec3{0, 0, 1}, vmath.Vec3{0, 0, 1})
-	append(&mesh.uvs, vmath.Vec2{0, 0}, vmath.Vec2{1, 0}, vmath.Vec2{0.5, 1})
-	append(&mesh.indices, 0, 1, 2)
-	return mesh
-}
 
 // Tiles a mesh leaves behind must be cleared again, while untouched ones may be
 // skipped: reusing a framebuffer matches rendering into a fresh one.
 @(test)
 test_reused_framebuffer_leaves_no_ghost_after_tonemap :: proc(t: ^testing.T) {
-	left := draws_triangle(0, -1.2)
-	right := draws_triangle(0, 1.2)
+	left := triangle_mesh(0, -1.2)
+	right := triangle_mesh(0, 1.2)
 	defer meshes.destroy(&left)
 	defer meshes.destroy(&right)
 	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
@@ -83,8 +67,8 @@ test_reused_framebuffer_leaves_no_ghost_after_tonemap :: proc(t: ^testing.T) {
 // first, must composite exactly like one tiled.draw_mesh call per draw.
 @(test)
 test_scene_tiled_draws_matches_sequential_draws :: proc(t: ^testing.T) {
-	back := draws_triangle(-0.3, -0.25)
-	front := draws_triangle(0.2, 0.25)
+	back := triangle_mesh(-0.3, -0.25)
+	front := triangle_mesh(0.2, 0.25)
 	defer meshes.destroy(&back)
 	defer meshes.destroy(&front)
 
@@ -213,8 +197,8 @@ expect_same_frame :: proc(
 // write no depth and do not hide opaque surfaces listed after them.
 @(test)
 test_blended_draws_composite_back_to_front :: proc(t: ^testing.T) {
-	back := draws_triangle(-0.3, -0.2)
-	front := draws_triangle(0.2, 0.2)
+	back := triangle_mesh(-0.3, -0.2)
+	front := triangle_mesh(0.2, 0.2)
 	defer meshes.destroy(&back)
 	defer meshes.destroy(&front)
 	red, red_err := texture.init(1, 1, []u32{0xFFFF4020}, .Tiled_4x4, .Srgb)
@@ -269,8 +253,8 @@ test_blended_draws_composite_back_to_front :: proc(t: ^testing.T) {
 // A cut-out pixel neither shows nor hides anything behind it.
 @(test)
 test_masked_holes_show_what_is_behind :: proc(t: ^testing.T) {
-	back := draws_triangle(-0.3, -0.2)
-	front := draws_triangle(0.2, 0.2)
+	back := triangle_mesh(-0.3, -0.2)
+	front := triangle_mesh(0.2, 0.2)
 	defer meshes.destroy(&back)
 	defer meshes.destroy(&front)
 	red, red_err := texture.init(1, 1, []u32{0xFFFF4020}, .Tiled_4x4, .Srgb)

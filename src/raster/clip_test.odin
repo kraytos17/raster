@@ -85,10 +85,11 @@ test_clipper_intersects_every_canonical_plane :: proc(t: ^testing.T) {
 	}
 
 	for c, index in cases {
+		// Attributes that equal the position stay equal to it when clipped.
 		fan, err := clip_triangle(
-			make_vertex(c.outside),
-			make_vertex(c.inside_a),
-			make_vertex(c.inside_b),
+			make_vertex(c.outside, c.outside.xy, {c.outside.z, 0, 0}),
+			make_vertex(c.inside_a, c.inside_a.xy, {c.inside_a.z, 0, 0}),
+			make_vertex(c.inside_b, c.inside_b.xy, {c.inside_b.z, 0, 0}),
 		)
 		testing.expect_value(t, err, Clip_Error.None)
 		testing.expectf(
@@ -102,7 +103,16 @@ test_clipper_intersects_every_canonical_plane :: proc(t: ^testing.T) {
 		found := false
 		for tri in 0 ..< fan.count {
 			for corner in 0 ..< 3 {
-				p := fan.triangles[tri][corner].pos
+				v := fan.triangles[tri][corner]
+				p := v.pos
+				testing.expectf(
+					t,
+					near_vec4({v.attrs[0], v.attrs[1], v.attrs[2], 1}, p),
+					"plane %d: attributes %v at position %v",
+					index,
+					v.attrs[:3],
+					p,
+				)
 				testing.expect(t, inside_all_planes(p), "clipped vertex inside frustum")
 				testing.expect(t, p.w > 0, "clipped vertex has w > 0")
 				if near_vec4(p, c.expected) {
@@ -169,6 +179,82 @@ test_finite_check_rejects_nan_and_infinity_in_any_component :: proc(t: ^testing.
 			testing.expect(t, !is_finite_vec4(point), "not a finite vector")
 		}
 	}
+}
+
+@(test)
+test_guard_band_widens_only_the_side_planes :: proc(t: ^testing.T) {
+	inside_a := make_vertex({0, -0.25, 0.5, 1})
+	inside_b := make_vertex({0.25, 0.25, 0.5, 1})
+	for position in ([]vmath.Vec4{{-1.5, 0, 0.5, 1}, {1.5, 0, 0.5, 1}, {0, -1.5, 0.5, 1}}) {
+		for p in ([]vmath.Vec4{position, {position.y, -position.x, 0.5, 1}}) {
+			fan, err := clip_triangle(make_vertex(p), inside_a, inside_b, 2)
+			testing.expect_value(t, err, Clip_Error.None)
+			testing.expectf(t, fan.count == 1, "%v within the guard band: %d", p, fan.count)
+			testing.expect_value(t, fan.triangles[0][0].pos, p)
+		}
+	}
+
+	// Past the band the crossing lands on the band, not on the frustum, and the
+	// attributes are taken at that same point.
+	for side in ([]vmath.Vec4{{-4, 0, 0.5, 1}, {4, 0, 0.5, 1}, {0, -4, 0.5, 1}, {0, 4, 0.5, 1}}) {
+		fan, err := clip_triangle(
+			make_vertex(side, side.xy),
+			make_vertex(inside_a.pos, inside_a.pos.xy),
+			make_vertex(inside_b.pos, inside_b.pos.xy),
+			2,
+		)
+		testing.expect_value(t, err, Clip_Error.None)
+		reach: f32
+		for triangle in fan.triangles[:fan.count] {
+			for v in triangle {
+				reach = max(reach, abs(v.pos.x), abs(v.pos.y))
+				off := max(abs(v.attrs[0] - v.pos.x), abs(v.attrs[1] - v.pos.y))
+				testing.expectf(t, off < 1e-6, "%v: attributes off by %v", side, off)
+			}
+		}
+		testing.expectf(t, reach == 2, "%v clipped to %v", side, reach)
+	}
+
+	// Near and far are never widened.
+	for z in ([]f32{-0.5, 1.5}) {
+		p := vmath.Vec4{0, 0, z, 1}
+		behind, _ := clip_triangle(make_vertex(p), make_vertex(p), make_vertex(p), 2)
+		testing.expectf(t, behind.count == 0, "z %v rejected despite the guard band", z)
+	}
+}
+
+@(test)
+test_clipper_rejects_guard_bands_below_one_and_non_finite :: proc(t: ^testing.T) {
+	v := make_vertex({0, 0, 0.5, 1})
+	for band in ([]f32{0.5, 0, -1, math.nan_f32(), math.inf_f32(1)}) {
+		fan := Clip_Fan {
+			count = 3,
+		}
+		err := clip_triangle_into(v, v, v, band, &fan)
+		testing.expectf(t, err == .Invalid_Guard_Band, "guard band %v: %v", band, err)
+		testing.expect_value(t, fan.count, 0)
+	}
+}
+
+// Only a triangle wholly outside one plane counts as frustum rejected.
+@(test)
+test_clipper_flags_shared_plane_rejection :: proc(t: ^testing.T) {
+	outside := make_vertex({2, 0, 0.5, 1})
+	inside := make_vertex({0, 0, 0.5, 1})
+	fan: Clip_Fan
+	rejected: bool
+	testing.expect_value(
+		t,
+		clip_triangle_into(outside, outside, outside, 1, &fan, &rejected),
+		Clip_Error.None,
+	)
+	testing.expect(t, rejected, "wholly outside")
+	testing.expect_value(
+		t,
+		clip_triangle_into(outside, inside, inside, 1, &fan, &rejected),
+		Clip_Error.None,
+	)
+	testing.expect(t, !rejected, "partly inside")
 }
 
 @(private = "file")

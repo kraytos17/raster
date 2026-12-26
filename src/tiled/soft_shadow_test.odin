@@ -5,23 +5,6 @@ import meshes "src:mesh"
 import shadows "src:shadow"
 import "src:vmath"
 
-@(private = "file")
-append_quad :: proc(mesh: ^meshes.Mesh, low, high: [2]f32, z, scale: f32) {
-	first := u32(len(mesh.positions))
-	corners := [4]vmath.Vec3 {
-		{low.x, low.y, z},
-		{high.x, low.y, z},
-		{high.x, high.y, z},
-		{low.x, high.y, z},
-	}
-	for corner in corners {
-		append(&mesh.positions, corner * scale)
-		append(&mesh.normals, vmath.Vec3{0, 0, 1})
-		append(&mesh.uvs, vmath.Vec2{0, 0})
-	}
-	append(&mesh.indices, first, first + 1, first + 2, first, first + 2, first + 3)
-}
-
 // The map follows the scene, so a shadow falls in the same place whether the
 // model is centimetres or hundreds of metres across.
 @(test)
@@ -32,8 +15,11 @@ test_soft_shadow_map_fits_any_scene_size :: proc(t: ^testing.T) {
 	for scale in ([]f32{0.01, 1, 300}) {
 		mesh: meshes.Mesh
 		defer meshes.destroy(&mesh)
-		append_quad(&mesh, {-1, -1}, {1, 1}, 0, scale)
-		append_quad(&mesh, {0, -1}, {1, 1}, 0.5, scale)
+		append_quad(&mesh, {-1, -1}, {1, 1}, 0)
+		append_quad(&mesh, {0, -1}, {1, 1}, 0.5)
+		for &position in mesh.positions {
+			position *= scale
+		}
 		casters := [1]Shadow_Caster{{mesh = &mesh}}
 		testing.expect(t, soft_shadow_map(&state, {0, 0, 1}, casters[:]), "map renders")
 		visibility_at :: proc(shadow: ^shadows.Soft, x, scale: f32) -> f32 {
