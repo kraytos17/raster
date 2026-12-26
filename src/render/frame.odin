@@ -156,8 +156,9 @@ gltf_shadows :: proc(
 }
 
 // Animates, shadows (only when animated; the static map is rendered at load)
-// and draws every submesh: opaque, then blended, then transmissive against a
-// copy of the frame. `anim_count` is the largest animation count of any rig.
+// and draws every submesh: opaque and blended, or with transmission present
+// opaque, then transmissive against a copy of the frame, then blended.
+// `anim_count` is the largest animation count of any rig.
 gltf_frame :: proc(
 	fb: ^framebuffer.Framebuffer,
 	frame: Frame,

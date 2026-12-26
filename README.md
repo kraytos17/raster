@@ -1,149 +1,794 @@
-# raster-odin
+# raster
 
-Odin port of the **raster** C++23 CPU software rasterizer: transforms,
-homogeneous clipping, depth buffering, texturing, and shading all on the CPU,
-presented through SDL3. See `docs/perf-history.md` for the project history.
+A real-time 3D renderer that runs entirely on the CPU, written in Odin.
 
-The C++ implementation lives on as the bit-exactness oracle on branch
-[`legacy-impl`](https://github.com/kraytos17/raster/tree/legacy-impl).
-Six of its eight `pbr-profile` framebuffers still match bit for bit.
-`specular IBL only` and `full material` differ on purpose, because this port
-blends near-integer mip levels and samples the environment map's border
-differently. The current checksums in `docs/perf-history.md` are the
-acceptance gate.
+It loads glTF models with physically based materials, animation and shadows,
+and draws them into an SDL3 window, an interactive showcase, or a plain
+terminal. No GPU, no graphics API, no third-party rendering code: transforms,
+clipping, rasterization, texture filtering, lighting, tone mapping and
+anti-aliasing are all implemented here, with SIMD and a tiled multi-threaded
+pipeline. SDL only puts finished pixels on the screen.
 
-## Status: M0–M7 complete
+[![CI](https://github.com/kraytos17/raster/actions/workflows/ci.yml/badge.svg)](https://github.com/kraytos17/raster/actions/workflows/ci.yml)
 
-The Odin port includes vector/matrix math, TGA/OBJ/material assets, textured
-memory, homogeneous clipping and quad rasterization, PBR shading, serial and
-tiled rendering with chunk culling, SIMD lane helpers, and benchmark
-modes. `docs/perf-history.md` records the port trajectory and measurements.
-Rendered output remains gated by the pinned `pbr-profile` framebuffer
-checksums.
+---
 
-The tiled renderer also has a conservative hierarchical-Z camera pass (new
-work with no C++ counterpart; see `docs/perf-history.md`). Documented
-remaining C++ gaps: none.
+## Contents
 
-## Demo
+- [Highlights](#highlights)
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [The three ways to run it](#the-three-ways-to-run-it)
+  - [Showcase demo](#showcase-demo)
+  - [Window](#window)
+  - [Terminal](#terminal)
+- [Command line reference](#command-line-reference)
+- [Environment variables](#environment-variables)
+- [Rendering features](#rendering-features)
+- [glTF support](#gltf-support)
+- [How a frame is drawn](#how-a-frame-is-drawn)
+- [Performance](#performance)
+- [Source layout](#source-layout)
+- [Development](#development)
+- [Benchmarks and profiling](#benchmarks-and-profiling)
+- [Assets and tools](#assets-and-tools)
+- [Engineering rules](#engineering-rules)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+---
+
+## Highlights
+
+| Area | What it does |
+|---|---|
+| **Materials** | Metallic-roughness PBR with normal, occlusion and emissive maps, clearcoat, sheen, specular, IOR, anisotropy, iridescence, transmission, volume and unlit |
+| **Lighting** | A sun with shadows, up to 8 directional, point and spot lights, image-based lighting from an environment map |
+| **Shadows** | Soft filtered shadows from a map fitted to the scene, including holes for cut-out and see-through surfaces |
+| **Transparency** | Alpha cut-outs, alpha blending sorted back to front, screen-space transmission |
+| **Animation** | Skinning, morph targets and node animation, with step, linear and cubic spline interpolation |
+| **Image quality** | Perspective-correct interpolation, trilinear and anisotropic filtering, linear-light HDR, ACES tone mapping, edge anti-aliasing, 4x supersampling |
+| **Speed** | Tile-based multi-threading, tile-local deferred shading, 8-wide SIMD shading, chunk frustum culling, adaptive render resolution |
+| **Terminal output** | Kitty graphics (PNG or shared memory), iTerm2 inline images, Sixel, or true-colour block and braille characters that work anywhere |
+| **Tooling** | An interactive showcase with debug views, benchmarks with framebuffer checksums, a terminal regression check in a real pty |
+
+---
+
+## Quick start
 
 ```sh
-just demo
+git clone git@github.com:kraytos17/raster.git
+cd raster
+just doctor     # check the toolchain and the shared libraries
+just demo       # build, fetch the sample models, open the showcase
 ```
 
-Downloads the sample models on first run and opens an orbit viewer over them,
-rendered entirely on the CPU. Drag to orbit, right drag to pan, wheel to zoom,
-left and right arrows to change model, or drop a `.glb` onto the window.
+Without the sample models, the built-in scene and the small committed assets
+still run:
 
-| Keys | Effect |
-|---|---|
-| `1` - `7` | final, clay, albedo, normals, roughness/metal, wireframe, depth |
-| `B`, `G` | studio / sky / night backdrop, floor |
-| `[`, `]` | turn the sun |
-| `K`, `E` | soft shadows, environment lighting |
-| `A`, `X` | anti-aliasing, 4x supersampling when the view rests |
-| `space`, `Tab` | pause, next animation |
-| `T`, `R` | turntable, reset view |
-| `P` | save a screenshot to `screenshots/` |
-| `H`, `U`, `F`, `Esc` | help, hide overlay, fullscreen, quit |
+```sh
+just run                                        # window, built-in scene
+just run-gltf assets/models/triangle.gltf       # window, a glTF file
+just run-terminal                               # the same scene in your terminal
+```
 
-`just demo --gltf path/to/model.glb` starts on your own model.
+Run everything from the repository root: asset paths are relative to it.
+
+---
 
 ## Requirements
 
-- **Build:** `odin` on `PATH` (developed against the bundled nightly).
-- **CPU:** x86-64-v3 (AVX2; Haswell or newer). On an AVX-512 CPU,
-  `just build x86-64-v4` (same for `bench`) is a few percent faster
-  on some scenes; that binary faults on older CPUs, so it stays opt-in.
-- **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
-  `--fps N` (default 60, `0` = uncapped).
-- **Fonts:** the `SDL3_ttf` shared library, needed to build and to run. The
-  demo's overlay font, JetBrains Mono, is built in (`assets/fonts/OFL.txt`).
-- **Image library:** `libwebp`, needed to build and to run (WebP textures).
-- **glTF compression:** `EXT_meshopt_compression` geometry and
-  `EXT_texture_webp` textures load. Draco, KTX2/Basis textures, and
-  `KHR_meshopt_compression` do not.
-- **Render size:** `--size WIDTHxHEIGHT` sets the window size (default 640x480).
-  Slow frames render smaller, down to half size per axis, and return to full
-  size when the view is still; `--fixed-resolution` turns that off.
-- **Anti-aliasing:** on in the window and in terminal image modes;
-  `--no-antialias` turns it off.
-- **Supersampling:** `--supersample` draws a still view with four samples per
-  pixel, up to 3840x2160 and at a few times the frame cost. It never applies to
-  animated models or terminal cell glyphs.
-- **Shadows:** soft-edged, from a map fitted to the scene; `--hard-shadows`
-  restores the single-sample map with a fixed extent.
-- **Optional:** `just`, a C compiler for Odin's LLVM backend is bundled.
+| Need | Details |
+|---|---|
+| **CPU** | x86-64-v3, that is AVX2 (Intel Haswell or AMD Excavator, and newer). An AVX-512 CPU can build with `just build x86-64-v4`, a few percent faster on some scenes; that binary crashes on older CPUs, so it is opt-in. |
+| **OS** | Linux is developed and tested. See [Limitations](#limitations) for others. |
+| **Odin** | A recent compiler on `PATH`, or point `ODIN_BIN` at one. CI uses `dev-2026-12a`. |
+| **SDL3** | `libSDL3.so` |
+| **SDL3_ttf** | `libSDL3_ttf.so`, for the demo's overlay text |
+| **libwebp** | `libwebp.so`, for WebP textures |
+| **C linker** | `clang`, which Odin uses to link |
+| **just** | Optional. Every recipe is a short `odin` command you can run by hand. |
+| **curl** | Only to download the sample models |
 
-## Building & Running
+On Arch Linux:
 
 ```sh
-just doctor
-just build
-just test
-just check
-just bench
-just pbr-profile 640 480 11 all
-just raster-stages 64 48 3
-just shade-only 8 64 48 3
-just fetch tiled4x4 sequential
-just scene
-just scene-threads
-just scene-stress 8 64 48
-just scene-cull 8 64 48 4
-just terminal-check
-just gen-assets
-just tools ansi-to-png frame.ansi frame.png
-just clean
+sudo pacman -S --needed clang just sdl3 sdl3_ttf libwebp curl
 ```
 
-Run from the repo root so relative asset paths resolve. Override the
-toolchain binary with `ODIN_BIN`.
+`just doctor` prints the compiler version and checks the three libraries.
 
-## Layout
+Building by hand, without `just`:
+
+```sh
+mkdir -p bin
+odin build src/main -collection:src=src -out:bin/raster -o:speed -microarch:x86-64-v3
+```
+
+---
+
+## The three ways to run it
+
+### Showcase demo
+
+```sh
+just demo
+just demo --gltf path/to/model.glb      # start on your own model
+./bin/raster --demo --size 1920x1080
+```
+
+An orbit viewer over every `.glb` in `assets/models`, with a backdrop, a floor
+that catches shadows, and an on-screen overlay. You can also drop a `.glb` or
+`.gltf` file onto the window.
+
+The overlay shows the model and its triangle and mesh counts, the active view
+and render size, and a frame-time graph with marks at 60 and 30 frames per
+second. It scales with the desktop's display scale. The window renders at the
+display's real pixel density.
+
+**Mouse**
+
+| Input | Effect |
+|---|---|
+| Left drag | Orbit |
+| Right or middle drag | Pan |
+| Wheel | Zoom |
+
+**Keyboard**
+
+| Key | Effect |
+|---|---|
+| `←` `→` | Previous / next model |
+| `↑` `↓` | Zoom |
+| `1` | Final render |
+| `2` | Clay: lighting only, no textures |
+| `3` | Albedo |
+| `4` | Normals |
+| `5` | Roughness (green) and metalness (blue) |
+| `6` | Wireframe |
+| `7` | Depth |
+| `B` | Backdrop: studio, sky, night |
+| `G` | Floor on / off |
+| `[` `]` | Turn the sun, 15 degrees a step |
+| `K` | Soft / hard shadows |
+| `E` | Environment lighting on / off |
+| `A` | Anti-aliasing on / off |
+| `X` | 4x supersampling when the view rests |
+| `Space` | Pause animation |
+| `Tab` | Next animation clip |
+| `V` | Next material variant |
+| `T` | Turntable |
+| `R` | Reset the view |
+| `P` | Save a PNG to `screenshots/`, without the overlay |
+| `U` | Hide the overlay |
+| `F`, `F11` | Fullscreen |
+| `H`, `F1` | Help |
+| `Esc` | Close help, then quit |
+
+The turntable starts after five idle seconds. While the view moves, the demo
+lowers the render resolution as needed to hold about 40 frames per second. Once
+it rests, one full-resolution supersampled frame replaces the image.
+
+### Window
+
+```sh
+just run                                   # built-in scene
+just run-gltf assets/models/Duck.glb
+./bin/raster --gltf model.glb --supersample --size 1280x720
+```
+
+A free-look camera. The mouse is captured; the title shows the frame rate and
+render size. If the file defines a perspective camera, the view starts there;
+otherwise the model is framed.
+
+| Input | Effect |
+|---|---|
+| Mouse | Look around |
+| `W` `A` `S` `D` | Move |
+| `E` / `Q` | Up / down |
+| `Tab` | Next animation clip |
+| `Esc` | Quit |
+
+Movement speed scales with the distance to the model, so tiny and huge models
+both handle well.
+
+Without `--gltf`, the scene is a textured sphere with geometry that crosses the
+view edges, which exercises clipping and shadows.
+
+### Terminal
+
+```sh
+just run-terminal
+just run-terminal-gltf assets/models/DamagedHelmet.glb
+./bin/raster --terminal --gltf model.glb --glyphs braille --fps 30
+```
+
+The renderer draws to standard output. The image follows the terminal's size and
+true cell aspect ratio, and refits when you resize.
+
+| Input | Effect |
+|---|---|
+| `W` `A` `S` `D`, arrow keys | Move |
+| `E` / `Q` | Up / down |
+| Mouse wheel | Dolly forward / back |
+| `G` | Cycle glyphs: quadrant → braille → half |
+| `Tab` | Next animation clip |
+| `Esc`, `Ctrl-C` | Quit and restore the terminal |
+
+#### Display protocols
+
+The best available protocol is chosen in this order:
+
+1. `--term-protocol`
+2. `RASTER_TERM_PROTOCOL`
+3. `TERM_PROGRAM`: iTerm and VS Code use iTerm2 images; WezTerm, Ghostty,
+   kitty, Contour and Rio use kitty graphics
+4. `TERM`: the same families, and `sixel` or `mlterm` for Sixel
+5. Otherwise the terminal is asked whether it supports kitty graphics, and
+   characters are used if it does not answer
+
+| Protocol | How pixels travel |
+|---|---|
+| `kitty` | Shared memory when the terminal is on the same machine and not under tmux; otherwise chunked base64 PNG |
+| `iterm2` | OSC 1337 inline PNG |
+| `sixel` | Median-cut palette of up to 256 colours, ordered dithering, run-length encoded bands |
+| `unicode` | 24-bit colour characters |
+
+Under tmux, image sequences are wrapped in tmux passthrough. Where the terminal
+supports synchronized output, each frame appears atomically.
+
+#### Glyph modes (`unicode` protocol)
+
+| `--glyphs` | Sub-pixels per cell | Notes |
+|---|---|---|
+| `quad` (default) | 2×2 | Best two-colour fit per cell |
+| `braille` | 2×4 | Finest detail, dotted look |
+| `half` | 1×2 | Only space and `▀`, safe with any font |
+
+Only cells that changed are sent. A still scene produces no output at all.
+
+#### Capturing terminal output
+
+When output is not a terminal, an 80×24 grid is used, which makes captures
+reproducible:
+
+```sh
+./bin/raster --terminal --gltf model.glb --frames 1 > frame.ansi
+just tools ansi-to-png frame.ansi frame.png 4
+```
+
+---
+
+## Command line reference
+
+```text
+raster [--demo | --terminal] [options]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--gltf PATH` | built-in scene | Load a `.gltf` or `.glb` file |
+| `--variant NAME\|INDEX` | file default | Select a material variant |
+| `--demo` | off | The showcase window. Cannot be combined with `--terminal`. |
+| `--terminal` | off | Draw in the terminal |
+| `--size WIDTHxHEIGHT` | 640x480 (demo 1280x720) | Window size in logical units, each side 32 to 8192 |
+| `--fixed-resolution` | off | Never render below the output size |
+| `--supersample` | off (on in the demo) | Four samples per pixel while the view is still |
+| `--no-antialias` | off | Leave edges jagged |
+| `--hard-shadows` | off | Single-sample shadows on a fixed-extent map |
+| `--glyphs quad\|half\|braille` | `quad` | Characters used in the terminal |
+| `--term-protocol kitty\|iterm2\|sixel\|unicode` | detected | Force a terminal protocol |
+| `--fps N` | 60 | Terminal frame cap; `0` removes it |
+| `--frames N` | 0 (no limit) | Exit after N frames |
+| `--` | | Ignored, so `just run -- --frames 2` works |
+
+Unknown options and invalid values are rejected with a message. The program
+exits with status 1 on any failure, during setup or while running, after
+restoring the terminal.
+
+**Render resolution.** When frames take too long, they are drawn at 85, 70, 60
+or 50 percent of each side and scaled up. A view that has not changed for
+150 ms is drawn at full size. Sixel output never scales down.
+
+**Supersampling** applies only to still views, up to 3840×2160, at several times
+the cost of a normal frame. It does not apply to animating models or to
+character output.
+
+---
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `RASTER_WORKERS` | Number of threads, at most 8. Defaults to the CPUs the process may use. |
+| `RASTER_TERM_PROTOCOL` | `kitty`, `iterm2`, `sixel` or `unicode` |
+| `ODIN_BIN` | Odin compiler used by the `just` recipes |
+| `TMUX`, `TERM`, `TERM_PROGRAM` | Read for terminal detection |
+
+The windowed modes add `.UTF-8` to a locale that names no codeset (`en_IN`
+becomes `en_IN.UTF-8`), for this process only; see
+[Troubleshooting](#troubleshooting).
+
+Benchmarks read their own switches; see
+[Benchmarks and profiling](#benchmarks-and-profiling).
+
+---
+
+## Rendering features
+
+### Materials
+
+The base model is glTF metallic-roughness: a Cook-Torrance specular lobe with a
+GGX distribution and height-correlated Smith visibility, over a diffuse term.
+
+| Feature | Notes |
+|---|---|
+| Base colour, metallic-roughness | Factors and textures, multiplied by vertex colours |
+| Normal mapping | Tangent space, per-vertex tangents |
+| Occlusion, emissive | With emissive strength for values above 1 |
+| Clearcoat | A second dielectric lobe that attenuates the base |
+| Sheen | Cloth-like retroreflective lobe |
+| Specular and IOR | Dielectric reflectance control |
+| Anisotropy | Stretched GGX with rotation and direction map |
+| Iridescence | Thin-film interference with a thickness map |
+| Transmission and volume | Screen-space refraction of what is behind, with attenuation |
+| Unlit | Base colour only |
+| Two UV sets, texture transforms | Per texture slot |
+| Double-sided | Back faces get flipped normals |
+| Variants | Switchable material sets |
+
+### Lighting
+
+- **Sun.** The first directional light in the file, or a default from above and
+  in front. It casts the shadows.
+- **Punctual lights.** Up to eight directional, point and spot lights from
+  `KHR_lights_punctual`.
+- **Image-based lighting.** An octahedral environment map with a
+  cosine-convolved irradiance map and a GGX-prefiltered mip chain, combined with
+  a split-sum approximation of the BRDF integral.
+
+### Shadows
+
+The default **soft shadows** render a 512×512 depth map of a cube fitted around
+every caster. A block summary of the map lets fully lit and fully shadowed areas
+skip the filter; elsewhere texels are compared against the receiver's plane and
+averaged with a tent filter. The cube changes size in coarse steps and moves in
+whole texels, so shadow edges do not crawl during animation.
+
+`--hard-shadows` uses one sample from a 1024×1024 map with a fixed extent.
+
+Cut-out materials cast shadows with holes. Blended materials cast only where
+they are at least half opaque.
+
+### Transparency
+
+- **Mask** pixels below the cutoff write neither colour nor depth.
+- **Blend** surfaces are tested against depth but do not write it, and are drawn
+  after everything else, farthest triangle first.
+- **Transmission** samples a mipmapped copy of the frame behind the surface.
+  Blended surfaces are composited over it.
+
+### Image quality
+
+- **Interpolation** is perspective-correct.
+- **Coverage** uses 28.4 sub-pixel coordinates, 64-bit edge functions and the
+  top-left fill rule, so shared edges have neither gaps nor double hits.
+- **Depth** is reverse-Z.
+- **Texture filtering** is trilinear with box-filtered mip chains, averaged in
+  linear light for sRGB textures, and anisotropic up to 16x where a sampler asks
+  for it. Textures can be stored row-major, in 4×4 tiles or in Morton order.
+- **Colour** is computed in linear light in a float buffer, tone mapped with a
+  fitted ACES curve and encoded to sRGB.
+- **Anti-aliasing** is a post-process that finds luminance edges in the finished
+  image and blends along them.
+- **Supersampling** draws at twice the width and height and averages the four
+  samples after tone mapping, in the light the display emits.
+
+### Debug views
+
+Albedo, normals, roughness and metalness, wireframe and depth come from the same
+preparation, binning and visibility passes as the shaded frame, so they show
+exactly what the shading sees. Clay is the normal shading with every material
+replaced by a neutral one.
+
+---
+
+## glTF support
+
+**Containers and data**
+
+- `.gltf` with external or `data:` URI buffers, and binary `.glb`
+- Sparse accessors and quantized attributes (`KHR_mesh_quantization`)
+- `EXT_meshopt_compression`, decoded by a built-in decoder
+- PNG, JPEG and WebP (`EXT_texture_webp`) images, decoded and mip-mapped on
+  several threads
+
+**Scene**
+
+- Node hierarchies with matrices or translation, rotation and scale
+- Perspective cameras
+- Punctual lights
+- Multiple materials, drawn as separate submeshes
+
+**Geometry**
+
+- Triangles, triangle strips and fans, points, lines, line strips and loops
+- Positions, normals, tangents, two UV sets, vertex colours, joints and weights
+
+**Animation**
+
+- Skeletal skinning, morph targets and node transforms
+- `STEP`, `LINEAR` and `CUBICSPLINE` interpolation
+- Multiple clips
+
+**Extensions**
+
+A file may *require* only these; requiring anything else fails the load with
+`UnsupportedGltf` before anything is drawn.
+
+```text
+KHR_materials_clearcoat        KHR_materials_transmission
+KHR_materials_specular         KHR_materials_volume
+KHR_materials_ior              KHR_materials_unlit
+KHR_materials_sheen            KHR_materials_variants
+KHR_materials_anisotropy       KHR_materials_emissive_strength
+KHR_materials_iridescence      KHR_lights_punctual
+KHR_texture_transform          KHR_mesh_quantization
+EXT_meshopt_compression        EXT_texture_webp
+```
+
+Draco, KTX2/Basis textures and `KHR_meshopt_compression` are not supported.
+
+Loading is all or nothing: a malformed or unsupported file yields a typed error,
+never a partial model. [`docs/sample-models.md`](docs/sample-models.md) lists
+the sample models and what to look for in each.
+
+---
+
+## How a frame is drawn
+
+```mermaid
+flowchart TD
+    C[Backdrop and floor, demo only] --> A[Animate: skin and morph moving vertices]
+    A --> B[Shadow pass: depth from the sun]
+    B --> D[Cull chunks against the frustum]
+    D --> E[Prepare: transform, clip, set up triangles, per thread]
+    E --> F[Bin triangles into 16x16 tiles]
+    F --> G[Per tile: sort blended, resolve visibility, shade]
+    G --> H[Tone map or resolve supersamples]
+    H --> I[Anti-alias]
+    I --> J[Present: SDL texture or terminal encoder]
+```
+
+1. **Animation** rewrites only the vertex ranges that move, from the bind pose.
+2. **Shadows** are redrawn when geometry moves, the sun turns or the material
+   variant changes; otherwise the previous map is reused.
+3. **Culling** tests precomputed bounding spheres of triangle chunks against the
+   clip planes.
+4. **Preparation** splits the triangle list into contiguous slices, one per
+   thread. Each thread transforms, clips in homogeneous space and builds edge
+   setups. Because the slices are contiguous, joining them preserves draw order,
+   and output does not depend on the thread count.
+5. **Binning** is a parallel counting sort of triangle references into screen
+   tiles.
+6. **Tiles** are claimed by threads from an atomic counter. No two threads touch
+   the same pixel, so no locks are needed.
+   - Opaque triangles go through a tile-local visibility buffer: depth is
+     resolved first, then only the visible pixels are shaded.
+   - Masked and blended triangles need their alpha to decide visibility, so they
+     are shaded as they are rasterized.
+   - Transmissive surfaces form a later pass over a copy of the frame.
+7. **Shading** works on 2×2 quads, which give the texture derivatives for mip
+   selection. Two quads fill one 8-wide SIMD batch that stays in vector registers
+   from texture fetch to framebuffer. Unlit, anisotropic, iridescent and
+   transmissive materials use a scalar path that computes the same results.
+
+The renderer keeps its threads, bins and scratch buffers between frames.
+
+A conservative hierarchical depth test can also reject hidden triangles per
+tile. It is off in the application and can be switched on in the benchmarks.
+
+---
+
+## Performance
+
+Frame rates depend heavily on the CPU, the model and the resolution. For scale,
+on an Intel i5-11320H (8 threads), in the window at full resolution without
+supersampling, measured headless:
+
+| Model | Triangles | 1280×720 | 2176×1224 | 3840×2160 |
+|---|---|---|---|---|
+| DamagedHelmet | 15,452 | 121 fps | 49 fps | 19 fps |
+| BrainStem (animated) | 61,666 | 106 fps | 60 fps | 25 fps |
+
+Cost is mostly per pixel, which is why the render resolution adapts.
+Optimisations that were tried, including those that did not pay off, are recorded
+with measurements in [`docs/perf-history.md`](docs/perf-history.md).
+
+---
+
+## Source layout
+
+Each directory is one Odin package, imported through the `src:` collection.
+Names do not repeat their package: `camera.Camera`, `framebuffer.init`,
+`tiled.draw`.
 
 ```text
 src/
-  main/        entry point
-  app/         cli, scene loading, window, tty (terminal mode), demo
-  term/        cell, kitty, sixel and iTerm2 encoders, input, capability detection
-  gltf/        glTF loader (webp/ decodes its WebP textures)
-  mesh/ material/ targa/ manifest/ asset/
-               OBJ meshes and grids, materials, TGA, text formats, load errors
-  render/      scene rendering: glTF and OBJ frames, serial paths, framing
-  tiled/       tiled multi-threaded renderer and debug views
-  shade/       per-pixel shading
-  shadow/      shadow maps
-  executor/    worker threads
-  meshprep/ raster/
-               vertex preparation, clipping, triangle setup and traversal
-  framebuffer/ frame planes, tonemapping, anti-aliasing, PNG
-  texture/ environment/ color/
-               tiled textures, lighting environments, sRGB
-  camera/ backdrop/ resolution/
-  pbr/         PBR material and shading math
-  vmath/ wide/ vectors, matrices, fixed point, SIMD lanes
-  bench/       PBR, raster-stage, fetch and scene benchmarks
-  tools/       asset generators, ANSI-to-PNG decoder, terminal pty check
+  main/              entry point: parse arguments, load, run a mode
+  app/
+    cli/             command line parsing and validation
+    scene/           asset loading and drawing one frame, for window and terminal
+    window/          free-look window
+    demo/            showcase: orbit camera, input, overlay, fonts
+    desktop/         shared window setup: locale, application id, icon
+    tty/             terminal loop, raw mode, protocol probing, output
 
-Each directory is one package. Names do not repeat their package:
-`camera.Camera`, `framebuffer.init`, `tiled.draw`.
-assets/     shared textures, models, materials (also used by legacy-impl)
-scripts/    sample model download and git hook setup
-docs/       port/performance history; pinned framebuffer checksums
+  render/            frame orchestration for glTF and OBJ scenes
+  tiled/             multi-threaded tile renderer, shadow passes, debug views
+  meshprep/          vertex stage, clipping and triangle preparation
+  raster/            clipping, triangle setup, coverage, hierarchical depth
+  shade/             per-pixel shading, scalar and SIMD
+  pbr/               BRDF and material math
+  shadow/            shadow maps and soft filtering
+  texture/           texture storage, mip chains, filtering
+  environment/       octahedral lighting environments
+  framebuffer/       colour, depth and HDR planes; tone mapping, anti-aliasing, PNG
+  backdrop/          demo scenery and floor
+  color/             sRGB conversion
+  camera/            camera and framing
+  resolution/        adaptive render size
+  executor/          persistent worker threads
+
+  gltf/              glTF loader (webp/ binds libwebp)
+  mesh/              meshes, OBJ, grids, chunk bounds
+  material/          .rmat material files
+  manifest/          text manifest parsing
+  targa/             TGA images
+  asset/             load error type
+
+  term/
+    cells/           character output with frame diffing
+    kitty/           kitty graphics, including shared memory
+    iterm2/          iTerm2 inline images
+    sixel/           Sixel encoder
+    input/           incremental key and mouse parser
+    caps/            protocol detection
+    sgr/             fast escape sequence writing
+
+  vmath/             vectors, matrices, fixed point
+  wide/              SIMD lane math
+
+  bench/             benchmarks and framebuffer checksums
+  tools/             asset generators, ANSI decoder, terminal check
+
+assets/              fonts, a material, test models, textures
+docs/                performance record and sample model catalogue
+scripts/             sample model download, git hook install
+.githooks/           pre-commit check
+.github/workflows/   CI
 ```
 
-## Porting notes (binding decisions)
+---
 
-- Vectors are `distinct [N]f32`: element-wise `+ - *` are builtin and
-  bit-exact per lane; reductions (`dot`) are written out in the same
-  left-associative order as the C++ scalar code. No operator overloading
-  exists in Odin — and none is needed.
-- `normalize` divides per component (`x / len`), never `x * (1/len)`
-  (double rounding is not bit-identical).
-- Errors are multi-return values checked with `or_return`, mirroring
-  `std::expected`; `AssetError.None` is success.
-- TGA I/O is a hand port (18-byte type-2, top-left normalized); output
-  round-trips through the loader bit-for-bit, verified by test.
-- `strconv.parse_f32` is pinned against correctly-rounded reference bits;
-  if it ever deviates, every asset float drifts.
+## Development
+
+### Recipes
+
+| Command | What it does |
+|---|---|
+| `just build [microarch]` | Build `bin/raster` |
+| `just bench [microarch]` | Build `bin/bench` |
+| `just build-tools [microarch]` | Build `bin/tools` |
+| `just check` | Type-check and vet every package, warnings as errors |
+| `just test` | Run every package's tests |
+| `just test-one PKG` | Test one package, for example `just test-one term/cells` |
+| `just verify` | `check`, `test` and all three builds |
+| `just smoke` | Headless frames in the terminal and the benchmark loader |
+| `just terminal-check [MODEL]` | Drive the terminal mode in a real pty |
+| `just doctor` | Check compiler and libraries |
+| `just fetch-models` | Download the sample models |
+| `just gen-assets` | Regenerate committed textures and props |
+| `just hooks-install` | Enable the pre-commit hook |
+| `just clean` | Remove `bin/` |
+
+`just` alone lists everything.
+
+### Testing
+
+Over 350 tests sit next to the code they cover, in `*_test.odin` files. They
+include:
+
+- **Equivalence tests:** SIMD shading against the scalar path, tiled against
+  serial, deferred against forward, different thread counts against each other,
+  bit for bit.
+- **Checksum tests:** pinned framebuffers for reference scenes.
+- **Format tests:** glTF edge cases, meshopt streams, TGA round trips.
+- **Terminal tests:** encoders, the input parser, frame diffing.
+
+`just terminal-check` runs the built program in a pseudo-terminal once per
+protocol. It checks the framing of each protocol, that bursts of scroll and
+arrow input never quit, that a resize redraws, that an idle still scene emits
+nothing, and that `Esc` quits and restores the terminal.
+
+To open a window without a display:
+
+```sh
+SDL_VIDEO_DRIVER=dummy ./bin/raster --frames 2
+```
+
+### Continuous integration
+
+Every push to `main` and every pull request runs, in an Arch Linux container
+with a checksum-pinned Odin release: `doctor`, `verify`, `smoke`,
+`terminal-check` and a window loop under SDL's dummy driver.
+
+### Pre-commit hook
+
+`just hooks-install` points git at `.githooks`. The hook rejects whitespace
+errors and runs `odin check` on the packages with staged changes. It does not run
+tests.
+
+---
+
+## Benchmarks and profiling
+
+```sh
+just bench
+```
+
+| Command | Measures |
+|---|---|
+| `just pbr-profile [W H REPS VARIANT WORKERS]` | PBR shading per material variant, with framebuffer checksums |
+| `just raster-stages [W H REPS]` | Coverage, depth and interpolation in isolation |
+| `just shade-only [COLUMNS W H REPS]` | Full-scene diffuse shading |
+| `just fetch [LAYOUT] [ORDER]` | Raw texel fetch per texture layout |
+| `just scene [LAYOUT]` | Texture layouts on a real scene |
+| `just scene-threads` | Serial against tiled scaling |
+| `just scene-stress [COLUMNS W H]` | Scaling on a dense grid |
+| `just scene-cull [COLUMNS W H]` | Chunk culling |
+| `just heap-aging [ARGS]` | Effect of a fragmented heap |
+| `just gltf FILE` | Load statistics, frame time and checksum for a model |
+| `./bin/bench frame SCENE [W H FRAMES WORKERS DUMP]` | Whole application frames, stage by stage |
+| `./bin/bench present SCENE [COLS ROWS REPS]` | Encode cost of each terminal protocol |
+| `./bin/bench compare A.tga B.tga` | Visual difference between two images |
+
+`WORKERS` of `0` renders serially.
+
+Benchmark switches, all off unless set:
+
+| Variable | Effect |
+|---|---|
+| `RASTER_HDR` | Render to the float buffer |
+| `RASTER_AA` | Apply anti-aliasing |
+| `RASTER_SSAA` | Render supersampled |
+| `RASTER_SOFT_SHADOWS` | Use soft shadows |
+| `RASTER_HIZ` | Enable hierarchical depth culling |
+| `RASTER_NO_DEFERRED` | Disable deferred shading |
+| `RASTER_NO_SHADOW` | Skip shadows in `bench gltf` |
+| `RASTER_PBR_DUMP_DIR` | Write rendered images there |
+
+Unset these before comparing checksums. A change that is meant only to make
+things faster must leave the checksums identical; the expected values are in
+[`docs/perf-history.md`](docs/perf-history.md).
+
+---
+
+## Assets and tools
+
+| Asset | Purpose |
+|---|---|
+| `assets/textures/pbr_env*` | Lighting environment: source map, irradiance, seven prefiltered levels and the `.ibl` manifest |
+| `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the demo material |
+| `assets/materials/pbr_demo.rmat` | A text material description |
+| `assets/models/*.obj`, `triangle.gltf` | Small test geometry |
+| `assets/fonts/` | JetBrains Mono, built into the demo |
+| `assets/models/*.glb` | Sample models, downloaded and not committed |
+
+`just fetch-models` downloads Khronos sample models and verifies each against a
+pinned SHA-256.
+
+```text
+tools env-map [DIR]                     generate the environment maps
+tools normal-map [DIR]                  generate the demo normal map
+tools props [DIR]                       generate the prop models
+tools ansi-to-png IN OUT [SCALE]        draw captured terminal output
+tools terminal-check [MODEL]            pty regression check
+```
+
+Run them with `just tools COMMAND ...`.
+
+### `.rmat` materials
+
+One key per line, `#` starts a comment, texture paths are relative to the file:
+
+```text
+base_color 1.0 1.0 1.0
+metallic 0.0
+roughness 0.65
+env_specular 1.0
+base_color_texture ../textures/pbr_base.tga
+metallic_roughness_texture ../textures/pbr_mr.tga
+normal_map_texture ../textures/pbr_normal.tga
+ibl_manifest ../textures/pbr_env.ibl
+```
+
+---
+
+## Engineering rules
+
+These keep the output reproducible. Changes are expected to follow them.
+
+- **Determinism.** The same input gives the same pixels for any thread count.
+  SIMD paths keep the operation order of their scalar counterparts and match them
+  bit for bit.
+- **No reciprocal shortcuts** where bits matter: `x / len`, not `x * (1 / len)`,
+  because rounding twice gives a different result.
+- **Reductions are written out** in a fixed order; floating-point addition is not
+  associative.
+- **No allocation in the frame loop** once buffers have reached their size.
+- **Errors are values.** Loaders return a typed error and either a complete
+  result or nothing.
+- **Bad numbers are contained.** Non-finite vertices, factors and colours are
+  rejected or clamped, not propagated.
+- **Strict builds.** `-strict-style -vet -warnings-as-errors` must pass.
+
+---
+
+## Limitations
+
+- **Platforms.** Linux is the supported platform. The terminal mode depends on
+  POSIX `termios`, so the application does not build on Windows. macOS and BSD
+  are untested.
+- **Architecture.** x86-64 with AVX2 is assumed by the build recipes.
+- **Threads.** At most eight are used.
+- **Transparency** is sorted per triangle: intersecting or cyclically
+  overlapping blended triangles can composite wrongly.
+- **Shadows** come from the sun only. Transmissive surfaces cast solid shadows,
+  and blended ones have no partial-strength shadows.
+- **Cameras** in files must be perspective.
+- **Compression.** No Draco or KTX2/Basis.
+- **Scope.** This is a viewer and renderer, not an engine: there is no scene
+  editor, physics or asset pipeline.
+
+---
+
+## Troubleshooting
+
+**`xkbcommon: ERROR: [XKB-679] No Compose file for locale "xx_YY.ISO8859-1"`**
+Your locale has no codeset, such as `LANG=en_IN`. The program repairs this for
+itself. To fix it for every application, use the UTF-8 form, for example
+`sudo localectl set-locale LANG=en_IN.UTF-8`, check your desktop's own locale
+settings, and log in again.
+
+**`missing libSDL3_ttf runtime`**
+Install your distribution's SDL3_ttf package.
+
+**`Illegal instruction`**
+The binary was built for a newer CPU. Rebuild with plain `just build`.
+
+**"could not load assets/..."**
+Run from the repository root.
+
+**The terminal is left in a bad state**
+This should only happen if the process is killed outright. Run `reset`.
+
+**The terminal image looks wrong**
+Force a simpler protocol with `--term-protocol unicode`, then try
+`--glyphs half`, which needs the least from your font.
+
+**Frames are slow**
+Use a smaller `--size`, `--no-antialias` or `--hard-shadows`, and leave
+`--fixed-resolution` off.
+
+---
+
+## License
+
+[MIT](LICENSE).
+
+JetBrains Mono is distributed under the SIL Open Font License
+([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)). Downloaded sample models carry
+their own licenses from the Khronos glTF Sample Models repository; they are not
+part of this repository.
