@@ -1,8 +1,7 @@
 package targa
 
-// Uncompressed true-color TGA (type 2) with 24/32-bit pixels, mirroring
-// raster::parse_tga_buffer / serialize_tga bit-for-bit: B,G,R(A) byte
-// order, top-left normalized row-major 0xAARRGGBB storage.
+// Uncompressed true-color TGA (type 2) with 24/32-bit pixels: B,G,R(A) byte
+// order in the file, top-left normalized row-major 0xAARRGGBB storage.
 
 import "base:intrinsics"
 import "core:encoding/endian"

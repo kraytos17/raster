@@ -5,7 +5,7 @@ import "core:math/rand"
 import "core:slice"
 import "core:testing"
 
-// Per-pixel hit counter, the Odin stand-in for the C++ CoverageCounters.
+// Per-pixel hit counter.
 @(private = "file")
 Coverage :: struct {
 	width, height: int,
@@ -303,7 +303,7 @@ test_depth_enabled_rasterizer_skips_occluded_pixels :: proc(t: ^testing.T) {
 @(test)
 test_odd_viewport_region_split_matches_full :: proc(t: ^testing.T) {
 	// Odd dimensions force scalar tails (1-wide right column); interior
-	// pairs take the wide path. Mirrors the C++ 33x19 partial-tile oracle.
+	// pairs take the wide path.
 	W :: 33
 	H :: 19
 	tri, tri_err := make_screen_triangle(

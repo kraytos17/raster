@@ -56,12 +56,12 @@ render_diffuse_variant :: proc(t: ^testing.T, srgb: bool) -> u64 {
 }
 
 @(test)
-test_m4_gate_diffuse_baseline_checksum :: proc(t: ^testing.T) {
+test_diffuse_baseline_checksum :: proc(t: ^testing.T) {
 	// Encoded bytes, no sRGB decode.
 	testing.expect_value(t, render_diffuse_variant(t, false), u64(0xa67d2cd1c07d52a4))
 }
 
 @(test)
-test_m4_gate_diffuse_srgb_checksum :: proc(t: ^testing.T) {
+test_diffuse_srgb_checksum :: proc(t: ^testing.T) {
 	testing.expect_value(t, render_diffuse_variant(t, true), u64(0x7cd70c3b974807f5))
 }

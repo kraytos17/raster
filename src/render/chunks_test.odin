@@ -23,7 +23,7 @@ is_finite_f32 :: proc(x: f32) -> bool {
 	return !cm.is_nan(x) && !cm.is_inf(x)
 }
 
-// Mirrors test_scene.cpp chunk cases: offscreen rejection counts,
+// Chunk cases: offscreen rejection counts,
 // boundary-crossing clip counts, chunked-vs-whole bit identity, and the
 // displaced-mesh all-rejected case.
 

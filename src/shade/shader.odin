@@ -50,8 +50,8 @@ Shader :: struct {
 	eye_position:                  vmath.Vec3,
 }
 
-// Attribute layout in Clip_Vertex.attrs, matching the C++ varying order
-// (uv, normal, position, light_clip, tangent).
+// Attribute layout in Clip_Vertex.attrs: uv, normal, position, light_clip,
+// tangent, then colour and the second uv set.
 ATTR_UV :: 0
 
 ATTR_NORMAL :: 2

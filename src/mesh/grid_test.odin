@@ -35,7 +35,7 @@ test_grid_mesh_layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh.uvs[2], vmath.Vec2{8, 0})
 	testing.expect_value(t, mesh.uvs[11], vmath.Vec2{8, 8})
 
-	// First cell winding mirrors the C++ oracle verbatim.
+	// Winding of the first cell.
 	testing.expect(
 		t,
 		slice.equal(mesh.indices[0:6], []u32{3, 4, 1, 3, 1, 0}),
@@ -62,7 +62,7 @@ test_tiled_grid_and_chunks :: proc(t: ^testing.T) {
 		testing.expect_value(t, tiled.positions[i], mesh.positions[i])
 	}
 
-	// Degenerate requested sizes build nothing, mirroring the C++ early-out.
+	// Degenerate requested sizes build nothing.
 	zero_chunk := make_grid_tiled(0, 3, 30, -0.5, -90, 8, 8)
 	defer destroy(&zero_chunk)
 	testing.expect_value(t, len(zero_chunk.indices), 0)

@@ -19,7 +19,7 @@ wrap_unit :: proc(coordinate: f32, mode: Wrap) -> f32 {
 }
 
 // Two texel indices and the blend fraction along one axis for bilinear
-// filtering under a wrap mode. Repeat is exactly the legacy arithmetic.
+// filtering under a wrap mode.
 @(private)
 wrap_axis :: proc(
 	coordinate: f32,
@@ -85,8 +85,7 @@ bilinear_corners :: proc(
 }
 
 // Filter dispatch plan for one LOD: nearest vs bilinear sampling, the level
-// pair to blend, and the blend fraction. Default filters reproduce the
-// legacy trilinear computation exactly.
+// pair to blend, and the blend fraction. Default filters are trilinear.
 @(private)
 filter_plan :: proc(
 	tex: ^Texture,

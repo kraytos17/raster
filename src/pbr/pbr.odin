@@ -116,7 +116,7 @@ resolve_uv_transform :: proc(t: Uv_Transform) -> Uv_Transform {
 	return result
 }
 
-// Default material: white base, metallic 0, roughness 1 (C++ defaults).
+// Default material: white base, metallic 0, roughness 1.
 material_default :: proc() -> Material {
 	return Material {
 		base_color = {1, 1, 1},

@@ -150,7 +150,7 @@ display's real pixel density.
 | `7` | Depth |
 | `B` | Backdrop: studio, sky, night |
 | `G` | Floor on / off |
-| `[` `]` | Turn the sun, 15 degrees a step |
+| `[ ]` | Turn the sun, 15 degrees a step |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |

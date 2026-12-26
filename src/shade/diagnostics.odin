@@ -1,9 +1,8 @@
 package shade
 
-// Per-render counters mirroring C++ Stats (plain u64:
-// the serial path is single-threaded and tiled merges happen at the
-// worker-completion barrier, never concurrently). Field order matches the
-// bench print order.
+// Per-render counters (plain u64: the serial path is single-threaded and tiled
+// merges happen at the worker-completion barrier, never concurrently). Field
+// order matches the bench print order.
 Stats :: struct {
 	source_triangles:                u64,
 	frustum_rejected_triangles:      u64,

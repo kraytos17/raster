@@ -13,7 +13,7 @@ just fetch-models        # or: sh scripts/fetch-sample-models.sh [dir]
 The fetch script verifies each file's SHA-256 after download and skips
 files that already match. Source: the KhronosGroup glTF Sample Models
 repository (`2.0/<Name>/glTF-Binary/<Name>.glb`). Licenses are per-model
-upstream (e.g. DamagedHelmet is CC BY-NC per its upstream README) — keep
+model (e.g. DamagedHelmet is CC BY-NC per its README) — keep
 attribution when redistributing; nothing here is committed to this repo.
 
 ## Catalog (measured 2026-12-26)

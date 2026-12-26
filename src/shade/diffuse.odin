@@ -162,9 +162,8 @@ draw_floor_triangle :: proc(
 }
 
 // Serial draw of the whole mesh. With chunks, only chunks surviving the
-// frustum test are drawn, in order; without chunks the loop below is the
-// exact legacy path. `lod` binds upstream; it is only used for the
-// (discarded) per-chunk distance, mirroring the C++ future-LOD hook.
+// frustum test are drawn, in order; without chunks every triangle is. `lod` is
+// only used for a per-chunk distance that is not consumed yet.
 draw_floor_mesh :: proc(
 	fb: ^framebuffer.Framebuffer,
 	shader: ^Shader,

@@ -22,8 +22,8 @@ make_test_triangle :: proc(normal: vmath.Vec3, allocator := context.allocator) -
 	return mesh
 }
 
-// Shadow fixture from test_scene.cpp: face-on receiver plus an occluder
-// square perpendicular to the sun, behind the main camera.
+// Shadow fixture: face-on receiver plus an occluder square perpendicular to the
+// sun, behind the main camera.
 @(private)
 make_test_shadow_scene :: proc(allocator := context.allocator) -> meshes.Mesh {
 	sun := vmath.Vec3{0, 0.6, 0.8}

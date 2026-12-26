@@ -132,7 +132,7 @@ chunk_outside_clip_frustum :: proc(
 	}
 
 	// Plane rows: left, right, bottom, top, near, far. Near/far are not
-	// guard-scaled, matching the oracle.
+	// guard-scaled.
 	planes: [6][4]f32 = {
 		{
 			guard_band * center_clip.w + center_clip.x,

@@ -3,7 +3,7 @@ package vmath
 import cm "core:math"
 
 // Column-major 4x4 matrix: m[col] is column `col`, so element (row, col) is
-// m[col][row]. Same layout and multiply order as the C++ `Mat4`.
+// m[col][row].
 Mat4 :: distinct [4]Vec4
 
 // Element (row, col) under the column-major convention above.

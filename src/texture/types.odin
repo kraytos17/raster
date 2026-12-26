@@ -9,7 +9,7 @@ Layout :: enum u8 {
 }
 
 Color_Space :: enum u8 {
-	Encoded_Bytes, // historical byte-domain filtering
+	Encoded_Bytes, // filter the stored bytes without decoding
 	Srgb, // decode RGB to linear before filtering; alpha stays linear
 }
 

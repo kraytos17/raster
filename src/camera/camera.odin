@@ -29,8 +29,8 @@ from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane
 // Movement speed. With a focus point (framed cameras), speed is proportional
 // to the distance to the subject, so a frame's step is always a small
 // fraction of the remaining distance at any model scale (sub-unit models
-// cannot be tunneled through in a few frames). Without a focus, the legacy
-// origin-based clamp applies (curated default pose, test cameras).
+// cannot be tunneled through in a few frames). Without a focus, the speed
+// comes from the distance to the origin (default pose, test cameras).
 movement_speed :: proc(camera: Camera) -> f32 {
 	if camera.has_focus {
 		return vmath.length(camera.position - camera.focus) * 0.8

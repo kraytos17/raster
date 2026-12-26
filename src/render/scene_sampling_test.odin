@@ -233,7 +233,7 @@ test_pbr_normal_map_perturbs_shaded_result :: proc(t: ^testing.T) {
 @(test)
 test_pbr_flat_environment_reproduces_unmapped :: proc(t: ^testing.T) {
 	// A uniform 102-gray map decodes to exactly 0.4, so with specular
-	// disabled the diffuse irradiance term matches the legacy ambient fill
+	// disabled the diffuse irradiance term matches the flat ambient fill
 	// bit-for-bit.
 	base := make_pbr_test_texture(t, 0xFF336699, .Srgb)
 	defer tex.destroy(&base)

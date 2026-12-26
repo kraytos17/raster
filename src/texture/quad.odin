@@ -220,7 +220,6 @@ Authored_Image :: struct {
 // Builds a texture from an authored mip chain (offline convolved irradiance,
 // prefiltered environment). Levels are taken as-is, never regenerated. The
 // chain must start at the given size, halve down to 1x1, and end there.
-// Mirrors the C++ span constructor's checks and their order.
 init_authored :: proc(
 	images: []Authored_Image,
 	layout: Layout = .Tiled_4x4,
@@ -335,7 +334,7 @@ texel_rgb :: proc(texel: u32, color_space: Color_Space) -> vmath.Vec3 {
 
 // Four-lane RGB trilinear with anisotropic multi-tap sampling along the
 // footprint major axis. Ineligible textures take the plain entry at the
-// derivative LOD, bit-identical to the historical path.
+// derivative LOD.
 sample_trilinear_rgb4 :: proc(
 	tex: ^Texture,
 	u, v: [4]f32,

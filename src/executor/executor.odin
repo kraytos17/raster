@@ -35,7 +35,7 @@ Executor :: struct {
 
 Executor_Worker_Arg :: struct {
 	executor: ^Executor,
-	index:    int, // 1-based, matching the C++ pin order
+	index:    int, // 1-based: the calling thread is worker 0
 }
 
 // Static contiguous partition of [0, item_count) across worker_count

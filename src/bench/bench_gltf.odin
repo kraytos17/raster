@@ -44,8 +44,7 @@ matches_variant :: proc(key: string, variant: Variant) -> bool {
 	return false
 }
 
-// Positive decimal digits, else fallback; zero falls back like the C++
-// parse_extent.
+// Positive decimal digits, else fallback; zero falls back too.
 variant_textures :: proc(
 	loaded: ^materials.Loaded,
 	encoded_base: ^texture.Texture,

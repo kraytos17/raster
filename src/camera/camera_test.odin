@@ -19,10 +19,10 @@ test_free_look_movement_speed_scales_with_focus :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, abs(movement_speed(far) - 1.6) < 1e-6, "unit-scale focus speed")
 
-	legacy := Camera {
+	unfocused := Camera {
 		position = {0, 0, 3.5},
 	}
-	testing.expect(t, abs(movement_speed(legacy) - 2.8) < 1e-6, "legacy clamp unchanged")
+	testing.expect(t, abs(movement_speed(unfocused) - 2.8) < 1e-6, "origin-based speed")
 
 	// Held-W simulation at Avocado scale: 120 steps of 1/60 s must not
 	// tunnel through the focus plane (the old 2.5 u/s floor crossed the

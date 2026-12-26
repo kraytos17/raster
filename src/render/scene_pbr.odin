@@ -12,7 +12,7 @@ import "src:vmath"
 
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
-// environment keeps the legacy ambient fill.
+// environment keeps the flat ambient fill.
 // Builds a mipmapped texture from the framebuffer's current contents for
 // screen-space transmission sampling. HDR values are clamped to [0, 1].
 // The caller owns the result and must texture_destroy it.

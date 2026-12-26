@@ -12,9 +12,9 @@ import shadows "src:shadow"
 import "src:texture"
 import "src:tiled"
 
-// M5 gate: the 8 `pbr-profile` framebuffer checksums from docs/perf-history.md
-// (legacy-impl), reproduced through the serial Odin PBR path at 640x480.
-// Setup (mesh, material, camera) matches bench/texture_layout_benchmark.cpp.
+// The pinned `pbr-profile` framebuffer checksums of docs/perf-history.md,
+// reproduced through the serial PBR path at 640x480. Mesh, material and camera
+// match what the benchmark renders.
 PBR_GATE_CAMERA :: camera.Camera {
 	position = {0.1, -0.2, 3.5},
 	yaw      = 0.07,
@@ -115,7 +115,7 @@ render_pbr_gate_variant :: proc(
 }
 
 @(test)
-test_m5_gate_pbr_profile_checksums :: proc(t: ^testing.T) {
+test_pbr_profile_checksums :: proc(t: ^testing.T) {
 	mesh, loaded, encoded_base := load_pbr_gate_scene(t)
 	defer meshes.destroy(&mesh)
 	defer materials.destroy(&loaded)

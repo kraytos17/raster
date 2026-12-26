@@ -1,85 +1,36 @@
-# PBR performance history and visual reference
+# Performance history and reference output
 
-This file is the project's shared visual/numeric progress record for the
-rasterizer's physically-based path. It answers two questions:
+This file answers two questions:
 
-1. **What should I see right now?** — expected framebuffer checksums and
-   how to dump and view actual frames.
-2. **How did we get here?** — the optimization trajectory with measured
-   effects. No claim below is trusted without same-session before/after
-   `perf stat` A/B pairs; see "Methodology".
+1. **What should the renderer draw?** Pinned framebuffer checksums, and how to
+   dump and view the frames.
+2. **What has been tried to make it faster?** Optimisations with their measured
+   effects, including the ones that did not pay off.
 
-All checksums are bit-identical anchors: any pixel change anywhere in a
-variant's frame changes its checksum. Timings are host-specific (this
-machine drifts ~20% between sessions); checksums do not drift.
+Checksums are exact: any pixel change anywhere in a frame changes them.
+Timings depend on the host (this machine drifts about 20% between sessions), so
+compare them only within one session. Figures in older entries describe the code
+as it was when they were measured.
 
 ## Reproducing the numbers
 
 ```sh
-# Timings + checksums for all variants (640x480, 11 measured frames):
-./build/release-native/raster_texture_benchmark pbr-profile 640 480 11 all
+just bench                                        # builds ./bin/bench
+./bin/bench pbr-profile 640 480 11 all            # serial, all variants
+./bin/bench pbr-profile 640 480 11 full 4         # tiled, 4 workers
+./bin/bench pbr-profile 640 480 11 full 0 wait    # waits on stdin, to attach perf
 
-# Same, but sampled by perf after setup/warmup (paired A/B methodology):
-./build/release-native/raster_texture_benchmark pbr-profile 640 480 11 full wait
-# ... attach `perf stat`, then send a newline to release the run.
-
-# Dump every rendered variant frame as TGA for visual inspection:
-RASTER_PBR_DUMP_DIR=/tmp/pbr-frames \
-  ./build/release-native/raster_texture_benchmark pbr-profile 640 480 3 all
-# Writes pbr-<variant>-<WxH>.tga files; any image viewer opens them.
-# The dump is the true frame: the file's pixel FNV equals the reported
-# framebuffer checksum.
-
-# Interactive view (crate with normal mapping + IBL):
-RASTER_PBR_PROP=crate RASTER_PBR_MATERIAL=materials/pbr_demo.rmat just free-look
-
-# Threaded PBR: same scene through TileRenderer (N workers), all variants:
-./build/release-native/raster_texture_benchmark pbr-profile-tiled 640 480 11 all 8
-# Usage: pbr-profile-tiled [width [height [reps [variant [workers [wait]]]]].
-# Checksums must equal the serial table below; the pool is shared across
-# variants and warmed once so early variants don't absorb thread ramp-up.
+# Dump every rendered variant as TGA:
+RASTER_PBR_DUMP_DIR=/tmp/pbr-frames ./bin/bench pbr-profile 640 480 3 all
 ```
 
-## Threaded scaling (full-material, 640x480)
+The dumps are named `pbr-<variant>-<WxH>.tga`; each file's pixel FNV equals the
+reported checksum.
 
-Serial and tiled PBR are bit-identical by test
-(`PBR environment changes the image and stays tiled-identical`) and by
-checksum on the profile scene at 1/2/4/8 workers, all 8 variants. Medians
-from separate per-configuration processes (3 rounds):
+## Expected checksums
 
-| Workers | Median | Speedup vs serial |
-|---|---|---|
-| serial | ~57 ms | 1.0x |
-| 1 | ~57 ms | 1.0x (no tiled overhead) |
-| 2 | ~30 ms | ~1.9x |
-| 4 | ~16 ms | ~3.5x |
-| 8 | ~15 ms | ~3.8x |
-
-### Scaling ceiling analysis
-
-Same-session `perf stat` (wait mode, per-render normalization): tiled/4
-executes only ~1.6% more instructions per frame than serial (binning and
-tile-loop overhead are negligible), but ~30% more CPU cycles for the same
-work — per-core IPC falls from ~2.5 to ~1.95 under 4-way sharing. The
-shadow pass was exonerated as the limiter (disabling it leaves efficiency
-unchanged at 74%), and prepare/bin measure ~0.25 ms. Conclusion: there is
-no significant serial section left to parallelize and no work inflation
-to remove; scaling tops out at the 4 physical cores (plus SMT scraps),
-with the remainder being shared LLC/bandwidth pressure inherent to the
-pixel workload. At 1920x1080 the tiled path even exceeds 4x (cache
-locality beats serial bandwidth). Do not chase this further on this
-machine without new counter-evidence; larger core counts scale it
-linearly up to their own memory-system limits.
-
-Note: `RASTER_PROFILE=1` phase timings distort absolute raster time
-(per-quad shared-counter atomics under threading plus warmup ramp); use
-`perf` wait-mode pairs for claims, as in Methodology.
-
-## Expected checksums (all resolutions share per-resolution values)
-
-Reference values at 640x480. `specular IBL only` and `full material` no longer
-match the C++ renderer, on purpose: see "Near-integer mip blends sample one
-level" and "Environment maps fold at their border".
+Reference values at 640x480. They are the same for the serial renderer and for
+the tiled renderer at any worker count, and tests pin them.
 
 | Variant | Checksum |
 |---|---|
@@ -91,256 +42,75 @@ level" and "Environment maps fold at their border".
 | full material | `33d387c69a034404` |
 | diffuse baseline | `a67d2cd1c07d52a4` |
 | diffuse with sRGB base | `7cd70c3b974807f5` |
+| clearcoat | `acf82faebfc93d75` |
+| sheen | `23a7596468c4aabb` |
+| punctual lights | `6a48b5e40787881f` |
 
-If your run prints different checksums, the rendered output changed:
-treat it as a regression until proven otherwise.
+Different checksums mean the output changed: treat that as a regression until
+shown otherwise. A change that moves them on purpose says why in its entry here.
 
-## Trajectory (full-material, 640x480 medians)
+Each variant binds one optional input at a time (`direct`, `mr`, `normal`,
+`diffuse-ibl`, `specular-ibl`, `full`, plus the `diffuse` and `diffuse-srgb`
+controls), so a visual change can be attributed to it.
 
-| Commit | Change | Measured effect |
-|---|---|---|
-| `30d0c5e` | Batch linear trilinear sampling across PBR quads | baseline ~80–87 ms/frame |
-| `0f79f64` | Skip alpha in PBR quad sampling | ≈ −7–9% cycles |
-| `5e075ce` | Vectorize PBR quad texture coordinates | ≈ −2–7% cycles |
-| `e562bbb` | sRGB branch hoist + batched specular IBL sampling | ≈ −8–11% cycles |
-| `7d291ac` | Factor tiled bilinear gather addresses | ≈ −1–2% cycles |
-| `8b377b8` | Uniform-LOD fast path in specular quad sampler | ≈ neutral (−0.4% full, −2.4% specular-only) |
-| `6e1262d` | Vectorize IBL setup (reflection, octahedral, DFG); frame dump + perf history | ≈ −2.7% full cycles (5/5 pairs), ≈ neutral DFG tail |
-| `c376ffd` | Vectorize `perturb_normal` | ≈ −4.4% full cycles (5/5 pairs), −1.3% instructions |
-| `076d50e` | Threaded PBR profile mode with checksum parity | parity at 1/2/4/8 workers; ~3.8x on 4 cores |
+## Methodology
 
-Later rows rest on earlier ones; effects are each measured against their
-immediate parent with 5× alternating `perf stat -e cycles,instructions,…
-… wait` pairs. Single-run wall times are noisy on this host; only the
-paired counters are cited as evidence.
+1. Measure before optimising: binaries from the same session, alternating
+   `perf stat` pairs, reporting cycles, instructions and checksums.
+2. Keep output bit-identical, covered by scalar-equivalence tests and unchanged
+   checksums. Where output must change, say how much and cover it with tests.
+3. Record negative results too.
 
-### In progress (uncommitted at the time of writing)
+## Four-lane SIMD helpers
 
-- Clearcoat PBR lobe, direct light only (slice 1): bit-identical checksums
-  with coat at 0, new hand-case/scene/parse tests; gated legacy path keeps
-  the taken branch at saturate plus one predicted call-site branch.
-- Clearcoat specular IBL (slice 2): roughness-indexed coat fetch sharing
-  the reflection UVs, `apply_coat_specular_irradiance` anchor-tested, IBL
-  scene coverage with serial/tiled parity. Measured feature cost with the
-  coat off: ≈ +1.5% cycles / +2.9% instructions on full PBR (paired A/B,
-  5/5 pairs same direction) with zero checksum drift; coat users pay one
-  uniform-LOD quad fetch plus the lobe. IBL diffuse attenuation under the
-  coat remains future work.
+`src/wide` holds four-lane helpers that keep the scalar operation order in every
+lane: bilinear blend, trilinear mix, bilinear coordinates, tangent-space
+perturbation, IBL reflection, octahedral mapping and DFG, diffuse light, and
+sRGB quantise and pack. Each has a scalar-against-vector test.
 
-## Expected visuals
-
-- **Interactive crate** (`RASTER_PBR_PROP=crate` + demo material):
-  small hammered highlights shifting across each face (normal mapping),
-  cool sky tint on up-facing surfaces with darker ground bounce (IBL),
-  and a broad view-dependent specular sheen that broadens/dims with
-  roughness (`roughness 0.65`, `metallic 0.0`, `env_specular 1.0`).
-  Unset `RASTER_PBR_MATERIAL` for the diffuse/checker comparison view.
-- **Headless frames**: `RASTER_PBR_DUMP_DIR` TGAs listed above;
-  `pbr-full-material-*.tga` is the canonical "what the renderer draws".
-- **Per-variant isolation**: `pbr-profile … <variant>` renders with one
-  optional map at a time (`direct`, `mr`, `normal`, `diffuse-ibl`,
-  `specular-ibl`, `full`, plus `diffuse`/`diffuse-srgb` controls), so a
-  visual change can be attributed to a specific map.
-
-## Methodology (for future entries)
-
-1. Measure before optimizing: same-session binaries, 5× alternating
-   `perf stat … wait` pairs, report cycles + instructions + checksums.
-2. Preserve bit-identical output: scalar-equivalence tests plus
-   unchanged `pbr-profile` checksums, or cover the change with tests.
-3. Keep legacy diffuse as the default; PBR stays opt-in.
-4. No `std::vector` in hot paths unless justified.
-5. Commit only when explicitly asked.
-
-## Odin port (M7): bit-identical checksums, first timings
-
-The Odin tree (`main`) reproduces all 8 `pbr-profile` checksums bit-for-bit
-through both its serial renderer and its threaded tiled renderer
-(`render_scene_tiled`, 1/2/4/8 workers). Parity is pinned by
-`test_m6_gate_tiled_matches_serial` (all 8 variants at 640x480) plus serial
-vs tiled frame equality in the scene tests.
-
-### Running it
-
-```sh
-just bench                                # builds ./bin/bench
-./bin/bench pbr-profile 640 480 11 all        # serial, all variants
-./bin/bench pbr-profile 640 480 11 full 4     # tiled, 4 workers
-./bin/bench pbr-profile 640 480 11 full 0 wait # perf attach point (reads a line from stdin to release)
-
-# Dump every rendered variant frame as TGA for visual inspection:
-RASTER_PBR_DUMP_DIR=/tmp/pbr-frames ./bin/bench pbr-profile 640 480 3 all
-# Writes pbr-<variant>-<WxH>.tga files; the file's pixel FNV equals the
-# reported framebuffer checksum.
-```
-
-`RASTER_NO_SHADOW=1` disables the shadow pass, like the C++ bench.
-`RASTER_WORKERS` is honored by the library entry but the bench takes its
-worker count from the command line instead.
-
-### C++-vs-Odin checksum table (640x480)
-
-Every cell is the same framebuffer (as of the port; the reference values above
-are the current ones):
-
-| Variant | C++ | Odin serial | Odin tiled/4 |
-|---|---|---|---|
-| direct only | `fe23087f57cbf7ea` | `fe23087f57cbf7ea` | `fe23087f57cbf7ea` |
-| metallic-roughness only | `edc7cc941a2b1a3a` | `edc7cc941a2b1a3a` | `edc7cc941a2b1a3a` |
-| normal map only | `e236de371151c24c` | `e236de371151c24c` | `e236de371151c24c` |
-| diffuse IBL only | `06d88ad8d4a9f40a` | `06d88ad8d4a9f40a` | `06d88ad8d4a9f40a` |
-| specular IBL only | `94a34111999c22ce` | `94a34111999c22ce` | `94a34111999c22ce` |
-| full material | `9beff7c1d4f42477` | `9beff7c1d4f42477` | `9beff7c1d4f42477` |
-| diffuse baseline | `a67d2cd1c07d52a4` | `a67d2cd1c07d52a4` | `a67d2cd1c07d52a4` |
-| diffuse with sRGB base | `7cd70c3b974807f5` | `7cd70c3b974807f5` | `7cd70c3b974807f5` |
-
-### Odin timings (640x480, medians of 11, full material unless noted)
-
-Serial, all variants (same session as the table above):
-
-| Variant | Odin serial |
+| Change | Measured effect (full material, 640x480) |
 |---|---|
-| direct only | ~38 ms |
-| metallic-roughness only | ~48 ms |
-| normal map only | ~50 ms |
-| diffuse IBL only | ~53 ms |
-| specular IBL only | ~66 ms |
-| full material | ~100 ms |
-| diffuse baseline | ~23 ms |
-| diffuse with sRGB base | ~32 ms |
+| RGB quad gathers, blends and mips over lanes, and the PBR IBL block | about 96 to 80 ms (-16%), 3/3 rounds |
+| Packed quads and diffuse light and pack | diffuse baseline about 21.9 to 19.6 ms (-10%), 3/3 rounds |
+| `-no-bounds-check` trial | only about -4%; not adopted |
 
-Threaded scaling is workload-identical to C++ (bit-identical frames), but
-absolute Odin serial is slower than C++ (~100 vs ~57 ms: scalar lanes,
-bounds checks on, no AVX2 paths yet — M7 perf follow-ups). The box was
-heavily loaded during measurement, so treat speedups as shape, not gospel:
+## Wider rasterizer, gathers and sRGB hoist
 
-| Workers | Median | Speedup vs Odin serial |
-|---|---|---|
-| serial | ~94–100 ms | 1.0x |
-| tiled/1 | ~1.0x | 1.0x (no tiled overhead) |
-| tiled/2 | ~48 ms | ~2.0x |
-| tiled/4 | ~24–45 ms | ~2.2–4.1x |
-| tiled/8 | ~23–143 ms | noisy under load |
-
-Methodology for future Odin entries mirrors the C++ one (same-session
-binaries, `wait`-mode `perf stat` pairs, checksums with every claim), run
-against `./bin/bench` instead of the C++ benchmark binary.
-
-## Odin SIMD pass (post-M7): vectorized quad lanes, still bit-identical
-
-`src/wide` holds four-lane helpers with the exact scalar operation order
-per lane (`core:simd` SSE2 baseline; the backend has no FMA there, so no
-fusion drift): bilinear blend, trilinear mix, bilinear coordinates,
-tangent-space perturb (zero-guarded), IBL reflection/octahedral/DFG
-(scalar libm `exp2` per lane, vector tail), diffuse light apply, and
-sRGB quantize-pack. Every helper has a scalar-vs-vector parity test; the
-8-checksum gate plus the full scene suite re-pin the call sites.
-
-Applied, in order, each gated by identical checksums:
+`bench raster-stages` and `bench shade-only` were added first, to attribute
+time. Then, with 5 alternating `perf stat` pairs each:
 
 | Change | Measured effect |
 |---|---|
-| RGB quad4 gathers/blends/mix over lanes (base, MR, normal, irradiance, coat) | full material ~96 → ~80 ms (−16%), 3/3 interleaved rounds same direction |
-| PBR IBL block: perturb/DFG/reflection/octahedral/coat-DFG wide (same build as above) | included in the −16% |
-| Packed quad4 + diffuse light/pack wide | diffuse baseline ~21.9 → ~19.6 ms (−10%), 3/3 rounds; full material unchanged as expected |
-| Quad-level varyings interpolation (diffuse + PBR emit paths) | included above; no isolated regression (full −16% holds with it) |
-| `-no-bounds-check` trial build | only ~−4% (92 vs 96 ms); not adopted, default build keeps checks |
+| 8-wide barycentric weights and paired-quad walk | cycles neutral (median -0.4%), instructions +0.7%; kept |
+| Tiled gather addresses factored into per-axis offsets | cycles -11.5%, 5/5 pairs; instructions -19.7% |
+| sRGB branch hoisted out of the quad samplers | cycles -12.5%, 5/5 pairs; instructions -10.3% |
 
-Methodology: `taskset -c 7` pinned, interleaved scalar/vector binaries from
-the same session (`git worktree` scalar baseline vs worktree under test),
-11 measured reps, medians of medians; every number above carries identical
-checksums. Absolute serial now ~80 vs ~57 ms C++ (was ~100): remaining gap
-is the AVX2 rasterizer paths (M2-deferred wide-pair quads), gather
-factoring, and C++-side hoists — not taken up here.
-
-## Perf gap closure (post-SIMD): attribution tools + AVX2 pairs + gather + sRGB hoist
-
-Attribution tooling first, then three checksum-gated steps. Baselines are
-interleaved worktree builds on the same box (`taskset -c 7`), 5x
-alternating `perf stat -e cycles,instructions` pairs; every number below
-carries identical 8-checksum gates.
-
-New bench modes (mirroring the C++ bench exactly, including its
-comment/code mismatches where the code wins):
-
-- `bench raster-stages [width [height [reps]]]` (defaults 1920x1080/7):
-  five stages on one triangle, 8 stdout lines in fixed order
-  (`median ... / N runs` x5, mask visits, depth writes, callback quads).
-  Stage core lives in testable `src/raster/stages.odin`; validation
-  errors match the C++ strings verbatim with exit 1.
-- `bench shade-only [columns [width [height [reps]]]]` (defaults
-  224/640/480/11): new `assets.make_grid_mesh` (exact port of
-  `grid_mesh.hpp`, y==0 plane, +Y normals, 2 tris/cell), 4k checker
-  texture, serial diffuse render with shadows. One stdout line with
-  checksum; deterministic across runs
-  (e.g. `shade-only serial: 128 triangles at 64x48, median 2.556 ms/frame (3 runs, 2 warmups), checksum=354acde57ca53068`).
-
-| Change | Measured effect |
-|---|---|
-| AVX2 `barycentric_weights8` + wide-pair quad walk (exact C++ gate; scalar tails unchanged) | cycles median -0.4% (neutral), mean -3.1% across 5 pairs (-9.5, -7.7, -0.4, +0.3, +2.0); instructions +0.7%. Kept per the neutral rule: identical checksums, matches C++ structure. New `wide` oracle test mirrors `test_simd.cpp:40`; new 33x19 odd-viewport and 32x32 full-coverage rasterizer tests pin tails + wide path. |
-| Factored tiled gather addresses (`tiles_x` hoist + per-axis offsets, same sums as `layout_index`) | cycles -11.5% mean, 5/5 pairs same direction (-12.1, -11.7, -10.2, -11.2, -12.1); instructions -19.7%. |
-| sRGB branch hoist in quad samplers (duplicated srgb/linear loop bodies, no per-texel branch) | cycles -12.5% mean, 5/5 pairs (-15.0, -14.2, -8.6, -13.0, -11.8); instructions -10.3%. |
-
-Cumulative wall-clock medians (taskset-pinned, 11 reps, full 8-checksum
-gate green throughout):
-
-| Variant | Before (SIMD commit) | After |
+| Variant | Before | After |
 |---|---|---|
-| full material | ~96 ms | ~65.5 ms |
-| diffuse baseline | ~21.9 ms | ~16.5 ms |
-| specular IBL only | ~66 ms (pre-SIMD table) | ~46.1 ms |
+| full material | about 96 ms | about 65.5 ms |
+| diffuse baseline | about 21.9 ms | about 16.5 ms |
+| specular IBL only | about 66 ms | about 46.1 ms |
 
-Remaining gap to C++ (~65 vs ~57 ms serial full) is now small: the C++
-trajectory's unported remainder is batch specular IBL sampling shape
-(already ported), leaving mostly codegen and bounds-check overhead. Odd
-finding while testing: an odd-WIDTH viewport with an odd region start
-writes one column outside its region (tiles are always even-aligned in
-practice, so the C++ path has the same property); the new odd-viewport
-test splits on an even boundary and asserts exact region/serial parity.
+Tiles are even-aligned, which the rasterizer relies on: an odd-width viewport
+split at an odd column would write one column outside its region.
 
-## Bench parity + gap assessment (post gap-closure)
+## Attribution after the first SIMD work
 
-Four C++ bench modes ported with exact stdout/stderr/exit-code fidelity
-(`fetch` default with layout/order filters and the literal-`fetch` quirk,
-`scene` incl. the relative-layout line and invalid-filter silence,
-`scene-threads`, `scene-stress` incl. fresh renderer + framebuffer per
-concurrency level). New attribution commands:
+Serial at 640x480, pinned medians in ms: direct 26.4, +mr 31.3, +normal 32.2,
++diffuse IBL 33.4, +specular IBL 41.5, full 59.6. No single step stood above
+noise. The largest, specular IBL, bundled already-vectorised work with scalar
+`exp2` and `pow` and a gather whose lanes differ in both UV and mip level;
+grouping lanes by mip pair was rejected as complexity without a clear win.
+`-no-bounds-check` had fallen to about 2% and stayed off.
 
-- `just raster-stages 64 48 3` — walk vs blit vs shade split
-  (e.g. `coverage+depth pass+count callback: median 0.015 ms/frame`).
-- `just shade-only 8 64 48 3` — `shade-only serial: 128 triangles at
-  64x48, median 3.753 ms/frame (3 runs, 2 warmups),
-  checksum=354acde57ca53068` (deterministic across runs).
-- `just fetch` — raw 4-texel fetch: row-major sequential 6.6 ns/quad,
-  tiled sequential 9.7 ns/quad, Morton sequential 81.6 ns/quad;
-  shuffled ~5x worse everywhere (cache misses); all six lines share
-  checksum 8661212069888 (same texel multiset, integer sum).
-- `just scene` / `just scene-threads` / `just scene-stress 8 64 48` —
-  full-scene serial + tiled scaling lines in C++ format.
+Raw four-texel fetch cost by layout: row-major 6.6 ns a quad, 4x4 tiled 9.7,
+Morton 81.6; shuffled access was about five times worse in all three.
 
-Attribution on the final tree (serial 640x480, taskset-pinned medians):
-direct 26.4, +mr 31.3, +normal 32.2, +diffuse-IBL 33.4,
-+specular-IBL 41.5, full 59.6, diffuse baseline 14.1→16.5 ms post-pass.
-No single remaining chunk stands above measurement noise: the largest
-delta (specular IBL, +15 ms over direct) is a bundle of already-vectorized
-pieces plus scalar `exp2`/`pow` that the C++ path pays identically, and
-the per-lane divergent gather behind it has no clean vector form (lanes
-differ in both UV and mip level — grouping by level pair was evaluated
-and rejected as complexity without a clear win).
+## Chunk culling
 
-`-no-bounds-check` on the final tree: ~2% (63.4→62.1, 62.5→61.9,
-63.2→61.4 ms, 3/3 pairs), down from ~4% pre-vectorization; kept off
-(deliberate safety posture, same call as the SIMD pass).
-Step 6 (further squeeze) skipped per the standing rule: no hotspot
-above noise, checksums outrank cycles. Residual gap to C++
-(~59.6 vs ~57 ms, ~4%) is bounds checks kept by decision plus backend
-codegen — no justified change remains.
-
-## Chunk culling parity
-
-Ported `SceneChunk` bounds, spatial tiled-grid generation, serial and tiled
-chunk culling (camera and shadow passes), plus C++-shaped
-`SceneRenderDiagnostics`. Tiled workers partition chunks in mesh order and
+Chunk bounds, spatial tiled-grid generation, serial and tiled chunk culling
+(camera and shadow passes) and per-render counters. Tiled workers partition
+chunks in mesh order and
 append surviving triangles in that order; per-worker diagnostics merge after
 prepare. This fixed the prior tiled path's unused `chunks`/`lod` parameters.
 
@@ -380,21 +150,20 @@ not rerun.
 
 ## Tiled hierarchical-Z (camera pass)
 
-New work with no C++ counterpart (`legacy-impl` has no Hi-Z oracle), so the
-acceptance gate is output preservation rather than cross-language parity.
-Each tiled camera tile builds a fixed 16x16 reverse-Z minimum-depth pyramid
+The acceptance gate is output preservation. Each tiled camera tile builds a fixed 16x16 reverse-Z minimum-depth pyramid
 (`src/raster/hiz.odin`: 341 `f32` nodes, no heap) from its current depth
 plane, skips binned triangles whose whole screen-space box is provably
 behind stored depth, and folds every passing depth write back into the
 pyramid. The triangle bound is `max(z_ndc) + 32 * eps * max(1, |z| sum)`;
 non-finite or uncertain queries never cull. Serial and tiled shadow paths
-are untouched; `Tile_Render_State.use_hierarchical_z` defaults to `true`.
+are untouched. `tiled.State.use_hierarchical_z` started out on; it is off by
+default now (see the deferred shading entry), and the benchmarks switch it on
+with `RASTER_HIZ=1`.
 
-- `RASTER_NO_HIZ=1` (presence, any value) disables it in bench renderers,
-  matching `RASTER_NO_SHADOW` semantics; the render library reads no
-  environment itself.
+- The measurements below switched it off with `RASTER_NO_HIZ=1`, since
+  replaced by the opt-in above. The render library reads no environment itself.
 - Every `scene-cull` row gained an `hiz_cam=` counter
-  (`SceneRenderDiagnostics.hiz_culled_camera_submissions`).
+  (`shade.Stats.hiz_culled_camera_submissions`).
 - `src/render/hiz_test.odin` renders one near quad plus three identical
   farther layers with Hi-Z on and off: colors and depths match exactly and
   the enabled run reports skips (`hiz_culled_camera_submissions > 0`).
@@ -440,7 +209,7 @@ counter equivalence there is vacuous; checksums carry the gate).
 
 ## Tiled deferred shading
 
-New mode in the tiled path (`Tile_Render_State.use_deferred_shading`,
+New mode in the tiled path (`tiled.State.use_deferred_shading`,
 default on; `RASTER_NO_DEFERRED=1` disables in bench renderers). Geometry
 pass reuses the forward rasterizer/depth/Hi-Z sequence and scatters
 interpolated attributes into a tile-local G-buffer; the shade pass runs
@@ -458,7 +227,7 @@ Same-session A/B (`taskset -c 2-5`, `pbr-profile 640 480 11 full 4`,
 26.37/26.52/26.64 ms vs forward 23.34/22.55/22.73 ms — consistently
 ~15–17% slower on full material (G-buffer write+read traffic plus
 per-lane calls on mixed quads). Deferred stays default-on because the
-milestone is the shading architecture, not speed; forward remains one
+goal was the shading architecture, not speed; forward remains one
 env var away. (Absolute ms drift between sessions on this machine is
 large — forward medians were 16.5–18.4 ms in earlier sessions — so only
 same-session ratios are meaningful.)
@@ -494,34 +263,35 @@ predate the fix, which only makes Hi-Z cull less.
 ## HDR pipeline (float buffer, ACES at present)
 
 Store kernels optionally write unclamped linear RGB into
-`Framebuffer.hdr` (nil = legacy LDR path, bit-identical); `present_tonemap`
+`Framebuffer.hdr` (nil = LDR path, bit-identical); `framebuffer.tonemap`
 applies the Narkowicz ACES fitted curve (exposure 1.0) + sRGB encode into
 the u32 display buffer. SDL/terminal app enables HDR by default; bench
 `pbr-profile` is opt-in via `RASTER_HDR=1` (tonemap excluded from medians)
 so the pinned HDR-off table above remains the default gate. HDR-off
-checksums reproduce the pinned table exactly; HDR-on (`pbr-profile
-640 480 3 all`, deferred default-on) checksums, deterministic across runs:
+checksums reproduce the pinned table exactly. Current HDR-on checksums
+(`pbr-profile 640 480 3 all`, deferred default-on), deterministic across runs:
 
 | Variant | HDR-on checksum |
 |---|---|
 | direct only | `dbd25a59e88e212f` |
 | metallic-roughness only | `4eb8f77337fb8c69` |
-| normal map only | `3892039f83ffa2f8` |
+| normal map only | `bff59b0f10ba15f8` |
 | diffuse IBL only | `1cce67f1f2ce1f16` |
-| specular IBL only | `90bbdc992b2ae029` |
-| full material | `f1416264edd086c1` |
+| specular IBL only | `451f119152a97d69` |
+| full material | `8a6520ba8c2f2844` |
 | diffuse baseline | `2e9a0858b3a41600` |
 | diffuse with sRGB base | `8942c5a86faea6d4` |
+| clearcoat | `53a525cb2a328712` |
+| sheen | `88a1e18402fae172` |
+| punctual lights | `dc73515a9cdc7b27` |
 
-`RASTER_HDR=1 RASTER_NO_DEFERRED=1` reproduces the HDR-on `full` checksum
-(`f1416264edd086c1`), and deferred-vs-forward parity under HDR is
-unit-tested after tonemap. Cleared pixels take the sRGB-decoded clear
+Deferred-against-forward equality under HDR is unit-tested after tonemap. Cleared pixels take the sRGB-decoded clear
 color through ACES, so the app background shifts slightly vs LDR mode.
 
 ## Near-integer mip blends sample one level
 
 Trilinear blends within 1/32 of a mip level now sample only that level
-(`mip_blend` in `src/memory/texture/load.odin`): about 11% off the `full`
+(`mip_blend` in `src/texture/sampling_plan.odin`): about 11% off the `full`
 `pbr-profile` median. The output is visually identical rather than
 bit-identical (worst case over the bundled models at 640x480 and 1920x1080:
 PSNR 77 dB, max channel difference 8), so the `full` anchor moved from

@@ -206,13 +206,13 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 	testing.expect(t, math.abs(brdf.y - expected) < 1.0e-7, "y")
 	testing.expect(t, math.abs(brdf.z - expected) < 1.0e-7, "z")
 
-	// Zero coat leaves the legacy BRDF bit-identical.
-	legacy := Material {
+	// Zero coat leaves the uncoated BRDF bit-identical.
+	plain := Material {
 		base_color           = {0.65, 0.32, 0.12},
 		metallic             = 0.35,
 		perceptual_roughness = 0.42,
 	}
-	uncoated := legacy
+	uncoated := plain
 	uncoated.clearcoat = 0
 	uncoated.clearcoat_roughness = 0
 	view := vmath.normalize(vmath.Vec3{0.2, 0.1, 1})
@@ -220,7 +220,7 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		evaluate_brdf(uncoated, normal, view, light),
-		evaluate_brdf(legacy, normal, view, light),
+		evaluate_brdf(plain, normal, view, light),
 	)
 }
 

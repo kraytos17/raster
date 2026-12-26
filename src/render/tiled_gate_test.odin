@@ -87,10 +87,10 @@ render_tiled_gate_variant :: proc(
 	return gate_checksum(fb.color)
 }
 
-// M6 gate: every pbr-profile variant renders bit-identical through the
-// tiled path, matching both the serial renders and the anchored checksums.
+// Every pbr-profile variant renders bit-identical through the tiled path,
+// matching both the serial renders and the pinned checksums.
 @(test)
-test_m6_gate_tiled_matches_serial :: proc(t: ^testing.T) {
+test_tiled_matches_serial_checksums :: proc(t: ^testing.T) {
 	mesh, loaded, encoded_base := load_pbr_gate_scene(t)
 	defer meshes.destroy(&mesh)
 	defer materials.destroy(&loaded)

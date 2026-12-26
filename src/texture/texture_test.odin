@@ -72,8 +72,7 @@ test_bilinear_blending_rounds_half_up_and_wraps :: proc(t: ^testing.T) {
 	testing.expect_value(t, sample_trilinear(&tex, 0.875, 0.5, 0), u32(0xFFBFBFBF))
 }
 
-// Verbatim copy of the deleted texture_sample_nearest body, kept as a
-// test oracle for wrap/filter expectations.
+// Straightforward nearest sampling, the reference for wrap/filter expectations.
 nearest_texel :: proc(tex: ^Texture, u, v: f32, mip_level := 0) -> u32 {
 	mip := tex.levels[clamp_level(tex, mip_level)]
 	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
@@ -502,15 +501,15 @@ test_srgb_byte_lookup_matches_transfer_function :: proc(t: ^testing.T) {
 @(test)
 test_srgb_texture_filters_and_builds_mips_in_linear_light :: proc(t: ^testing.T) {
 	pixels := []u32{0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000}
-	legacy, legacy_err := init(2, 2, pixels)
-	testing.expect_value(t, legacy_err, Error.None)
-	defer destroy(&legacy)
+	unwrapped, unwrapped_err := init(2, 2, pixels)
+	testing.expect_value(t, unwrapped_err, Error.None)
+	defer destroy(&unwrapped)
 	srgb, srgb_err := init(2, 2, pixels, .Row_Major, .Srgb)
 	testing.expect_value(t, srgb_err, Error.None)
 	defer destroy(&srgb)
 
 	// Compatibility mode keeps the byte-space midpoint (128).
-	testing.expect_value(t, sample_trilinear(&legacy, 0.5, 0.5, 0), u32(0xFF808080))
+	testing.expect_value(t, sample_trilinear(&unwrapped, 0.5, 0.5, 0), u32(0xFF808080))
 	// sRGB averages in linear light: 0.5 linear -> ~0.7354 encoded -> 188.
 	testing.expect_value(t, sample_trilinear(&srgb, 0.5, 0.5, 0), u32(0xFFBCBCBC))
 	lin := sample_trilinear_linear(&srgb, 0.5, 0.5, 0)

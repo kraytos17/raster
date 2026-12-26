@@ -86,7 +86,7 @@ shadow_visibility :: proc(
 // Ambient plus one sun-lit Cook-Torrance lobe with split-sum IBL. The
 // irradiance fill replaces the flat ambient when an environment is bound;
 // with none bound the caller passes a uniform-ambient irradiance and zero
-// specular/coat, which keeps the legacy computation bit-identical.
+// specular/coat, which keeps the flat-ambient result bit-identical.
 punctual_attenuation :: proc(distance, range: f32) -> f32 {
 	if distance <= 0 {
 		return 0
@@ -359,7 +359,7 @@ draw_pbr_triangle :: proc(
 
 // Serial draw of the whole mesh through the PBR path. With chunks, only
 // chunks surviving the frustum test are drawn, in order; without chunks
-// the loop below is the exact legacy path. Returns false on a clip error.
+// every triangle is. Returns false on a clip error.
 draw_pbr_mesh :: proc(
 	fb: ^framebuffer.Framebuffer,
 	shader: ^Shader,

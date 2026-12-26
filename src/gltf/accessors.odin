@@ -151,8 +151,8 @@ read_component_f32 :: proc(data: []byte, offset: int, info: Accessor_Info) -> f3
 }
 
 // Shared buffer-bounds pre-check for the accessor decoders: negative offset
-// or an end past the buffer is malformed. Arithmetic matches the historical
-// inline checks exactly (including count == 0 underflow to a huge end).
+// or an end past the buffer is malformed. A count of zero underflows to a huge
+// end and is rejected too.
 @(private = "file")
 accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -> bool {
 	if offset < 0 {

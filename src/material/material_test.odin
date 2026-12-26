@@ -1,8 +1,5 @@
 package material
 
-// Ports tests/test_material_loader.cpp, except the serial/tiled scene parity
-// case
-
 import "core:testing"
 import "src:asset"
 import "src:environment"
@@ -146,8 +143,8 @@ test_authored_chain_rejects_invalid_shapes :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ok.levels), 2)
 	texture.destroy(&ok)
 
-	// A lone 2x2 is complete (it halves to 1x1, as in the C++ check); a chain
-	// that ends at 4x4 leaves 2x2 unmerged and is incomplete.
+	// A lone 2x2 is complete (it halves to 1x1); a chain that ends at 4x4
+	// leaves 2x2 unmerged and is incomplete.
 	lone := [1]texture.Authored_Image{{width = 2, height = 2, pixels = pair}}
 	lone_tex, lone_err := texture.init_authored(lone[:])
 	testing.expect_value(t, lone_err, texture.Error.None)

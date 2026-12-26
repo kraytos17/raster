@@ -50,12 +50,12 @@ normalize :: proc(a: Vec3) -> Vec3 {
 	return {a.x / len, a.y / len, a.z / len}
 }
 
-// a + (b - a) * t, element-wise for vectors and arrays (mirrors raster::lerp).
+// a + (b - a) * t, element-wise for vectors and arrays.
 lerp :: proc(a, b: $T, t: f32) -> T {
 	return a + (b - a) * t
 }
 
-// Clamp to [0, 1]; mirrors raster::saturate.
+// Clamp to [0, 1].
 saturate :: proc(value: f32) -> f32 {
 	return clamp(value, 0, 1)
 }

@@ -66,9 +66,7 @@ make_screen_triangle_points :: proc(
 	tri: Screen_Triangle,
 	err: Setup_Error,
 ) {
-	// Scalar conversion matches the packed SIMD path lane-for-lane by
-	// construction (identical rounding); the wide batch conversion comes
-	// with the SIMD port.
+	// Scalar conversion rounds like the packed SIMD path, lane for lane.
 	fixed := [6]i32 {
 		vmath.to_fixed(points[0].x),
 		vmath.to_fixed(points[0].y),
