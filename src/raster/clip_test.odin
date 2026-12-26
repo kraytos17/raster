@@ -170,3 +170,18 @@ test_finite_check_rejects_nan_and_infinity_in_any_component :: proc(t: ^testing.
 		}
 	}
 }
+
+@(private = "file")
+clip_triangle :: proc(
+	a, b, c: Clip_Vertex,
+	guard_band: f32 = 1,
+) -> (
+	fan: Clip_Fan,
+	err: Clip_Error,
+) {
+	err = clip_triangle_into(a, b, c, guard_band, &fan)
+	if err != .None {
+		return {}, err
+	}
+	return fan, err
+}

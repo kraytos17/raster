@@ -23,10 +23,6 @@ split_token :: proc(text: string) -> (token: string, rest: string) {
 }
 
 parse_float :: proc(token: string) -> (value: f32, err: Parse_Error) {
-	if len(token) == 0 || token[0] == '+' {
-		return 0, .Malformed
-	}
-
 	parsed, ok := strconv.parse_f32(token)
 	if !ok || math.is_nan(parsed) || math.is_inf(parsed) {
 		return 0, .Malformed

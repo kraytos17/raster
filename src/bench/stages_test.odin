@@ -1,4 +1,4 @@
-package raster
+package main
 
 import "core:slice"
 import "core:testing"

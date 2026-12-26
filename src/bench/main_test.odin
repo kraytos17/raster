@@ -3,6 +3,28 @@ package main
 import "core:testing"
 
 @(test)
+test_parse_count_is_strict :: proc(t: ^testing.T) {
+	Case :: struct {
+		text:  string,
+		value: int,
+		ok:    bool,
+	}
+	cases := [?]Case {
+		{"0", 0, true},
+		{"640", 640, true},
+		{"9223372036854775807", max(int), true},
+		{"9223372036854775808", 0, false},
+		{"", 0, false},
+		{"-1", 0, false},
+		{"12a", 0, false},
+	}
+	for c in cases {
+		value, ok := parse_count(c.text)
+		testing.expectf(t, value == c.value && ok == c.ok, "%q: got %d, %v", c.text, value, ok)
+	}
+}
+
+@(test)
 test_heap_node_is_32_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of(Heap_Node), 32)
 }

@@ -66,21 +66,6 @@ ATTR_COLOR :: 16
 
 ATTR_UV1 :: 20
 
-@(private)
-attr_vec2 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec2 {
-	return {attrs[offset], attrs[offset + 1]}
-}
-
-@(private)
-attr_vec3 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec3 {
-	return {attrs[offset], attrs[offset + 1], attrs[offset + 2]}
-}
-
-@(private)
-attr_vec4 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.Vec4 {
-	return {attrs[offset], attrs[offset + 1], attrs[offset + 2], attrs[offset + 3]}
-}
-
 put_vec2 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec2) {
 	attrs[offset] = value.x
 	attrs[offset + 1] = value.y
@@ -264,30 +249,3 @@ turned_derivatives :: #force_no_inline proc(
 	return {duv_dx = turn(d.duv_dx, scale, c, s), duv_dy = turn(d.duv_dy, scale, c, s)}
 }
 
-// Perturbs an interpolated normal by a tangent-space normal-map sample
-// (linear 0..1 channels). With a flat (0.5, 0.5, 1.0) sample the result is
-// the input normal.
-perturb_normal :: proc(
-	normal: vmath.Vec3,
-	tangent: vmath.Vec4,
-	normal_sample: vmath.Vec3,
-) -> vmath.Vec3 {
-	axis := vmath.normalize(vmath.Vec3{tangent.x, tangent.y, tangent.z})
-	bitangent := vmath.cross(normal, axis) * tangent.w
-	return vmath.normalize(
-		vmath.Vec3 {
-			axis.x * normal_sample.x + bitangent.x * normal_sample.y + normal.x * normal_sample.z,
-			axis.y * normal_sample.x + bitangent.y * normal_sample.y + normal.y * normal_sample.z,
-			axis.z * normal_sample.x + bitangent.z * normal_sample.y + normal.z * normal_sample.z,
-		},
-	)
-}
-
-// Decodes one byte-domain normal texel to signed tangent space.
-decode_normal_sample :: proc(texel: u32) -> vmath.Vec3 {
-	return vmath.Vec3 {
-		f32((texel >> 16) & 0xFF) / 255 * 2 - 1,
-		f32((texel >> 8) & 0xFF) / 255 * 2 - 1,
-		f32(texel & 0xFF) / 255 * 2 - 1,
-	}
-}

@@ -1,4 +1,6 @@
-package raster
+package main
+
+import "src:raster"
 
 Raster_Stage_Kind :: enum {
 	No_Op,
@@ -11,8 +13,8 @@ Raster_Stage_Counters :: struct {
 	quads:       u64,
 }
 
-make_raster_stage_triangle :: proc(width, height: int) -> (tri: Screen_Triangle, ok: bool) {
-	setup, err := make_screen_triangle_points(
+make_raster_stage_triangle :: proc(width, height: int) -> (tri: raster.Screen_Triangle, ok: bool) {
+	setup, err := raster.make_screen_triangle_points(
 		{{1, 1}, {1, f32(height - 1)}, {f32(width - 1), 1}},
 		{1, 1, 1},
 		{0.5, 0.5, 0.5},
@@ -28,16 +30,16 @@ make_raster_stage_triangle :: proc(width, height: int) -> (tri: Screen_Triangle,
 // One stage pass over the triangle. Depth may be nil (stages without a
 // depth buffer); counters accumulate across calls.
 raster_stage_render :: proc(
-	tri: Screen_Triangle,
+	tri: raster.Screen_Triangle,
 	width, height: int,
 	depth: []f32,
 	kind: Raster_Stage_Kind,
 	counters: ^Raster_Stage_Counters,
 ) {
-	region := Raster_Region{0, 0, width, height}
+	region := raster.Raster_Region{0, 0, width, height}
 	switch kind {
 	case .No_Op:
-		rasterize_triangle_quads(
+		raster.rasterize_triangle_quads(
 			Raster_Stage_Counters,
 			tri,
 			width,
@@ -48,7 +50,7 @@ raster_stage_render :: proc(
 			region,
 		)
 	case .Mask_Count:
-		rasterize_triangle_quads(
+		raster.rasterize_triangle_quads(
 			Raster_Stage_Counters,
 			tri,
 			width,
@@ -59,7 +61,7 @@ raster_stage_render :: proc(
 			region,
 		)
 	case .Quad_Count:
-		rasterize_triangle_quads(
+		raster.rasterize_triangle_quads(
 			Raster_Stage_Counters,
 			tri,
 			width,
@@ -76,14 +78,14 @@ raster_stage_render :: proc(
 emit_stage_noop :: proc(
 	user: ^Raster_Stage_Counters,
 	quad_x, quad_y: int,
-	quad: ^Quad_Barycentrics,
+	quad: ^raster.Quad_Barycentrics,
 ) {  }
 
 @(private = "file")
 emit_stage_mask :: proc(
 	user: ^Raster_Stage_Counters,
 	quad_x, quad_y: int,
-	quad: ^Quad_Barycentrics,
+	quad: ^raster.Quad_Barycentrics,
 ) {
 	counters := user
 	bits := quad.visible_mask
@@ -98,7 +100,7 @@ emit_stage_mask :: proc(
 emit_stage_count :: proc(
 	user: ^Raster_Stage_Counters,
 	quad_x, quad_y: int,
-	quad: ^Quad_Barycentrics,
+	quad: ^raster.Quad_Barycentrics,
 ) {
 	counters := user
 	counters.quads += 1

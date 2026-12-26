@@ -87,16 +87,16 @@ run_raster_stage :: proc(
 	tri: raster.Screen_Triangle,
 	width, height: int,
 	depth: []f32,
-	kind: raster.Raster_Stage_Kind,
+	kind: Raster_Stage_Kind,
 	clear_depth: bool,
-	counters: ^raster.Raster_Stage_Counters,
+	counters: ^Raster_Stage_Counters,
 	repetitions: int,
 ) {
 	for _ in 0 ..< 2 {
 		if clear_depth {
 			slice.fill(depth, 0)
 		}
-		raster.raster_stage_render(tri, width, height, depth, kind, counters)
+		raster_stage_render(tri, width, height, depth, kind, counters)
 	}
 
 	times := make([]f64, repetitions, context.temp_allocator)
@@ -106,7 +106,7 @@ run_raster_stage :: proc(
 		}
 
 		start := time.now()
-		raster.raster_stage_render(tri, width, height, depth, kind, counters)
+		raster_stage_render(tri, width, height, depth, kind, counters)
 		times[i] = time.duration_milliseconds(time.since(start))
 	}
 
@@ -127,12 +127,12 @@ run_raster_stages :: proc(args: []string) {
 		bench_fail("raster-stages requires width and height >= 4")
 	}
 
-	tri, ok := raster.make_raster_stage_triangle(width, height)
+	tri, ok := make_raster_stage_triangle(width, height)
 	if !ok {
 		bench_fail("raster-stages triangle setup failed")
 	}
 
-	counters: raster.Raster_Stage_Counters
+	counters: Raster_Stage_Counters
 	depth := make([]f32, width * height, context.allocator)
 	defer delete(depth)
 	run_raster_stage(

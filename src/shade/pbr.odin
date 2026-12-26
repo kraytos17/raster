@@ -366,7 +366,6 @@ draw_pbr_mesh :: proc(
 	mesh: ^meshes.Mesh,
 	diagnostics: ^Stats = nil,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
 ) -> bool {
 	local: Stats_Local
 	triangle_count := len(mesh.indices) / 3
@@ -388,7 +387,6 @@ draw_pbr_mesh :: proc(
 			continue
 		}
 
-		_ = meshes.distance_to(chunk, lod)
 		for triangle_index in chunk.first_triangle ..< min(chunk.first_triangle + chunk.triangle_count, triangle_count) {
 			if !draw_pbr_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
 				diagnostics_merge(&local, diagnostics)

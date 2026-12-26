@@ -146,22 +146,6 @@ interpolate_edge :: proc(a, b: Clip_Vertex, t: f32) -> Clip_Vertex {
 	return result
 }
 
-// Value-returning convenience wrapper. The render hot path uses the output
-// form below so the large fixed-capacity fan is not copied through returns.
-clip_triangle :: proc(
-	a, b, c: Clip_Vertex,
-	guard_band: f32 = 1,
-) -> (
-	fan: Clip_Fan,
-	err: Clip_Error,
-) {
-	err = clip_triangle_into(a, b, c, guard_band, &fan)
-	if err != .None {
-		return {}, err
-	}
-	return fan, err
-}
-
 // Clips into caller-owned storage. On error, only `fan.count` is reset; the
 // unused triangle slots are intentionally left untouched.
 clip_triangle_into :: proc(

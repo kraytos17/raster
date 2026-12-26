@@ -111,12 +111,6 @@ destroy :: proc(material: ^Loaded) {
 	material^ = {}
 }
 
-@(private = "file")
-map_pbr_parse_error :: proc(err: Parse_Error) -> asset.Error {
-	// Empty and Malformed both surface as malformed sidecars here.
-	return err == .None ? .None : .MalformedMaterial
-}
-
 // Descriptor: base_color r g b, metallic, roughness, env_specular,
 // base_color_texture, metallic_roughness_texture, normal_map_texture,
 // ibl_manifest. Texture paths resolve relative to `base_directory`.

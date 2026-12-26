@@ -8,7 +8,6 @@ import "src:shade"
 import shadows "src:shadow"
 import "src:texture"
 import "src:tiled"
-import "src:vmath"
 
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
@@ -43,11 +42,9 @@ make_transmission_texture :: proc(
 	return tex, true
 }
 
-// Renders `mesh` from `camera` with the floor shader in either shading mode.
-// Setup (clear values, free-look view, reverse-Z projection, sun, light
-// rig, shadow pass) matches scene_diffuse exactly; only the shader
-// uniforms and the mesh draw differ. Returns false on a clip error or when
-// a bound PBR texture has the wrong shape or color space.
+// Renders `mesh` from `camera` in either shading mode, serially: the reference
+// the tiled renderer is tested against. Returns false on a clip error or when a
+// bound PBR texture has the wrong shape or color space.
 scene_pbr :: proc(
 	fb: ^framebuffer.Framebuffer,
 	mesh: ^meshes.Mesh,
@@ -60,7 +57,6 @@ scene_pbr :: proc(
 	shading: shade.Shading,
 	diagnostics: ^shade.Stats = nil,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 ) -> bool {
 	if diagnostics != nil {
@@ -68,11 +64,6 @@ scene_pbr :: proc(
 	}
 	if !meshes.valid_chunks(chunks, len(mesh.indices) / 3) {
 		return false
-	}
-
-	lod_point := lod
-	if lod_point == (vmath.Vec3{}) {
-		lod_point = cam.position
 	}
 
 	draw_state, ok := tiled.pbr_draw_state(fb, textures, material, cam, shading, clear_framebuffer)
@@ -86,7 +77,6 @@ scene_pbr :: proc(
 			mesh,
 			prepared,
 			chunks,
-			lod_point,
 			draw_state.shader.material.double_sided,
 		) {
 			return false
@@ -94,7 +84,7 @@ scene_pbr :: proc(
 		draw_state.shader.shadow_map = shadow
 	}
 	if shading == .Pbr {
-		return shade.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+		return shade.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks)
 	}
-	return shade.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks, lod_point)
+	return shade.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks)
 }

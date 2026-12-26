@@ -56,17 +56,10 @@ run_fetch_layout :: proc(name: string, layout: texture.Layout, order: []Quad_Ori
 run_fetch :: proc(args: []string) {
 	layout_key := "" if len(args) < 1 else args[0]
 	order_key := "" if len(args) < 2 else args[1]
-	if layout_key != "" &&
-	   layout_key != "row-major" &&
-	   layout_key != "tiled4x4" &&
-	   layout_key != "morton" {
-		bench_usage_error(
-			"usage: raster_texture_benchmark [scene] [row-major|tiled4x4|morton] [sequential|shuffled]",
-		)
-	}
+	check_layout_key(layout_key)
 	if order_key != "" && order_key != "sequential" && order_key != "shuffled" {
 		bench_usage_error(
-			"usage: raster_texture_benchmark [scene] [row-major|tiled4x4|morton] [sequential|shuffled]",
+			fmt.tprintf("unknown order '%s': expected sequential or shuffled", order_key),
 		)
 	}
 	fmt.printf(
@@ -79,10 +72,10 @@ run_fetch :: proc(args: []string) {
 	shuffled_order := make_quad_order(true, context.temp_allocator)
 	if layout_key == "" || layout_key == "row-major" {
 		if order_key == "" || order_key == "sequential" {
-			run_fetch_layout("layout_right sequential", .Row_Major, sequential_order[:])
+			run_fetch_layout("row-major sequential", .Row_Major, sequential_order[:])
 		}
 		if order_key == "" || order_key == "shuffled" {
-			run_fetch_layout("layout_right shuffled", .Row_Major, shuffled_order[:])
+			run_fetch_layout("row-major shuffled", .Row_Major, shuffled_order[:])
 		}
 	}
 	if layout_key == "" || layout_key == "tiled4x4" {

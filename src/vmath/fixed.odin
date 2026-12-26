@@ -8,13 +8,8 @@ SUBPIXEL_SCALE :: i32(1) << SUBPIXEL_BITS
 
 SUBPIXEL_CENTER_OFFSET :: SUBPIXEL_SCALE / 2
 
-// Edge values and areas live two bits deeper than inputs: (2^4) * (2^4)
-// products make them 28.8 fixed-point quantities, always evaluated in
-// 64 bits to stay overflow-free for triangles far larger than the screen.
-EDGE_FRACTIONAL_BITS :: 2 * SUBPIXEL_BITS
-
 // Rounds a floating-point pixel coordinate to the nearest 28.4 sub-pixel
-// unit, ties to even like C nearbyint in the default rounding mode. Out-of-range
+// unit, ties to even. Out-of-range
 // and NaN inputs convert to INT32_MIN, matching the cvttps conversion on
 // x86-64 exactly.
 to_fixed :: #force_inline proc(pixel_coordinate: f32) -> i32 {

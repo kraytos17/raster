@@ -225,29 +225,6 @@ aging_render :: proc(
 	)
 }
 
-parse_heap_extent :: proc(args: []string, index: int, fallback: int) -> int {
-	if index >= len(args) {
-		return fallback
-	}
-
-	value: u64
-	for byte in args[index] {
-		if byte < '0' || byte > '9' {
-			bench_fail("heap-aging arguments must be positive integers")
-		}
-
-		digit := u64(byte - '0')
-		if value > (18446744073709551615 - digit) / 10 {
-			bench_fail("heap-aging integer argument overflows size_t")
-		}
-		value = value * 10 + digit
-	}
-	if value == 0 {
-		bench_fail("heap-aging arguments must be positive integers")
-	}
-	return int(value)
-}
-
 run_heap_aging :: proc(args: []string) {
 	pixels := make([]u32, 16 * 16, context.temp_allocator)
 	for y in 0 ..< 16 {
@@ -262,12 +239,12 @@ run_heap_aging :: proc(args: []string) {
 	}
 
 	defer tex.destroy(&texture)
-	width := parse_heap_extent(args, 2, 640)
-	height := parse_heap_extent(args, 3, 480)
-	chain_nodes := parse_heap_extent(args, 4, 65536)
-	churn_seed := parse_heap_extent(args, 5, 681681)
+	width := parse_extent(args, 2, 640)
+	height := parse_extent(args, 3, 480)
+	chain_nodes := parse_extent(args, 4, 65536)
+	churn_seed := parse_extent(args, 5, 681681)
 	if width > 4096 || height > 4096 || chain_nodes > 1000000 {
-		bench_fail("heap-aging limits: width/height <= 4096, chain_nodes <= 1000000")
+		bench_usage_error("heap-aging limits: width/height <= 4096, chain_nodes <= 1000000")
 	}
 
 	fmt.printf(
@@ -410,9 +387,5 @@ run_heap_aging :: proc(args: []string) {
 	if !aging_render(&fixture_after, &mesh, &textures, camera) {
 		bench_fail("post-churn warmed render failed")
 	}
-	fmt.printf(
-		"churn blocks live=%d, bytes=%d; allocation invariant is checked by the dedicated Catch2 test\n",
-		len(ballast),
-		live_bytes,
-	)
+	fmt.printf("churn blocks live=%d, bytes=%d\n", HEAP_CHURN_BLOCKS, live_bytes)
 }

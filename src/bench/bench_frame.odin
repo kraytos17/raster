@@ -170,7 +170,7 @@ run_frame :: proc(args: []string) {
 	width := parse_extent(args, 3, 640)
 	height := parse_extent(args, 4, 480)
 	frames := parse_extent(args, 5, 60)
-	workers := parse_extent(args, 6, 0)
+	workers := parse_extent(args, 6, 0, 0)
 
 	scene: App_Bench_Scene
 	app_scene_load(&scene, path, f32(width) / f32(height), workers)

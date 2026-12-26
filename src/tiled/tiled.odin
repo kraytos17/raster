@@ -12,7 +12,6 @@ import pbrs "src:pbr"
 import "src:raster"
 import "src:shade"
 import "src:shadow"
-import "src:vmath"
 
 // One mesh with its textures and material, drawn in list order.
 Draw :: struct {
@@ -379,7 +378,6 @@ draw_mesh :: proc(
 	shading: shade.Shading,
 	diagnostics: ^shade.Stats = nil,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
 	clear_framebuffer := true,
 	shadows_pre_rendered := false,
 ) -> bool {
@@ -396,8 +394,6 @@ draw_mesh :: proc(
 				   mesh,
 				   state,
 				   chunks,
-				   lod,
-				   true,
 				   material.double_sided,
 			   ) {
 			return false

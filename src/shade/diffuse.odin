@@ -7,7 +7,6 @@ import meshes "src:mesh"
 import "src:raster"
 import "src:shadow"
 import "src:texture"
-import "src:vmath"
 import "src:wide"
 
 // Textured diffuse store for one or two quads of a draw: samples the base
@@ -162,15 +161,13 @@ draw_floor_triangle :: proc(
 }
 
 // Serial draw of the whole mesh. With chunks, only chunks surviving the
-// frustum test are drawn, in order; without chunks every triangle is. `lod` is
-// only used for a per-chunk distance that is not consumed yet.
+// frustum test are drawn, in order; without chunks every triangle is.
 draw_floor_mesh :: proc(
 	fb: ^framebuffer.Framebuffer,
 	shader: ^Shader,
 	mesh: ^meshes.Mesh,
 	diagnostics: ^Stats = nil,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
 ) -> bool {
 	local: Stats_Local
 	triangle_count := len(mesh.indices) / 3
@@ -192,7 +189,6 @@ draw_floor_mesh :: proc(
 			continue
 		}
 
-		_ = meshes.distance_to(chunk, lod)
 		for triangle_index in chunk.first_triangle ..< min(chunk.first_triangle + chunk.triangle_count, triangle_count) {
 			if !draw_floor_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
 				diagnostics_merge(&local, diagnostics)

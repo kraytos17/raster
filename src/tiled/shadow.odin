@@ -47,7 +47,6 @@ render_shadow_map :: proc(
 	mesh: ^meshes.Mesh,
 	prepared: ^[dynamic]shade.Prepared_Triangle,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
 	double_sided: bool = false,
 ) -> bool {
 	shader := Depth_Shader {
@@ -79,7 +78,6 @@ render_shadow_map :: proc(
 			1,
 			light_view_projection,
 			chunks,
-			lod,
 			prepared,
 			nil,
 			double_sided,
@@ -106,7 +104,6 @@ shadow_pass :: proc(
 	light_view_projection: vmath.Mat4,
 	casters: []Shadow_Caster,
 	state: ^State,
-	clear_map: bool,
 ) -> bool {
 	clear(&state.work_ranges)
 	stats: shade.Stats_Local
@@ -153,7 +150,6 @@ shadow_pass :: proc(
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = depth,
 		size  = size,
-		clear = clear_map,
 		state = state,
 	}
 	executor.execute(
@@ -281,8 +277,6 @@ shadow_map :: proc(
 	mesh: ^meshes.Mesh,
 	state: ^State,
 	chunks: []meshes.Chunk = nil,
-	lod: vmath.Vec3 = {},
-	clear_map := true,
 	double_sided: bool = false,
 ) -> bool {
 	casters := [1]Shadow_Caster{{mesh = mesh, double_sided = double_sided, chunks = chunks}}
@@ -293,7 +287,6 @@ shadow_map :: proc(
 		light_view_projection,
 		casters[:],
 		state,
-		clear_map,
 	)
 }
 
@@ -310,7 +303,6 @@ shadow_map_draws :: proc(
 		light_view_projection,
 		casters,
 		state,
-		true,
 	)
 }
 
@@ -371,7 +363,6 @@ submesh_casters :: proc(
 Tiled_Shadow_Ctx :: struct {
 	depth: []f32,
 	size:  int,
-	clear: bool,
 	state: ^State,
 }
 
@@ -380,10 +371,8 @@ tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
 	region := tile_region(bins.columns, tile, c.size, c.size)
-	if c.clear {
-		for y in region.min_y ..< region.max_y {
-			slice.fill(c.depth[y * c.size + region.min_x:y * c.size + region.max_x], 0)
-		}
+	for y in region.min_y ..< region.max_y {
+		slice.fill(c.depth[y * c.size + region.min_x:y * c.size + region.max_x], 0)
 	}
 	for packed in tile_bin_indices(bins, tile) {
 		tri := binned_triangle(c.state.thread_shadow_prepared, packed)

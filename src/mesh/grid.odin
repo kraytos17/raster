@@ -13,10 +13,6 @@ Chunk :: struct {
 	bounds_radius:  f32,
 }
 
-distance_to :: proc(chunk: Chunk, point: vmath.Vec3) -> f32 {
-	return max(vmath.length(point - chunk.bounds_center) - chunk.bounds_radius, 0)
-}
-
 // Conservative AABB-centered sphere over one contiguous triangle range. An
 // empty or out-of-range request yields a zero-triangle chunk, which
 // valid_scene_chunks rejects. Call during scene setup, not per frame.

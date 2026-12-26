@@ -354,7 +354,6 @@ prepare_mesh_chunked :: proc(
 	guard_band: f32,
 	model_view_projection: vmath.Mat4,
 	chunks: []meshes.Chunk,
-	lod: vmath.Vec3,
 	prepared: ^[dynamic]shade.Prepared_Triangle,
 	diagnostics: ^shade.Stats = nil,
 	double_sided: bool = false,
@@ -369,7 +368,6 @@ prepare_mesh_chunked :: proc(
 			continue
 		}
 
-		_ = meshes.distance_to(chunk, lod)
 		end := min(chunk.first_triangle + chunk.triangle_count, triangle_count)
 		if !prepare_mesh_range_tracked(
 			Ctx,

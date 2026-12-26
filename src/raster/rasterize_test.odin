@@ -576,3 +576,50 @@ test_quad_walk_matches_a_pixel_by_pixel_walk :: proc(t: ^testing.T) {
 	testing.expect(t, drawn > 50000, "most triangles are visible")
 	testing.expect(t, unusable > 0, "some quads have no usable corner")
 }
+
+// Calls emit once per visible covered pixel, quad by quad: the shape the
+// coverage tests are written against.
+@(private = "file")
+rasterize_triangle :: proc(
+	$Ctx: typeid,
+	tri: Screen_Triangle,
+	viewport_width, viewport_height: int,
+	depth: []f32,
+	user: ^Ctx,
+	emit: proc(user: ^Ctx, x, y: int, bary: Pixel_Barycentrics),
+	region: Raster_Region = FULL_REGION,
+) {
+	Sink :: struct {
+		emit: proc(user: ^Ctx, x, y: int, bary: Pixel_Barycentrics),
+		user: ^Ctx,
+	}
+	split :: proc(sink: ^Sink, quad_x, quad_y: int, quad: ^Quad_Barycentrics) {
+		l, a := transmute([3][4]f32)quad.l, transmute([3][4]f32)quad.a
+		for lane in 0 ..< 4 {
+			if quad.visible_mask & (1 << uint(lane)) == 0 {
+				continue
+			}
+			weights := Pixel_Barycentrics {
+				l0 = l[0][lane],
+				l1 = l[1][lane],
+				l2 = l[2][lane],
+				a0 = a[0][lane],
+				a1 = a[1][lane],
+				a2 = a[2][lane],
+			}
+			sink.emit(sink.user, quad_x + (lane & 1), quad_y + (lane >> 1), weights)
+		}
+	}
+
+	sink := Sink{emit, user}
+	rasterize_triangle_quads(
+		Sink,
+		tri,
+		viewport_width,
+		viewport_height,
+		depth,
+		&sink,
+		split,
+		region,
+	)
+}

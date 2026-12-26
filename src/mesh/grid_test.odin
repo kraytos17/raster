@@ -75,7 +75,6 @@ test_tiled_grid_and_chunks :: proc(t: ^testing.T) {
 		testing.expect_value(t, chunk.first_triangle, index * 4)
 		testing.expect_value(t, chunk.triangle_count, 4)
 		testing.expect(t, chunk.bounds_radius >= 0, "non-negative radius")
-		testing.expect_value(t, distance_to(chunk, chunk.bounds_center), f32(0))
 	}
 
 	empty_chunks := make_chunks(&mesh, 0)

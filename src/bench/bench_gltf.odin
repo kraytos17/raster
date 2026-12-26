@@ -1,7 +1,6 @@
 package main
 
 import "core:fmt"
-import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -12,6 +11,7 @@ import "src:gltf"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:pbr"
+import "src:render"
 import "src:shade"
 import shadows "src:shadow"
 import "src:targa"
@@ -44,7 +44,6 @@ matches_variant :: proc(key: string, variant: Variant) -> bool {
 	return false
 }
 
-// Positive decimal digits, else fallback; zero falls back too.
 variant_textures :: proc(
 	loaded: ^materials.Loaded,
 	encoded_base: ^texture.Texture,
@@ -83,7 +82,7 @@ variant_textures :: proc(
 
 run_gltf :: proc(args: []string) {
 	if len(args) < 3 {
-		bench_fail("gltf path required")
+		bench_usage_error("gltf path required")
 	}
 
 	path := args[2]
@@ -115,40 +114,7 @@ run_gltf :: proc(args: []string) {
 		"yes" if first_material.has_base_color_texture else "no",
 	)
 
-	mins := submeshes[0].mesh.positions[0]
-	maxs := mins
-	for i in 0 ..< len(submeshes) {
-		for position in submeshes[i].mesh.positions {
-			mins.x = min(mins.x, position.x)
-			mins.y = min(mins.y, position.y)
-			mins.z = min(mins.z, position.z)
-			maxs.x = max(maxs.x, position.x)
-			maxs.y = max(maxs.y, position.y)
-			maxs.z = max(maxs.z, position.z)
-		}
-	}
-
-	center := (mins + maxs) * 0.5
-	tan_half_y := f32(math.tan(cameras.DEFAULT_FOV_Y / 2))
-	tan_half_x := tan_half_y * (f32(640) / f32(480))
-	xs := [2]f32{mins.x, maxs.x}
-	ys := [2]f32{mins.y, maxs.y}
-	zs := [2]f32{mins.z, maxs.z}
-	dist: f32 = 0.01
-	for corner_x in xs {
-		for corner_y in ys {
-			for corner_z in zs {
-				dx := abs(corner_x - center.x)
-				dy := abs(corner_y - center.y)
-				dz := corner_z - center.z
-				need := max(dz + dx / (0.85 * tan_half_x), dz + dy / (0.85 * tan_half_y))
-				dist = max(dist, need)
-			}
-		}
-	}
-	view := cameras.Camera {
-		position = {center.x, center.y, center.z + dist},
-	}
+	view := render.frame_gltf(&submeshes, f32(640) / f32(480))
 
 	fb, fb_err := framebuffer.init(640, 480)
 	if fb_err != .None {
@@ -206,7 +172,6 @@ run_gltf :: proc(args: []string) {
 				.Diffuse,
 				nil,
 				nil,
-				{},
 				i == 0,
 				true,
 			) {
@@ -237,20 +202,19 @@ run_pbr_profile :: proc(args: []string) {
 	height := parse_extent(args, 3, 480)
 	repetitions := max(parse_extent(args, 4, 11), 3)
 	key := "all" if len(args) <= 5 else args[5]
-	workers := 0 if len(args) <= 6 else parse_extent(args, 6, 0)
-	wait_for_profiler := len(args) > 7 && args[7] == "wait"
-	valid_key := false
-	for candidate in VARIANT_KEYS {
-		if key == candidate {
-			valid_key = true
-			break
-		}
+	workers := parse_extent(args, 6, 0, 0)
+	wait_for_profiler := len(args) > 7
+	if wait_for_profiler && args[7] != "wait" {
+		bench_usage_error(fmt.tprintf("unknown argument '%s': expected wait", args[7]))
 	}
-	if !valid_key {
-		fmt.eprintf(
-			"pbr-profile variant must be all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb, clearcoat, sheen, or punctual\n",
+	if !slice.contains(VARIANT_KEYS[:], key) {
+		bench_usage_error(
+			fmt.tprintf(
+				"unknown variant '%s': expected all, direct, mr, normal, diffuse-ibl, " +
+				"specular-ibl, full, diffuse, diffuse-srgb, clearcoat, sheen or punctual",
+				key,
+			),
 		)
-		os.exit(1)
 	}
 
 	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
@@ -273,7 +237,7 @@ run_pbr_profile :: proc(args: []string) {
 	}
 
 	// Encoded base: mip-0 texels of the sRGB base rearranged to row-major,
-	// re-encoded as byte-domain (mirrors the bench's encoded_base image).
+	// re-encoded as byte-domain.
 	base_level := loaded.base_color_texture.levels[0]
 	pixels := make([]u32, base_level.width * base_level.height, context.temp_allocator)
 	for row in 0 ..< base_level.height {

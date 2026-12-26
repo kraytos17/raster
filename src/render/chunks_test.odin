@@ -86,7 +86,6 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 			false,
 			&diagnostics,
 			nil,
-			{},
 		),
 		"serial offscreen render ok",
 	)
@@ -121,7 +120,6 @@ test_offscreen_triangle_counts_reject :: proc(t: ^testing.T) {
 			.Diffuse,
 			&tiled_diagnostics,
 			nil,
-			{},
 		),
 		"tiled offscreen render ok",
 	)
@@ -163,7 +161,6 @@ test_boundary_triangle_counts_clip :: proc(t: ^testing.T) {
 			false,
 			&diagnostics,
 			nil,
-			{},
 		),
 		"serial boundary render ok",
 	)
@@ -205,7 +202,6 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 		testing.expect(t, chunk.bounds_radius >= 0, "non-negative radius")
 		testing.expect(t, is_finite_vec3(chunk.bounds_center), "finite center")
 		testing.expect(t, is_finite_f32(chunk.bounds_radius), "finite radius")
-		testing.expect_value(t, meshes.distance_to(chunk, chunk.bounds_center), f32(0))
 	}
 	testing.expect(
 		t,
@@ -241,7 +237,6 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 				true,
 				&diagnostics,
 				chunks,
-				cam.position,
 			),
 			"serial chunked render ok",
 		)
@@ -290,7 +285,6 @@ test_chunked_matches_serial_bit_identical :: proc(t: ^testing.T) {
 			.Diffuse,
 			&tiled_diagnostics,
 			chunks[:],
-			camera.position,
 		),
 		"tiled render ok",
 	)
@@ -338,7 +332,6 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 			false,
 			&diagnostics,
 			chunks[:],
-			camera.position,
 		),
 		"displaced render ok",
 	)
@@ -375,7 +368,6 @@ test_displaced_mesh_rejects_all_chunks :: proc(t: ^testing.T) {
 			.Diffuse,
 			&tiled_stats,
 			chunks[:],
-			camera.position,
 		),
 		"displaced tiled render ok",
 	)

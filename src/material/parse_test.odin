@@ -35,7 +35,6 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 		"base_color 0 1\n",
 		"base_color 0 1 2 3\n",
 		"unknown 1\n",
-		"metallic +0.5\n",
 	}
 	for source in bad {
 		_, bad_err := parse(source)

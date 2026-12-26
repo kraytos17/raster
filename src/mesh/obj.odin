@@ -3,6 +3,7 @@ package mesh
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:os"
+import "core:math"
 import "core:strconv"
 import "core:strings"
 import "src:asset"
@@ -61,29 +62,11 @@ is_obj_space :: proc(r: rune) -> bool {
 	return r == ' ' || r == '\t'
 }
 
-// Validates the from_chars(general) float token shape, then parses.
+// A finite number.
 @(private = "file")
 parse_obj_float :: proc(token: string) -> (value: f32, ok: bool) {
-	body := token
-	if strings.has_prefix(body, "-") {
-		body = body[1:]
-	}
-	if body == "" || strings.has_prefix(body, "+") {
-		return 0, false
-	}
-
-	lower := strings.to_lower(body, context.temp_allocator)
-	if lower == "inf" || lower == "infinity" || lower == "nan" {
-		return strconv.parse_f32(token)
-	}
-	for r in body {
-		switch r {
-		case '0' ..= '9', '.', 'e', 'E', '+', '-':
-		case:
-			return 0, false
-		}
-	}
-	return strconv.parse_f32(token)
+	value = strconv.parse_f32(token) or_return
+	return value, !math.is_nan(value) && !math.is_inf(value)
 }
 
 // Strict int32 token: optional '-', digits only, non-zero, in range.

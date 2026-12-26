@@ -38,6 +38,7 @@ look_at :: proc(eye, target, up: Vec3) -> Mat4 {
 
 // Reverse-Z perspective from a precomputed focal length (cot(fov_y / 2)).
 // Near maps to z_ndc = 1, far to z_ndc = 0. Invalid parameters yield identity.
+@(private)
 perspective_reverse_z_from_focal4f :: proc(focal, aspect, z_near, z_far: f32) -> Mat4 {
 	if !(z_far > z_near) || !(z_near > 0) || !(aspect > 0) || !(focal > 0) {
 		return identity()
@@ -53,7 +54,7 @@ perspective_reverse_z_from_focal4f :: proc(focal, aspect, z_near, z_far: f32) ->
 	}
 }
 
-// Runtime FOV wrapper; uses libm tan, the compile-time form above is exact.
+// Reverse-Z perspective from a vertical field of view in radians.
 perspective_reverse_z :: proc(fov_y, aspect, z_near, z_far: f32) -> Mat4 {
 	if !(fov_y > 0) || !(fov_y < f32(cm.PI)) {
 		return identity()

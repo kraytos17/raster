@@ -113,7 +113,7 @@ shade-only *args: bench
 # Raw texel fetch across layouts (defaults: all layouts, both orders):
 # `just fetch`, `just fetch tiled4x4 sequential`.
 fetch *args: bench
-	./bin/bench {{ args }}
+	./bin/bench fetch {{ args }}
 
 # Layout comparison on the sphere scene (defaults: all layouts).
 scene *args: bench

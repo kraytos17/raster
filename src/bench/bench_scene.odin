@@ -109,6 +109,7 @@ run_scene_layout :: proc(
 
 run_scene :: proc(args: []string) {
 	filter := "" if len(args) < 1 else args[0]
+	check_layout_key(filter)
 	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
 	if mesh_err != .None {
 		bench_fail("could not load bundled clipping sphere OBJ")
@@ -118,7 +119,7 @@ run_scene :: proc(args: []string) {
 	checker := make_checker_4k(context.temp_allocator)
 	row_major_ms, tiled_ms, morton_ms := -1.0, -1.0, -1.0
 	if filter == "" || filter == "row-major" {
-		row_major_ms = run_scene_layout("layout_right scene", .Row_Major, checker, &mesh, 640, 480)
+		row_major_ms = run_scene_layout("row-major scene", .Row_Major, checker, &mesh, 640, 480)
 	}
 	if filter == "" || filter == "tiled4x4" {
 		tiled_ms = run_scene_layout("tiled4x4 scene", .Tiled_4x4, checker, &mesh, 640, 480)
@@ -128,7 +129,7 @@ run_scene :: proc(args: []string) {
 	}
 	if filter == "" {
 		fmt.printf(
-			"scene relative to layout_right: tiled %.2f x, Morton %.2f x\n",
+			"scene relative to row-major: tiled %.2f x, Morton %.2f x\n",
 			row_major_ms / tiled_ms,
 			row_major_ms / morton_ms,
 		)
@@ -309,7 +310,6 @@ run_scene_cull_config :: proc(
 				true,
 				diagnostics,
 				chunks,
-				cam.position,
 			)
 		}
 		for _ in 0 ..< warmups {
@@ -378,7 +378,6 @@ run_scene_cull_config :: proc(
 			.Diffuse,
 			diagnostics,
 			chunks,
-			cam.position,
 		)
 	}
 	for _ in 0 ..< warmups {
@@ -421,8 +420,14 @@ run_scene_cull :: proc(args: []string) {
 	height := parse_extent(args, 4, 1080)
 	triangles_per_chunk := parse_extent(args, 5, 128)
 	only := "" if len(args) <= 6 else args[6]
-	threads := 0 if len(args) <= 7 else parse_extent(args, 7, 0)
-	warmups := 1 if len(args) <= 8 else parse_extent(args, 8, 1)
+	switch only {
+	case "", "clear-only", "facing", "facing-chunked", "behind", "behind-chunked":
+	case:
+		bench_usage_error(fmt.tprintf("unknown scene-cull configuration '%s'", only))
+	}
+
+	threads := parse_extent(args, 7, 0, 0)
+	warmups := parse_extent(args, 8, 1)
 	checker := make_checker_4k(context.temp_allocator)
 	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {

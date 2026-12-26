@@ -161,19 +161,45 @@ VARIANT_KEYS := [12]string {
 	"punctual",
 }
 
-parse_extent :: proc(args: []string, index: int, fallback: int) -> int {
+// Decimal digits only; anything else, or a value beyond int, is rejected.
+parse_count :: proc(text: string) -> (value: int, ok: bool) {
+	for character in text {
+		if character < '0' || character > '9' {
+			return 0, false
+		}
+
+		digit := int(character - '0')
+		if value > (max(int) - digit) / 10 {
+			return 0, false
+		}
+		value = value * 10 + digit
+	}
+	return value, len(text) > 0
+}
+
+// The fallback when the argument is absent; a usage error when it is invalid.
+parse_extent :: proc(args: []string, index: int, fallback: int, minimum := 1) -> int {
 	if index >= len(args) {
 		return fallback
 	}
 
-	value := 0
-	for byte in args[index] {
-		if byte < '0' || byte > '9' {
-			return fallback
-		}
-		value = value * 10 + int(byte - '0')
+	value, ok := parse_count(args[index])
+	if !ok || value < minimum {
+		bench_usage_error(
+			fmt.tprintf("invalid argument '%s': expected an integer >= %d", args[index], minimum),
+		)
 	}
-	return value if value != 0 else fallback
+	return value
+}
+
+check_layout_key :: proc(key: string) {
+	switch key {
+	case "", "row-major", "tiled4x4", "morton":
+	case:
+		bench_usage_error(
+			fmt.tprintf("unknown layout '%s': expected row-major, tiled4x4 or morton", key),
+		)
+	}
 }
 
 checksum_framebuffer :: proc(pixels: []u32) -> u64 {
@@ -228,19 +254,30 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 
 usage :: proc() {
 	fmt.eprint(
-		"usage: bench pbr-profile [width [height [reps [variant [workers [wait]]]]]\n" +
-		"  variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse, diffuse-srgb, clearcoat, sheen, punctual\n" +
-		"  workers: 0 renders serial, N renders tiled with N workers\n" +
-		"usage: bench raster-stages [width [height [reps]]]\n" +
-		"usage: bench shade-only [columns [width [height [reps]]]]\n" +
-		"usage: bench [row-major|tiled4x4|morton] [sequential|shuffled]\n" +
-		"usage: bench scene [row-major|tiled4x4|morton]\n" +
-		"usage: bench scene-threads\n" +
-		"usage: bench scene-stress [columns [width [height]]]\n",
+		"usage: bench <mode> [arguments]\n" +
+		"  pbr-profile [width height reps variant workers wait]\n" +
+		"      variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse,\n" +
+		"               diffuse-srgb, clearcoat, sheen, punctual\n" +
+		"      workers: 0 renders serially\n" +
+		"  raster-stages [width height reps]\n" +
+		"  shade-only [columns width height reps]\n" +
+		"  fetch [row-major|tiled4x4|morton] [sequential|shuffled]\n" +
+		"  scene [row-major|tiled4x4|morton]\n" +
+		"  scene-threads\n" +
+		"  scene-stress [columns width height]\n" +
+		"  scene-cull [columns width height triangles-per-chunk only workers warmups]\n" +
+		"      only: clear-only, facing, facing-chunked, behind, behind-chunked; \"\" is all\n" +
+		"      workers: 0 renders serially\n" +
+		"  heap-aging [width height chain-nodes churn-seed]\n" +
+		"  gltf <path>\n" +
+		"  frame <obj|path.glb> [width height frames workers dump.tga]\n" +
+		"      workers: 0 picks the default worker count\n" +
+		"  present <obj|path.glb> [cols rows reps]\n" +
+		"  compare <a.tga> <b.tga>\n",
 	)
 }
 
-// 4096x4096 two-color checker, 16px cells; mirrors make_checker_4k.
+// 4096x4096 two-color checker, 16px cells.
 make_checker_4k :: proc(allocator := context.allocator) -> []u32 {
 	pixels := make([]u32, 4096 * 4096, allocator)
 	for y in 0 ..< 4096 {
@@ -253,12 +290,12 @@ make_checker_4k :: proc(allocator := context.allocator) -> []u32 {
 }
 
 bench_fail :: proc(message: string) {
-	fmt.eprintf("texture benchmark failed: %s\n", message)
+	fmt.eprintf("bench: %s\n", message)
 	os.exit(1)
 }
 
 bench_usage_error :: proc(message: string) {
-	fmt.eprintf("texture benchmark failed: %s\n", message)
+	fmt.eprintf("bench: %s\n", message)
 	os.exit(2)
 }
 
@@ -277,10 +314,12 @@ FETCH_QUADS :: FETCH_GRID * FETCH_GRID
 main :: proc() {
 	args := os.args
 	if len(args) < 2 {
-		run_fetch(args[1:])
-		return
+		usage()
+		os.exit(2)
 	}
 	switch args[1] {
+	case "fetch":
+		run_fetch(args[2:])
 	case "frame":
 		run_frame(args)
 	case "present":
@@ -306,6 +345,8 @@ main :: proc() {
 	case "gltf":
 		run_gltf(args)
 	case:
-		run_fetch(args[1:])
+		fmt.eprintf("bench: unknown mode '%s'\n", args[1])
+		usage()
+		os.exit(2)
 	}
 }
