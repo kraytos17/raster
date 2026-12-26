@@ -321,7 +321,8 @@ scenery_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (colors: [POINTS]vmath
 
 		t := (ground.height - ctx.eye.y) / ray.y
 		hit := ctx.eye + ray * t
-		reach := math.hypot(hit.x - ground.center.x, hit.z - ground.center.z) / ground.radius
+		from := [2]f32{hit.x - ground.center.x, hit.z - ground.center.z}
+		reach := math.sqrt(from.x * from.x + from.y * from.y) / ground.radius
 		// The floor dissolves into the backdrop a few radii out.
 		alpha := ctx.floor * (1 - math.smoothstep(f32(0.9), 3.2, reach))
 		if alpha <= 0 {
@@ -362,6 +363,30 @@ scenery_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (colors: [POINTS]vmath
 	return colors
 }
 
+// R, G, B and an unused lane, so that a pixel is one vector operation.
+@(private = "file")
+Rgb :: #simd[4]f32
+
+// A lattice point, ready for the frame: its linear HDR colour, and how much that
+// changes over one step of the display.
+@(private = "file")
+Point :: struct {
+	hdr, step: Rgb,
+}
+
+@(private = "file")
+hdr_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (points: [POINTS]Point) {
+	for color, i in scenery_points(ctx, x0, y) {
+		hdr := hdr_from_display(color)
+		next := hdr_from_display(color + 1.0 / 255)
+		points[i] = {
+			hdr  = {hdr.x, hdr.y, hdr.z, 0},
+			step = {next.x - hdr.x, next.y - hdr.y, next.z - hdr.z, 0},
+		}
+	}
+	return points
+}
+
 @(private = "file")
 backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	fb := ctx.fb
@@ -369,22 +394,31 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	top := band * BAND_ROWS
 	bottom := min(top + BAND_ROWS, fb.height)
 	for x0 := 0; x0 < width; x0 += RUN {
-		below := scenery_points(ctx, x0, top)
+		below := hdr_points(ctx, x0, top)
 		for y0 := top; y0 < bottom; y0 += SPACING {
 			above := below
-			below = scenery_points(ctx, x0, y0 + SPACING)
+			below = hdr_points(ctx, x0, y0 + SPACING)
 			for y in y0 ..< min(y0 + SPACING, bottom) {
 				v := f32(y - y0) / SPACING
+				row: [POINTS]Point
+				for &point, i in row {
+					point = {
+						hdr  = above[i].hdr + (below[i].hdr - above[i].hdr) * v,
+						step = above[i].step + (below[i].step - above[i].step) * v,
+					}
+				}
 				for dx in 0 ..< min(RUN, width - x0) {
 					i, u := dx / SPACING, f32(dx % SPACING) / SPACING
-					color := mix(mix(above[i], above[i + 1], u), mix(below[i], below[i + 1], u), v)
+					hdr := row[i].hdr + (row[i + 1].hdr - row[i].hdr) * u
 					// A little noise hides the banding of slow gradients.
 					seed := u32(x0 + dx) * 1973 + u32(y) * 9277
 					seed = (seed << 13) ~ seed
 					noise := f32((seed * (seed * seed * 15731 + 789221) + 1376312589) >> 24) / 255
-					hdr := hdr_from_display(color + (noise - 0.5) / 255)
+					hdr += row[i].step * (noise - 0.5)
 					at := (y * width + x0 + dx) * 3
-					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = hdr.x, hdr.y, hdr.z
+					fb.hdr[at] = simd.extract(hdr, 0)
+					fb.hdr[at + 1] = simd.extract(hdr, 1)
+					fb.hdr[at + 2] = simd.extract(hdr, 2)
 				}
 			}
 		}
