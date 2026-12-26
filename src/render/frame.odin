@@ -140,16 +140,18 @@ gltf_shadows :: proc(
 	submeshes: ^[dynamic]gltf.Submesh,
 	lights: []gltf.Light,
 	soft: bool,
+	variant_index := -1,
 ) -> bool {
 	sun_toward, _, _ := tiled.authored_sun(lights)
 	if soft {
-		casters := tiled.submesh_casters(submeshes)
+		casters := tiled.submesh_casters(submeshes, variant_index)
 		return tiled.soft_shadow_map(&renderer.state, sun_toward, casters)
 	}
 	return tiled.shadow_map_submeshes(
 		&renderer.state,
 		tiled.scene_light_view_projection(sun_toward),
 		submeshes,
+		variant_index,
 	)
 }
 
@@ -179,7 +181,13 @@ gltf_frame :: proc(
 		timings.anim_ms = lap_ms(&tick)
 	}
 	if animated &&
-	   !gltf_shadows(frame.renderer, frame.submeshes, frame.lights, frame.soft_shadows) {
+	   !gltf_shadows(
+			   frame.renderer,
+			   frame.submeshes,
+			   frame.lights,
+			   frame.soft_shadows,
+			   frame.variant_index,
+		   ) {
 		return anim_count, false
 	}
 	if timings != nil {

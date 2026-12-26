@@ -27,6 +27,7 @@ Shadow_Caster :: struct {
 	mesh:         ^meshes.Mesh,
 	double_sided: bool,
 	chunks:       []meshes.Chunk,
+	cutout:       shade.Cutout, // holes its alpha cuts in the shadow
 }
 
 // A run of one draw's triangles that survived chunk culling.
@@ -52,6 +53,7 @@ State :: struct {
 	shadow_map:             shadow.Map,
 	soft_shadow:            shadow.Soft,
 	use_soft_shadow:        bool, // the soft map was rendered last
+	cutout_shader:          Depth_Shader, // of the last pass; work_ranges points at it
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
 	has_blend:              bool, // some draw of this pass is alpha blended

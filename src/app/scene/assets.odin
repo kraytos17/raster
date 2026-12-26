@@ -168,7 +168,13 @@ load_gltf_scene :: proc(
 
 	loaded.white = white
 	soft := !options.hard_shadows
-	if !render.gltf_shadows(renderer, &loaded.submeshes, loaded.lights[:], soft) {
+	if !render.gltf_shadows(
+		renderer,
+		&loaded.submeshes,
+		loaded.lights[:],
+		soft,
+		loaded.variant_index,
+	) {
 		fmt.eprintln("raster-odin: shadow map setup failed")
 		return false
 	}

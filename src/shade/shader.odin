@@ -81,7 +81,6 @@ attr_vec4 :: proc(attrs: [raster.CLIP_ATTR_CAPACITY]f32, offset: int) -> vmath.V
 	return {attrs[offset], attrs[offset + 1], attrs[offset + 2], attrs[offset + 3]}
 }
 
-@(private)
 put_vec2 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec2) {
 	attrs[offset] = value.x
 	attrs[offset + 1] = value.y

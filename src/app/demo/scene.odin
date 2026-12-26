@@ -149,7 +149,13 @@ sun :: proc(model: ^Model) -> vmath.Vec3 {
 
 @(private)
 update_shadows :: proc(model: ^Model, renderer: ^tiled.Renderer, soft: bool) {
-	if !render.gltf_shadows(renderer, &model.assets.submeshes, model.lights[:], soft) {
+	if !render.gltf_shadows(
+		renderer,
+		&model.assets.submeshes,
+		model.lights[:],
+		soft,
+		model.assets.variant_index,
+	) {
 		fmt.eprintln("raster-odin: shadow map setup failed")
 	}
 }

@@ -96,6 +96,7 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		} else {
 			index := (d.model.assets.variant_index + 2) % (count + 1) - 1
 			d.model.assets.variant_index = index
+			update_shadows(d.model, d.tiles, s.soft_shadows)
 			toast(
 				d,
 				"variant: %s",
