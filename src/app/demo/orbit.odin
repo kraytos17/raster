@@ -85,12 +85,7 @@ orbit_init :: proc(submeshes: []gltf.Submesh, center: vmath.Vec3, radius, aspect
 		distance = max(fit_distance(submeshes, center, PITCH, aspect), radius * 0.45),
 		target   = center,
 	}
-
-	start := home
-	// Swing in from a little further round and out.
-	start.yaw -= 0.6
-	start.distance *= 1.35
-	return {pose = start, goal = home, home = home, radius = radius}
+	return {pose = home, goal = home, home = home, radius = radius}
 }
 
 @(private)

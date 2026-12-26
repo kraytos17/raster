@@ -75,6 +75,7 @@ State :: struct {
 	input_ns:     u64, // last interaction
 	changed_ns:   u64, // last time the image moved
 	loaded_ns:    u64,
+	fresh:        bool, // the model has not been drawn yet
 	toast:        [160]u8,
 	toast_length: int,
 	toast_until:  u64,
@@ -109,9 +110,12 @@ switch_model :: proc(d: ^State, index: int) -> bool {
 		d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
 		title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
 		sdl3.SetWindowTitle(d.window, title)
-		d.anim_time, d.anim_index, d.anim_count = 0, 0, 0
+		d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
 		d.toast_length = 0
-		d.loaded_ns = sdl3.GetTicksNS()
+		// The new model starts at full size, and fades in once it is drawn.
+		d.scaler.level, d.scaler.sample_count = 0, 0
+		d.loaded_ns = 0
+		d.fresh = true
 		// The variant argument names a variant of the first model only.
 		d.options.variant_arg = ""
 	} else {
@@ -142,6 +146,50 @@ load_first :: proc(d: ^State) -> bool {
 	return false
 }
 
+// Puts the rendered pixels into a texture of their size, for present to show.
+@(private = "file")
+upload :: proc(d: ^State, frame: framebuffer.Framebuffer) -> scene.Failure {
+	width, height := frame.width, frame.height
+	if d.texture_size != {width, height} {
+		sdl3.DestroyTexture(d.texture)
+		d.texture = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
+		if d.texture == nil {
+			return {what = "texture creation failed"}
+		}
+
+		sdl3.SetTextureScaleMode(d.texture, .LINEAR)
+		d.texture_size = {width, height}
+	}
+
+	sdl3.UpdateTexture(d.texture, nil, raw_data(frame.color), i32(width * 4))
+	return {}
+}
+
+// Draws an animated model unseen until the render size it can keep up is found,
+// so that it does not visibly coarsen once it is on screen.
+@(private = "file")
+settle :: proc(d: ^State) -> scene.Failure {
+	// Enough decisions to get from the largest size to the smallest.
+	for _ in 0 ..< 3 * resolution.WINDOW {
+		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
+		start := sdl3.GetTicksNS()
+		frame, failure := render_frame(d, width, height, false)
+		if failure.what == "" {
+			// Timed like a shown frame, upload included.
+			failure = upload(d, frame)
+		}
+		if failure.what != "" {
+			return failure
+		}
+
+		resolution.record(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+		d.anim_time += 1.0 / resolution.MAX_FPS
+	}
+
+	d.anim_time = 0
+	return {}
+}
+
 // Redraws the frame if anything it shows has changed.
 @(private = "file")
 update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
@@ -151,8 +199,15 @@ update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
 		d.changed_ns = d.now_ns
 	}
 
-	resting := !moving && !animating && d.now_ns - d.changed_ns >= REST_DELAY_NS
 	shaded := d.settings.view == .Final || d.settings.view == .Clay
+	if d.fresh && animating && shaded {
+		if failure := settle(d); failure.what != "" {
+			return failure
+		}
+	}
+
+	// The first picture of a still model is made at once, not after a rest.
+	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
 	// The debug views are cheap enough to draw at full size all the time.
 	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, resting || !shaded)
 	supersample :=
@@ -171,21 +226,13 @@ update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
 
 	start := sdl3.GetTicksNS()
 	frame, failure := render_frame(d, width, height, supersample)
+	if failure.what == "" {
+		failure = upload(d, frame)
+	}
 	if failure.what != "" {
 		return failure
 	}
-	if d.texture_size != {width, height} {
-		sdl3.DestroyTexture(d.texture)
-		d.texture = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
-		if d.texture == nil {
-			return {what = "texture creation failed"}
-		}
 
-		sdl3.SetTextureScaleMode(d.texture, .LINEAR)
-		d.texture_size = {width, height}
-	}
-
-	sdl3.UpdateTexture(d.texture, nil, raw_data(frame.color), i32(width * 4))
 	d.frame_ms = f32(f64(sdl3.GetTicksNS() - start) * 1e-6)
 	if !resting {
 		if shaded {
@@ -199,6 +246,11 @@ update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
 	d.supersampled = supersample
 	d.moving = !resting
 	d.dirty = false
+	if d.fresh {
+		d.fresh = false
+		d.loaded_ns = sdl3.GetTicksNS()
+		d.changed_ns = 0
+	}
 	return {}
 }
 

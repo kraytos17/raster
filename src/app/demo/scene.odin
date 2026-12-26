@@ -61,6 +61,7 @@ Model :: struct {
 	ground:    backdrop.Ground,
 	triangles: int,
 	draws:     int,
+	clips:     int, // animation clips
 	sun_steps: int,
 }
 
@@ -130,6 +131,9 @@ model_load :: proc(
 		// The floor goes under the pose that is drawn first.
 		gltf.apply_animation(&sub, 0, 0)
 		model.triangles += len(sub.mesh.indices) / 3
+		for part in sub.parts {
+			model.clips = max(model.clips, len(part.rig.anims))
+		}
 	}
 
 	model.draws = len(model.assets.submeshes)
