@@ -55,7 +55,6 @@ State :: struct {
 	cutout_shader:          Depth_Shader, // of the last pass; work_ranges points at it
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
-	use_coarse_shading:     bool, // shade smooth areas once per 2x2 pixels
 	has_blend:              bool, // some draw of this pass is alpha blended
 	allocator:              runtime.Allocator,
 }
@@ -218,8 +217,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		deferred :=
 			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
 		if pending && (!deferred || tri.draw != draw) {
-			coarse := c.state.use_coarse_shading
-			shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading, coarse)
+			shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
 			pending = false
 		}
 		if deferred {
@@ -230,8 +228,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		}
 	}
 	if pending {
-		coarse := c.state.use_coarse_shading
-		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading, coarse)
+		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
 	}
 }
 
