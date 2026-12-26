@@ -5,6 +5,7 @@ package demo
 
 import "core:math"
 import "src:camera"
+import "src:gltf"
 import "src:vmath"
 
 // Vertical field of view, narrower than the renderer's default so models are
@@ -17,6 +18,14 @@ EASE_RATE :: 12
 
 @(private = "file")
 MAX_PITCH :: 1.45
+
+// How much of the view's height or width the model spans when it is framed.
+@(private)
+FILL :: 0.80
+
+// Azimuths the framing is fitted to, so that the turntable never clips.
+@(private)
+AZIMUTHS :: 16
 
 @(private)
 Orbit_Pose :: struct {
@@ -31,15 +40,43 @@ Orbit :: struct {
 	radius:     f32, // of the scene, sets the zoom limits and clip planes
 }
 
-// Frames a sphere of `radius` around `center` from slightly above and aside.
+// How far from `center` a camera looking down at `pitch` has to be for every
+// vertex to stay within FILL of the view from all sides.
 @(private)
-orbit_init :: proc(center: vmath.Vec3, radius, aspect: f32) -> Orbit {
-	half_y := f32(FOV) / 2
-	half_x := math.atan(math.tan(half_y) * aspect)
+fit_distance :: proc(
+	submeshes: []gltf.Submesh,
+	center: vmath.Vec3,
+	pitch, aspect: f32,
+) -> (
+	distance: f32,
+) {
+	tan_y := math.tan(f32(FOV) / 2)
+	limit := [2]f32{tan_y * aspect, tan_y} * FILL
+	for k in 0 ..< AZIMUTHS {
+		forward := orbit_forward({yaw = f32(k) * math.TAU / AZIMUTHS, pitch = pitch})
+		right := vmath.normalize(vmath.cross(forward, vmath.Vec3{0, 1, 0}))
+		up := vmath.cross(right, forward)
+		for sub in submeshes {
+			for position in sub.mesh.positions {
+				offset := position - center
+				x, y := vmath.dot(offset, right), vmath.dot(offset, up)
+				depth := vmath.dot(offset, forward)
+				distance = max(distance, abs(x) / limit.x - depth, abs(y) / limit.y - depth)
+			}
+		}
+	}
+	return distance
+}
+
+// Frames the model, centred on `center` within `radius`, from slightly above
+// and aside.
+@(private)
+orbit_init :: proc(submeshes: []gltf.Submesh, center: vmath.Vec3, radius, aspect: f32) -> Orbit {
+	PITCH :: -0.22
 	home := Orbit_Pose {
 		yaw      = -0.55,
-		pitch    = -0.22,
-		distance = radius / math.sin(min(half_x, half_y)) * 1.02,
+		pitch    = PITCH,
+		distance = max(fit_distance(submeshes, center, PITCH, aspect), radius * 0.45),
 		target   = center,
 	}
 

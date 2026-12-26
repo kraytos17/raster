@@ -109,7 +109,10 @@ switch_model :: proc(d: ^State, index: int) -> bool {
 		d.model = next
 		d.index = index
 		aspect := f32(d.fb.width) / f32(d.fb.height)
-		d.orbit = orbit_init(d.model.ground.center, d.model.ground.radius, aspect)
+		ground := &d.model.ground
+		d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
+		title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
+		sdl3.SetWindowTitle(d.window, title)
 		d.anim_time, d.anim_index, d.anim_count = 0, 0, 0
 		d.toast_length = 0
 		d.loaded_ns = sdl3.GetTicksNS()
