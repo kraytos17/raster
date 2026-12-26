@@ -59,6 +59,32 @@ supersample :: proc(fb: ^framebuffer.Framebuffer, out: []u32, renderer: ^Rendere
 }
 
 @(private = "file")
+Accumulate_Ctx :: struct {
+	acc:    ^framebuffer.Accumulator,
+	pixels: []u32,
+}
+
+@(private = "file")
+accumulate_band_worker :: proc(ctx: ^Accumulate_Ctx, band: int) {
+	begin := band * PRESENT_BAND_ROWS
+	end := min(begin + PRESENT_BAND_ROWS, ctx.acc.height)
+	framebuffer.accumulate_rows(ctx.acc, ctx.pixels, begin, end)
+}
+
+// Adds one display image of the accumulator's size to it and replaces the image
+// with the average, in row bands across the renderer's workers.
+accumulate :: proc(acc: ^framebuffer.Accumulator, pixels: []u32, renderer: ^Renderer) {
+	ctx := Accumulate_Ctx {
+		acc    = acc,
+		pixels = pixels,
+	}
+
+	bands := (acc.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
+	executor.execute(Accumulate_Ctx, &renderer.state.executor, bands, &ctx, accumulate_band_worker)
+	acc.count += 1
+}
+
+@(private = "file")
 Antialias_Ctx :: struct {
 	fb:  ^framebuffer.Framebuffer,
 	out: []u32,

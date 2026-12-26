@@ -154,7 +154,7 @@ display's real pixel density.
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
-| `X` | 4x supersampling when the view rests |
+| `X` | Supersampling of a resting view |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
 | `V` | Next material variant |
@@ -168,8 +168,10 @@ display's real pixel density.
 
 The turntable starts after five idle seconds. While the view moves, the demo
 lowers the render resolution as needed to hold 60 frames per second. Once it
-rests with no mouse button held, one full-resolution supersampled frame replaces
-the image.
+rests, full-resolution frames offset within a pixel are averaged, one at a time,
+up to 16 samples per pixel; the result fades in over the moving picture. No step
+of this takes longer than an ordinary frame. A newly loaded model is
+supersampled before it appears.
 
 ### Window
 
@@ -292,9 +294,10 @@ restoring the terminal.
 or 50 percent of each side and scaled up. A view that has not changed for
 150 ms is drawn at full size. Sixel output never scales down.
 
-**Supersampling** applies only to still views, up to 3840×2160, at several times
-the cost of a normal frame. It does not apply to animating models or to
-character output.
+**Supersampling** applies only to still views and does not apply to animating
+models or to character output. The window renders one supersampled frame, up to
+3840×2160, at several times the cost of a normal one; the demo builds its own up
+gradually, as described above.
 
 ---
 

@@ -11,6 +11,7 @@ Camera :: struct {
 	fov_y:      f32,
 	near_plane: f32,
 	far_plane:  f32,
+	jitter:     [2]f32, // offset of the image right and down, in pixels
 }
 
 from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane: f32) -> Camera {

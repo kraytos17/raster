@@ -182,6 +182,7 @@ Backdrop_Ctx :: struct {
 	eye:                vmath.Vec3,
 	forward, right, up: vmath.Vec3, // right and up span the view plane at depth 1
 	floor:              f32, // how much of the floor shows, 0 to 1
+	jitter:             [2]f32, // the camera's, in pixels
 }
 
 // How much of the floor a view shows. It fades out, with its shadow, as the eye
@@ -267,7 +268,8 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	width, height := fb.width, fb.height
 	tint := floor_tint(ctx.backdrop.style)
 	for y in band * BAND_ROWS ..< min((band + 1) * BAND_ROWS, height) {
-		ndc_y := 1 - (f32(y) + 0.5) / f32(height) * 2
+		// Offset against the camera's jitter, as the geometry moves with it.
+		ndc_y := 1 - (f32(y) + 0.5 - ctx.jitter.y) / f32(height) * 2
 		for x0 := 0; x0 < width; x0 += 8 {
 			count := min(8, width - x0)
 			colors: [8]vmath.Vec3
@@ -275,7 +277,7 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 			light: [4]simd.f32x8
 			wanted: u32
 			for lane in 0 ..< count {
-				ndc_x := (f32(x0 + lane) + 0.5) / f32(width) * 2 - 1
+				ndc_x := (f32(x0 + lane) + 0.5 - ctx.jitter.x) / f32(width) * 2 - 1
 				ray := ctx.forward + ctx.right * ndc_x + ctx.up * ndc_y
 				direction := vmath.normalize(ray)
 				colors[lane] = sky_color(ctx, direction, {ndc_x, ndc_y})
@@ -361,6 +363,7 @@ draw :: proc(
 		forward  = direction,
 		right    = right * (half * f32(fb.width) / f32(fb.height)),
 		up       = up * half,
+		jitter   = cam.jitter,
 	}
 	if backdrop.ground != nil {
 		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)

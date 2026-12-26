@@ -21,10 +21,21 @@ TURNTABLE_DELAY_NS :: 5_000_000_000
 @(private = "file")
 TURNTABLE_RATE :: 0.28 // radians per second
 
-// How long the view has to rest before it is redrawn at its best. That frame is
-// slow, so a short pause in a movement must not start it.
+// How long the view has to rest before it is refined.
 @(private = "file")
-REST_DELAY_NS :: 350_000_000
+REST_DELAY_NS :: 80_000_000
+
+// Images averaged into a resting view, one a frame, each offset within a pixel.
+@(private)
+REFINE_SAMPLES :: 16
+
+// How many of them make a picture worth showing.
+@(private = "file")
+SHOW_SAMPLES :: 4
+
+// How long the refined picture takes to appear over the moving one.
+@(private = "file")
+FADE_IN_NS :: 200_000_000
 
 @(private)
 HISTORY_FRAMES :: 120
@@ -51,6 +62,10 @@ State :: struct {
 	renderer:     ^sdl3.Renderer,
 	texture:      ^sdl3.Texture,
 	texture_size: [2]int,
+	refine:       framebuffer.Accumulator, // the resting view
+	refined:      ^sdl3.Texture, // its average, drawn over `texture`
+	refined_size: [2]int,
+	refined_ns:   u64, // when the refined picture began to appear, 0 = not shown
 	fonts:        Fonts,
 	tiles:        ^tiled.Renderer,
 	options:      cli.Options,
@@ -147,21 +162,66 @@ load_first :: proc(d: ^State) -> bool {
 }
 
 // Puts the rendered pixels into a texture of their size, for present to show.
+// `texture` is made or remade when `size` is not theirs.
 @(private = "file")
-upload :: proc(d: ^State, frame: framebuffer.Framebuffer) -> scene.Failure {
+upload :: proc(
+	d: ^State,
+	texture: ^^sdl3.Texture,
+	size: ^[2]int,
+	frame: framebuffer.Framebuffer,
+) -> scene.Failure {
 	width, height := frame.width, frame.height
-	if d.texture_size != {width, height} {
-		sdl3.DestroyTexture(d.texture)
-		d.texture = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
-		if d.texture == nil {
+	if size^ != {width, height} {
+		sdl3.DestroyTexture(texture^)
+		texture^ = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
+		if texture^ == nil {
 			return {what = "texture creation failed"}
 		}
 
-		sdl3.SetTextureScaleMode(d.texture, .LINEAR)
-		d.texture_size = {width, height}
+		sdl3.SetTextureScaleMode(texture^, .LINEAR)
+		sdl3.SetTextureBlendMode(texture^, sdl3.BLENDMODE_BLEND)
+		size^ = {width, height}
 	}
 
-	sdl3.UpdateTexture(d.texture, nil, raw_data(frame.color), i32(width * 4))
+	sdl3.UpdateTexture(texture^, nil, raw_data(frame.color), i32(width * 4))
+	return {}
+}
+
+// Adds one more image to the resting view's average, if it still wants any.
+@(private = "file")
+refine :: proc(d: ^State) -> scene.Failure {
+	target := REFINE_SAMPLES if d.settings.supersample else 1
+	// A new model's first picture was supersampled outright.
+	if (d.supersampled && d.settings.supersample) || d.refine.count >= target {
+		return {}
+	}
+	if err := framebuffer.accumulator_fit(&d.refine, d.fb.width, d.fb.height); err != .None {
+		return {"refining failed", err}
+	}
+
+	// The offsets smooth the edges; the filter is only for a lone image.
+	frame, failure := render_frame(
+		d,
+		d.fb.width,
+		d.fb.height,
+		false,
+		framebuffer.sample_offset(d.refine.count) if target > 1 else {},
+		target == 1 && d.settings.antialias,
+	)
+	if failure.what != "" {
+		return failure
+	}
+
+	tiled.accumulate(&d.refine, frame.color, d.tiles)
+	if d.refine.count < min(SHOW_SAMPLES, target) {
+		return {}
+	}
+	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.what != "" {
+		return failure
+	}
+	if d.refined_ns == 0 {
+		d.refined_ns = sdl3.GetTicksNS()
+	}
 	return {}
 }
 
@@ -173,10 +233,10 @@ settle :: proc(d: ^State) -> scene.Failure {
 	for _ in 0 ..< 3 * resolution.WINDOW {
 		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
 		start := sdl3.GetTicksNS()
-		frame, failure := render_frame(d, width, height, false)
+		frame, failure := render_frame(d, width, height, false, {}, d.settings.antialias)
 		if failure.what == "" {
 			// Timed like a shown frame, upload included.
-			failure = upload(d, frame)
+			failure = upload(d, &d.texture, &d.texture_size, frame)
 		}
 		if failure.what != "" {
 			return failure
@@ -192,10 +252,9 @@ settle :: proc(d: ^State) -> scene.Failure {
 
 // Redraws the frame if anything it shows has changed.
 @(private = "file")
-update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
+update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	animating := d.anim_count > 0 && !d.settings.paused
-	// A held button means more movement is coming.
-	if moving || animating || held {
+	if moving || animating {
 		d.changed_ns = d.now_ns
 	}
 
@@ -208,31 +267,31 @@ update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
 
 	// The first picture of a still model is made at once, not after a rest.
 	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
+	if !d.dirty && !moving && !animating && !d.fresh {
+		return refine(d) if resting && shaded else {}
+	}
+
 	// The debug views are cheap enough to draw at full size all the time.
 	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, resting || !shaded)
+	// Only behind a load: it takes several times an ordinary frame.
 	supersample :=
-		d.settings.supersample &&
-		shaded &&
+		d.fresh &&
 		resting &&
+		shaded &&
+		d.settings.supersample &&
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
-	stale := d.dirty || moving || animating
-	if resting {
-		stale ||= d.texture_size != {width, height} || d.supersampled != supersample
-	}
-	if !stale {
-		return {}
-	}
-
 	start := sdl3.GetTicksNS()
-	frame, failure := render_frame(d, width, height, supersample)
+	frame, failure := render_frame(d, width, height, supersample, {}, d.settings.antialias)
 	if failure.what == "" {
-		failure = upload(d, frame)
+		failure = upload(d, &d.texture, &d.texture_size, frame)
 	}
 	if failure.what != "" {
 		return failure
 	}
 
+	// The picture changed: what was refined is stale.
+	d.refine.count, d.refined_ns = 0, 0
 	d.frame_ms = f32(f64(sdl3.GetTicksNS() - start) * 1e-6)
 	if !resting {
 		if shaded {
@@ -260,6 +319,11 @@ present :: proc(d: ^State) {
 	sdl3.RenderClear(d.renderer)
 	if d.texture != nil {
 		sdl3.RenderTexture(d.renderer, d.texture, nil, nil)
+	}
+	if d.refined_ns != 0 {
+		age := f64(sdl3.GetTicksNS() - d.refined_ns) / FADE_IN_NS
+		sdl3.SetTextureAlphaMod(d.refined, u8(255 * min(age, 1)))
+		sdl3.RenderTexture(d.renderer, d.refined, nil, nil)
 	}
 
 	draw_overlay(d)
@@ -296,6 +360,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		delete(d.models)
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
+		framebuffer.accumulator_destroy(&d.refine)
 		free(d)
 	}
 
@@ -337,6 +402,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyWindow(d.window)
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
+	defer sdl3.DestroyTexture(d.refined)
 
 	desktop.set_icon(d.window)
 	sdl3.SetWindowMinimumSize(d.window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
@@ -421,7 +487,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			d.screenshot = false
 			screenshot(d)
 		}
-		if failure := update_frame(d, moving, held); failure.what != "" {
+		if failure := update_frame(d, moving); failure.what != "" {
 			scene.report(failure)
 			return false
 		}

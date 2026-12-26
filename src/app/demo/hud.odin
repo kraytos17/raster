@@ -177,8 +177,12 @@ draw_model_card :: proc(hud: ^Hud, d: ^State) {
 
 @(private = "file")
 draw_render_card :: proc(hud: ^Hud, d: ^State) {
-	size := fmt.tprintf("%d×%d", d.texture_size.x, d.texture_size.y)
-	if d.supersampled {
+	refined := d.refined_ns != 0
+	shown := d.refined_size if refined else d.texture_size
+	size := fmt.tprintf("%d×%d", shown.x, shown.y)
+	if refined && d.settings.supersample {
+		size = fmt.tprintf("%s · %d× SSAA", size, d.refine.count)
+	} else if !refined && d.supersampled {
 		size = fmt.tprintf("%s · 4× SSAA", size)
 	} else if d.settings.antialias {
 		size = fmt.tprintf("%s · AA", size)
@@ -213,7 +217,7 @@ draw_graph :: proc(hud: ^Hud, d: ^State) {
 	x, y := MARGIN * s, hud.height - (MARGIN + GRAPH_HEIGHT) * s
 	card(hud, x, y, GRAPH_WIDTH * s, GRAPH_HEIGHT * s)
 
-	// The cost of a resting frame is not a frame rate: it is drawn once.
+	// A view that has stopped has no frame rate, only what its last frame cost.
 	title, detail := "still", fmt.tprintf("%.0f ms", d.frame_ms)
 	if d.moving {
 		ms := d.history[(d.history_next + HISTORY_FRAMES - 1) % HISTORY_FRAMES]

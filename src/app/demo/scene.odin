@@ -265,18 +265,21 @@ draw_scene :: proc(
 }
 
 // Renders `width` x `height` into the demo's framebuffer and returns the display
-// ready pixels in `frame.color`.
+// ready pixels in `frame.color`. `jitter` offsets the picture within its pixels.
 @(private)
 render_frame :: proc(
 	d: ^State,
 	width, height: int,
 	supersample: bool,
+	jitter: [2]f32,
+	antialias: bool,
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,
 ) {
 	frame = framebuffer.view(&d.fb, width, height)
 	camera := orbit_camera(d.orbit)
+	camera.jitter = jitter
 	target := &frame
 	if supersample {
 		if fit_err := framebuffer.fit_samples(&d.samples, width, height); fit_err != .None {
@@ -290,8 +293,8 @@ render_frame :: proc(
 		return frame, failure
 	}
 	if d.settings.view == .Final || d.settings.view == .Clay {
-		failure = scene.present(d.tiles, &frame, &d.samples, supersample, d.settings.antialias)
-	} else if d.settings.antialias {
+		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias)
+	} else if antialias {
 		// Already display pixels: only the edges need smoothing.
 		pixels, ok := tiled.antialias(&frame, d.tiles)
 		if !ok {
@@ -307,7 +310,14 @@ render_frame :: proc(
 screenshot :: proc(d: ^State) {
 	shaded := d.settings.view == .Final || d.settings.view == .Clay
 	supersample := shaded && d.fb.width * d.fb.height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
-	frame, failure := render_frame(d, d.fb.width, d.fb.height, supersample)
+	frame, failure := render_frame(
+		d,
+		d.fb.width,
+		d.fb.height,
+		supersample,
+		{},
+		d.settings.antialias,
+	)
 	if failure.what != "" {
 		scene.report(failure)
 		return

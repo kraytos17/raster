@@ -189,6 +189,10 @@ pbr_draw_state :: proc(
 	near_plane := cam.near_plane if cam.near_plane > 0 else camera.DEFAULT_NEAR
 	far_plane := cam.far_plane if cam.far_plane > 0 else camera.DEFAULT_FAR
 	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
+
+	// Clip w is -z, so these terms shift the picture by whole units of it.
+	projection[2][0] -= cam.jitter.x * 2 / f32(fb.width)
+	projection[2][1] += cam.jitter.y * 2 / f32(fb.height)
 	sun_toward := vmath.normalize(vmath.Vec3{0, 3, 4})
 	sun_radiance := vmath.Vec3{shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE}
 	sun_scale: f32 = shade.SCENE_SUN_SCALE
