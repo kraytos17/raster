@@ -71,8 +71,9 @@ run :: proc(
 	fixed_size := options.fixed_size
 	scaler := resolution.init(fps, !fixed_size && protocol != .Sixel)
 	// Images are shown pixel for pixel, where a large drop in size is plain to
-	// see: never below 70 percent of each side.
-	if protocol == .Kitty || protocol == .ITerm2 {
+	// see: never below 70 percent of each side. Only through shared memory: an
+	// image sent as PNG needs every size it can drop.
+	if output.use_shm {
 		scaler.coarsest = 2
 	}
 
