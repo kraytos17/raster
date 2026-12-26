@@ -295,6 +295,7 @@ sky_color :: proc(ctx: ^Backdrop_Ctx, direction: vmath.Vec3, screen: vmath.Vec2)
 // The studio sweep, from the floor's side of the view to the top.
 @(private = "file")
 STUDIO_LOW := vmath.Vec3{0.085, 0.092, 0.108}
+
 @(private = "file")
 STUDIO_HIGH := vmath.Vec3{0.235, 0.250, 0.285}
 
@@ -343,6 +344,7 @@ sky_lanes :: proc(
 		}
 		return colors
 	}
+
 	// The other styles sample or raise to powers: one ray at a time.
 	x, y, z := simd.to_array(dx), simd.to_array(dy), simd.to_array(dz)
 	screen_x := simd.to_array(ndc_x)
@@ -374,6 +376,7 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 		Lanes(ctx.eye.y) + ray.y * t,
 		Lanes(ctx.eye.z) + ray.z * t,
 	}
+
 	from_x, from_z := hit.x - Lanes(ground.center.x), hit.z - Lanes(ground.center.z)
 	reach := simd.sqrt(from_x * from_x + from_z * from_z) / Lanes(ground.radius)
 	// The floor dissolves into the backdrop a few radii out.
@@ -416,6 +419,7 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 			Lanes(m[2][c]) * hit.z +
 			Lanes(m[3][c])
 	}
+
 	// Empty texels hold the far plane, depth 0, so a receiver beyond it would
 	// read as shadowed: keep the floor just in front.
 	light.z = simd.max(light.z, Lanes(0.03))
@@ -444,11 +448,13 @@ scenery_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (colors: [3]Lanes) {
 	for &value, lane in column {
 		value = f32(x0 + lane * SPACING) + 0.5
 	}
+
 	ndc_x := (simd.from_array(column) - Lanes(ctx.jitter.x)) / Lanes(f32(width)) * 2 - 1
 	ray: [3]Lanes
 	for c in 0 ..< 3 {
 		ray[c] = Lanes(ctx.forward[c] + ctx.up[c] * ndc_y) + Lanes(ctx.right[c]) * ndc_x
 	}
+
 	colors = sky_lanes(ctx, ray, ndc_x, ndc_y)
 	if ctx.floor > 0 {
 		floor_lanes(ctx, ray, &colors)
@@ -484,6 +490,7 @@ hdr_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (points: Points) {
 		for lane in 0 ..< POINTS {
 			value[lane], slope[lane] = hdr_at(at[lane])
 		}
+
 		points.hdr[c] = simd.from_array(value)
 		// One display step is this many table entries.
 		points.step[c] = simd.from_array(slope) * (HDR_STEPS / DISPLAY_MAX / 255)
