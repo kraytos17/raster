@@ -120,7 +120,8 @@ just demo --gltf path/to/model.glb      # start on your own model
 
 An orbit viewer over every `.glb` in `assets/models`, with a backdrop, a floor
 that catches shadows, and an on-screen overlay. The floor fades away when you
-look from underneath. You can also drop a `.glb` or `.gltf` file onto the window.
+look from underneath. You can also drop a `.glb` or `.gltf` file onto the window;
+it loads in the background while the current model stays on screen.
 
 The overlay shows the model and its triangle and mesh counts, the active view
 and render size, and a frame-rate graph with marks at 60 and 30 frames per

@@ -1,6 +1,7 @@
 package demo
 
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "src:backdrop"
 import "vendor:sdl3"
@@ -16,7 +17,15 @@ on_off :: proc(value: bool) -> string {
 @(private = "file")
 step_model :: proc(d: ^State, step: int) {
 	if len(d.models) > 1 {
-		d.wanted_model = (d.index + step) %% len(d.models)
+		// From what is coming, so that quick presses add up.
+		from := d.index
+		if d.wanted_model >= 0 {
+			from = d.wanted_model
+		} else if d.loader.thread != nil {
+			from, _ = slice.linear_search(d.models[:], d.loader.request.path)
+		}
+
+		d.wanted_model = (from + step) %% len(d.models)
 		d.dropped = false
 	}
 }
@@ -121,6 +130,12 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 // Switches to `path`, adding it to the list unless it is there already.
 @(private = "file")
 open_path :: proc(d: ^State, path: string) {
+	lower := strings.to_lower(path, context.temp_allocator)
+	if !strings.has_suffix(lower, ".glb") && !strings.has_suffix(lower, ".gltf") {
+		name := path[strings.last_index_byte(path, '/') + 1:]
+		toast(d, "cannot open %s: drop .glb or .gltf", name)
+		return
+	}
 	for model, i in d.models {
 		if model == path {
 			d.wanted_model, d.dropped = i, false

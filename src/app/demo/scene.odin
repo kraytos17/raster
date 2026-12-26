@@ -11,6 +11,7 @@ import "core:strings"
 import "core:time"
 import "src:app/cli"
 import "src:app/scene"
+import "src:asset"
 import "src:backdrop"
 import cameras "src:camera"
 import "src:framebuffer"
@@ -111,21 +112,24 @@ model_destroy :: proc(model: ^Model) {
 	model^ = {}
 }
 
-// Loads `path` into an empty `model`. The renderer's shadow map follows the new
-// model even on failure; the caller refreshes it for the one it keeps.
+// Loads `path` into an empty `model`, without its shadow map: see update_shadows.
+// Safe on any thread. A failed load leaves the model empty.
 @(private)
 model_load :: proc(
 	model: ^Model,
 	options: cli.Options,
 	path: string,
-	renderer: ^tiled.Renderer,
-) -> bool {
+) -> (
+	ok: bool,
+	err: asset.Error,
+) {
 	load_options := options
 	load_options.gltf_path = path
 	unused: cameras.Camera
-	if !scene.load(load_options, &model.assets, renderer, &unused) {
+	if !scene.load(load_options, &model.assets, nil, &unused) {
+		err = model.assets.error
 		model_destroy(model)
-		return false
+		return false, err
 	}
 	for &sub in model.assets.submeshes {
 		// The floor goes under the pose that is drawn first.
@@ -139,7 +143,7 @@ model_load :: proc(
 	model.draws = len(model.assets.submeshes)
 	model.ground = backdrop.ground_init(model.assets.submeshes[:])
 	append(&model.lights, ..model.assets.lights[:])
-	return true
+	return true, .None
 }
 
 // Unit vector toward the sun.

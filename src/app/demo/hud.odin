@@ -354,8 +354,19 @@ draw_overlay :: proc(d: ^State) {
 		draw_graph(&hud, d)
 		draw_hint(&hud)
 	}
-	if d.toast_length > 0 && d.now_ns < d.toast_until {
-		toast := [1]Line{{string(d.toast[:d.toast_length]), .Body, TEXT}}
+
+	message := string(d.toast[:d.toast_length]) if d.now_ns < d.toast_until else ""
+	// A load says so for as long as it takes.
+	if message == "" && d.loader.thread != nil {
+		dots := "..."
+		message = fmt.tprintf(
+			"loading %s %s",
+			model_name(d.loader.request.path),
+			dots[:1 + d.now_ns / 300_000_000 % 3],
+		)
+	}
+	if message != "" {
+		toast := [1]Line{{message, .Body, TEXT}}
 		size := lines_size(&hud, toast[:])
 		x := max(0, (hud.width - size.x) / 2)
 		panel(&hud, x, hud.height - TOAST_BOTTOM * hud.scale - size.y, toast[:])

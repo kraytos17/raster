@@ -3,6 +3,7 @@ package scene
 import "core:fmt"
 import "core:strconv"
 import "src:app/cli"
+import "src:asset"
 import cameras "src:camera"
 import environments "src:environment"
 import "src:gltf"
@@ -49,10 +50,15 @@ Assets :: struct {
 	white:           texture.Texture,
 	environment:     environments.Ibl,
 	has_environment: bool,
+	error:           asset.Error, // why a glTF scene failed to load
 }
 
 // Loads the glTF scene of `options`, or the default OBJ scene. On failure the
 // message is printed and `loaded` holds what app_assets_destroy frees.
+//
+// A nil `renderer` leaves the shadow map to the caller, and touches nothing
+// shared, so a glTF scene may then be loaded on any thread. The OBJ scene needs
+// a renderer.
 load :: proc(
 	options: cli.Options,
 	loaded: ^Assets,
@@ -134,6 +140,7 @@ load_gltf_scene :: proc(
 		variant_names = &loaded.variant_names,
 	)
 	if load_err != .None {
+		loaded.error = load_err
 		fmt.eprintln(
 			fmt.tprintf("raster-odin: could not load %s: %v", options.gltf_path, load_err),
 		)
@@ -162,19 +169,21 @@ load_gltf_scene :: proc(
 
 	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	if white_err != .None {
+		loaded.error = .AllocationFailed
 		fmt.eprintln("raster-odin: texture setup failed:", white_err)
 		return false
 	}
 
 	loaded.white = white
 	soft := !options.hard_shadows
-	if !render.gltf_shadows(
-		renderer,
-		&loaded.submeshes,
-		loaded.lights[:],
-		soft,
-		loaded.variant_index,
-	) {
+	if renderer != nil &&
+	   !render.gltf_shadows(
+			   renderer,
+			   &loaded.submeshes,
+			   loaded.lights[:],
+			   soft,
+			   loaded.variant_index,
+		   ) {
 		fmt.eprintln("raster-odin: shadow map setup failed")
 		return false
 	}

@@ -5,6 +5,7 @@ package demo
 
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "src:app/cli"
 import "src:app/desktop"
 import "src:app/scene"
@@ -112,8 +113,9 @@ State :: struct {
 	toast:        [160]u8,
 	toast_length: int,
 	toast_until:  u64,
-	wanted_model: int, // index to switch to, or -1
+	wanted_model: int, // index to load once the loader is free, or -1
 	dropped:      bool, // wanted_model was added for this switch
+	loader:       Loader,
 	screenshot:   bool,
 }
 
@@ -125,51 +127,85 @@ toast :: proc(d: ^State, format: string, args: ..any) {
 	d.toast_until = sdl3.GetTicksNS() + 2_200_000_000
 }
 
-// Loads models[index] in place of the current one, which stays on failure.
+// Starts loading the wanted model, once the loader is free. The current one stays
+// on screen, and usable, until it is ready.
 @(private = "file")
-switch_model :: proc(d: ^State, index: int) -> bool {
-	// Say what is happening: loading can take a moment.
-	toast(d, "loading %s ...", model_name(d.models[index]))
-	present(d)
-	next := new(Model)
-	ok := model_load(next, d.options, d.models[index], d.tiles)
-	if ok {
-		model_destroy(d.model)
-		free(d.model)
-		d.model = next
-		d.index = index
-		aspect := f32(d.fb.width) / f32(d.fb.height)
-		ground := &d.model.ground
-		d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
-		title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
-		sdl3.SetWindowTitle(d.window, title)
-		d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
-		d.toast_length = 0
-		// The new model starts at full size, and fades in once it is drawn.
-		d.scaler.level, d.scaler.sample_count = 0, 0
-		d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
-		d.loaded_ns = 0
-		d.fresh = true
-		// The variant argument names a variant of the first model only.
-		d.options.variant_arg = ""
-	} else {
-		free(next)
-		toast(d, "could not load %s", model_name(d.models[index]))
+start_wanted :: proc(d: ^State) {
+	if d.wanted_model < 0 || d.loader.thread != nil {
+		return
 	}
+
+	// A toast about something else would hide what is happening.
+	d.toast_length = 0
+	loader_start(&d.loader, d.models[d.wanted_model], d.dropped, d.options)
+	d.wanted_model, d.dropped = -1, false
+}
+
+// Takes what the loader finished: the new model replaces the current one, which
+// stays on failure.
+@(private = "file")
+adopt_model :: proc(d: ^State) -> bool {
+	defer loader_release(&d.loader)
+	request := d.loader.request
+	index, found := slice.linear_search(d.models[:], request.path)
+	assert(found)
+	if d.loader.result == nil {
+		reason := error_text(d.loader.error)
+		toast(d, "could not load %s: %s", model_name(request.path), reason)
+		// A dropped file that turns out not to load leaves the list again.
+		if request.dropped && d.wanted_model != index {
+			delete(d.models[index])
+			ordered_remove(&d.models, index)
+			d.index -= int(d.index > index)
+			d.wanted_model -= int(d.wanted_model > index)
+		}
+		return false
+	}
+	// Something else was asked for meanwhile.
+	if d.wanted_model >= 0 && d.wanted_model != index {
+		return false
+	}
+
+	d.wanted_model, d.dropped = -1, false
+	model_destroy(d.model)
+	free(d.model)
+
+	d.model, d.loader.result = d.loader.result, nil
+	d.index = index
+	aspect := f32(d.fb.width) / f32(d.fb.height)
+	ground := &d.model.ground
+	d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
+	title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
+	sdl3.SetWindowTitle(d.window, title)
+	d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
+	d.toast_length = 0
+	// The new model starts at full size, and fades in once it is drawn.
+	d.scaler.level, d.scaler.sample_count = 0, 0
+	d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
+	d.loaded_ns = 0
+	d.fresh = true
+	// The variant argument names a variant of the first model only.
+	d.options.variant_arg = ""
 	if d.model.draws > 0 {
 		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
 	}
 
 	d.input_ns = sdl3.GetTicksNS()
 	d.dirty = true
-	return ok
+	return true
 }
 
 // Loads the first model that works, starting at d.index.
 @(private = "file")
 load_first :: proc(d: ^State) -> bool {
+	first := d.index
 	for offset in 0 ..< len(d.models) {
-		if switch_model(d, (d.index + offset) % len(d.models)) {
+		d.wanted_model = (first + offset) % len(d.models)
+		start_wanted(d)
+		// Say what is happening: loading can take a moment.
+		present(d)
+		loader_wait(&d.loader)
+		if adopt_model(d) {
 			return true
 		}
 		// An explicit request that fails is an error, not a cue to show another.
@@ -400,6 +436,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		},
 	}
 	defer {
+		loader_destroy(&d.loader)
 		model_destroy(d.model)
 		free(d.model)
 		for path in d.models {
@@ -512,13 +549,10 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			d.scaler.sample_count = 0
 			d.dirty = true
 		}
-		if d.wanted_model >= 0 {
-			// A file that turns out not to load leaves the list again.
-			if !switch_model(d, d.wanted_model) && d.dropped {
-				delete(pop(&d.models))
-			}
 
-			d.wanted_model, d.dropped = -1, false
+		start_wanted(d)
+		if loader_poll(&d.loader) {
+			adopt_model(d)
 			previous_ns = sdl3.GetTicksNS()
 		}
 
