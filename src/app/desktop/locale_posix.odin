@@ -13,7 +13,6 @@ repair_locale :: proc() {
 		if value == "" {
 			continue
 		}
-
 		if fixed, changed := utf8_locale(value); changed {
 			// LANG is left alone: it also sets the other categories.
 			target := name if name == "LC_ALL" else "LC_CTYPE"
