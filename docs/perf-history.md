@@ -939,3 +939,26 @@ Not worth changing: serial bloom scan, shadow bounds and bin prefix sums (under
 0.1%); bind-pose copies of static meshes (under 1% of memory); panorama
 convolution (under 0.5 s). Larger items left open: the animated shadow pass,
 backdrop sky points, `log2` in mip selection (2%), decode buffers during load.
+
+### Results
+
+Kept, each with identical rendered pixels:
+
+- **Transmission source** kept by the renderer, converted and mip-filtered on
+  the workers: StainedGlassLamp transmissive stage 24-26 to 14-15 ms, frame
+  31-34 to 21-24 ms. The faster mip filter also takes about 6% off loading
+  FlightHelmet.
+- **Cell downsampling** without `math.ceil`: terminal cell encodes 35-50%
+  faster at large grids (240x66 quadrants 2.6 to 1.4 ms).
+- **Terminal PNG** written as RGB, `Up` filter, level 2: 36 to 8.5 ms for a
+  1916x998 frame, output no more than 5% larger. A pty run of BrainStem over
+  the PNG path went from 17 to 29 fps.
+
+Tried and dropped:
+
+- Hardware `floor` in texture coordinate wrapping (equal to `math.floor` for all
+  2^32 inputs): Duck 4.56 to 4.44 ms, under the 5% needed to keep it.
+- Spinning 5, 20 or 50 us before sleeping in the executor: no scene improved and
+  BrainStem got up to 5% slower.
+- Parallel posing was not built: posing is 0.6% of CPU samples, rigs are already
+  posed once a frame, and BrainStem's parts are too small to split.
