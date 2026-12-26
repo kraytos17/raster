@@ -122,8 +122,8 @@ Per model — SDL window first, then terminal spot-check:
   gradient, brown pit. If the pit fills the screen, the framing fix
   has regressed.
 - **BrainStem** (`./bin/raster --gltf assets/models/BrainStem.glb`):
-  animated humanoid robot with distinct per-part colors (teal/gold/grey);
-  Tab cycles animations.
+  animated humanoid robot with distinct per-part colors (teal/gold/grey).
+  It has one animation clip, so Tab restarts it.
 - **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
   red, green and blue check marks in two rows above a "Sample pass"
   label.
