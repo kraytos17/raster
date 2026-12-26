@@ -82,6 +82,7 @@ State :: struct {
 	refined_ns:   u64, // when the refined picture began to appear, 0 = not shown
 	leaving_ns:   u64, // when it began to fade away again, 0 = it has not
 	turning_ns:   u64, // when the turntable set off, 0 = it is not turning
+	drawn_ns:     u64, // when the last moving frame was drawn, 0 = none just was
 	turn_scaler:  resolution.Scaler, // the render size while it turns
 	fonts:        Fonts,
 	tiles:        ^tiled.Renderer,
@@ -293,6 +294,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	// The first picture of a still model is made at once, not after a rest.
 	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
 	if !d.dirty && !moving && !animating && !d.fresh {
+		d.drawn_ns = 0
 		return refine(d) if resting && shaded else {}
 	}
 
@@ -326,16 +328,21 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		d.leaving_ns = sdl3.GetTicksNS()
 	}
 
-	d.frame_ms = f32(f64(sdl3.GetTicksNS() - start) * 1e-6)
+	now := sdl3.GetTicksNS()
+	d.frame_ms = f32(f64(now - start) * 1e-6)
 	if !resting {
 		if shaded {
 			resolution.record(scaler, f64(d.frame_ms))
 		}
-
-		d.history[d.history_next] = d.frame_ms
-		d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+		// The graph shows the rate on screen, waiting for the display included,
+		// not just what drawing costs.
+		if d.drawn_ns != 0 {
+			d.history[d.history_next] = f32(f64(now - d.drawn_ns) * 1e-6)
+			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+		}
 	}
 
+	d.drawn_ns = 0 if resting else now
 	d.supersampled = supersample
 	d.moving = !resting
 	d.dirty = false

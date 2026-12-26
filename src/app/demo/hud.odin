@@ -37,7 +37,7 @@ GRAPH_WIDTH :: PAD + PLOT_WIDTH + PLOT_LABELS + PAD / 2
 GRAPH_HEIGHT :: 92
 
 @(private = "file")
-RANGE_MS :: 50
+RANGE_FPS :: 75
 
 @(private = "file")
 TOAST_BOTTOM :: 120
@@ -200,17 +200,19 @@ draw_render_card :: proc(hud: ^Hud, d: ^State) {
 
 @(private = "file")
 cost_color :: proc(ms: f32) -> Color {
+	// A little under each mark still counts: frames paced by the display
+	// land either side of it.
 	switch {
-	case ms > 33.4:
+	case ms > 1000.0 / 28:
 		return BAD
-	case ms > 16.7:
+	case ms > 1000.0 / 55:
 		return WARN
 	}
 	return ACCENT
 }
 
 // The rate while the view moves, or what the resting frame cost, over a plot of
-// recent moving frames with marks at 60 and 30 per second.
+// the rate of recent moving frames: taller is faster, with marks at 30 and 60.
 @(private = "file")
 draw_graph :: proc(hud: ^Hud, d: ^State) {
 	s := hud.scale
@@ -238,14 +240,14 @@ draw_graph :: proc(hud: ^Hud, d: ^State) {
 			continue
 		}
 
-		bar := max(1, min(ms / RANGE_MS, 1) * PLOT_HEIGHT * s)
+		bar := max(1, min(1000 / ms / RANGE_FPS, 1) * PLOT_HEIGHT * s)
 		fill(hud.renderer, left + f32(i) * bar_width, bottom - bar, bar_width, bar, cost_color(ms))
 	}
 	for mark in ([2]struct {
-			ms:    f32,
+			fps:   f32,
 			label: string,
-		}{{1000.0 / 60, "60"}, {1000.0 / 30, "30"}}) {
-		line := bottom - mark.ms / RANGE_MS * PLOT_HEIGHT * s
+		}{{60, "60"}, {30, "30"}}) {
+		line := bottom - mark.fps / RANGE_FPS * PLOT_HEIGHT * s
 		fill(hud.renderer, left, line, PLOT_WIDTH * s, max(1, s), {255, 255, 255, 70})
 		height := text_size(hud.fonts, .Small, mark.label).y
 		label_x := left + (PLOT_WIDTH + 5) * s
