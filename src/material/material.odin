@@ -1,8 +1,10 @@
 package material
 
 import vmem "core:mem/virtual"
+import "core:math"
 import "core:os"
 import "core:path/filepath"
+import "core:strconv"
 import "core:strings"
 import "src:asset"
 import environments "src:environment"
@@ -111,6 +113,13 @@ destroy :: proc(material: ^Loaded) {
 	material^ = {}
 }
 
+// A finite number.
+@(private = "file")
+parse_float :: proc(token: string) -> (value: f32, ok: bool) {
+	value = strconv.parse_f32(token) or_return
+	return value, !math.is_nan(value) && !math.is_inf(value)
+}
+
 // Descriptor: base_color r g b, metallic, roughness, env_specular,
 // base_color_texture, metallic_roughness_texture, normal_map_texture,
 // ibl_manifest. Texture paths resolve relative to `base_directory`.
@@ -157,8 +166,8 @@ load_buffer :: proc(
 
 				token_end := strings.index_any(remaining, " \t")
 				token := remaining if token_end < 0 else remaining[:token_end]
-				value, value_err := parse_float(token)
-				if value_err != .None {
+				value, value_ok := parse_float(token)
+				if !value_ok {
 					destroy(&material)
 					return {}, .MalformedMaterial
 				}
@@ -177,8 +186,8 @@ load_buffer :: proc(
 				return {}, .MalformedMaterial
 			}
 
-			value, value_err := parse_float(payload)
-			if value_err != .None {
+			value, value_ok := parse_float(payload)
+			if !value_ok {
 				destroy(&material)
 				return {}, .MalformedMaterial
 			}
