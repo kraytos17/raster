@@ -1,6 +1,7 @@
 package tiled
 
 import "base:runtime"
+import "core:slice"
 import "core:sync"
 import "src:camera"
 import executors "src:executor"
@@ -53,6 +54,7 @@ State :: struct {
 	use_soft_shadow:        bool, // the soft map was rendered last
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
+	has_blend:              bool, // some draw of this pass is alpha blended
 	allocator:              runtime.Allocator,
 }
 
@@ -146,8 +148,30 @@ hiz_culls :: proc(
 	return true
 }
 
-// Rasterizes one tile's bin. Deferred shading flushes the G-buffer whenever
-// the draw changes, so draws composite in list order.
+// Blended triangles come after all others, farthest first (reverse-Z); the
+// rest keeps draw order, which the packed index follows.
+@(private = "file")
+composite_before :: proc(i, j: u64, user: rawptr) -> bool {
+	state := (^State)(user)
+	a, b := binned_triangle(state.thread_prepared, i), binned_triangle(state.thread_prepared, j)
+	a_blend := state.draw_shaders[a.draw].material.alpha_mode == .Blend
+	b_blend := state.draw_shaders[b.draw].material.alpha_mode == .Blend
+	if a_blend != b_blend {
+		return b_blend
+	}
+	if a_blend {
+		a_depth := a.setup.z_ndc[0] + a.setup.z_ndc[1] + a.setup.z_ndc[2]
+		b_depth := b.setup.z_ndc[0] + b.setup.z_ndc[1] + b.setup.z_ndc[2]
+		if a_depth != b_depth {
+			return a_depth < b_depth
+		}
+	}
+	return i < j
+}
+
+// Rasterizes one tile's bin. Opaque draws are deferred when enabled and the
+// G-buffer is flushed whenever the draw changes; masked and blended triangles
+// need their alpha to resolve visibility, so they are shaded forward.
 @(private = "file")
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
@@ -175,29 +199,35 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 
 	prepared := c.state.thread_prepared
 	shaders := c.state.draw_shaders[:]
-	draw := binned_triangle(prepared, bin[0]).draw
+	if c.state.has_blend {
+		slice.sort_by_with_data(bin, composite_before, c.state)
+	}
+
 	shading: shade.Shading = .Pbr if c.pbr else .Diffuse
-	if c.state.use_deferred_shading {
-		buffer := &deferred_buffer
-		for packed in bin {
-			tri := binned_triangle(prepared, packed)
-			if tri.draw != draw {
-				shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
-				draw = tri.draw
-			}
-			if !hiz_culls(c, hiz_ptr, tri) {
-				rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
-			}
+	buffer := &deferred_buffer
+	pending := false // the G-buffer holds pixels of `draw`
+	draw: u32
+	for packed in bin {
+		tri := binned_triangle(prepared, packed)
+		if hiz_culls(c, hiz_ptr, tri) {
+			continue
 		}
-		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
-	} else {
-		for packed in bin {
-			tri := binned_triangle(prepared, packed)
-			if hiz_culls(c, hiz_ptr, tri) {
-				continue
-			}
+
+		deferred :=
+			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
+		if pending && (!deferred || tri.draw != draw) {
+			shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
+			pending = false
+		}
+		if deferred {
+			draw, pending = tri.draw, true
+			rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
+		} else {
 			shade.rasterize_prepared(c.fb, &shaders[tri.draw], tri, shading, region, hiz_ptr)
 		}
+	}
+	if pending {
+		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
 	}
 }
 
@@ -253,7 +283,9 @@ prepare_draws :: proc(
 	}
 
 	clear(&state.draw_shaders)
+	state.has_blend = false
 	for &draw in draws {
+		state.has_blend |= draw.material.alpha_mode == .Blend
 		if !meshes.valid_chunks(draw.chunks, len(draw.mesh.indices) / 3) {
 			return false
 		}

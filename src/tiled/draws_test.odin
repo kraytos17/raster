@@ -5,6 +5,7 @@ import "src:camera"
 import "src:framebuffer"
 import meshes "src:mesh"
 import "src:pbr"
+import "src:shade"
 import "src:texture"
 import "src:vmath"
 
@@ -157,6 +158,166 @@ test_scene_tiled_draws_matches_sequential_draws :: proc(t: ^testing.T) {
 			}
 			testing.expect_value(t, differing, 0)
 			testing.expect(t, covered > 0, "draws cover pixels")
+		}
+	}
+}
+
+TRANSPARENCY_WIDTH :: 96
+TRANSPARENCY_HEIGHT :: 64
+TRANSPARENCY_CENTER :: TRANSPARENCY_HEIGHT / 2 * TRANSPARENCY_WIDTH + TRANSPARENCY_WIDTH / 2
+
+@(private = "file")
+render_draws :: proc(
+	t: ^testing.T,
+	draws: []Draw,
+	workers: int,
+	deferred: bool,
+	shading: shade.Shading,
+) -> framebuffer.Framebuffer {
+	state: State
+	testing.expect(t, state_init(&state, workers), "state init")
+	defer state_destroy(&state)
+	state.use_deferred_shading = deferred
+	fb, err := framebuffer.init_ex(TRANSPARENCY_WIDTH, TRANSPARENCY_HEIGHT, true)
+	testing.expect_value(t, err, framebuffer.Error.None)
+	cam := camera.Camera {
+		position = {0, 0, 3},
+	}
+	testing.expect(t, draw(&fb, draws, cam, &state, false, shading, true), "draw")
+	framebuffer.tonemap(&fb)
+	return fb
+}
+
+@(private = "file")
+expect_same_frame :: proc(
+	t: ^testing.T,
+	a, b: ^framebuffer.Framebuffer,
+	what: string,
+	loc := #caller_location,
+) {
+	differing := 0
+	for color, i in a.color {
+		if color != b.color[i] || a.depth[i] != b.depth[i] {
+			differing += 1
+		}
+	}
+	for value, i in a.hdr {
+		if value != b.hdr[i] {
+			differing += 1
+		}
+	}
+	testing.expectf(t, differing == 0, "%s: %d values differ", what, differing, loc = loc)
+}
+
+// Blended surfaces composite back to front whatever order they are listed in,
+// write no depth and do not hide opaque surfaces listed after them.
+@(test)
+test_blended_draws_composite_back_to_front :: proc(t: ^testing.T) {
+	back := draws_triangle(-0.3, -0.2)
+	front := draws_triangle(0.2, 0.2)
+	defer meshes.destroy(&back)
+	defer meshes.destroy(&front)
+	red, red_err := texture.init(1, 1, []u32{0xFFFF4020}, .Tiled_4x4, .Srgb)
+	green, green_err := texture.init(1, 1, []u32{0xFF20FF40}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, red_err, texture.Error.None)
+	testing.expect_value(t, green_err, texture.Error.None)
+	defer texture.destroy(&red)
+	defer texture.destroy(&green)
+
+	blend := pbr.material_default()
+	blend.alpha_mode = .Blend
+	blend.alpha = 0.5
+	far := Draw {
+		mesh = &back,
+		textures = {base = &red},
+		material = blend,
+	}
+	near := Draw {
+		mesh = &front,
+		textures = {base = &green},
+		material = blend,
+	}
+	solid := Draw {
+		mesh = &back,
+		textures = {base = &red},
+		material = pbr.material_default(),
+	}
+
+	for workers in ([]int{1, 4}) {
+		for deferred in ([]bool{true, false}) {
+			sorted := render_draws(t, {far, near}, workers, deferred, .Pbr)
+			reversed := render_draws(t, {near, far}, workers, deferred, .Pbr)
+			defer framebuffer.destroy(&sorted)
+			defer framebuffer.destroy(&reversed)
+			expect_same_frame(t, &sorted, &reversed, "blend draw order")
+			testing.expect_value(t, sorted.depth[TRANSPARENCY_CENTER], 0)
+			testing.expect(
+				t,
+				sorted.hdr[TRANSPARENCY_CENTER * 3 + 1] > sorted.hdr[TRANSPARENCY_CENTER * 3],
+				"the near green surface dominates",
+			)
+
+			under := render_draws(t, {solid, near}, workers, deferred, .Pbr)
+			over := render_draws(t, {near, solid}, workers, deferred, .Pbr)
+			defer framebuffer.destroy(&under)
+			defer framebuffer.destroy(&over)
+			expect_same_frame(t, &under, &over, "blend listed before opaque")
+		}
+	}
+}
+
+// A cut-out pixel neither shows nor hides anything behind it.
+@(test)
+test_masked_holes_show_what_is_behind :: proc(t: ^testing.T) {
+	back := draws_triangle(-0.3, -0.2)
+	front := draws_triangle(0.2, 0.2)
+	defer meshes.destroy(&back)
+	defer meshes.destroy(&front)
+	red, red_err := texture.init(1, 1, []u32{0xFFFF4020}, .Tiled_4x4, .Srgb)
+	hole, hole_err := texture.init(1, 1, []u32{0x0020FF40}, .Tiled_4x4, .Srgb)
+	green, green_err := texture.init(1, 1, []u32{0xFF20FF40}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, red_err, texture.Error.None)
+	testing.expect_value(t, hole_err, texture.Error.None)
+	testing.expect_value(t, green_err, texture.Error.None)
+	defer texture.destroy(&red)
+	defer texture.destroy(&hole)
+	defer texture.destroy(&green)
+
+	mask := pbr.material_default()
+	mask.alpha_mode = .Mask
+	mask.alpha_cutoff = 0.5
+	solid := Draw {
+		mesh = &back,
+		textures = {base = &red},
+		material = pbr.material_default(),
+	}
+	holed := Draw {
+		mesh = &front,
+		textures = {base = &hole},
+		material = mask,
+	}
+	whole := Draw {
+		mesh = &front,
+		textures = {base = &green},
+		material = mask,
+	}
+
+	for workers in ([]int{1, 4}) {
+		for deferred in ([]bool{true, false}) {
+			for shading in ([]shade.Shading{.Pbr, .Diffuse}) {
+				alone := render_draws(t, {solid}, workers, deferred, shading)
+				through := render_draws(t, {holed, solid}, workers, deferred, shading)
+				covered := render_draws(t, {whole, solid}, workers, deferred, shading)
+				defer framebuffer.destroy(&alone)
+				defer framebuffer.destroy(&through)
+				defer framebuffer.destroy(&covered)
+				expect_same_frame(t, &alone, &through, "mask hole")
+				testing.expect(
+					t,
+					covered.depth[TRANSPARENCY_CENTER] > alone.depth[TRANSPARENCY_CENTER],
+					"a kept mask pixel writes its depth",
+				)
+			}
 		}
 	}
 }

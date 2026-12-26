@@ -154,7 +154,13 @@ shade_deferred_tile :: proc(
 			}
 			shade.quad_batch_add(
 				&batch,
-				{samples, derivatives, group_pixels[group], quad_x, quad_y},
+				{
+					samples = samples,
+					derivatives = derivatives,
+					visible = group_pixels[group],
+					x = quad_x,
+					y = quad_y,
+				},
 			)
 		}
 	}

@@ -12,6 +12,8 @@ Quad_Target :: struct {
 	color:       []u32,
 	hdr:         []f32,
 	width, x, y: int,
+	depth:       []f32, // set for alpha masks
+	z:           [4]f32,
 }
 
 @(private)
@@ -67,6 +69,9 @@ shade_and_store_quad :: proc(
 		)
 
 		pixel := (target.y + (lane >> 1)) * target.width + target.x + (lane & 1)
+		if target.depth != nil {
+			target.depth[pixel] = target.z[lane]
+		}
 		store_pbr_pixel(target.color, target.hdr, pixel, base.alpha_mode, shaded, surface.alpha)
 	}
 }
@@ -317,7 +322,15 @@ store_pbr_quad_scalar :: proc(
 
 	surfaces, sun_visibility := resolve_quad_materials(&resolve_ctx)
 	shade_and_store_quad(
-		{color = color, hdr = hdr, width = width, x = quad.x, y = quad.y},
+		{
+			color = color,
+			hdr = hdr,
+			width = width,
+			x = quad.x,
+			y = quad.y,
+			depth = quad.depth,
+			z = quad.z,
+		},
 		&resolve_ctx,
 		surfaces,
 		sun_visibility,

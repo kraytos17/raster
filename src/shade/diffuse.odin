@@ -91,6 +91,10 @@ store_diffuse_quads :: proc(
 			}
 
 			pixel := (quad.y + (corner >> 1)) * width + quad.x + (corner & 1)
+			if quad.depth != nil {
+				quad.depth[pixel] = quad.z[corner]
+			}
+
 			blend := material.alpha_mode == .Blend
 			if hdr != nil {
 				shaded := [3]f32{red[lane], green[lane], blue[lane]}

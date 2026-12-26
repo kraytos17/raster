@@ -43,6 +43,7 @@ shade_covered_quad :: proc(
 	user: ^Ctx,
 	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
 	hiz: ^HiZ_Pyramid,
+	write_depth: bool,
 ) {
 	F32x4 :: simd.f32x4
 	// Unbiased barycentrics: l0 = E12 / area, l1 = E20 / area, l2 = 1 - l0 - l1.
@@ -62,13 +63,13 @@ shade_covered_quad :: proc(
 
 			x, y := quad_x + (corner & 1), quad_y + (corner >> 1)
 			stored := &depth[y * viewport_width + x]
-			if z[corner] > stored^ {
+			if z[corner] <= stored^ {
+				visible &= ~(1 << uint(corner))
+			} else if write_depth {
 				stored^ = z[corner]
 				if hiz != nil {
 					depth_hierarchy_update_pixel(hiz, x, y, z[corner])
 				}
-			} else {
-				visible &= ~(1 << uint(corner))
 			}
 		}
 		if visible == 0 {
@@ -111,7 +112,8 @@ shade_covered_quad :: proc(
 
 // Walks every quad overlapping the triangle's box clamped to the viewport
 // and `region`. depth, when non-nil, is a row-major reverse-Z plane of
-// viewport_width. With a nil emit only depth is written.
+// viewport_width. With a nil emit only depth is written. Without write_depth
+// the plane is only tested against.
 rasterize_triangle_quads :: proc(
 	$Ctx: typeid,
 	tri: Screen_Triangle,
@@ -121,6 +123,7 @@ rasterize_triangle_quads :: proc(
 	emit: proc(user: ^Ctx, quad_x, quad_y: int, quad: ^Quad_Barycentrics),
 	region: Raster_Region = FULL_REGION,
 	hiz: ^HiZ_Pyramid = nil,
+	write_depth := true,
 ) {
 	x_begin := max(int(tri.min_x), 0, min(region.min_x, viewport_width))
 	y_begin := max(int(tri.min_y), 0, min(region.min_y, viewport_height))
@@ -164,6 +167,7 @@ rasterize_triangle_quads :: proc(
 					user,
 					emit,
 					hiz,
+					write_depth,
 				)
 			}
 			#unroll for edge in 0 ..< 3 {

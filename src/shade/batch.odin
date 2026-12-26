@@ -33,6 +33,8 @@ Shading_Quad :: struct {
 	derivatives: [2]texture.Quad_Derivatives, // by texture coordinate set
 	visible:     u32,
 	x, y:        int,
+	depth:       []f32, // the depth plane for alpha masks, which write it themselves
+	z:           [4]f32, // depth of each lane, set with `depth`
 }
 
 // Quads of one draw, collected so that two are shaded together. They are stored
@@ -101,6 +103,7 @@ quad_batch_flush :: proc(batch: ^Quad_Batch) {
 Draw_Context :: struct {
 	batch:    Quad_Batch,
 	vertices: ^[3]raster.Clip_Vertex,
+	z_ndc:    ^[3]f32,
 }
 
 @(private = "file")
@@ -112,7 +115,23 @@ draw_quad_emit :: proc(ctx: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Qu
 	if ctx.batch.uses_uv1 {
 		derivatives[1] = texture.quad_derivatives(samples.uv1)
 	}
-	quad_batch_add(&ctx.batch, {samples, derivatives, quad.visible_mask, quad_x, quad_y})
+	shading_quad := Shading_Quad {
+		samples     = samples,
+		derivatives = derivatives,
+		visible     = quad.visible_mask,
+		x           = quad_x,
+		y           = quad_y,
+	}
+	if ctx.batch.shader.material.alpha_mode == .Mask {
+		// The rasterizer's depth expression, so both passes agree bit for bit.
+		F32x4 :: simd.f32x4
+		z := ctx.z_ndc
+		shading_quad.depth = ctx.batch.fb.depth
+		shading_quad.z = simd.to_array(
+			quad.l[0] * F32x4(z[0]) + quad.l[1] * F32x4(z[1]) + quad.l[2] * F32x4(z[2]),
+		)
+	}
+	quad_batch_add(&ctx.batch, shading_quad)
 }
 
 // Rasterizes one prepared triangle into the color and depth planes of `fb`,
@@ -128,6 +147,7 @@ rasterize_prepared :: proc(
 	ctx: Draw_Context = ---
 	quad_batch_init(&ctx.batch, fb, shader, shading)
 	ctx.vertices = &tri.vertices
+	ctx.z_ndc = &tri.setup.z_ndc
 	raster.rasterize_triangle_quads(
 		Draw_Context,
 		tri.setup,
@@ -138,6 +158,9 @@ rasterize_prepared :: proc(
 		draw_quad_emit,
 		region,
 		hiz,
+		// A mask writes the pixels it keeps once their alpha is known, and
+		// blended surfaces hide nothing.
+		shader.material.alpha_mode == .Opaque,
 	)
 	quad_batch_flush(&ctx.batch)
 }

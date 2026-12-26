@@ -107,3 +107,68 @@ test_gltf_frame_environment_lights_metal :: proc(t: ^testing.T) {
 	testing.expect(t, slice.equal(depths[0], depths[1]), "lighting leaves depth alone")
 	testing.expectf(t, sums[1] > sums[0], "environment adds light: %v vs %v", sums[1], sums[0])
 }
+
+// A blended surface in front of a transmissive one composites over it.
+@(test)
+test_gltf_frame_blends_over_transmissive_surfaces :: proc(t: ^testing.T) {
+	submeshes, load_err := gltf.load("assets/models/triangle.gltf")
+	testing.expect_value(t, load_err, asset.Error.None)
+	defer gltf.destroy(&submeshes)
+	front, front_err := gltf.load("assets/models/triangle.gltf")
+	testing.expect_value(t, front_err, asset.Error.None)
+	camera := frame_gltf(&submeshes, f32(64) / f32(48))
+	// The element moves into `submeshes`, which frees it.
+	append(&submeshes, front[0])
+	delete(front)
+
+	behind, behind_ok := gltf.variant_material(&submeshes[0], -1)
+	glass, glass_ok := gltf.variant_material(&submeshes[1], -1)
+	testing.expect(t, behind_ok && glass_ok, "materials present")
+	behind.factors.transmission = 1
+	glass.factors.alpha_mode = .Blend
+	glass.factors.alpha = 0.5
+	glass.factors.unlit = true
+	glass.factors.base_color = {1, 0, 0}
+	glass.has_base_color_texture = false
+	for &position in submeshes[1].mesh.positions {
+		position.z += 0.1
+	}
+
+	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	testing.expect_value(t, white_err, texture.Error.None)
+	defer texture.destroy(&white)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2), "renderer")
+	defer tiled.renderer_destroy(&renderer)
+
+	center :: 48 / 2 * 64 + 64 / 2
+	alone := slice.clone_to_dynamic(submeshes[:1])
+	defer delete(alone)
+	colors: [2]vmath.Vec3
+	scenes := [2]^[dynamic]gltf.Submesh{&alone, &submeshes}
+	for scene, i in scenes {
+		fb, fb_err := framebuffer.init_ex(64, 48, true)
+		testing.expect_value(t, fb_err, framebuffer.Error.None)
+		defer framebuffer.destroy(&fb)
+		frame := Frame {
+			submeshes     = scene,
+			white         = &white,
+			renderer      = &renderer,
+			variant_index = -1,
+		}
+		_, ok := gltf_frame(&fb, frame, camera)
+		testing.expect(t, ok, "frame renders")
+		testing.expect(t, fb.depth[center] != 0, "the triangle covers the centre")
+		colors[i] = {fb.hdr[center * 3], fb.hdr[center * 3 + 1], fb.hdr[center * 3 + 2]}
+	}
+
+	want := vmath.Vec3{0.5, 0, 0} + colors[0] * 0.5
+	difference := colors[1] - want
+	testing.expectf(
+		t,
+		max(abs(difference.x), abs(difference.y), abs(difference.z)) < 1e-3,
+		"blended over transmissive: %v, want %v",
+		colors[1],
+		want,
+	)
+}

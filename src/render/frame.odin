@@ -195,23 +195,22 @@ gltf_frame :: proc(
 			break
 		}
 	}
-	for pass in 0 ..< 2 {
-		for i in 0 ..< len(frame.submeshes^) {
-			sub := &frame.submeshes^[i]
-			active_material, active_ok := gltf.variant_material(sub, frame.variant_index)
-			if !active_ok {
-				continue
-			}
-			if has_transmissive && active_material.factors.transmission > 0 {
-				continue
-			}
 
-			is_blend := active_material.factors.alpha_mode == .Blend
-			if (pass == 1) != is_blend {
-				continue
-			}
-			append(&draws, submesh_draw(frame, sub, active_material))
+	// Blended surfaces must also composite over transmissive ones, so with
+	// those present they wait for a pass of their own.
+	blended := make([dynamic]tiled.Draw, context.temp_allocator)
+	for i in 0 ..< len(frame.submeshes^) {
+		sub := &frame.submeshes^[i]
+		active_material, active_ok := gltf.variant_material(sub, frame.variant_index)
+		if !active_ok {
+			continue
 		}
+		if has_transmissive && active_material.factors.transmission > 0 {
+			continue
+		}
+
+		late := has_transmissive && active_material.factors.alpha_mode == .Blend
+		append(&blended if late else &draws, submesh_draw(frame, sub, active_material))
 	}
 
 	state := &frame.renderer.state
@@ -262,6 +261,9 @@ gltf_frame :: proc(
 		drawn := tiled.draw(fb, draws[:], cam, state, false, .Pbr, false)
 		state.use_deferred_shading = deferred
 		if !drawn {
+			return anim_count, false
+		}
+		if len(blended) > 0 && !tiled.draw(fb, blended[:], cam, state, true, .Pbr, false) {
 			return anim_count, false
 		}
 	}

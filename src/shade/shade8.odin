@@ -432,6 +432,9 @@ store_pbr_quads8 :: proc(
 			}
 
 			pixel := (quad.y + (lane >> 1)) * width + quad.x + (lane & 1)
+			if quad.depth != nil {
+				quad.depth[pixel] = quad.z[lane]
+			}
 			store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded[index], alphas[index])
 		}
 	}
