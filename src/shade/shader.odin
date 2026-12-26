@@ -44,6 +44,7 @@ Shader :: struct {
 	anisotropy_texture:            ^textures.Texture, // nil = factor only (RG axis, B strength)
 	iridescence_texture:           ^textures.Texture, // nil = factor only (R strength)
 	iridescence_thickness_texture: ^textures.Texture, // nil = thickness maximum (G)
+	thickness_texture:             ^textures.Texture, // nil = factor alone (G)
 	transmission_texture:          ^textures.Texture, // nil = opaque transmission
 	transmission_factor_texture:   ^textures.Texture, // nil = factor only (R channel)
 	environment:                   ^environments.Ibl, // nil disables IBL
@@ -248,4 +249,3 @@ turned_derivatives :: #force_no_inline proc(
 	}
 	return {duv_dx = turn(d.duv_dx, scale, c, s), duv_dy = turn(d.duv_dy, scale, c, s)}
 }
-

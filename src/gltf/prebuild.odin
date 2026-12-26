@@ -47,6 +47,7 @@ TEXTURE_SLOTS := [?]Texture_Slot {
 	{"KHR_materials_iridescence", "iridescenceTexture", .Encoded_Bytes},
 	{"KHR_materials_iridescence", "iridescenceThicknessTexture", .Encoded_Bytes},
 	{"KHR_materials_transmission", "transmissionTexture", .Encoded_Bytes},
+	{"KHR_materials_volume", "thicknessTexture", .Encoded_Bytes},
 }
 
 // The object holding a slot of `material`, if the material has it.

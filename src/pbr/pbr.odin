@@ -56,6 +56,10 @@ Material :: struct {
 	iridescence_thickness_texcoord:  int,
 	iridescence_thickness_transform: Uv_Transform,
 	transmission:                    f32,
+	// Of a volume, along the view ray through it, in scene units; 0 is a thin wall.
+	thickness:                       f32,
+	thickness_texcoord:              int,
+	thickness_transform:             Uv_Transform,
 	attenuation_color:               vmath.Vec3,
 	attenuation_distance:            f32,
 	transmission_texcoord:           int,
@@ -100,6 +104,7 @@ uses_texcoord1 :: proc(material: Material) -> bool {
 		material.anisotropy_texcoord,
 		material.iridescence_texcoord,
 		material.iridescence_thickness_texcoord,
+		material.thickness_texcoord,
 		material.transmission_texcoord,
 	}
 	return slice.contains(coords[:], 1)
@@ -495,6 +500,7 @@ evaluate_brdf :: proc(
 	material: Material,
 	normal, view, light: vmath.Vec3,
 	tangent: vmath.Vec4 = {},
+	diffuse_weight: f32 = 1, // below 1 where light passes through instead
 ) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	no_v := vmath.saturate(vmath.dot(normal, view))
@@ -522,6 +528,7 @@ evaluate_brdf :: proc(
 		dielectric_f0(material),
 	)
 
+	parameters.diffuse_color *= diffuse_weight
 	distribution := ggx_distribution(no_h, parameters.alpha)
 	visibility := smith_ggx_correlated_visibility(no_v, no_l, parameters.alpha)
 	strength := vmath.saturate(material.anisotropy)
@@ -639,13 +646,14 @@ evaluate_direct :: proc(
 	sun_radiance: vmath.Vec3 = {1, 1, 1},
 	visibility: f32 = 1,
 	tangent: vmath.Vec4 = {},
+	diffuse_weight: f32 = 1,
 ) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	if no_l <= 0 || vmath.saturate(visibility) <= 0 {
 		return {}
 	}
 
-	brdf := evaluate_brdf(material, normal, view, light, tangent)
+	brdf := evaluate_brdf(material, normal, view, light, tangent, diffuse_weight)
 	scale := no_l * vmath.saturate(visibility)
 	return {
 		brdf.x * sun_radiance.x * scale,
@@ -780,6 +788,9 @@ resolve_textured_material :: proc(
 			factors.iridescence_thickness_transform,
 		),
 		transmission = vmath.saturate(factors.transmission),
+		thickness = max(factors.thickness, 0),
+		thickness_texcoord = factors.thickness_texcoord,
+		thickness_transform = resolve_uv_transform(factors.thickness_transform),
 		attenuation_color = {
 			vmath.saturate(factors.attenuation_color.x),
 			vmath.saturate(factors.attenuation_color.y),

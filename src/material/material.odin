@@ -33,6 +33,7 @@ Loaded :: struct {
 	transmission_texture:              texture.Texture,
 	iridescence_texture:               texture.Texture,
 	iridescence_thickness_texture:     texture.Texture,
+	thickness_texture:                 texture.Texture,
 	environment:                       environments.Ibl,
 	has_base_color_texture:            bool,
 	has_metallic_roughness_texture:    bool,
@@ -49,6 +50,7 @@ Loaded :: struct {
 	has_transmission_texture:          bool,
 	has_iridescence_texture:           bool,
 	has_iridescence_thickness_texture: bool,
+	has_thickness_texture:             bool,
 	has_environment:                   bool,
 }
 
@@ -94,6 +96,9 @@ destroy :: proc(material: ^Loaded) {
 	}
 	if material.has_iridescence_thickness_texture {
 		texture.destroy(&material.iridescence_thickness_texture)
+	}
+	if material.has_thickness_texture {
+		texture.destroy(&material.thickness_texture)
 	}
 	if material.has_transmission_texture {
 		texture.destroy(&material.transmission_texture)

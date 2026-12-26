@@ -18,6 +18,7 @@ Slot :: enum {
 	Iridescence,
 	Iridescence_Thickness,
 	Transmission,
+	Thickness,
 }
 
 @(private = "file")
@@ -51,6 +52,9 @@ slots :: proc(m: ^mats.Loaded) -> (set: bit_set[Slot]) {
 	}
 	if m.has_transmission_texture {
 		set += {.Transmission}
+	}
+	if m.has_thickness_texture {
+		set += {.Thickness}
 	}
 	return
 }
@@ -133,13 +137,15 @@ test_material_extensions :: proc(t: ^testing.T) {
 			`"KHR_materials_transmission","KHR_materials_volume"`,
 			`"KHR_materials_transmission":{"transmissionFactor":0.8,` +
 			`"transmissionTexture":{"index":0}},"KHR_materials_volume":` +
-			`{"attenuationColor":[0.5,0.25,0.125],"attenuationDistance":0.5}`,
+			`{"attenuationColor":[0.5,0.25,0.125],"attenuationDistance":0.5,` +
+			`"thicknessFactor":0.75,"thicknessTexture":{"index":0}}`,
 			"",
-			{.Transmission},
+			{.Transmission, .Thickness},
 			proc(f: ^pbr.Material) {
 				f.transmission = 0.8
 				f.attenuation_color = {0.5, 0.25, 0.125}
 				f.attenuation_distance = 0.5
+				f.thickness = 0.75
 			},
 		},
 		{
@@ -194,6 +200,7 @@ test_rejects_out_of_range_extension_values :: proc(t: ^testing.T) {
 	cases := []string {
 		`"KHR_materials_ior":{"ior":0.5}`,
 		`"KHR_materials_volume":{"attenuationDistance":0}`,
+		`"KHR_materials_volume":{"thicknessFactor":-1}`,
 		`"KHR_materials_iridescence":{"iridescenceFactor":1,"iridescenceIor":0.5}`,
 	}
 	for c in cases {
@@ -453,4 +460,30 @@ test_material_variants :: proc(t: ^testing.T) {
 	expect_rejected(t, variants("0"), .MalformedGltf, "one variant mapped twice")
 	expect_rejected(t, variants(""), .MalformedGltf, "a mapping without variants")
 	expect_rejected(t, variants("2"), .MalformedGltf, "a variant that does not exist")
+}
+
+// Thickness is measured in mesh units, so it grows with the node that places the
+// mesh: each size gets its own submesh, and turning one does not.
+@(test)
+test_volume_thickness_follows_the_node_scale :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	glb := scene_glb(
+		&f,
+		`{"mesh":0,"scale":[2,2,2]},{"mesh":0,"scale":[2,2,2],"rotation":[0,0.6,0,0.8]},` +
+		`{"mesh":0,"scale":[3,3,3]}`,
+		cat(`{"primitives":[{`, ATTRIBUTES, `,"material":0}]}`),
+		`,"materials":[{"extensions":{"KHR_materials_volume":{"thicknessFactor":0.5}}}]`,
+		"0,1,2",
+	)
+	submeshes, err := parse(glb, ".")
+	defer destroy(&submeshes)
+	testing.expect_value(t, err, nil)
+	if !testing.expect_value(t, len(submeshes), 2) {
+		return
+	}
+	for want, i in ([]f32{1, 1.5}) {
+		got := submeshes[i].material.factors.thickness
+		testing.expectf(t, abs(got - want) < 0.001, "submesh %d: thickness %v", i, got)
+	}
+	testing.expect_value(t, len(submeshes[0].mesh.positions), 6)
 }

@@ -464,10 +464,6 @@ EXT_meshopt_compression        EXT_texture_webp
 KHR_draco_mesh_compression     KHR_texture_basisu
 ```
 
-`KHR_materials_volume` is partial: the attenuation colour and distance are
-applied, but not the volume's thickness, so deeply tinted glass or amber comes
-out too clear or too dense.
-
 Loading is all or nothing: a malformed or unsupported file yields a typed error,
 never a partial model. [`docs/sample-models.md`](docs/sample-models.md) lists
 the sample models and what to look for in each.
@@ -786,8 +782,10 @@ These keep the output reproducible. Changes are expected to follow them.
 - **Shadows** come from the sun only. Transmissive surfaces cast solid shadows,
   and blended ones have no partial-strength shadows.
 - **Cameras** in files must be perspective.
-- **Volume.** Thickness is ignored, so attenuation in `KHR_materials_volume` is
-  approximate.
+- **Volume.** Refraction and absorption use the authored thickness along the
+  ray, sampled from the frame on screen: what lies outside the view, or behind
+  another transmissive surface, is not seen through the glass. Animated node
+  scale does not change the thickness.
 - **Compression.** Draco triangle strips are rejected, and textures are held
   uncompressed in memory, so KTX2 saves file size only.
 - **Scope.** This is a viewer and renderer, not an engine: there is no scene

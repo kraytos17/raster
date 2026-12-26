@@ -1,6 +1,7 @@
 package gltf
 
 import "base:runtime"
+import "core:encoding/json"
 import "src:asset"
 import materials "src:material"
 import meshes "src:mesh"
@@ -13,6 +14,9 @@ Bucket_Key :: struct {
 	topology: meshes.Topology,
 	// Lines or points without normals.
 	unlit:    bool,
+	// Of the nodes that place it, where a material measures a volume in mesh
+	// units; 0 where none does.
+	scale:    f32,
 }
 
 // Records grouped into submeshes: entry i of `subs`, `keys` and `variant_sigs`
@@ -160,6 +164,36 @@ append_record :: proc(
 	}
 }
 
+// Whether any of the materials a primitive can be drawn with is a volume.
+@(private = "file")
+has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
+	volume :: proc(materials: json.Array, index: int) -> bool {
+		entry, entry_err := object_at(materials, index)
+		if entry_err != .None {
+			return false
+		}
+
+		value := field(entry, "extensions") or_return
+		extensions := as_object(value) or_return
+		_, found := field(extensions, "KHR_materials_volume")
+		return found
+	}
+
+	materials, err := array_field(doc.root, "materials")
+	if err != .None {
+		return false
+	}
+	if volume(materials, material) {
+		return true
+	}
+	for index in variants {
+		if volume(materials, index) {
+			return true
+		}
+	}
+	return false
+}
+
 @(private)
 bucket_records :: proc(
 	state: ^Build_State,
@@ -194,6 +228,11 @@ bucket_records :: proc(
 			material = record.material_index,
 			topology = record.topology,
 			unlit    = record.topology != .Triangles && !record.has_normals,
+		}
+		if has_volume(doc, record.material_index, record.variant_materials) {
+			// Rotations leave rounding noise in the scale, which must not keep
+			// instances of one size apart.
+			key.scale = transmute(f32)(transmute(u32)record.node_scale & 0xFFFF_F000)
 		}
 
 		bucket := -1
@@ -273,6 +312,7 @@ decode_submesh_materials :: proc(
 ) -> asset.Error {
 	sub.material = decode_material(doc, key.material) or_return
 	sub.material.factors.unlit ||= key.unlit
+	sub.material.factors.thickness *= key.scale
 	for v in 0 ..< len(sub.variant_present) {
 		if variant_sig[v] < 0 {
 			continue
@@ -280,6 +320,7 @@ decode_submesh_materials :: proc(
 
 		sub.variant_materials[v] = decode_material(doc, variant_sig[v]) or_return
 		sub.variant_materials[v].factors.unlit ||= key.unlit
+		sub.variant_materials[v].factors.thickness *= key.scale
 		sub.variant_present[v] = true
 	}
 	return .None

@@ -434,6 +434,29 @@ decode_ext_volume :: proc(
 			}
 			material.factors.attenuation_distance = f32(dist_number)
 		}
+
+		thickness, thickness_err := factor_number(vol, "thicknessFactor", 0)
+		if thickness_err != .None || thickness < 0 {
+			materials.destroy(material)
+			return .MalformedGltf
+		}
+
+		material.factors.thickness = f32(thickness)
+		if err := decode_texture_slot(
+			doc,
+			material,
+			vol,
+			"thicknessTexture",
+			.Encoded_Bytes,
+			{
+				&material.thickness_texture,
+				&material.has_thickness_texture,
+				&material.factors.thickness_texcoord,
+				&material.factors.thickness_transform,
+			},
+		); err != .None {
+			return err
+		}
 	}
 	return .None
 }

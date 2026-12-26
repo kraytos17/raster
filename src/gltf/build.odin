@@ -246,6 +246,7 @@ Prim_Record :: struct {
 	has_normals:              bool,
 	has_tangents:             bool,
 	node_index:               int,
+	node_scale:               f32, // of the node's transform; 1 for a skin
 	morph_count:              int,
 	morph_start:              int,
 	morph_weights:            []f32,

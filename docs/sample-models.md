@@ -7,7 +7,7 @@ its SHA-256 and source in `scripts/assets-core.txt` and
 
 ```sh
 just fetch-models      # 7 core models, about 36 MB; `just run` does this too
-just fetch-showcase    # the rest: 49 models and 8 panoramas, about 400 MB more
+just fetch-showcase    # the rest: 51 models and 8 panoramas, about 400 MB more
 ```
 
 A file that already matches its checksum is kept, so an interrupted run resumes.
@@ -91,10 +91,12 @@ Fly into these with `C`.
 
 ### Glass and transmission
 
-Volume thickness is not implemented: see the README limitations.
+Refraction and absorption follow each material's thickness.
 
 | Model | What to look at | Triangles | Licence |
 |---|---|---|---|
+| DragonAttenuation | Amber dragon: absorption by thickness over a checked cloth; `V` switches to a surface tint | 134,995 | CC0, Adobe; Stanford scan terms, Morgan McGuire's Computer Graphics Archive; Stanford scan terms, Stanford University Computer Graphics Laboratory |
+| MosquitoInAmber | Cloudy amber with an insect inside | 14,349 | CC BY 4.0, Loic Norgeot; CC BY 4.0, Sketchfab |
 | GlassVaseFlowers | Flowers seen through glass vases | 14,036 | CC0, Eric Chadwick; CC0, Rico Cilliers |
 | GlassHurricaneCandleHolder | Glass holder with a printed label | 4,126 | CC BY 4.0, Eric Chadwick |
 | GlassBrokenWindow | Shattered pane | 987 | CC BY 4.0, Eric Chadwick |

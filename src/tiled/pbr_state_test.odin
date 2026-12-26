@@ -52,6 +52,7 @@ test_pbr_draw_state_rejects_unusable_textures :: proc(t: ^testing.T) {
 		{"anisotropy", &textures.anisotropy, false},
 		{"iridescence", &textures.iridescence, false},
 		{"iridescence_thickness", &textures.iridescence_thickness, false},
+		{"thickness", &textures.thickness, false},
 		{"transmission", &textures.transmission, false},
 		{"transmission_factor", &textures.transmission_factor, false},
 	}

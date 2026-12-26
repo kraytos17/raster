@@ -128,6 +128,9 @@ shade_pbr :: proc(
 
 	n := vmath.normalize(normal)
 	view := vmath.normalize(shader.eye_position - position)
+	// Light that passes through a surface is not scattered back by it.
+	transmits := resolved.transmission > 0 && shader.transmission_texture != nil
+	diffuse_weight := 1 - vmath.saturate(resolved.transmission) if transmits else 1
 	sun_radiance := shader.sun_radiance
 	direct := pbr.evaluate_direct(
 		resolved,
@@ -137,6 +140,7 @@ shade_pbr :: proc(
 		sun_radiance,
 		visibility,
 		tangent,
+		diffuse_weight,
 	)
 	for li in 0 ..< shader.punctual_count {
 		pl := shader.punctual[li]
@@ -150,6 +154,7 @@ shade_pbr :: proc(
 				pl.radiance,
 				1,
 				tangent,
+				diffuse_weight,
 			)
 		case .Point:
 			to_light := pl.position - position
@@ -164,6 +169,7 @@ shade_pbr :: proc(
 					pl.radiance * att,
 					1,
 					tangent,
+					diffuse_weight,
 				)
 			}
 		case .Spot:
@@ -186,6 +192,7 @@ shade_pbr :: proc(
 						pl.radiance * att,
 						1,
 						tangent,
+						diffuse_weight,
 					)
 				}
 			}
@@ -257,8 +264,11 @@ shade_pbr :: proc(
 			refr = eta * incident + n * (eta * cos_theta - math.sqrt(k))
 		}
 
-		view_dist := vmath.length(shader.eye_position - position)
-		probe_dist := view_dist * 0.02
+		// Through a volume the ray runs its thickness. A thin wall absorbs
+		// nothing, and shifts what is behind it only slightly.
+		volume := resolved.thickness > 0
+		probe_dist :=
+			resolved.thickness if volume else vmath.length(shader.eye_position - position) * 0.02
 		if probe_dist > 0 {
 			probe := position + refr * probe_dist
 			clip := vmath.mul_mat_vec(shader.model_view_projection, {probe.x, probe.y, probe.z, 1})
@@ -269,7 +279,7 @@ shade_pbr :: proc(
 				lod_t := rough * rough * f32(len(tt.levels) - 1)
 				sampled := texture.sample_trilinear_linear(tt, suv.x, suv.y, lod_t)
 				att := vmath.Vec3{1, 1, 1}
-				if resolved.attenuation_distance > 0 {
+				if volume && resolved.attenuation_distance > 0 {
 					att_c := resolved.attenuation_color
 					if att_c.x == 0 && att_c.y == 0 && att_c.z == 0 {
 						att_c = {1, 1, 1}

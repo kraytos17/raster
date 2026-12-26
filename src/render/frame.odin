@@ -62,6 +62,9 @@ bind_submesh_textures :: proc(
 	if material.has_iridescence_thickness_texture {
 		textures.iridescence_thickness = &material.iridescence_thickness_texture
 	}
+	if material.has_thickness_texture {
+		textures.thickness = &material.thickness_texture
+	}
 	if material.has_transmission_texture {
 		textures.transmission_factor = &material.transmission_texture
 	}

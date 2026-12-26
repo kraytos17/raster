@@ -44,6 +44,7 @@ Pbr_Scene_Textures :: struct {
 	anisotropy:            ^texture.Texture,
 	iridescence:           ^texture.Texture,
 	iridescence_thickness: ^texture.Texture,
+	thickness:             ^texture.Texture,
 	transmission:          ^texture.Texture,
 	transmission_factor:   ^texture.Texture,
 	lights:                []gltf.Light,
@@ -160,6 +161,11 @@ pbr_draw_state :: proc(
 				   textures.iridescence_thickness.color_space != .Encoded_Bytes) {
 			return {}, false
 		}
+		if textures.thickness != nil &&
+		   (len(textures.thickness.levels) == 0 ||
+				   textures.thickness.color_space != .Encoded_Bytes) {
+			return {}, false
+		}
 		if textures.transmission != nil &&
 		   (len(textures.transmission.levels) == 0 ||
 				   textures.transmission.color_space != .Encoded_Bytes) {
@@ -262,6 +268,7 @@ pbr_draw_state :: proc(
 		anisotropy_texture            = textures.anisotropy,
 		iridescence_texture           = textures.iridescence,
 		iridescence_thickness_texture = textures.iridescence_thickness,
+		thickness_texture             = textures.thickness,
 		transmission_texture          = textures.transmission,
 		transmission_factor_texture   = textures.transmission_factor,
 		environment                   = textures.environment,

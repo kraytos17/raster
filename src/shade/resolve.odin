@@ -75,6 +75,7 @@ Pbr_Resolve_Ctx :: struct {
 	sampled_irid:          [4]vmath.Vec3,
 	sampled_transmission:  [4]vmath.Vec3,
 	sampled_irid_thick:    [4]vmath.Vec3,
+	sampled_thickness:     [4]vmath.Vec3,
 	sampled_aniso:         [4]vmath.Vec3,
 }
 
@@ -89,7 +90,7 @@ Surface :: struct {
 	base_color, emissive, specular_color, sheen_color:          vmath.Vec3,
 	metallic, roughness, alpha, clearcoat, clearcoat_roughness: f32,
 	specular_factor, sheen_roughness, iridescence:              f32,
-	transmission, iridescence_thickness, anisotropy:            f32,
+	transmission, iridescence_thickness, anisotropy, thickness: f32,
 	anisotropy_direction:                                       vmath.Vec2,
 }
 
@@ -108,6 +109,7 @@ apply_surface :: proc(material: ^pbr.Material, surface: ^Surface) {
 	material.sheen_roughness_factor = surface.sheen_roughness
 	material.iridescence = surface.iridescence
 	material.transmission = surface.transmission
+	material.thickness = surface.thickness
 	material.iridescence_thickness = surface.iridescence_thickness
 	material.anisotropy = surface.anisotropy
 	material.anisotropy_direction = surface.anisotropy_direction
@@ -158,6 +160,7 @@ resolve_quad_materials :: proc(
 			),
 			iridescence           = base.iridescence,
 			transmission          = base.transmission,
+			thickness             = base.thickness,
 			iridescence_thickness = base.iridescence_thickness,
 			anisotropy            = base.anisotropy,
 			anisotropy_direction  = base.anisotropy_direction,
@@ -169,6 +172,9 @@ resolve_quad_materials :: proc(
 			surface.transmission = vmath.saturate(
 				surface.transmission * ctx.sampled_transmission[lane].x,
 			)
+		}
+		if shader.thickness_texture != nil {
+			surface.thickness = base.thickness * ctx.sampled_thickness[lane].y
 		}
 		if shader.iridescence_thickness_texture != nil {
 			surface.iridescence_thickness = vmath.lerp(

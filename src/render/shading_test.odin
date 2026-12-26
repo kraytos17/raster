@@ -231,6 +231,54 @@ test_transmission_shows_the_background_copy :: proc(t: ^testing.T) {
 	testing.expectf(t, red(pixel) > 2 * green(pixel), "red background not seen: %08x", pixel)
 }
 
+// What light passes through, the surface does not also scatter back: in front of
+// black, glass keeps only its reflections.
+@(test)
+test_transmissive_surfaces_scatter_no_diffuse_light :: proc(t: ^testing.T) {
+	mesh := load_sphere(t)
+	defer meshes.destroy(&mesh)
+	base := make_solid_texture(t, 0xFFFFFFFF)
+	defer texture.destroy(&base)
+	background := make_solid_texture(t, 0xFF000000, .Encoded_Bytes)
+	defer texture.destroy(&background)
+	glass := white_material(0.8)
+	glass.transmission = 1
+
+	opaque := render_pbr(t, &mesh, {base = &base}, white_material(0.8))
+	defer framebuffer.destroy(&opaque)
+	seen := render_pbr(t, &mesh, {base = &base, transmission = &background}, glass)
+	defer framebuffer.destroy(&seen)
+	lit, through := int(red(center_pixel(opaque))), int(red(center_pixel(seen)))
+	testing.expectf(t, through * 3 < lit, "glass %d, opaque %d", through, lit)
+}
+
+// A volume absorbs along its thickness: the deeper, the more of the attenuation
+// colour. A thin wall absorbs nothing.
+@(test)
+test_thicker_volumes_tint_what_is_behind_them :: proc(t: ^testing.T) {
+	mesh := load_sphere(t)
+	defer meshes.destroy(&mesh)
+	base := make_solid_texture(t, 0xFFFFFFFF)
+	defer texture.destroy(&base)
+	background := make_solid_texture(t, 0xFFFFFFFF, .Encoded_Bytes)
+	defer texture.destroy(&background)
+	glass := white_material(0.25)
+	glass.transmission = 1
+	glass.attenuation_color = {1, 0.25, 0.25}
+	glass.attenuation_distance = 0.5
+
+	greens: [3]int
+	reds: [3]int
+	for thickness, i in ([]f32{0, 0.25, 2}) {
+		glass.thickness = thickness
+		fb := render_pbr(t, &mesh, {base = &base, transmission = &background}, glass)
+		defer framebuffer.destroy(&fb)
+		reds[i], greens[i] = int(red(center_pixel(fb))), int(green(center_pixel(fb)))
+	}
+	testing.expectf(t, abs(reds[0] - greens[0]) <= 1, "thin wall is tinted: %v %v", reds, greens)
+	testing.expectf(t, greens[1] < greens[0] && greens[2] < greens[1], "greens %v", greens)
+}
+
 @(test)
 test_emissive_factor_adds_only_its_colour :: proc(t: ^testing.T) {
 	mesh := make_test_triangle({0, 0, 1})

@@ -274,6 +274,13 @@ store_pbr_quad_scalar :: proc(
 		&shader.material.iridescence_thickness_transform,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
 	)
+	sampled_thickness := sample_slot_quad(
+		&textures,
+		shader.thickness_texture,
+		shader.material.thickness_texcoord,
+		&shader.material.thickness_transform,
+		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+	)
 	sampled_aniso := sample_slot_quad(
 		&textures,
 		shader.anisotropy_texture,
@@ -317,6 +324,7 @@ store_pbr_quad_scalar :: proc(
 		sampled_irid          = sampled_irid,
 		sampled_transmission  = sampled_transmission,
 		sampled_irid_thick    = sampled_irid_thick,
+		sampled_thickness     = sampled_thickness,
 		sampled_aniso         = sampled_aniso,
 	}
 

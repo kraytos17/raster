@@ -1,6 +1,7 @@
 package gltf
 
 import "core:encoding/json"
+import "core:math"
 import "src:asset"
 import "src:mesh"
 import "src:vmath"
@@ -723,6 +724,7 @@ append_primitive :: proc(
 			material_index = material_index,
 			skin_index = skin_index,
 			skinned = skin_mats != nil,
+			node_scale = 1 if skin_mats != nil else math.pow(abs(determinant), 1.0 / 3),
 			has_normals = attrs.has_normals,
 			has_tangents = attrs.has_tangents,
 			node_index = node_index,

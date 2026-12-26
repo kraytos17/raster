@@ -352,6 +352,7 @@ test_submesh_textures_bind_to_their_own_slots :: proc(t: ^testing.T) {
 	material.has_iridescence_texture = true
 	material.has_iridescence_thickness_texture = true
 	material.has_transmission_texture = true
+	material.has_thickness_texture = true
 	material.has_environment = true
 	textures = {}
 	bind_submesh_textures(&material, &textures, &white, nil)
@@ -370,6 +371,7 @@ test_submesh_textures_bind_to_their_own_slots :: proc(t: ^testing.T) {
 		{textures.anisotropy, &material.anisotropy_texture},
 		{textures.iridescence, &material.iridescence_texture},
 		{textures.iridescence_thickness, &material.iridescence_thickness_texture},
+		{textures.thickness, &material.thickness_texture},
 		// The material's map scales its transmission factor; the copy of the
 		// frame is bound by gltf_frame.
 		{textures.transmission_factor, &material.transmission_texture},
