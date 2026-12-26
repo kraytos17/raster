@@ -31,7 +31,10 @@ for file in "${staged_odin[@]}"; do
 done
 
 for pkg in "${!packages[@]}"; do
-    if ! "$odin_bin" check "$pkg" -collection:src=src; then
+    # Library packages have no entry point to check for.
+    entry=()
+    grep -qs '^main :: proc' "$pkg"/*.odin || entry=(-no-entry-point)
+    if ! "$odin_bin" check "$pkg" -collection:src=src "${entry[@]}"; then
         echo "pre-commit: odin check failed for $pkg" >&2
         exit 1
     fi
