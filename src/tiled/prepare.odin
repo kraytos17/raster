@@ -8,15 +8,32 @@ import "src:raster"
 import "src:shade"
 import "src:vmath"
 
-// Sizes per-worker scratch for a triangle total. Reserve keeps capacity, so
-// repeat frames with the same sizes allocate nothing.
+// Sizes the scratch of `share_count` shares for a triangle total. Neither the
+// lists nor their capacity ever shrink, so repeat frames allocate nothing.
 @(private)
-reserve_prepared :: proc(prepared: ^[dynamic][dynamic]$T, worker_count, triangle_count: int) {
-	resize(prepared, worker_count)
-	for &chunk in prepared {
-		clear(&chunk)
-		reserve(&chunk, triangle_count / worker_count + 64)
+reserve_prepared :: proc(prepared: ^[dynamic][dynamic]$T, share_count, triangle_count: int) {
+	if len(prepared) < share_count {
+		resize(prepared, share_count)
 	}
+	for &chunk in prepared[:share_count] {
+		clear(&chunk)
+		reserve(&chunk, min(triangle_count / share_count + 64, RESERVED_TRIANGLES))
+	}
+}
+
+// Most of a dense model is dropped early: longer lists grow when needed.
+@(private = "file")
+RESERVED_TRIANGLES :: 16384
+
+// How many shares to prepare a triangle total in. Triangles in view are unevenly
+// spread over a dense scene, so it is cut finer than one share per worker; each
+// share costs a pass over the tiles, which few triangles would not repay.
+@(private)
+prepare_shares :: proc(worker_count, triangle_count, tile_count: int) -> int {
+	if worker_count > 1 && triangle_count > 16 * tile_count {
+		return 4 * worker_count
+	}
+	return worker_count
 }
 
 // Appends the draw's visible triangle runs and returns their triangle total.
@@ -54,20 +71,20 @@ append_work_ranges :: proc(
 }
 
 Tiled_Prepare_Ctx :: struct {
-	vertex_fn:    meshprep.Vertex_Fn,
-	ranges:       []Work_Range,
-	total:        int, // triangles across all ranges
-	width:        int,
-	height:       int,
-	worker_count: int,
-	out:          ^[dynamic][dynamic]shade.Prepared_Triangle,
-	failed:       ^int, // atomic flag
-	diagnostics:  ^[dynamic]shade.Stats_Local,
+	vertex_fn:   meshprep.Vertex_Fn,
+	ranges:      []Work_Range,
+	total:       int, // triangles across all ranges
+	width:       int,
+	height:      int,
+	share_count: int,
+	out:         ^[dynamic][dynamic]shade.Prepared_Triangle,
+	failed:      ^int, // atomic flag
+	diagnostics: ^[dynamic]shade.Stats_Local,
 }
 
 // Erased-storage boundary (like Tile_Fn): ctx storage is rebuilt per
 // render call, so the cast below is the only type erasure left on this path.
-tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
+tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, share: int) {
 	floor_fn := cast(proc(
 		user: ^shade.Shader,
 		position: vmath.Vec3,
@@ -75,22 +92,22 @@ tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, worker: int) {
 		normal: vmath.Vec3,
 		tangent: vmath.Vec4,
 	) -> raster.Clip_Vertex)ctx.vertex_fn
-	tiled_prepare_worker_impl(shade.Shader, floor_fn, ctx, worker)
+	tiled_prepare_worker_impl(shade.Shader, floor_fn, ctx, share)
 }
 
 Tiled_Depth_Prepare_Ctx :: struct {
-	ranges:       []Work_Range,
-	total:        int, // triangles across all ranges
-	mvp:          vmath.Mat4,
-	size:         int, // of the square map
-	worker_count: int,
-	out:          ^[dynamic][dynamic]shade.Shadow_Triangle,
-	failed:       ^int, // atomic flag
+	ranges:      []Work_Range,
+	total:       int, // triangles across all ranges
+	mvp:         vmath.Mat4,
+	size:        int, // of the square map
+	share_count: int,
+	out:         ^[dynamic][dynamic]shade.Shadow_Triangle,
+	failed:      ^int, // atomic flag
 }
 
 @(private)
-tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, worker: int) {
-	begin, end := executor.partition_range(c.total, c.worker_count, worker)
+tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, share: int) {
+	begin, end := executor.partition_range(c.total, c.share_count, share)
 	offset := 0
 	for range in c.ranges {
 		if offset >= end {
@@ -107,7 +124,7 @@ tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, worker: int) {
 				c.size,
 				first,
 				first + high - low,
-				&c.out[worker],
+				&c.out[share],
 				range.double_sided,
 			) {
 				sync.atomic_store(c.failed, 1)
@@ -118,8 +135,8 @@ tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, worker: int) {
 	}
 }
 
-// Prepares this worker's share of the range list, in list order, so the
-// concatenated worker output stays in (draw, triangle) order.
+// Prepares one share of the range list, in list order, so the
+// concatenated output stays in (draw, triangle) order.
 @(private = "file")
 tiled_prepare_worker_impl :: proc(
 	$Ctx: typeid,
@@ -131,14 +148,14 @@ tiled_prepare_worker_impl :: proc(
 		tangent: vmath.Vec4,
 	) -> raster.Clip_Vertex,
 	c: ^Tiled_Prepare_Ctx,
-	worker: int,
+	share: int,
 ) {
-	begin, end := executor.partition_range(c.total, c.worker_count, worker)
-	prepared := &c.out[worker]
+	begin, end := executor.partition_range(c.total, c.share_count, share)
+	prepared := &c.out[share]
 	scratch: shade.Stats_Local
 	local := &scratch
 	if c.diagnostics != nil {
-		local = &c.diagnostics[worker]
+		local = &c.diagnostics[share]
 	}
 
 	offset := 0

@@ -74,7 +74,7 @@ run :: proc(
 	// see: never below 70 percent of each side. Only through shared memory: an
 	// image sent as PNG needs every size it can drop.
 	if output.use_shm {
-		scaler.coarsest = 2
+		scaler.coarsest = resolution.SHARP_LEVEL
 	}
 
 	drawn_size: [2]int

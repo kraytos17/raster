@@ -270,7 +270,7 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 			d.looked = true
 			d.input_ns = d.now_ns
 		} else if .LEFT in motion.state {
-			orbit_drag(&d.orbit, -motion.xrel * DRAG_SPEED, -motion.yrel * DRAG_SPEED)
+			orbit_drag(&d.orbit, motion.xrel * DRAG_SPEED, motion.yrel * DRAG_SPEED)
 			d.input_ns = d.now_ns
 		} else if .RIGHT in motion.state || .MIDDLE in motion.state {
 			// Motion is in logical units, not framebuffer pixels.

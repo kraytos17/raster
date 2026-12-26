@@ -31,10 +31,10 @@ TURNTABLE_RATE :: 0.28 // radians per second
 @(private = "file")
 TURNTABLE_EASE_NS :: 1_500_000_000
 
-// Nobody is steering the turntable, and it is slow: it trades frame rate for a
-// picture as sharp as the resting one.
+// The frame rate the render size is lowered for. Any scaling visibly softens the
+// picture, so a moving view gives up frame rate first.
 @(private = "file")
-TURNTABLE_FPS :: 30
+MOVING_FPS :: 30
 
 // How long the refined picture takes to give way once the turntable moves.
 @(private = "file")
@@ -94,7 +94,6 @@ State :: struct {
 	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
 	drawn_ns:        u64, // when the last moving frame was drawn, 0 = none just was
-	turn_scaler:     resolution.Scaler, // the render size while it turns
 	fonts:           Fonts,
 	tiles:           ^tiled.Renderer,
 	options:         cli.Options,
@@ -338,8 +337,7 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
 	d.toast_length = 0
 	// The new model starts at full size, and fades in once it is drawn.
-	d.scaler.level, d.scaler.sample_count = 0, 0
-	d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
+	resolution.reset(&d.scaler)
 	d.loaded_ns = 0
 	d.fresh = true
 	// The variant argument names a variant of the first model only.
@@ -410,9 +408,12 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if err := framebuffer.accumulator_fit(&d.refine, d.fb.width, d.fb.height); err != .None {
 		return {"refining failed", err}
 	}
-	// These are full size frames, so they tell what size the turntable can keep.
-	if d.refine.count == 0 {
-		d.turn_scaler.level, d.turn_scaler.sample_count = 0, 0
+
+	// These are full size frames, so enough of them tell what size the next
+	// movement can keep.
+	measured := target >= resolution.WINDOW && d.refine.count < resolution.WINDOW
+	if measured && d.refine.count == 0 {
+		d.scaler.level, d.scaler.sample_count = 0, 0
 	}
 
 	start := sdl3.GetTicksNS()
@@ -428,8 +429,8 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if failure.what != "" {
 		return failure
 	}
-	if d.refine.count < resolution.WINDOW {
-		resolution.record(&d.turn_scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+	if measured {
+		resolution.record(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
 	}
 
 	tiled.accumulate(&d.refine, frame.color, d.tiles)
@@ -493,9 +494,8 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	}
 
 	turning := d.turning_ns != 0 && !animating
-	scaler := &d.turn_scaler if turning else &d.scaler
 	// The debug views are cheap enough to draw at full size all the time.
-	width, height := resolution.extent(scaler, d.fb.width, d.fb.height, resting || !shaded)
+	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, resting || !shaded)
 	// Only behind a load: it takes several times an ordinary frame.
 	supersample :=
 		d.fresh &&
@@ -526,7 +526,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	d.frame_ms = f32(f64(now - start) * 1e-6)
 	if !resting {
 		if shaded {
-			resolution.record(scaler, f64(d.frame_ms))
+			resolution.record(&d.scaler, f64(d.frame_ms))
 		}
 		// The graph shows the rate on screen, waiting for the display included,
 		// not just what drawing costs.
@@ -740,9 +740,8 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	d.fb = fb
-	// Sized for the display's rate: slower frames come out at uneven intervals.
-	d.scaler = resolution.init(resolution.MAX_FPS, !options.fixed_size)
-	d.turn_scaler = resolution.init(TURNTABLE_FPS, !options.fixed_size)
+	d.scaler = resolution.init(MOVING_FPS, !options.fixed_size)
+	d.scaler.coarsest = resolution.SHARP_LEVEL
 	d.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {
 		return false

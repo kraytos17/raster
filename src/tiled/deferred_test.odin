@@ -112,13 +112,25 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 	deferred, deferred_err := framebuffer.init(WIDTH, HEIGHT)
 	testing.expect_value(t, deferred_err, framebuffer.Error.None)
 	defer framebuffer.destroy(&deferred)
+	shaders: [40]shade.Shader
 	most_in_quad := 0
 	for round in 0 ..< 40 {
 		shading: shade.Shading = .Pbr if round % 2 == 0 else .Diffuse
 		// The scalar PBR path as well.
 		shader.material.anisotropy = 0.5 if round % 4 == 0 else 0
+		for &other, i in shaders {
+			other = shader
+			other.sun_scale = f32(i + 1) / len(shaders)
+			other.ambient = 1 - other.sun_scale
+		}
 		triangles := random_triangles(400, WIDTH, HEIGHT, second_set)
 		defer delete(triangles)
+		// Some rounds have more draws than the buffer holds, so that it also has to
+		// be shaded midway.
+		draws := len(shaders) if round % 3 == 0 else 5
+		for &tri, i in triangles {
+			tri.draw = u32(i * draws / len(triangles))
+		}
 		for fb in ([]^framebuffer.Framebuffer{&forward, &deferred}) {
 			slice.fill(fb.color, 0)
 			slice.fill(fb.depth, 0)
@@ -133,7 +145,10 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 				}
 				buffer := &deferred_buffer
 				for &tri in triangles {
-					shade.rasterize_prepared(&forward, &shader, &tri, shading, region)
+					shade.rasterize_prepared(&forward, &shaders[tri.draw], &tri, shading, region)
+					if deferred_buffer_full(buffer, tri.draw) {
+						shade_deferred_tile(&deferred, shaders[:], region, buffer, shading)
+					}
 					rasterize_prepared_deferred(&deferred, &tri, region, nil, buffer)
 				}
 				for won in buffer.won {
@@ -143,7 +158,7 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 					}
 					most_in_quad = max(most_in_quad, in_quad)
 				}
-				shade_deferred_tile(&deferred, &shader, region, buffer, shading)
+				shade_deferred_tile(&deferred, shaders[:], region, buffer, shading)
 			}
 		}
 		testing.expect(t, slice.equal(forward.depth, deferred.depth), "same depth")

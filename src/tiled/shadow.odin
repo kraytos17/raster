@@ -123,22 +123,23 @@ shadow_pass :: proc(
 		)
 	}
 
-	worker_count := executor.concurrency(&state.executor)
-	reserve_prepared(&state.thread_shadow_prepared, worker_count, total)
+	tiles := (size + RASTER_TILE_SIZE - 1) / RASTER_TILE_SIZE
+	shares := prepare_shares(executor.concurrency(&state.executor), total, tiles * tiles)
+	reserve_prepared(&state.thread_shadow_prepared, shares, total)
 	failed := 0
 	prepare_ctx := Tiled_Depth_Prepare_Ctx {
-		ranges       = state.work_ranges[:],
-		total        = total,
-		mvp          = light_view_projection,
-		size         = size,
-		worker_count = worker_count,
-		out          = &state.thread_shadow_prepared,
-		failed       = &failed,
+		ranges      = state.work_ranges[:],
+		total       = total,
+		mvp         = light_view_projection,
+		size        = size,
+		share_count = shares,
+		out         = &state.thread_shadow_prepared,
+		failed      = &failed,
 	}
 	executor.execute(
 		Tiled_Depth_Prepare_Ctx,
 		&state.executor,
-		worker_count,
+		shares,
 		&prepare_ctx,
 		tiled_depth_prepare_worker,
 	)
@@ -146,7 +147,7 @@ shadow_pass :: proc(
 		return false
 	}
 
-	bin_triangles(&state.bins, &state.thread_shadow_prepared, size, size, &state.executor)
+	bin_triangles(&state.bins, state.thread_shadow_prepared[:shares], size, size, &state.executor)
 	shadow_ctx := Tiled_Shadow_Ctx {
 		depth = depth,
 		size  = size,
@@ -199,23 +200,23 @@ cutout_pass :: proc(
 		}
 	}
 
-	worker_count := executor.concurrency(&state.executor)
-	reserve_prepared(&state.thread_prepared, worker_count, total)
+	shares := executor.concurrency(&state.executor)
+	reserve_prepared(&state.thread_prepared, shares, total)
 	failed := 0
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(meshprep.Vertex_Fn)cutout_vertex,
-		ranges       = state.work_ranges[:],
-		total        = total,
-		width        = size,
-		height       = size,
-		worker_count = worker_count,
-		out          = &state.thread_prepared,
-		failed       = &failed,
+		vertex_fn   = cast(meshprep.Vertex_Fn)cutout_vertex,
+		ranges      = state.work_ranges[:],
+		total       = total,
+		width       = size,
+		height      = size,
+		share_count = shares,
+		out         = &state.thread_prepared,
+		failed      = &failed,
 	}
 	executor.execute(
 		Tiled_Prepare_Ctx,
 		&state.executor,
-		worker_count,
+		shares,
 		&prepare_ctx,
 		tiled_prepare_worker,
 	)
@@ -223,7 +224,7 @@ cutout_pass :: proc(
 		return false
 	}
 
-	bin_triangles(&state.bins, &state.thread_prepared, size, size, &state.executor)
+	bin_triangles(&state.bins, state.thread_prepared[:shares], size, size, &state.executor)
 	cutout_ctx := Tiled_Cutout_Ctx {
 		depth   = depth,
 		size    = size,
@@ -281,13 +282,7 @@ shadow_map :: proc(
 ) -> bool {
 	casters := [1]Shadow_Caster{{mesh = mesh, double_sided = double_sided, chunks = chunks}}
 	state.use_soft_shadow = false
-	return shadow_pass(
-		shadow.depth,
-		shadows.MAP_SIZE,
-		light_view_projection,
-		casters[:],
-		state,
-	)
+	return shadow_pass(shadow.depth, shadows.MAP_SIZE, light_view_projection, casters[:], state)
 }
 
 // Renders every caster's depth into the state's shadow map in one pass.

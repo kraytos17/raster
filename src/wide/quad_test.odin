@@ -43,30 +43,6 @@ test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_coordinates_match_scalar_wrap :: proc(t: ^testing.T) {
-	// Zero wraps to texel -0.5, left of the first one.
-	u := vec4(0, 1.31, -0.6, 2.75)
-	v := vec4(0.12, -0.3, 0.93, 1.4)
-	base_x, base_y, frac_x, frac_y := bilinear_coordinates4(repeat4(u), repeat4(v), 64, 32)
-	au := simd.to_array(u)
-	av := simd.to_array(v)
-	afx := simd.to_array(frac_x)
-	afy := simd.to_array(frac_y)
-	for lane in 0 ..< 4 {
-		wu := au[lane] - math.floor(au[lane])
-		wv := av[lane] - math.floor(av[lane])
-		tx := wu * 64 - 0.5
-		ty := wv * 32 - 0.5
-		fx := math.floor(tx)
-		fy := math.floor(ty)
-		testing.expect_value(t, base_x[lane], i32(fx))
-		testing.expect_value(t, base_y[lane], i32(fy))
-		testing.expect_value(t, afx[lane], tx - fx)
-		testing.expect_value(t, afy[lane], ty - fy)
-	}
-}
-
-@(test)
 test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0, 0, 0}}
 	axis := [4]vmath.Vec3{{1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}

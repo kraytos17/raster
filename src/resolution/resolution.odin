@@ -6,7 +6,10 @@ import "core:time"
 
 // Per-axis scale of each level.
 @(rodata)
-SCALES := [5]f32{1, 0.85, 0.7, 0.6, 0.5}
+SCALES := [7]f32{1, 0.92, 0.85, 0.78, 0.7, 0.6, 0.5}
+
+// The level of 70 percent, the coarsest one that does not look out of focus.
+SHARP_LEVEL :: 4
 
 // Frames per decision.
 WINDOW :: 8
@@ -24,6 +27,12 @@ Scaler :: struct {
 	coarsest:     int, // the highest level it may drop to
 	samples:      [WINDOW]f64,
 	sample_count: int,
+	other:        Measurement, // at the level before this one
+}
+
+// What frames of one size cost. No area: nothing measured.
+Measurement :: struct {
+	area, cost_ms: f64, // the area as a part of the full one
 }
 
 // `target_fps` 0 means uncapped and aims for RESOLUTION_MAX_FPS.
@@ -48,20 +57,46 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 	s.sample_count = 0
 	slice.sort(s.samples[:])
 	median := s.samples[WINDOW / 2]
-	// Treats all cost as per-pixel, so it overestimates larger sizes. With the
-	// margin on scaling up, that keeps the level from oscillating.
-	full := median / f64(SCALES[s.level] * SCALES[s.level])
+	here := Measurement{level_area(s.level), median}
+	per_area := cost_per_area(here, s.other)
 	first, last, limit := 0, s.level, 0.9 * s.budget_ms
+	level := s.level
 	if median > s.budget_ms {
 		first, last, limit = min(s.level + 1, s.coarsest), s.coarsest, s.budget_ms
-		s.level = last
+		level = last
 	}
-	for level in first ..= last {
-		if full * f64(SCALES[level] * SCALES[level]) <= limit {
-			s.level = level
+	for candidate in first ..= last {
+		if median + (level_area(candidate) - here.area) * per_area <= limit {
+			level = candidate
 			break
 		}
 	}
+	if level != s.level {
+		s.level, s.other = level, here
+	}
+}
+
+// Back to full size, for something else to draw.
+reset :: proc(s: ^Scaler) {
+	s.level, s.sample_count, s.other = 0, 0, {}
+}
+
+@(private = "file")
+level_area :: proc(level: int) -> f64 {
+	return f64(SCALES[level] * SCALES[level])
+}
+
+// How the cost grows with the area. Geometry costs the same at any size, which
+// two sizes tell apart; from one alone all cost counts as per pixel. That
+// overestimates larger sizes, which with the margin on scaling up keeps the
+// level from oscillating.
+@(private = "file")
+cost_per_area :: proc(here, other: Measurement) -> f64 {
+	highest := here.cost_ms / here.area
+	if other.area == 0 || other.area == here.area {
+		return highest
+	}
+	return clamp((other.cost_ms - here.cost_ms) / (other.area - here.area), 0, highest)
 }
 
 // Size to draw the next frame at. A `still` view gets the full size.

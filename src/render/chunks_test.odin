@@ -164,10 +164,16 @@ test_chunked_render_matches_whole_mesh :: proc(t: ^testing.T) {
 	defer run_destroy(&chunked)
 	testing.expect(t, same_color(whole.serial, chunked.serial), "chunked color")
 	testing.expect(t, slice.equal(whole.serial.depth, chunked.serial.depth), "chunked depth")
-	for stats in ([]shade.Stats{chunked.serial_stats, chunked.tiled_stats}) {
-		testing.expect_value(t, stats.source_chunks, u64(len(chunks)))
-		testing.expect_value(t, stats.frustum_rejected_chunks, u64(0))
-		testing.expect_value(t, stats.prepared_triangles, whole.serial_stats.prepared_triangles)
+	// Only the tiled path drops triangles before preparing them.
+	pairs := [][2]shade.Stats {
+		{chunked.serial_stats, whole.serial_stats},
+		{chunked.tiled_stats, whole.tiled_stats},
+	}
+	for pair in pairs {
+		testing.expect_value(t, pair[0].source_chunks, u64(len(chunks)))
+		testing.expect_value(t, pair[0].frustum_rejected_chunks, u64(0))
+		testing.expect_value(t, pair[0].source_triangles, pair[1].source_triangles)
+		testing.expect_value(t, pair[0].prepared_triangles, pair[1].prepared_triangles)
 	}
 }
 

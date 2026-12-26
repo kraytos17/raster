@@ -101,11 +101,11 @@ orbit_grab :: proc(orbit: ^Orbit) {
 	orbit.inverted = math.cos(orbit.goal.pitch) < 0
 }
 
-// Turns the model with the pointer: `yaw` and `pitch` are what an upright view
-// would turn by.
+// Turns the model with the pointer, which moved `right` and `down`, in radians:
+// what is under it follows it.
 @(private)
-orbit_drag :: proc(orbit: ^Orbit, yaw, pitch: f32) {
-	orbit_rotate(orbit, -yaw if orbit.inverted else yaw, pitch)
+orbit_drag :: proc(orbit: ^Orbit, right, down: f32) {
+	orbit_rotate(orbit, -right if orbit.inverted else right, -down)
 }
 
 @(private)

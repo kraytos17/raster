@@ -76,7 +76,7 @@ tile_bins_reserve :: proc(bins: ^Tile_Bins, width, height: int, triangle_referen
 
 Bin_Work_Ctx :: struct($T: typeid) {
 	bins:             ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]T,
+	worker_triangles: [][dynamic]T,
 	width, height:    int,
 }
 
@@ -86,7 +86,7 @@ Bin_Work_Ctx :: struct($T: typeid) {
 // vectors directly, avoiding a merged copy.
 bin_triangles :: proc(
 	bins: ^Tile_Bins,
-	worker_triangles: ^[dynamic][dynamic]$T,
+	worker_triangles: [][dynamic]$T,
 	width, height: int,
 	executor: ^executors.Executor,
 ) {

@@ -182,10 +182,29 @@ sample_bilinear4 :: #force_inline proc(
 // Nearest texels of a quad at one mip level: B, G and R in linear light.
 @(private = "file")
 sample_nearest4 :: proc(tex: ^Texture, level: int, u, v: [4]f32) -> [3]simd.f32x4 {
-	blue, green, red: [4]f32
-	for lane in 0 ..< 4 {
-		texel := sample_nearest_linear(tex, u[lane], v[lane], level)
-		blue[lane], green[lane], red[lane] = texel[0], texel[1], texel[2]
+	mip := &tex.levels[level]
+	LAST :: simd.f32x4(0.99999994) // the highest coordinate inside the level
+	column := simd.clamp(fold4(simd.from_array(u), tex.wrap_s), simd.f32x4(0), LAST)
+	row := simd.clamp(fold4(simd.from_array(v), tex.wrap_t), simd.f32x4(0), LAST)
+	x := simd.i32x4(column * simd.f32x4(mip.width_f))
+	y := simd.i32x4(row * simd.f32x4(mip.height_f))
+	offsets: [4]i32 = ---
+	if mip.layout == .Tiled_4x4 {
+		span := simd.i32x4(i32((mip.width + 3) / 4 * 16))
+		offsets = simd.to_array(tiled_row4(y, span) + tiled_column4(x))
+	} else {
+		xs, ys := simd.to_array(x), simd.to_array(y)
+		for &offset, lane in offsets {
+			offset = i32(
+				layout_index(mip.layout, mip.width, mip.height, int(ys[lane]), int(xs[lane])),
+			)
+		}
+	}
+
+	blue, green, red: [4]f32 = ---, ---, ---
+	for offset, lane in offsets {
+		color := texel_rgb(mip.texels[offset], tex.color_space)
+		red[lane], green[lane], blue[lane] = color.r, color.g, color.b
 	}
 	return {simd.from_array(blue), simd.from_array(green), simd.from_array(red)}
 }

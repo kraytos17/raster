@@ -87,25 +87,18 @@ debug_tile_worker :: proc(ctx: ^Debug_Ctx, tile: int) {
 	region := tile_region(bins.columns, tile, ctx.fb.width, ctx.fb.height)
 	prepared := ctx.state.thread_prepared
 	buffer := &deferred_buffer
-	draw := binned_triangle(prepared, bin[0]).draw
 	for packed in bin {
 		tri := binned_triangle(prepared, packed)
-		if tri.draw != draw {
-			shade_debug_tile(ctx, &ctx.state.draw_shaders[draw], region, buffer)
-			draw = tri.draw
+		if deferred_buffer_full(buffer, tri.draw) {
+			shade_debug_tile(ctx, region, buffer)
 		}
 		rasterize_prepared_deferred(ctx.fb, tri, region, nil, buffer)
 	}
-	shade_debug_tile(ctx, &ctx.state.draw_shaders[draw], region, buffer)
+	shade_debug_tile(ctx, region, buffer)
 }
 
 @(private = "file")
-shade_debug_tile :: proc(
-	ctx: ^Debug_Ctx,
-	shader: ^shade.Shader,
-	region: raster.Raster_Region,
-	buffer: ^Deferred_Buffer,
-) {
+shade_debug_tile :: proc(ctx: ^Debug_Ctx, region: raster.Raster_Region, buffer: ^Deferred_Buffer) {
 	for won, index in buffer.won {
 		if won == {} {
 			continue
@@ -119,6 +112,7 @@ shade_debug_tile :: proc(
 				continue
 			}
 
+			shader := &ctx.state.draw_shaders[buffer.draws[buffer.owners[index][slot]]]
 			samples: shade.Quad_Samples
 			shade.interpolate_quad(&samples, entry.vertices[slot], entry.weights[slot])
 			colors := debug_quad(ctx, shader, &samples, &entry.weights[slot])
@@ -130,7 +124,7 @@ shade_debug_tile :: proc(
 			}
 		}
 	}
-	buffer.won = {}
+	deferred_buffer_reset(buffer)
 }
 
 // Samples `tex` for a quad with the slot's UV transform, as bytes 0..1.

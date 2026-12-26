@@ -51,6 +51,38 @@ test_fit_distance_fills_the_view_without_clipping :: proc(t: ^testing.T) {
 	}
 }
 
+// The near side of the model follows the pointer: right when it moves right,
+// down when it moves down, also with the view tipped over.
+@(test)
+test_drag_moves_the_model_with_the_pointer :: proc(t: ^testing.T) {
+	for pitch in ([]f32{0, -0.3, math.PI - 0.3}) {
+		orbit := Orbit {
+			pose = {pitch = pitch, distance = 3},
+			goal = {pitch = pitch, distance = 3},
+			radius = 1,
+		}
+		orbit_grab(&orbit)
+		// The point of a unit ball that faces the camera.
+		near := vmath.normalize(orbit_camera(orbit).position)
+		on_screen :: proc(orbit: Orbit, point: vmath.Vec3) -> [2]f32 {
+			forward, up := camera.direction(orbit_camera(orbit))
+			return {vmath.dot(point, vmath.cross(forward, up)), vmath.dot(point, up)}
+		}
+
+		sideways := orbit
+		orbit_drag(&sideways, 0.1, 0)
+		sideways.pose = sideways.goal
+		at := on_screen(sideways, near)
+		testing.expectf(t, at.x > 0.05, "pitch %v: drag right moved it by %v", pitch, at)
+
+		downward := orbit
+		orbit_drag(&downward, 0, 0.1)
+		downward.pose = downward.goal
+		at = on_screen(downward, near)
+		testing.expectf(t, at.y < -0.05, "pitch %v: drag down moved it by %v", pitch, at)
+	}
+}
+
 // A sideways drag moves the model the same way on screen whether the view is
 // upright or has been tipped over.
 @(test)

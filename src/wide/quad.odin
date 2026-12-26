@@ -10,32 +10,6 @@ trilinear_mix4 :: proc(low, high: simd.f32x4, fraction: f32) -> simd.f32x4 {
 	return low + (high - low) * fraction
 }
 
-// Repeat wrap: x - floor(x).
-repeat4 :: proc(x: simd.f32x4) -> simd.f32x4 {
-	return x - simd.floor(x)
-}
-
-// Four-lane bilinear setup of wrapped coordinates, matching the scalar order
-// exactly: texel = wrap*extent - .5; base = floor(texel); fraction = texel -
-// base.
-bilinear_coordinates4 :: proc(
-	wrap_u, wrap_v: simd.f32x4,
-	width, height: f32,
-) -> (
-	base_x, base_y: [4]i32,
-	fraction_x, fraction_y: simd.f32x4,
-) {
-	texel_x := wrap_u * width - 0.5
-	texel_y := wrap_v * height - 0.5
-	floor_x := simd.floor(texel_x)
-	floor_y := simd.floor(texel_y)
-	base_x = transmute([4]i32)(cast(simd.i32x4)(floor_x))
-	base_y = transmute([4]i32)(cast(simd.i32x4)(floor_y))
-	fraction_x = texel_x - floor_x
-	fraction_y = texel_y - floor_y
-	return base_x, base_y, fraction_x, fraction_y
-}
-
 // Tangent-space perturb: axis normalize (zero-guarded),
 // bitangent = cross(normal, axis) * handedness, combination normalize
 // (zero-guarded). Guards select 0 after computing, matching the scalar

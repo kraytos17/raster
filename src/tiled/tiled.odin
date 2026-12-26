@@ -171,8 +171,8 @@ composite_before :: proc(i, j: u64, user: rawptr) -> bool {
 	return i < j
 }
 
-// Rasterizes one tile's bin. Opaque draws are deferred when enabled and the
-// G-buffer is flushed whenever the draw changes; masked and blended triangles
+// Rasterizes one tile's bin. Opaque draws are deferred when enabled, so that a
+// pixel is shaded once however many draws cover it; masked and blended triangles
 // need their alpha to resolve visibility, so they are shaded forward.
 @(private = "file")
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
@@ -207,8 +207,6 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 
 	shading: shade.Shading = .Pbr if c.pbr else .Diffuse
 	buffer := &deferred_buffer
-	pending := false // the G-buffer holds pixels of `draw`
-	draw: u32
 	for packed in bin {
 		tri := binned_triangle(prepared, packed)
 		if hiz_culls(c, hiz_ptr, tri) {
@@ -217,20 +215,16 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 
 		deferred :=
 			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
-		if pending && (!deferred || tri.draw != draw) {
-			shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
-			pending = false
+		if !deferred || deferred_buffer_full(buffer, tri.draw) {
+			shade_deferred_tile(c.fb, shaders, region, buffer, shading)
 		}
 		if deferred {
-			draw, pending = tri.draw, true
 			rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
 		} else {
 			shade.rasterize_prepared(c.fb, &shaders[tri.draw], tri, shading, region, hiz_ptr)
 		}
 	}
-	if pending {
-		shade_deferred_tile(c.fb, &shaders[draw], region, buffer, shading)
-	}
+	shade_deferred_tile(c.fb, shaders, region, buffer, shading)
 }
 
 // Serial-equivalent scene render through the tile state: every draw is
@@ -326,30 +320,31 @@ prepare_draws :: proc(
 	}
 
 	width, height := fb.width, fb.height
-	worker_count := executors.concurrency(&state.executor)
 	tile_bins_reserve(&state.bins, width, height, tile_bin_count(&state.bins) * 8)
-	reserve_prepared(&state.thread_prepared, worker_count, total)
-	resize(&state.thread_diagnostics, worker_count)
+	worker_count := executors.concurrency(&state.executor)
+	shares := prepare_shares(worker_count, total, tile_bin_count(&state.bins))
+	reserve_prepared(&state.thread_prepared, shares, total)
+	resize(&state.thread_diagnostics, shares)
 	for &slot in state.thread_diagnostics {
 		slot = {}
 	}
 
 	failed := 0
 	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn    = cast(meshprep.Vertex_Fn)shade.vertex,
-		ranges       = state.work_ranges[:],
-		total        = total,
-		width        = width,
-		height       = height,
-		worker_count = worker_count,
-		out          = &state.thread_prepared,
-		failed       = &failed,
-		diagnostics  = &state.thread_diagnostics,
+		vertex_fn   = cast(meshprep.Vertex_Fn)shade.vertex,
+		ranges      = state.work_ranges[:],
+		total       = total,
+		width       = width,
+		height      = height,
+		share_count = shares,
+		out         = &state.thread_prepared,
+		failed      = &failed,
+		diagnostics = &state.thread_diagnostics,
 	}
 	executors.execute(
 		Tiled_Prepare_Ctx,
 		&state.executor,
-		worker_count,
+		shares,
 		&prepare_ctx,
 		tiled_prepare_worker,
 	)
@@ -362,7 +357,7 @@ prepare_draws :: proc(
 		shade.diagnostics_merge(&slot, diagnostics)
 	}
 
-	bin_triangles(&state.bins, &state.thread_prepared, width, height, &state.executor)
+	bin_triangles(&state.bins, state.thread_prepared[:shares], width, height, &state.executor)
 	return true
 }
 

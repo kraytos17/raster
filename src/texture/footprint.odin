@@ -2,7 +2,6 @@ package texture
 
 import "base:intrinsics"
 import "core:simd"
-import "src:wide"
 
 // Texel offsets and blend fractions of a quad on one mip level. `left` and
 // `right` hold the corners at x0 and x1: four lanes at y0, then four at y1.
@@ -62,6 +61,64 @@ cached_mip_lod :: proc(
 	return cache.lod
 }
 
+// Column and row parts of a tiled layout_index, for four lanes. `span` is the
+// texel count of a row of tiles.
+@(private)
+tiled_column4 :: #force_inline proc(x: simd.i32x4) -> simd.i32x4 {
+	return simd.shl(simd.shr(x, 2), 4) + (x & 3)
+}
+
+@(private)
+tiled_row4 :: #force_inline proc(y, span: simd.i32x4) -> simd.i32x4 {
+	return simd.shr(y, 2) * span + simd.shl(y & 3, 2)
+}
+
+// A coordinate folded into [0, 1] under a wrap mode, for four lanes.
+@(private)
+fold4 :: #force_inline proc(coordinate: simd.f32x4, mode: Wrap) -> (folded: simd.f32x4) {
+	F32x4 :: simd.f32x4
+	switch mode {
+	case .Repeat:
+		folded = coordinate - simd.floor(coordinate)
+	case .Clamp_To_Edge:
+		folded = simd.clamp(coordinate, F32x4(0), F32x4(1))
+	case .Mirrored_Repeat:
+		period := coordinate - F32x4(2) * simd.floor(coordinate * F32x4(0.5)) // [0, 2)
+		folded = simd.select(simd.lanes_le(period, F32x4(1)), period, F32x4(2) - period)
+	}
+	return
+}
+
+// wrap_axis for four lanes.
+@(private = "file")
+wrap_axis4 :: #force_inline proc(
+	coordinate: simd.f32x4,
+	mode: Wrap,
+	extent: int,
+	extent_f: f32,
+) -> (
+	index0, index1: simd.i32x4,
+	fraction: simd.f32x4,
+) {
+	F32x4 :: simd.f32x4
+	size := simd.i32x4(i32(extent))
+	folded := fold4(coordinate, mode)
+	texel := folded * F32x4(extent_f) - F32x4(0.5)
+	floored := simd.floor(texel)
+	fraction = texel - floored
+	base := simd.i32x4(floored)
+	next := base + 1
+	if mode == .Repeat {
+		// base is in [-1, extent - 1], so each wrap needs one side only.
+		index0 = simd.select(simd.lanes_lt(base, 0), base + size, base)
+		index1 = simd.select(simd.lanes_ge(next, size), next - size, next)
+	} else {
+		index0 = simd.max(base, simd.i32x4(0))
+		index1 = simd.min(next, size - 1)
+	}
+	return
+}
+
 // Corner offsets, ordered as in Footprint, and blend fractions of a quad on one
 // mip level.
 @(private = "file")
@@ -73,86 +130,31 @@ quad4_corners :: proc(
 	left, right: I32x8,
 	fx, fy: simd.f32x4,
 ) {
-	tiled := mip.layout == .Tiled_4x4
-	tile_span := ((mip.width + 3) / 4) * 16
-	both_repeat := wrap_s == .Repeat && wrap_t == .Repeat
-	base_x, base_y: [4]i32
-	if both_repeat {
-		uv := wide.repeat4(simd.from_array(u))
-		vv := wide.repeat4(simd.from_array(v))
-		base_x, base_y, fx, fy = wide.bilinear_coordinates4(uv, vv, mip.width_f, mip.height_f)
-		x0 := simd.from_array(base_x)
-		y0 := simd.from_array(base_y)
-		x1, y1 := x0 + 1, y0 + 1
-		outside :=
-			simd.lanes_lt(x0, 0) |
-			simd.lanes_lt(y0, 0) |
-			simd.lanes_ge(x1, simd.i32x4(i32(mip.width))) |
-			simd.lanes_ge(y1, simd.i32x4(i32(mip.height)))
-		if tiled && simd.reduce_or(outside) == 0 {
-			// No corner leaves the level, so nothing wraps: the tiled offsets
-			// of layout_index, four lanes at a time.
-			column :: #force_inline proc(x: simd.i32x4) -> simd.i32x4 {
-				return simd.shl(simd.shr(x, 2), 4) + (x & 3)
-			}
-
-			row :: #force_inline proc(y, tile_span: simd.i32x4) -> simd.i32x4 {
-				return simd.shr(y, 2) * tile_span + simd.shl(y & 3, 2)
-			}
-
-			span := simd.i32x4(i32(tile_span))
-			column0, column1 := column(x0), column(x1)
-			row0, row1 := row(y0, span), row(y1, span)
-			upper0, upper1 := row0 + column0, row0 + column1
-			lower0, lower1 := row1 + column0, row1 + column1
-			left = simd.shuffle(upper0, lower0, 0, 1, 2, 3, 4, 5, 6, 7)
-			right = simd.shuffle(upper1, lower1, 0, 1, 2, 3, 4, 5, 6, 7)
-			return left, right, fx, fy
-		}
+	x0, x1, y0, y1: simd.i32x4 = ---, ---, ---, ---
+	x0, x1, fx = wrap_axis4(simd.from_array(u), wrap_s, mip.width, mip.width_f)
+	y0, y1, fy = wrap_axis4(simd.from_array(v), wrap_t, mip.height, mip.height_f)
+	if mip.layout == .Tiled_4x4 {
+		// Corners in one row or column share its part of the offset.
+		span := simd.i32x4(i32(((mip.width + 3) / 4) * 16))
+		column0, column1 := tiled_column4(x0), tiled_column4(x1)
+		row0, row1 := tiled_row4(y0, span), tiled_row4(y1, span)
+		left = simd.shuffle(row0 + column0, row1 + column0, 0, 1, 2, 3, 4, 5, 6, 7)
+		right = simd.shuffle(row0 + column1, row1 + column1, 0, 1, 2, 3, 4, 5, 6, 7)
+		return left, right, fx, fy
 	}
 
-	lefts, rights: [8]i32
-	fractions_x, fractions_y := simd.to_array(fx), simd.to_array(fy)
-	for lane in 0 ..< 4 {
-		x0, x1, y0, y1: int
-		if both_repeat {
-			// base is in [-1, extent - 1], so each wrap needs one side only.
-			x0 = int(base_x[lane] < 0 ? base_x[lane] + i32(mip.width) : base_x[lane])
-			y0 = int(base_y[lane] < 0 ? base_y[lane] + i32(mip.height) : base_y[lane])
-			next_x := base_x[lane] + 1
-			next_y := base_y[lane] + 1
-			x1 = int(next_x >= i32(mip.width) ? next_x - i32(mip.width) : next_x)
-			y1 = int(next_y >= i32(mip.height) ? next_y - i32(mip.height) : next_y)
-		} else {
-			x0, x1, fractions_x[lane] = wrap_axis(u[lane], wrap_s, mip.width, mip.width_f)
-			y0, y1, fractions_y[lane] = wrap_axis(v[lane], wrap_t, mip.height, mip.height_f)
+	columns := [2][4]i32{simd.to_array(x0), simd.to_array(x1)}
+	rows := [2][4]i32{simd.to_array(y0), simd.to_array(y1)}
+	offsets: [2][8]i32 = ---
+	for side in 0 ..< 2 {
+		for corner in 0 ..< 8 {
+			row, column := rows[corner / 4][corner % 4], columns[side][corner % 4]
+			offsets[side][corner] = i32(
+				layout_index(mip.layout, mip.width, mip.height, int(row), int(column)),
+			)
 		}
-
-		offsets: [4]int // (x0,y0), (x1,y0), (x0,y1), (x1,y1)
-		if tiled {
-			// Factored tiled offsets: per-axis tile math shared across
-			// the corners sharing that row or column. Identical sums to
-			// layout_index, without its per-texel tile multiply.
-			x_o0 := (x0 / 4) * 16 + x0 % 4
-			x_o1 := (x1 / 4) * 16 + x1 % 4
-			y_o0 := (y0 / 4) * tile_span + (y0 % 4) * 4
-			y_o1 := (y1 / 4) * tile_span + (y1 % 4) * 4
-			offsets = {y_o0 + x_o0, y_o0 + x_o1, y_o1 + x_o0, y_o1 + x_o1}
-		} else {
-			offsets = {
-				layout_index(mip.layout, mip.width, mip.height, y0, x0),
-				layout_index(mip.layout, mip.width, mip.height, y0, x1),
-				layout_index(mip.layout, mip.width, mip.height, y1, x0),
-				layout_index(mip.layout, mip.width, mip.height, y1, x1),
-			}
-		}
-
-		lefts[lane], rights[lane] = i32(offsets[0]), i32(offsets[1])
-		lefts[lane + 4], rights[lane + 4] = i32(offsets[2]), i32(offsets[3])
 	}
-	return simd.from_array(
-		lefts,
-	), simd.from_array(rights), simd.from_array(fractions_x), simd.from_array(fractions_y)
+	return simd.from_array(offsets[0]), simd.from_array(offsets[1]), fx, fy
 }
 
 @(private = "file")

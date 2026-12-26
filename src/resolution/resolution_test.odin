@@ -21,7 +21,7 @@ drive :: proc(s: ^Scaler, fixed, per_area: f64, windows: int) -> [dynamic]int {
 test_resolution_scaler_settles_without_oscillating :: proc(t: ^testing.T) {
 	s := init(60, true)
 	for level in drive(&s, 0, 37, 20) {
-		testing.expect_value(t, level, 3)
+		testing.expect_value(t, SCALES[level], 0.6)
 	}
 }
 
@@ -30,7 +30,7 @@ test_resolution_scaler_reaches_floor_and_recovers :: proc(t: ^testing.T) {
 	s := init(0, true)
 	levels := drive(&s, 14, 10, 20)
 	for level in levels[3:] {
-		testing.expect_value(t, level, 4)
+		testing.expect_value(t, level, len(SCALES) - 1)
 	}
 	for level in drive(&s, 0, 5, 20) {
 		testing.expect_value(t, level, 0)
@@ -41,9 +41,10 @@ test_resolution_scaler_reaches_floor_and_recovers :: proc(t: ^testing.T) {
 @(test)
 test_resolution_scaler_stops_at_the_coarsest_level :: proc(t: ^testing.T) {
 	s := init(60, true)
-	s.coarsest = 2
+	s.coarsest = SHARP_LEVEL
+	testing.expect_value(t, SCALES[SHARP_LEVEL], 0.7)
 	for level in drive(&s, 100, 10, 5) {
-		testing.expect_value(t, level, 2)
+		testing.expect_value(t, level, SHARP_LEVEL)
 	}
 	for level in drive(&s, 0, 5, 5) {
 		testing.expect_value(t, level, 0)
@@ -66,17 +67,32 @@ test_resolution_scaler_keeps_full_size_within_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, off.level, 0)
 }
 
+// Mostly geometry: a smaller picture saves little, so the size goes back up as
+// far as it fits once two sizes have shown that.
+@(test)
+test_resolution_scaler_tells_fixed_cost_from_pixel_cost :: proc(t: ^testing.T) {
+	s := init(30, true) // 30 ms
+	for _ in 0 ..< WINDOW {
+		record(&s, 60) // the first frames are slow
+	}
+	testing.expect_value(t, s.level, SHARP_LEVEL)
+	levels := drive(&s, 18, 6, 20)
+	for level in levels[4:] {
+		testing.expect_value(t, level, 0) // all as pixel cost would stop at 92 percent
+	}
+}
+
 @(test)
 test_resolution_scaler_extent :: proc(t: ^testing.T) {
 	s := init(60, true)
-	s.level = 4
+	s.level = len(SCALES) - 1
 	width, height := extent(&s, 1920, 1080, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{960, 540})
 	width, height = extent(&s, 1920, 1080, true)
 	testing.expect_value(t, [2]int{width, height}, [2]int{1920, 1080})
 	width, height = extent(&s, 20, 10, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{20, 10})
-	s.level = 1
+	s.level = 2 // 85 percent
 	width, height = extent(&s, 101, 77, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{86, 66})
 }

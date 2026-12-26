@@ -25,11 +25,18 @@ Deferred_Quad :: struct {
 Deferred_Buffer :: struct {
 	// Pixels won by each triangle slot of a quad, one bit per lane. No bits: the
 	// slot is free and its Deferred_Quad entry is stale.
-	won:   [TILE_QUADS * TILE_QUADS][4]u8,
-	quads: [TILE_QUADS * TILE_QUADS]Deferred_Quad,
+	won:        [TILE_QUADS * TILE_QUADS][4]u8,
+	owners:     [TILE_QUADS * TILE_QUADS][4]u8, // the draw of each slot, in `draws`
+	quads:      [TILE_QUADS * TILE_QUADS]Deferred_Quad,
+	draws:      [TILE_DRAWS]u32,
+	draw_count: int,
 }
 
-// Reusable per-thread scratch. Only `won` is reset per tile.
+// Draws the buffer can tell apart before it has to be shaded.
+@(private = "file")
+TILE_DRAWS :: 32
+
+// Reusable per-thread scratch. Only `won` and `draw_count` are reset per tile.
 @(thread_local)
 deferred_buffer: Deferred_Buffer
 
@@ -37,6 +44,7 @@ deferred_buffer: Deferred_Buffer
 Deferred_Geometry_Ctx :: struct {
 	vertices:           ^[3]raster.Clip_Vertex,
 	origin_x, origin_y: int,
+	owner:              u8,
 	buffer:             ^Deferred_Buffer,
 }
 
@@ -58,9 +66,20 @@ record_quad :: proc(
 	}
 
 	won[free] = u8(quad.visible_mask)
+	ctx.buffer.owners[index][free] = ctx.owner
 	entry := &ctx.buffer.quads[index]
 	entry.weights[free] = quad.a
 	entry.vertices[free] = ctx.vertices
+}
+
+deferred_buffer_reset :: proc(buffer: ^Deferred_Buffer) {
+	buffer.won = {}
+	buffer.draw_count = 0
+}
+
+// Whether a triangle of `draw` has to wait until the buffer has been shaded.
+deferred_buffer_full :: proc(buffer: ^Deferred_Buffer, draw: u32) -> bool {
+	return buffer.draw_count == TILE_DRAWS && buffer.draws[TILE_DRAWS - 1] != draw
 }
 
 // Geometry pass for one prepared triangle. The buffer keeps pointers into
@@ -72,10 +91,16 @@ rasterize_prepared_deferred :: proc(
 	hiz: ^raster.HiZ_Pyramid,
 	buffer: ^Deferred_Buffer,
 ) {
+	if buffer.draw_count == 0 || buffer.draws[buffer.draw_count - 1] != tri.draw {
+		buffer.draws[buffer.draw_count] = tri.draw
+		buffer.draw_count += 1
+	}
+
 	ctx := Deferred_Geometry_Ctx {
 		vertices = &tri.vertices,
 		origin_x = region.min_x,
 		origin_y = region.min_y,
+		owner    = u8(buffer.draw_count - 1),
 		buffer   = buffer,
 	}
 	raster.rasterize_triangle_quads(
@@ -91,19 +116,47 @@ rasterize_prepared_deferred :: proc(
 	)
 }
 
-// Shades the recorded pixels and empties the buffer. Mip LODs come from the
-// uvs of a triangle's whole quad, as in forward shading, so pixels are shaded
-// together only where those match.
+// Shades the recorded pixels, each once and with its own draw, and empties the
+// buffer.
 shade_deferred_tile :: proc(
 	fb: ^framebuffer.Framebuffer,
+	shaders: []shade.Shader,
+	region: raster.Raster_Region,
+	buffer: ^Deferred_Buffer,
+	shading: shade.Shading,
+) {
+	for draw, owner in buffer.draws[:buffer.draw_count] {
+		shade_deferred_draw(fb, &shaders[draw], u8(owner), region, buffer, shading)
+	}
+
+	deferred_buffer_reset(buffer)
+}
+
+// Shades the pixels of one draw. Mip LODs come from the uvs of a triangle's
+// whole quad, as in forward shading, so pixels are shaded together only where
+// those match.
+@(private = "file")
+shade_deferred_draw :: proc(
+	fb: ^framebuffer.Framebuffer,
 	shader: ^shade.Shader,
+	owner: u8,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
 ) {
 	batch: shade.Quad_Batch = ---
 	shade.quad_batch_init(&batch, fb, shader, shading)
-	for won, index in buffer.won {
+	for recorded, index in buffer.won {
+		if recorded == {} {
+			continue
+		}
+
+		won := recorded
+		for &pixels, slot in won {
+			if buffer.owners[index][slot] != owner {
+				pixels = 0
+			}
+		}
 		if won == {} {
 			continue
 		}
@@ -164,9 +217,7 @@ shade_deferred_tile :: proc(
 			)
 		}
 	}
-
 	shade.quad_batch_flush(&batch)
-	buffer.won = {}
 }
 
 @(private = "file")

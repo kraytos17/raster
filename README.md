@@ -195,9 +195,9 @@ those letters only move.
 | `Esc` | Close help, leave the free camera, then quit |
 
 The turntable starts after five idle seconds, easing up to speed while the
-resting picture fades away. While you move the view, the window lowers the render
-resolution as needed to hold 60 frames per second; the turntable, which nobody is
-steering, holds 30 and so stays sharper. Once it
+resting picture fades away. While the picture moves, the window lowers the render
+resolution only as far as needed to hold 30 frames per second, and never below 70
+percent of each side, so that it stays sharp. Once it
 rests, full-resolution frames offset within a pixel are averaged, one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
@@ -305,11 +305,11 @@ Unknown options and invalid values are rejected with a message. The program
 exits with status 1 on any failure, during setup or while running, after
 restoring the terminal.
 
-**Render resolution.** When frames take too long, they are drawn at 85, 70, 60
-or 50 percent of each side and scaled up. A view that has not changed for
-150 ms is drawn at full size. A kitty-protocol terminal fed through shared
-memory, such as a local Ghostty, never goes below 70 percent, as images are
-shown pixel for pixel; one sent PNG images can go down to 50.
+**Render resolution.** When frames take too long, they are drawn at 92, 85, 78,
+70, 60 or 50 percent of each side and scaled up. A view that has not changed for
+150 ms is drawn at full size. The window never goes below 70 percent, nor does a
+kitty-protocol terminal fed through shared memory, such as a local Ghostty, as
+images are shown pixel for pixel; one sent PNG images can go down to 50.
 `--fixed-resolution` keeps full size at a lower frame rate. Sixel output never
 scales down.
 

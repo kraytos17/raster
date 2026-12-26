@@ -966,3 +966,38 @@ Tried and dropped:
   BrainStem got up to 5% slower.
 - Parallel posing was not built: posing is 0.6% of CPU samples, rigs are already
   posed once a frame, and BrainStem's parts are too small to split.
+
+## Dense models and a sharp moving picture
+
+Measured with `bench frame` at 1280x720, soft shadows and anti-aliasing on.
+Every checksum is unchanged.
+
+| Model | Before, ms | After, ms |
+|---|---|---|
+| ABeautifulGame | 79.2 | 31.7 |
+| CarConcept | 41.6 | 26.9 |
+| ChronographWatch | 33.6 | 23.9 |
+| DamagedHelmet | 10.4 | 10.0 |
+| BrainStem | 11.0 | 9.9 |
+
+- **Early discard**: triangles outside the view, facing away or covering no pixel
+  centre are dropped eight at a time from their positions alone. Of the chess
+  set's 1.46 million triangles, 145 thousand remain.
+- **Finer shares**: large scenes are prepared in four shares per worker, and
+  storage is no longer reserved for every source triangle.
+- **One shading per pixel**: the visibility buffer of a tile holds up to 32 draws
+  instead of being shaded whenever the draw changes.
+- **Texel lookup in lanes** for clamped, mirrored, wrapping and nearest sampling.
+
+Upscaling softens the picture from the first step. Mean horizontal gradient of a
+frame drawn smaller and scaled up bilinearly, relative to a full-size one:
+
+| Model | 85% | 70% | 60% |
+|---|---|---|---|
+| ABeautifulGame | 79% | 74% | 69% |
+| CarConcept | 62% | 51% | 46% |
+| ChronographWatch | 89% | 85% | 83% |
+
+Catmull-Rom scaling adds 5 to 12 points without a consistent gain in PSNR, so it was
+not built. The window holds 30 fps, not 60, at no less than 70 percent. The
+scaler also tells fixed cost from pixel cost by comparing two sizes.

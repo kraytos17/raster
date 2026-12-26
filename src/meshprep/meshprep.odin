@@ -1,5 +1,6 @@
 package meshprep
 
+import "base:intrinsics"
 import "core:math"
 import meshes "src:mesh"
 import "src:raster"
@@ -29,7 +30,29 @@ prepare_depth_range :: proc(
 	out: ^[dynamic]shade.Shadow_Triangle,
 	double_sided: bool,
 ) -> bool {
-	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
+	last := min(end, len(mesh.indices) / 3)
+	hidden: u32
+	stats: shade.Stats_Local
+	for triangle_index in begin ..< last {
+		at := (triangle_index - begin) % DISCARD_LANES
+		if at == 0 {
+			count := min(DISCARD_LANES, last - triangle_index)
+			hidden = discard_early(
+				mvp,
+				mesh,
+				triangle_index,
+				count,
+				width,
+				height,
+				1,
+				double_sided,
+				&stats,
+			)
+		}
+		if hidden & (1 << uint(at)) != 0 {
+			continue
+		}
+
 		p: [3]vmath.Vec4
 		for corner in 0 ..< 3 {
 			position := mesh.positions[mesh.indices[triangle_index * 3 + corner]]
@@ -254,7 +277,10 @@ prepare_mesh_range_tracked :: proc(
 	if clear_first {
 		clear(prepared)
 	}
-	for triangle_index in begin ..< min(end, len(mesh.indices) / 3) {
+
+	last := min(end, len(mesh.indices) / 3)
+	hidden: u32 // of the current run of DISCARD_LANES triangles
+	for triangle_index in begin ..< last {
 		if mesh.topology != .Triangles {
 			if !prepare_thin_primitive(
 				Ctx,
@@ -270,6 +296,27 @@ prepare_mesh_range_tracked :: proc(
 			) {
 				return false
 			}
+			continue
+		}
+
+		at := (triangle_index - begin) % DISCARD_LANES
+		when intrinsics.type_is_struct(Ctx) {
+			if at == 0 {
+				count := min(DISCARD_LANES, last - triangle_index)
+				hidden = discard_early(
+					user.model_view_projection,
+					mesh,
+					triangle_index,
+					count,
+					width,
+					height,
+					guard_band,
+					double_sided,
+					local,
+				)
+			}
+		}
+		if hidden & (1 << uint(at)) != 0 {
 			continue
 		}
 
