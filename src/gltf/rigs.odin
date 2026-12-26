@@ -71,7 +71,6 @@ fill_rigs :: proc(
 	node_count := len(nodes)
 	parse_node_rests(shared, nodes, allocator) or_return
 	parse_animations(doc, shared, node_count, allocator) or_return
-
 	max_weight_comps := 1
 	for a in shared.anims {
 		for channel in a.channels {
@@ -102,6 +101,7 @@ fill_rigs :: proc(
 			allocator,
 		)
 	}
+
 	mark_animated_nodes(state, shared.parents, shared.anims)
 	return .None
 }
@@ -128,12 +128,7 @@ parse_node_rests :: proc(
 		rotation := number_array(node, "rotation", 4, {0, 0, 0, 1}) or_return
 		scale := number_array(node, "scale", 3, {1, 1, 1}) or_return
 		shared.rest_t[i] = {f32(translation[0]), f32(translation[1]), f32(translation[2])}
-		shared.rest_r[i] = {
-			f32(rotation[0]),
-			f32(rotation[1]),
-			f32(rotation[2]),
-			f32(rotation[3]),
-		}
+		shared.rest_r[i] = {f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
 		shared.rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}
 		shared.rest_local[i] = node_matrix(node) or_return
 		if children_value, present := field(node, "children"); present {
@@ -208,13 +203,7 @@ parse_animations :: proc(
 }
 
 @(private = "file")
-parse_anim_sampler :: proc(
-	doc: ^Doc,
-	value: json.Value,
-) -> (
-	sampler: Sampler,
-	err: asset.Error,
-) {
+parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, err: asset.Error) {
 	sampler_obj, sampler_ok := as_object(value)
 	if !sampler_ok {
 		return {}, .MalformedGltf
@@ -257,12 +246,7 @@ parse_anim_sampler :: proc(
 		delete(output, doc.allocator)
 		return {}, .MalformedGltf
 	}
-	return {
-			times = times,
-			output = output,
-			components = out_comps,
-			interpolation = interpolation,
-		},
+	return {times = times, output = output, components = out_comps, interpolation = interpolation},
 		.None
 }
 

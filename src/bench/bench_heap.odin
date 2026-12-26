@@ -318,6 +318,7 @@ run_heap_aging :: proc(args: []string) {
 	expected_color := make([]u32, len(fixture_before.fb.color))
 	copy(expected_color, fixture_before.fb.color)
 	defer delete(expected_color)
+
 	expected_depth := make([]f32, len(fixture_before.fb.depth))
 	copy(expected_depth, fixture_before.fb.depth)
 	defer delete(expected_depth)

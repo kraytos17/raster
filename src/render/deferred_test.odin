@@ -569,9 +569,7 @@ test_tiled_shadow_map_multi_double_sided_occluder :: proc(t: ^testing.T) {
 			&subs,
 			gltf.Submesh {
 				mesh = occluder^,
-				material = material.Loaded {
-					factors = pbr.Material{double_sided = double_sided},
-				},
+				material = material.Loaded{factors = pbr.Material{double_sided = double_sided}},
 			},
 		)
 		append(&subs, gltf.Submesh{mesh = receiver^})

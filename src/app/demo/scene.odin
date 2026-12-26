@@ -77,6 +77,7 @@ list_models :: proc(models: ^[dynamic]string) {
 			append(models, strings.concatenate({MODEL_DIR, "/", info.name}))
 		}
 	}
+
 	slice.sort(models[:])
 	for path, i in models {
 		if strings.has_suffix(path, "/DamagedHelmet.glb") {
@@ -125,12 +126,12 @@ model_load :: proc(
 		model_destroy(model)
 		return false
 	}
-
 	for &sub in model.assets.submeshes {
 		// The floor goes under the pose that is drawn first.
 		gltf.apply_animation(&sub, 0, 0)
 		model.triangles += len(sub.mesh.indices) / 3
 	}
+
 	model.draws = len(model.assets.submeshes)
 	model.ground = backdrop.ground_init(model.assets.submeshes[:])
 	append(&model.lights, ..model.assets.lights[:])
@@ -170,6 +171,7 @@ turn_sun :: proc(model: ^Model, steps: int) {
 		toward = vmath.normalize(vmath.Vec3{0, 3, 4})
 		radiance = vmath.Vec3(shade.SCENE_SUN_SCALE)
 	}
+
 	s, c := math.sincos(f32(model.sun_steps) * SUN_STEP)
 	turned := vmath.Vec3{toward.x * c + toward.z * s, toward.y, toward.z * c - toward.x * s}
 	append(
@@ -244,6 +246,7 @@ draw_scene :: proc(
 		},
 		camera,
 	)
+
 	d.anim_count = anim_count
 	if !ok {
 		return {what = "render failed"}
@@ -271,18 +274,13 @@ render_frame :: proc(
 		}
 		target = &d.samples
 	}
+
 	failure = draw_scene(d, target, camera)
 	if failure.what != "" {
 		return frame, failure
 	}
 	if d.settings.view == .Final || d.settings.view == .Clay {
-		failure = scene.present(
-			d.tiles,
-			&frame,
-			&d.samples,
-			supersample,
-			d.settings.antialias,
-		)
+		failure = scene.present(d.tiles, &frame, &d.samples, supersample, d.settings.antialias)
 	} else if d.settings.antialias {
 		// Already display pixels: only the edges need smoothing.
 		pixels, ok := tiled.antialias(&frame, d.tiles)
@@ -304,13 +302,14 @@ screenshot :: proc(d: ^State) {
 		scene.report(failure)
 		return
 	}
+
 	png, ok := framebuffer.encode_png(&frame, frame.width, frame.height)
 	if !ok {
 		toast(d, "screenshot failed: could not encode")
 		return
 	}
-	defer delete(png)
 
+	defer delete(png)
 	if err := os.make_directory_all(SCREENSHOT_DIR); err != nil && err != .Exist {
 		toast(d, "screenshot failed: cannot create screenshots/")
 		return
@@ -325,6 +324,7 @@ screenshot :: proc(d: ^State) {
 		toast(d, "screenshot failed: cannot write")
 		return
 	}
+
 	toast(d, "saved %s", path)
 	d.dirty = true
 }

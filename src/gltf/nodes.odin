@@ -148,7 +148,6 @@ accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
 		mesh.positions[i1] - mesh.positions[i0],
 		mesh.positions[i2] - mesh.positions[i0],
 	)
-
 	for index in ([3]u32{i0, i1, i2}) {
 		ctx.accumulated[int(index) - ctx.first] += face
 	}
@@ -171,6 +170,7 @@ recompute_normals :: proc(mesh: ^geo.Mesh, indices: []u32, first, count: int) {
 		accumulated = make([]vmath.Vec3, count, context.temp_allocator),
 		first       = first,
 	}
+
 	geo.for_each_triangle(Normal_Accum, indices, &accum, accumulate_face_normal)
 	for sum, i in accum.accumulated {
 		mesh.normals[first + i] = normal_from_faces(sum)

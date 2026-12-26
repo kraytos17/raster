@@ -98,14 +98,16 @@ run :: proc(
 			grid = new_grid
 			width, height := cells.render_size(grid.cols, grid.rows, grid.aspect)
 			if width != fb.width || height != fb.height {
-				if resize_err := framebuffer.set_size(fb, width, height);
-				   resize_err != .None {
+				if resize_err := framebuffer.set_size(fb, width, height); resize_err != .None {
 					failure = {"framebuffer resize failed", resize_err}
 					break
 				}
 			}
 			if !input_state.camera_touched {
-				input_state.camera = scenes.camera_for_aspect(scene, f32(fb.width) / f32(fb.height))
+				input_state.camera = scenes.camera_for_aspect(
+					scene,
+					f32(fb.width) / f32(fb.height),
+				)
 			}
 
 			input_state.dirty = true
@@ -201,7 +203,6 @@ run :: proc(
 			time.sleep(frame_interval - elapsed)
 		}
 	}
-
 	summary = {
 		presented    = presented,
 		supersampled = supersampled_frames,

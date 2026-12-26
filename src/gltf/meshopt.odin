@@ -49,7 +49,6 @@ meshopt_decode :: proc(
 			return false
 		}
 	}
-
 	switch mode {
 	case .Attributes:
 		if !decode_attributes(dst, src, count, stride) {
@@ -60,7 +59,6 @@ meshopt_decode :: proc(
 	case .Indices:
 		return decode_indices(dst, src, count, stride)
 	}
-
 	switch filter {
 	case .None:
 	case .Octahedral:
@@ -189,7 +187,6 @@ decode_attributes :: proc(dst, src: []byte, count, stride: int) -> bool {
 	// The previous element, starting from the baseline in the tail block.
 	last: [256]byte
 	copy(last[:stride], src[len(src) - stride:])
-
 	max_block := min((8192 / stride) &~ 15, MAX_BLOCK_ELEMENTS)
 	pos := 0
 	deltas: [MAX_BLOCK_ELEMENTS]byte

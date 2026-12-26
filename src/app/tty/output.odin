@@ -146,14 +146,7 @@ encode_frame :: proc(
 		case .ITerm2:
 			png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
 			if png_ok {
-				iterm2.encode_frame(
-					&out.builder,
-					png_bytes[:],
-					used_c,
-					used_r,
-					origin_c,
-					origin_r,
-				)
+				iterm2.encode_frame(&out.builder, png_bytes[:], used_c, used_r, origin_c, origin_r)
 
 				delete(png_bytes)
 				encoded_image = true

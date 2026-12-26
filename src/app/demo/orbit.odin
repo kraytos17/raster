@@ -42,6 +42,7 @@ orbit_init :: proc(center: vmath.Vec3, radius, aspect: f32) -> Orbit {
 		distance = radius / math.sin(min(half_x, half_y)) * 1.02,
 		target   = center,
 	}
+
 	start := home
 	// Swing in from a little further round and out.
 	start.yaw -= 0.6

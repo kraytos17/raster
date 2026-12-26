@@ -69,7 +69,6 @@ run_fetch :: proc(args: []string) {
 			"usage: raster_texture_benchmark [scene] [row-major|tiled4x4|morton] [sequential|shuffled]",
 		)
 	}
-
 	fmt.printf(
 		"mode=fetch, %dx%d RGBA texture (64 MiB), 1 warmups, 7 measured passes; time.now median\n",
 		FETCH_WIDTH,

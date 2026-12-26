@@ -8,13 +8,7 @@ import meshes "src:mesh"
 import "src:vmath"
 
 @(private)
-weights_field :: proc(
-	obj: json.Object,
-) -> (
-	values: []f32,
-	present: bool,
-	err: asset.Error,
-) {
+weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: asset.Error) {
 	value, has := field(obj, "weights")
 	if !has {
 		return nil, false, .None
@@ -196,25 +190,25 @@ Anim_Part :: struct {
 }
 
 Submesh :: struct {
-	parts:                [dynamic]Anim_Part,
-	mesh:                 meshes.Mesh,
-	material:             materials.Loaded,
-	variant_materials:    [dynamic]materials.Loaded,
-	variant_present:      []bool,
-	bind_positions:       [dynamic]vmath.Vec3,
-	bind_normals:         [dynamic]vmath.Vec3,
-	bind_tangents:        [dynamic]vmath.Vec4,
-	bind_joints:          [dynamic]u32,
-	bind_weights:         [dynamic]f32,
-	morph_positions:      [dynamic]vmath.Vec3,
-	morph_normals:        [dynamic]vmath.Vec3,
-	morph_tangents:       [dynamic]vmath.Vec3,
-	bind_uvs:             [dynamic]vmath.Vec2,
-	bind_uv1s:            [dynamic]vmath.Vec2,
-	bind_colors:          [dynamic]vmath.Vec4,
-	morph_uvs:            [dynamic]vmath.Vec2,
-	morph_uv1s:           [dynamic]vmath.Vec2,
-	morph_colors:         [dynamic]vmath.Vec4,
+	parts:             [dynamic]Anim_Part,
+	mesh:              meshes.Mesh,
+	material:          materials.Loaded,
+	variant_materials: [dynamic]materials.Loaded,
+	variant_present:   []bool,
+	bind_positions:    [dynamic]vmath.Vec3,
+	bind_normals:      [dynamic]vmath.Vec3,
+	bind_tangents:     [dynamic]vmath.Vec4,
+	bind_joints:       [dynamic]u32,
+	bind_weights:      [dynamic]f32,
+	morph_positions:   [dynamic]vmath.Vec3,
+	morph_normals:     [dynamic]vmath.Vec3,
+	morph_tangents:    [dynamic]vmath.Vec3,
+	bind_uvs:          [dynamic]vmath.Vec2,
+	bind_uv1s:         [dynamic]vmath.Vec2,
+	bind_colors:       [dynamic]vmath.Vec4,
+	morph_uvs:         [dynamic]vmath.Vec2,
+	morph_uv1s:        [dynamic]vmath.Vec2,
+	morph_colors:      [dynamic]vmath.Vec4,
 }
 
 Authored_Camera :: struct {

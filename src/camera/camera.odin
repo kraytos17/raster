@@ -13,10 +13,7 @@ Camera :: struct {
 	far_plane:  f32,
 }
 
-from_forward :: proc(
-	position, forward: vmath.Vec3,
-	fov_y, near_plane, far_plane: f32,
-) -> Camera {
+from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane: f32) -> Camera {
 	return {
 		position = position,
 		yaw = math.atan2(forward.x, -forward.z),

@@ -1,7 +1,6 @@
 package executor
 
 // Runs `count` independent work items on the executor, or inline without one.
-
 dispatch :: proc(
 	$Ctx: typeid,
 	executor: ^Executor,

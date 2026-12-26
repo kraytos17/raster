@@ -95,10 +95,7 @@ test_material_sidecar_rejects_malformed_and_absolute_paths :: proc(t: ^testing.T
 	_, malformed := load_buffer("metallic 0.3 extra\n", "assets")
 	testing.expect_value(t, malformed, asset.Error.MalformedMaterial)
 
-	_, traversal := load_buffer(
-		"base_color_texture /secret.tga\n",
-		"assets/materials",
-	)
+	_, traversal := load_buffer("base_color_texture /secret.tga\n", "assets/materials")
 	testing.expect_value(t, traversal, asset.Error.InvalidMaterialPath)
 
 	env, incomplete := environment.load_buffer(

@@ -84,7 +84,7 @@ quad_batch_flush :: proc(batch: ^Quad_Batch) {
 	if batch.count == 0 {
 		return
 	}
-	
+
 	fb := batch.fb
 	quads := batch.quads[:batch.count]
 	switch batch.shading {

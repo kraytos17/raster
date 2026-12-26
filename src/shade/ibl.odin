@@ -96,12 +96,7 @@ gather_ibl_environment :: proc(
 			}
 		}
 		if do_specular {
-			env_specular = environment.sample_quad4(
-				&ibl.specular,
-				spec_u1,
-				spec_v1,
-				spec_lods,
-			)
+			env_specular = environment.sample_quad4(&ibl.specular, spec_u1, spec_v1, spec_lods)
 		}
 
 		coat_factor := vmath.saturate(shader.material.clearcoat)

@@ -51,7 +51,8 @@ init :: proc(
 		for y in -1 ..= height {
 			for x in -1 ..= width {
 				column, row := octahedral_fold(x, y, width, height)
-				texel := level.texels[texture.layout_index(level.layout, width, height, row, column)]
+				texel :=
+					level.texels[texture.layout_index(level.layout, width, height, row, column)]
 				color := texture.texel_rgb(texel, tex.color_space)
 				environment.texels[first] = {color.x, color.y, color.z, 0}
 				first += 1
@@ -247,18 +248,12 @@ environment_rgb8 :: #force_inline proc(colors: [4]F32x8) -> Rgb8 {
 }
 
 // sample8 for four lanes, with one R,G,B vector per lane.
-sample_quad4 :: proc(
-	environment: ^Map,
-	u, v, lods: [4]f32,
-) -> [4]vmath.Vec3 {
+sample_quad4 :: proc(environment: ^Map, u, v, lods: [4]f32) -> [4]vmath.Vec3 {
 	return first_quad(sample8(environment, twice(u), twice(v), twice(lods)))
 }
 
 // sample_base8 for four lanes, with one R,G,B vector per lane.
-sample_base_quad4 :: proc(
-	environment: ^Map,
-	u, v: [4]f32,
-) -> [4]vmath.Vec3 {
+sample_base_quad4 :: proc(environment: ^Map, u, v: [4]f32) -> [4]vmath.Vec3 {
 	return first_quad(sample_base8(environment, twice(u), twice(v)))
 }
 

@@ -214,7 +214,6 @@ run_frame :: proc(args: []string) {
 	for index in 0 ..< frames + FRAME_WARMUPS {
 		timings: render.Frame_Timings
 		start := time.tick_now()
-
 		app_scene_draw(&scene, target, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
 		if supersample {
@@ -313,25 +312,18 @@ run_present :: proc(args: []string) {
 	framebuffer.tonemap(&fb)
 	pres := cells.init()
 	defer cells.destroy(&pres)
+
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
-	origin_c, origin_r, used_c, used_r := cells.fit(
-		width,
-		height,
-		cols,
-		rows,
-		2,
-		1,
-		1,
-	)
-
+	origin_c, origin_r, used_c, used_r := cells.fit(width, height, cols, rows, 2, 1, 1)
 	samples := make([]f64, reps)
 	defer delete(samples)
-	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
 
+	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
 	executor := &scene.renderer.state.executor
 	shm: kitty.Shm
 	defer kitty.shm_destroy(&shm)
+
 	sixel := sixels.init()
 	defer sixels.destroy(sixel)
 	for encoder in Present_Encoder {

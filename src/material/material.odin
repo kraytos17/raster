@@ -264,12 +264,7 @@ load_buffer :: proc(
 }
 
 // Loads a `.rmat` file; relative texture paths resolve from its directory.
-load :: proc(
-	descriptor_path: string,
-) -> (
-	material: Loaded,
-	err: asset.Error,
-) {
+load :: proc(descriptor_path: string) -> (material: Loaded, err: asset.Error) {
 	data, read_err := os.read_entire_file(descriptor_path, context.allocator)
 	if read_err != nil {
 		return {}, .FileReadFailed

@@ -6,7 +6,6 @@ import "core:strings"
 import "src:term/caps"
 import "src:term/cells"
 
-
 Options :: struct {
 	term_mode:     bool,
 	gltf_path:     string,
@@ -29,7 +28,6 @@ TERM_PROTOCOLS :: "'kitty', 'iterm2', 'sixel', or 'unicode'"
 // Whether RASTER_TERM_PROTOCOL, where terminal mode would use it, names a
 // protocol. Prints why not. Unset and empty both leave the protocol to be
 // detected.
-
 check_term_protocol_env :: proc(
 	options: Options,
 	lookup: proc(name: string) -> (string, bool),
@@ -82,7 +80,6 @@ parse :: proc(args: []string) -> (Options, bool) {
 		if has_value {
 			value = args[index + 1]
 		}
-
 		switch args[index] {
 		case "--":
 		// `just run -- --frames 2` passes the separator through.

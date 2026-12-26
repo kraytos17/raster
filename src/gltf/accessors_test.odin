@@ -189,11 +189,7 @@ test_gltf_explicit_triangle_mode_accepted :: proc(t: ^testing.T) {
 	}
 
 	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":4`), asset.Error.None)
-	testing.expect_value(
-		t,
-		parse_mode(t, bin, png, `,"mode":7`),
-		asset.Error.UnsupportedGltf,
-	)
+	testing.expect_value(t, parse_mode(t, bin, png, `,"mode":7`), asset.Error.UnsupportedGltf)
 }
 
 @(test)

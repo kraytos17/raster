@@ -55,7 +55,6 @@ load_buffer :: proc(source: string, base_directory: string) -> (env: Ibl, err: a
 				delete(image.pixels)
 				return {}, fail_load(&irradiance, .MalformedMaterial)
 			}
-
 			tex, tex_err := texture.init(
 				image.width,
 				image.height,

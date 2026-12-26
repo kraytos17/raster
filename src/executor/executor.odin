@@ -97,11 +97,7 @@ concurrency :: proc(e: ^Executor) -> int {
 // Starts the background workers (concurrency - 1 threads). Zero or negative
 // concurrency means serial: execute still works, running every tile on the
 // caller. Returns false if a thread fails to start.
-init :: proc(
-	e: ^Executor,
-	concurrency: int,
-	allocator := context.allocator,
-) -> bool {
+init :: proc(e: ^Executor, concurrency: int, allocator := context.allocator) -> bool {
 	e^ = Executor {
 		allocator = allocator,
 	}

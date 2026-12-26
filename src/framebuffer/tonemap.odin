@@ -44,7 +44,6 @@ pack_display_lanes :: #force_inline proc(a, b, c: F32x8) -> U32x8 {
 	encode :: #force_inline proc(v: F32x8) -> U32x8 {
 		return U32x8((#simd[8]i32)(color.encode_lanes(tonemap_lanes(v))))
 	}
-
 	return(
 		U32x8(0xFF000000) |
 		simd.shl(encode(red), U32x8(16)) |

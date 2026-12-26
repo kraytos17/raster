@@ -1,7 +1,5 @@
 package manifest
 
-// Line reading shared by the .rmat, OBJ and IBL manifest parsers.
-
 import "core:strings"
 
 trim_line :: proc(text: string) -> string {

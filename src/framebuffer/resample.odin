@@ -3,9 +3,6 @@ package framebuffer
 import "core:math"
 import "src:color"
 
-// box_average_frac for a rectangle of whole pixels: every weight is 1, and
-// the sums accumulate in the same row-major order.
-
 box_average_whole :: proc(fb: ^Framebuffer, x0, y0, box_x, box_y: int) -> u32 {
 	sum_r, sum_g, sum_b: f32
 	for sy in y0 ..< y0 + box_y {
@@ -29,7 +26,6 @@ box_average_whole :: proc(fb: ^Framebuffer, x0, y0, box_x, box_y: int) -> u32 {
 // fractional pixel coverage weights, returning the sRGB byte triple packed
 // as 0x00RRGGBB. Rectangles are clamped to the framebuffer; empty results
 // sample the clamped corner pixel.
-
 box_average :: proc(fb: ^Framebuffer, fx0, fy0, fx1, fy1: f32) -> u32 {
 	x0 := max(fx0, 0)
 	y0 := max(fy0, 0)

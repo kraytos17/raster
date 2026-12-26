@@ -138,14 +138,15 @@ draw_status :: proc(d: ^State, width: f32) {
 			Line{fmt.tprintf("animation %d/%d %s", d.anim_index + 1, d.anim_count, state), DIM},
 		)
 	}
-	panel(d.renderer, MARGIN, MARGIN, info[:])
 
+	panel(d.renderer, MARGIN, MARGIN, info[:])
 	smoothing := "raw"
 	if d.supersampled {
 		smoothing = "4x ssaa"
 	} else if d.settings.antialias {
 		smoothing = "aa"
 	}
+
 	// The cost of a resting frame is not a frame rate: it is drawn once.
 	speed := "CPU only, no GPU"
 	if moving_ms := d.history[(d.history_next + HISTORY_FRAMES - 1) % HISTORY_FRAMES]; d.moving {
@@ -172,6 +173,7 @@ draw_graph :: proc(d: ^State, x, bottom: f32) {
 		if ms <= 0 {
 			continue
 		}
+
 		bar := max(1, min(ms / RANGE_MS, 1) * HEIGHT)
 		color := ACCENT
 		if ms > 33.4 {
@@ -181,6 +183,7 @@ draw_graph :: proc(d: ^State, x, bottom: f32) {
 		}
 		fill(d.renderer, x + 4 + f32(i), bottom - 2 - bar, 1, bar, color)
 	}
+
 	mark := bottom - 2 - f32(16.7) / RANGE_MS * HEIGHT
 	fill(d.renderer, x + 4, mark, HISTORY_FRAMES, 1, {255, 255, 255, 60})
 }
@@ -208,6 +211,7 @@ draw_overlay :: proc(d: ^State) {
 	if !sdl3.GetRenderOutputSize(d.renderer, &window_w, &window_h) {
 		return
 	}
+
 	scale := f32(clamp(int(window_h) / 360, 1, 4))
 	width, height := f32(window_w) / scale, f32(window_h) / scale
 	sdl3.SetRenderDrawBlendMode(d.renderer, sdl3.BLENDMODE_BLEND)
@@ -221,7 +225,6 @@ draw_overlay :: proc(d: ^State) {
 		fill(d.renderer, 0, 0, width, height, {14, 16, 20, alpha})
 		// The frame has to keep being presented until the fade ends.
 	}
-
 	if d.settings.overlay {
 		draw_status(d, width)
 		draw_graph(d, MARGIN, height - MARGIN)

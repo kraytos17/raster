@@ -26,11 +26,7 @@ Scene :: struct {
 	variant_index: int,
 }
 
-render_scene :: proc(
-	scene: ^Scene,
-	fb: ^framebuffer.Framebuffer,
-	camera: cameras.Camera,
-) -> bool {
+render_scene :: proc(scene: ^Scene, fb: ^framebuffer.Framebuffer, camera: cameras.Camera) -> bool {
 	if scene.use_gltf {
 		anim_count, ok := render.gltf_frame(
 			fb,
@@ -55,12 +51,10 @@ render_scene :: proc(
 }
 
 // Why a loop stopped early. The zero value means it did not.
-
 Failure :: struct {
 	what:  string,
 	cause: framebuffer.Error,
 }
-
 
 report :: proc(failure: Failure) {
 	if failure.cause != .None {
@@ -73,7 +67,6 @@ report :: proc(failure: Failure) {
 // Draws one frame into `frame`: through `samples` when supersampling, else
 // tonemapped and optionally anti-aliased, which replaces frame.color. Returns
 // why it failed, for the caller to report once it can be seen.
-
 draw :: proc(
 	scene: ^Scene,
 	frame, samples: ^framebuffer.Framebuffer,
@@ -94,7 +87,6 @@ draw :: proc(
 
 // Turns a rendered HDR frame into display pixels in frame.color: resolved from
 // `samples` when supersampled, else tonemapped and optionally anti-aliased.
-
 present :: proc(
 	renderer: ^tiled.Renderer,
 	frame, samples: ^framebuffer.Framebuffer,

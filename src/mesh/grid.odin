@@ -204,8 +204,7 @@ is_finite_f32 :: proc(value: f32) -> bool {
 
 // Flat XZ grid seen in NDC, front-facing with a +Y geometric normal.
 // Analytic frame: +u runs along +X, +v along +Z, normal is +Y, so
-// cross(N, T) is -Z and the handedness is -1 to recover +Z. Port of the
-// C++ make_grid_mesh oracle, used by the shade-only bench mode.
+// cross(N, T) is -Z and the handedness is -1 to recover +Z.
 make_grid :: proc(
 	columns, rows: int,
 	half_extent, near_z, far_z, uv_repeat: f32,

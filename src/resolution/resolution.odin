@@ -63,13 +63,7 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 }
 
 // Size to draw the next frame at. A `still` view gets the full size.
-extent :: proc(
-	s: ^Scaler,
-	full_width, full_height: int,
-	still: bool,
-) -> (
-	width, height: int,
-) {
+extent :: proc(s: ^Scaler, full_width, full_height: int, still: bool) -> (width, height: int) {
 	if !s.enabled || still || s.level == 0 {
 		return full_width, full_height
 	}

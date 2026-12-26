@@ -156,6 +156,7 @@ store_pbr_quad_scalar :: proc(
 		},
 		derivatives = quad.derivatives,
 	}
+
 	pixels := unload_samples(samples)
 	sampled_base := sample_slot_quad(
 		&textures,

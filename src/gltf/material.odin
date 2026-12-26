@@ -151,11 +151,7 @@ decode_material_texture :: proc(
 }
 
 @(private)
-decode_pbr_core :: proc(
-	doc: ^Doc,
-	mat_obj: json.Object,
-	material: ^mats.Loaded,
-) -> asset.Error {
+decode_pbr_core :: proc(doc: ^Doc, mat_obj: json.Object, material: ^mats.Loaded) -> asset.Error {
 	pbr_value, has_pbr := field(mat_obj, "pbrMetallicRoughness")
 	if !has_pbr {
 		return .None
@@ -211,7 +207,6 @@ decode_pbr_core :: proc(
 	}
 
 	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
-
 	if err := decode_texture_slot(
 		doc,
 		material,

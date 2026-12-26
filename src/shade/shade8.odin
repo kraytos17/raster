@@ -380,12 +380,7 @@ store_pbr_quads8 :: proc(
 			top := F32x8(f32(len(ibl.specular.levels) - 1))
 			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
 			mirror_u, mirror_v := wide.octahedral_encode(x, y, z)
-			environment := environments.sample8(
-				&ibl.specular,
-				mirror_u,
-				mirror_v,
-				roughness * top,
-			)
+			environment := environments.sample8(&ibl.specular, mirror_u, mirror_v, roughness * top)
 
 			dfg_x, dfg_y := wide.brdf_dfg(view_dot, roughness)
 			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale

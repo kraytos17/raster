@@ -202,11 +202,11 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 				t += anim.duration
 			}
 		}
+
 		evaluate_pose(rig, anim_index, t)
 		pose_part(sub, &part, anim, t)
 		stale_tangents ||= !part.tangents_valid
 	}
-
 	if stale_tangents &&
 	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
 	   len(sub.mesh.positions) > 0 {
@@ -253,7 +253,6 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 		world = node_world(rig, part.node)
 		normal_rows, determinant = normal_matrix(world)
 	}
-
 	for local in 0 ..< part.vertex_count {
 		vertex := part.first_vertex + local
 		blended: vmath.Mat4
@@ -354,7 +353,6 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			}
 		}
 	}
-
 	// Moved geometry without authored normals keeps them from its faces.
 	if !skinned && !part.normals_valid && sub.mesh.topology == .Triangles {
 		recompute_normals(

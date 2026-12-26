@@ -91,7 +91,6 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	views := array_field(doc.root, "bufferViews") or_return
 	view := object_at(views, view_index) or_return
 	buffer_index, view_offset := view_source(doc, view_index, view) or_return
-
 	info.buffer_index = buffer_index
 	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	info.offset = view_offset + accessor_offset
@@ -298,14 +297,7 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 
 // Raw JOINTS_0 components (u8/u16 VEC4) as a flat count*4 slice.
 @(private)
-accessor_joints :: proc(
-	doc: ^Doc,
-	index: int,
-) -> (
-	values: []u32,
-	count: int,
-	err: asset.Error,
-) {
+accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, err: asset.Error) {
 	info := accessor_info(doc, index) or_return
 	if info.components != 4 {
 		return nil, 0, .MalformedGltf
@@ -425,7 +417,6 @@ accessor_mat4s :: proc(
 	views := array_field(doc.root, "bufferViews") or_return
 	view := object_at(views, view_index) or_return
 	buffer_index, view_offset := view_source(doc, view_index, view) or_return
-
 	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
 	offset := view_offset + accessor_offset
 	stride := 64

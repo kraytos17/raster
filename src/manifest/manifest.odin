@@ -6,14 +6,12 @@ import "src:asset"
 import "src:targa"
 import "src:texture"
 
-
 has_material_separator :: proc(text: string) -> bool {
 	return strings.index_any(text, " \t") >= 0
 }
 
 // Joins a descriptor-relative path. Absolute and empty paths are invalid.
 // The returned string is allocated with `allocator` and owned by the caller.
-
 resolve_texture_path :: proc(
 	base_directory, relative: string,
 	allocator := context.allocator,
@@ -49,7 +47,6 @@ map_authored_error :: proc(err: texture.Error) -> asset.Error {
 	}
 	return .MalformedMaterial
 }
-
 
 release_images :: proc(images: ^[dynamic]targa.Image) {
 	for image in images^ {

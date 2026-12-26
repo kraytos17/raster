@@ -19,13 +19,7 @@ Variant_Resolve :: enum {
 }
 
 @(private)
-resolve_variant :: proc(
-	arg: string,
-	names: []string,
-) -> (
-	index: int,
-	result: Variant_Resolve,
-) {
+resolve_variant :: proc(arg: string, names: []string) -> (index: int, result: Variant_Resolve) {
 	if arg == "" {
 		return -1, .Ok
 	}
@@ -44,7 +38,6 @@ resolve_variant :: proc(
 }
 
 // Everything the app loads before drawing, for either scene kind.
-
 Assets :: struct {
 	mesh:            meshes.Mesh,
 	submeshes:       [dynamic]gltf.Submesh,
@@ -60,7 +53,6 @@ Assets :: struct {
 
 // Loads the glTF scene of `options`, or the default OBJ scene. On failure the
 // message is printed and `loaded` holds what app_assets_destroy frees.
-
 load :: proc(
 	options: cli.Options,
 	loaded: ^Assets,
@@ -189,10 +181,7 @@ load_gltf_scene :: proc(
 			loaded.authored_cam.far,
 		)
 	} else {
-		camera^ = render.frame_gltf(
-			&loaded.submeshes,
-			f32(options.width) / f32(options.height),
-		)
+		camera^ = render.frame_gltf(&loaded.submeshes, f32(options.width) / f32(options.height))
 	}
 	return true
 }

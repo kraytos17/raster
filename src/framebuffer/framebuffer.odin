@@ -56,13 +56,7 @@ alloc_filled_planes :: proc(pixel_count: int, allocator: mem.Allocator) -> ([]u3
 	return color, depth, true
 }
 
-init :: proc(
-	width, height: int,
-	allocator := context.allocator,
-) -> (
-	fb: Framebuffer,
-	err: Error,
-) {
+init :: proc(width, height: int, allocator := context.allocator) -> (fb: Framebuffer, err: Error) {
 	return init_ex(width, height, false, allocator)
 }
 

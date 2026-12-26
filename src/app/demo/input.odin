@@ -126,6 +126,7 @@ open_path :: proc(d: ^State, path: string) {
 			return
 		}
 	}
+
 	append(&d.models, strings.clone(path))
 	d.wanted_model = len(d.models) - 1
 	d.dropped = true

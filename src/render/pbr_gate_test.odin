@@ -24,13 +24,7 @@ PBR_GATE_CAMERA :: camera.Camera {
 // Shared gate scene: bundled sphere mesh, demo PBR material, and the
 // re-encoded base texture for the diffuse controls. Used by the serial and
 // tiled gates.
-load_pbr_gate_scene :: proc(
-	t: ^testing.T,
-) -> (
-	meshes.Mesh,
-	materials.Loaded,
-	texture.Texture,
-) {
+load_pbr_gate_scene :: proc(t: ^testing.T) -> (meshes.Mesh, materials.Loaded, texture.Texture) {
 	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
 	testing.expect_value(t, mesh_err, asset.Error.None)
 

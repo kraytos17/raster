@@ -14,9 +14,7 @@ test_material_descriptor_parses_and_rejects :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.clearcoat, f32(0.8))
 	testing.expect_value(t, material.clearcoat_roughness, f32(0.3))
 
-	clamped, clamped_err := parse(
-		"clearcoat 1.5\nclearcoat_roughness -0.5\nroughness 2.0\n",
-	)
+	clamped, clamped_err := parse("clearcoat 1.5\nclearcoat_roughness -0.5\nroughness 2.0\n")
 	testing.expect_value(t, clamped_err, Parse_Error.None)
 	testing.expect_value(t, clamped.clearcoat, f32(1))
 	testing.expect_value(t, clamped.clearcoat_roughness, f32(0))

@@ -18,10 +18,7 @@ frame_mesh :: proc(mesh: ^meshes.Mesh, aspect: f32) -> camera.Camera {
 	return camera.framed(mins, maxs, aspect)
 }
 
-frame_gltf :: proc(
-	submeshes: ^[dynamic]gltf.Submesh,
-	aspect: f32,
-) -> camera.Camera {
+frame_gltf :: proc(submeshes: ^[dynamic]gltf.Submesh, aspect: f32) -> camera.Camera {
 	mins := submeshes[0].mesh.positions[0]
 	maxs := mins
 	for i in 0 ..< len(submeshes^) {

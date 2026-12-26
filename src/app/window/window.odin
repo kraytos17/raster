@@ -12,7 +12,6 @@ import "vendor:sdl3"
 
 // The SDL window: free-look input, adaptive resolution and presentation. False,
 // with the reason printed, when it stopped because of a failure.
-
 run :: proc(
 	fb: ^framebuffer.Framebuffer,
 	scene: ^scenes.Scene,

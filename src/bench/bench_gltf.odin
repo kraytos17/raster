@@ -377,6 +377,7 @@ run_pbr_profile :: proc(args: []string) {
 
 	shadow := shadows.init()
 	defer shadows.destroy(&shadow)
+
 	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 	for variant in VARIANTS {

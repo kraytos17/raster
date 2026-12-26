@@ -126,11 +126,7 @@ test_environment_lookup_stays_inside_the_map :: proc(t: ^testing.T) {
 		wide_u[lane + 4], wide_v[lane + 4] = 1 - u[lane], 1 - v[lane]
 	}
 	wide_lods := [8]f32{0, 0.5, 1, 9, 1.5, 1, 0, 0.3}
-	base := sample_base8(
-		&environment,
-		simd.from_array(wide_u),
-		simd.from_array(wide_v),
-	)
+	base := sample_base8(&environment, simd.from_array(wide_u), simd.from_array(wide_v))
 	mixed := sample8(
 		&environment,
 		simd.from_array(wide_u),
@@ -151,10 +147,6 @@ test_environment_lookup_stays_inside_the_map :: proc(t: ^testing.T) {
 		}
 	}
 	for color, lane in quad {
-		testing.expect_value(
-			t,
-			color,
-			sample(&environment, u[lane], v[lane], lods[lane]),
-		)
+		testing.expect_value(t, color, sample(&environment, u[lane], v[lane], lods[lane]))
 	}
 }

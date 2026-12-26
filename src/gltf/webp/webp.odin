@@ -12,13 +12,11 @@ foreign libwebp {
 	WebPDecodeRGBAInto :: proc(data: [^]byte, data_size: uint, output: [^]byte, output_size: uint, stride: i32) -> [^]byte ---
 }
 
-
 is_webp :: proc(data: []byte) -> bool {
 	return len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP"
 }
 
 // Decodes to 8-bit RGBA, four bytes per pixel.
-
 decode_webp :: proc(
 	data: []byte,
 	allocator := context.allocator,

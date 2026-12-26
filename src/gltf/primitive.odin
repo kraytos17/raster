@@ -674,6 +674,7 @@ append_primitive :: proc(
 	if vert_err := append_primitive_vertices(&vert_ctx); vert_err != .None {
 		return vert_err
 	}
+
 	topology: mesh.Topology = .Triangles
 	if prim_mode == 0 {
 		topology = .Points

@@ -16,14 +16,7 @@ import "src:texture"
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 // existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 @(private = "file")
-image_bytes :: proc(
-	doc: ^Doc,
-	image_index: int,
-) -> (
-	data: []byte,
-	owned: bool,
-	err: asset.Error,
-) {
+image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, err: asset.Error) {
 	images, images_err := array_field(doc.root, "images")
 	if images_err != .None {
 		return nil, false, images_err
@@ -314,7 +307,6 @@ load_texture :: proc(
 	if index_err != .None || texture_index < 0 {
 		return {}, .MalformedGltf
 	}
-
 	for &job in doc.prebuilt {
 		if !job.taken && job.texture_index == texture_index && job.color_space == color_space {
 			job.taken = true
