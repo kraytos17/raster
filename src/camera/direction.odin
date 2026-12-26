@@ -9,15 +9,13 @@ DEFAULT_NEAR :: 0.005
 
 DEFAULT_FAR :: 100
 
-// Free-look view: forward from yaw/pitch, camera up flips near vertical.
+// Forward and up of a view turned by yaw, then tipped by pitch. Both turn
+// smoothly through every angle: past straight up or down the view is upside
+// down, with no jump on the way.
 direction :: proc(cam: Camera) -> (direction, up: vmath.Vec3) {
-	cosine_pitch := math.cos(cam.pitch)
-	direction = {
-		math.sin(cam.yaw) * cosine_pitch,
-		math.sin(cam.pitch),
-		-math.cos(cam.yaw) * cosine_pitch,
-	}
-
-	up = abs(direction.y) > 0.99 ? {0, 0, 1} : {0, 1, 0}
+	sine_yaw, cosine_yaw := math.sincos(cam.yaw)
+	sine_pitch, cosine_pitch := math.sincos(cam.pitch)
+	direction = {sine_yaw * cosine_pitch, sine_pitch, -cosine_yaw * cosine_pitch}
+	up = {-sine_yaw * sine_pitch, cosine_pitch, cosine_yaw * sine_pitch}
 	return direction, up
 }

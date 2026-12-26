@@ -131,7 +131,7 @@ display's real pixel density.
 
 | Input | Effect |
 |---|---|
-| Left drag | Orbit |
+| Left drag | Orbit, all the way round in any direction, over the top and underneath |
 | Right or middle drag | Pan |
 | Wheel | Zoom |
 
@@ -167,8 +167,9 @@ display's real pixel density.
 | `Esc` | Close help, then quit |
 
 The turntable starts after five idle seconds. While the view moves, the demo
-lowers the render resolution as needed to hold about 40 frames per second. Once
-it rests, one full-resolution supersampled frame replaces the image.
+lowers the render resolution as needed to hold 60 frames per second. Once it
+rests with no mouse button held, one full-resolution supersampled frame replaces
+the image.
 
 ### Window
 
@@ -640,21 +641,24 @@ just bench
 
 | Command | Measures |
 |---|---|
-| `just pbr-profile [W H REPS VARIANT WORKERS]` | PBR shading per material variant, with framebuffer checksums |
+| `just pbr-profile [W H REPS VARIANT WORKERS wait]` | PBR shading per material variant, with framebuffer checksums |
 | `just raster-stages [W H REPS]` | Coverage, depth and interpolation in isolation |
 | `just shade-only [COLUMNS W H REPS]` | Full-scene diffuse shading |
 | `just fetch [LAYOUT] [ORDER]` | Raw texel fetch per texture layout |
 | `just scene [LAYOUT]` | Texture layouts on a real scene |
 | `just scene-threads` | Serial against tiled scaling |
 | `just scene-stress [COLUMNS W H]` | Scaling on a dense grid |
-| `just scene-cull [COLUMNS W H]` | Chunk culling |
-| `just heap-aging [ARGS]` | Effect of a fragmented heap |
+| `just scene-cull [COLUMNS W H TRIS_PER_CHUNK ONLY WORKERS WARMUPS]` | Chunk culling |
+| `just heap-aging [W H NODES SEED]` | Effect of a fragmented heap |
 | `just gltf FILE` | Load statistics, frame time and checksum for a model |
 | `./bin/bench frame SCENE [W H FRAMES WORKERS DUMP]` | Whole application frames, stage by stage |
 | `./bin/bench present SCENE [COLS ROWS REPS]` | Encode cost of each terminal protocol |
 | `./bin/bench compare A.tga B.tga` | Visual difference between two images |
 
-`WORKERS` of `0` renders serially.
+`LAYOUT` is `row-major`, `tiled4x4` or `morton`; `ORDER` is `sequential` or
+`shuffled`. `WORKERS` of `0` renders serially, except in `frame`, where it picks
+the default worker count. `wait` pauses before timing so a profiler can attach.
+Invalid arguments exit with status 2; `./bin/bench` alone lists every mode.
 
 Benchmark switches, all off unless set:
 
@@ -666,7 +670,7 @@ Benchmark switches, all off unless set:
 | `RASTER_SOFT_SHADOWS` | Use soft shadows |
 | `RASTER_HIZ` | Enable hierarchical depth culling |
 | `RASTER_NO_DEFERRED` | Disable deferred shading |
-| `RASTER_NO_SHADOW` | Skip shadows in `bench gltf` |
+| `RASTER_NO_SHADOW` | Skip shadows in `pbr-profile` |
 | `RASTER_PBR_DUMP_DIR` | Write rendered images there |
 
 Unset these before comparing checksums. A change that is meant only to make

@@ -1,5 +1,6 @@
 package camera
 
+import "core:math"
 import "core:testing"
 import "src:vmath"
 
@@ -58,4 +59,22 @@ test_free_look_camera_from_forward :: proc(t: ^testing.T) {
 
 	up := from_forward({0, 0, 0}, {0, 1, 0}, 0, 0, 0)
 	testing.expect(t, abs(up.pitch - 1.5707964) < 1e-6, "forward +Y pitch")
+}
+
+// Tipping the view over the top or under the bottom never jumps: forward and up
+// stay perpendicular unit vectors that move no faster than the angle does.
+@(test)
+test_view_basis_is_continuous_through_every_pitch :: proc(t: ^testing.T) {
+	STEP :: 0.005
+	for yaw in ([]f32{0, 0.7, 2.5, -1.9}) {
+		_, previous := direction({yaw = yaw, pitch = -math.TAU})
+		for pitch := f32(-math.TAU); pitch <= math.TAU; pitch += STEP {
+			forward, up := direction({yaw = yaw, pitch = pitch})
+			testing.expect(t, abs(vmath.dot(forward, up)) < 1e-5, "perpendicular")
+			testing.expect(t, abs(vmath.length(up) - 1) < 1e-5, "unit up")
+			jump := vmath.length(up - previous)
+			testing.expectf(t, jump < 1.5 * STEP, "yaw %v pitch %v: jumps %v", yaw, pitch, jump)
+			previous = up
+		}
+	}
 }

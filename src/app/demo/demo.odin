@@ -21,14 +21,10 @@ TURNTABLE_DELAY_NS :: 5_000_000_000
 @(private = "file")
 TURNTABLE_RATE :: 0.28 // radians per second
 
-// The frame rate moving frames are sized for: below the window's 60, for a
-// sharper picture.
+// How long the view has to rest before it is redrawn at its best. That frame is
+// slow, so a short pause in a movement must not start it.
 @(private = "file")
-DEMO_TARGET_FPS :: 40
-
-// How long the view has to rest before it is redrawn at its best.
-@(private = "file")
-REST_DELAY_NS :: 180_000_000
+REST_DELAY_NS :: 350_000_000
 
 @(private)
 HISTORY_FRAMES :: 120
@@ -148,9 +144,10 @@ load_first :: proc(d: ^State) -> bool {
 
 // Redraws the frame if anything it shows has changed.
 @(private = "file")
-update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
+update_frame :: proc(d: ^State, moving, held: bool) -> scene.Failure {
 	animating := d.anim_count > 0 && !d.settings.paused
-	if moving || animating {
+	// A held button means more movement is coming.
+	if moving || animating || held {
 		d.changed_ns = d.now_ns
 	}
 
@@ -312,7 +309,8 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	d.fb = fb
-	d.scaler = resolution.init(DEMO_TARGET_FPS, !options.fixed_size)
+	// Sized for the display's rate: slower frames come out at uneven intervals.
+	d.scaler = resolution.init(resolution.MAX_FPS, !options.fixed_size)
 	d.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {
 		return false
@@ -355,11 +353,15 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			d.wanted_model, d.dropped = -1, false
 			previous_ns = sdl3.GetTicksNS()
 		}
-		if d.settings.turntable && d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
+
+		held := sdl3.GetMouseState(nil, nil) != {}
+		if !held &&
+		   d.settings.turntable &&
+		   d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
 			orbit_rotate(&d.orbit, TURNTABLE_RATE * dt, 0)
 		}
 
-		moving := orbit_step(&d.orbit, dt)
+		moving := orbit_step(&d.orbit, dt, held)
 		if d.anim_count > 0 && !d.settings.paused {
 			d.anim_time += dt
 		}
@@ -367,7 +369,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			d.screenshot = false
 			screenshot(d)
 		}
-		if failure := update_frame(d, moving); failure.what != "" {
+		if failure := update_frame(d, moving, held); failure.what != "" {
 			scene.report(failure)
 			return false
 		}

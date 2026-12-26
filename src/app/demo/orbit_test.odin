@@ -50,3 +50,26 @@ test_fit_distance_fills_the_view_without_clipping :: proc(t: ^testing.T) {
 		testing.expectf(t, widest >= FILL - 0.01, "aspect %v: only fills %v", aspect, widest)
 	}
 }
+
+// A sideways drag moves the model the same way on screen whether the view is
+// upright or has been tipped over.
+@(test)
+test_drag_keeps_its_direction_upside_down :: proc(t: ^testing.T) {
+	sideways :: proc(pitch: f32) -> f32 {
+		orbit := Orbit {
+			pose = {pitch = pitch, distance = 3},
+			goal = {pitch = pitch, distance = 3},
+			radius = 1,
+		}
+		orbit_grab(&orbit)
+		before := orbit_camera(orbit)
+		forward, up := camera.direction(before)
+		orbit_drag(&orbit, 0.1, 0)
+		orbit.pose = orbit.goal
+		return vmath.dot(orbit_camera(orbit).position - before.position, vmath.cross(forward, up))
+	}
+
+	upright := sideways(0.3)
+	inverted := sideways(math.PI - 0.3)
+	testing.expectf(t, upright * inverted > 0, "upright %v, inverted %v", upright, inverted)
+}
