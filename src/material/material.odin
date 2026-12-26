@@ -1,7 +1,7 @@
 package material
 
-import vmem "core:mem/virtual"
 import "core:math"
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
