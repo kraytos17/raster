@@ -1,9 +1,9 @@
 package mesh
 
+import "core:math"
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:os"
-import "core:math"
 import "core:strconv"
 import "core:strings"
 import "src:asset"
@@ -215,6 +215,7 @@ compute_tangent_frames :: proc(mesh: ^Mesh) {
 	}
 
 	for_each_triangle(Obj_Tangent_Accum, mesh.indices[:], &accum, obj_accumulate_tangents)
+	clear(&mesh.tangents)
 	for vertex in 0 ..< vertex_count {
 		normal := mesh.normals[vertex]
 		projection := vmath.dot(normal, acc_tan[vertex])

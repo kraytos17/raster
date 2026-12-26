@@ -6,7 +6,7 @@ import "core:strconv"
 import "core:sync"
 import "core:thread"
 
-MAX_WORKERS :: 8
+MAX_WORKERS :: 32
 
 // One tile's work. Context/fire-and-forget: execute blocks until every tile
 // is done, so the context may point at the caller's stack.
