@@ -87,22 +87,25 @@ Run everything from the repository root: asset paths are relative to it.
 | **SDL3** | `libSDL3.so` |
 | **SDL3_ttf** | `libSDL3_ttf.so`, for the demo's overlay text |
 | **libwebp** | `libwebp.so`, for WebP textures |
-| **C linker** | `clang`, which Odin uses to link, and `lld` for link-time optimization |
+| **Draco** | `libdraco.so`, for compressed meshes |
+| **Basis Universal** | `libbasisu_encoder.a` (linked statically) and `libzstd`, for KTX2 textures |
+| **C++ compiler** | `clang`, which builds the decoder wrappers and links, and `lld` for link-time optimization |
 | **just** | Optional. Every recipe is a short `odin` command you can run by hand. |
 | **curl** | Only to download the sample models |
 
 On Arch Linux:
 
 ```sh
-sudo pacman -S --needed clang lld just sdl3 sdl3_ttf libwebp curl
+sudo pacman -S --needed clang lld just sdl3 sdl3_ttf libwebp draco basis-universal curl
 ```
 
-`just doctor` prints the compiler version and checks the three libraries.
+`just doctor` prints the compiler version and checks the libraries.
 
 Building by hand, without `just`:
 
 ```sh
 mkdir -p bin
+sh scripts/native.sh
 odin build src/main -collection:src=src -out:bin/raster -o:speed -microarch:x86-64-v3
 ```
 
@@ -430,8 +433,10 @@ replaced by a neutral one.
 - `.gltf` with external or `data:` URI buffers, and binary `.glb`
 - Sparse accessors and quantized attributes (`KHR_mesh_quantization`)
 - `EXT_meshopt_compression`, decoded by a built-in decoder
-- PNG, JPEG and WebP (`EXT_texture_webp`) images, decoded and mip-mapped on
-  several threads
+- `KHR_draco_mesh_compression`, triangle lists, decoded by libdraco
+- PNG, JPEG, WebP (`EXT_texture_webp`) and KTX2 (`KHR_texture_basisu`) images,
+  decoded and mip-mapped on several threads. Mip levels stored in KTX2 files are
+  rebuilt from the finest one
 
 **Scene**
 
@@ -465,9 +470,10 @@ KHR_materials_anisotropy       KHR_materials_emissive_strength
 KHR_materials_iridescence      KHR_lights_punctual
 KHR_texture_transform          KHR_mesh_quantization
 EXT_meshopt_compression        EXT_texture_webp
+KHR_draco_mesh_compression     KHR_texture_basisu
 ```
 
-Draco, KTX2/Basis textures and `KHR_meshopt_compression` are not supported.
+`KHR_meshopt_compression` is not supported.
 
 Loading is all or nothing: a malformed or unsupported file yields a typed error,
 never a partial model. [`docs/sample-models.md`](docs/sample-models.md) lists
@@ -570,7 +576,7 @@ src/
   resolution/        adaptive render size
   executor/          persistent worker threads
 
-  gltf/              glTF loader (webp/ binds libwebp)
+  gltf/              glTF loader (webp/, draco/ and ktx2/ bind the decoders)
   mesh/              meshes, OBJ, grids, chunk bounds
   material/          .rmat material files
   manifest/          text manifest parsing
@@ -593,8 +599,9 @@ src/
   tools/             asset generators, ANSI decoder, terminal check
 
 assets/              fonts, a material, test models, textures
+native/              C wrappers for the Draco and Basis Universal C++ libraries
 docs/                performance record and sample model catalogue
-scripts/             sample model download, git hook install
+scripts/             native wrapper build, sample model download, git hook install
 .githooks/           pre-commit check
 .github/workflows/   CI
 ```
@@ -783,7 +790,8 @@ These keep the output reproducible. Changes are expected to follow them.
 - **Shadows** come from the sun only. Transmissive surfaces cast solid shadows,
   and blended ones have no partial-strength shadows.
 - **Cameras** in files must be perspective.
-- **Compression.** No Draco or KTX2/Basis.
+- **Compression.** Draco triangle strips are rejected, and textures are held
+  uncompressed in memory, so KTX2 saves file size only.
 - **Scope.** This is a viewer and renderer, not an engine: there is no scene
   editor, physics or asset pipeline.
 

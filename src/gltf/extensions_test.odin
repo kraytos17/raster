@@ -403,9 +403,9 @@ test_material_variants :: proc(t: ^testing.T) {
 			`{`,
 			ATTRIBUTES,
 			`,"material":0,"extensions":{"KHR_materials_variants":{"mappings":[`,
-			`{"material":1,"variant":0},{"material":2,"variant":`,
+			`{"material":1,"variants":[0]},{"material":2,"variants":[`,
 			second_variant,
-			`}]}}}`,
+			`]}]}}}`,
 		)
 		return scene_glb(
 			&f,
@@ -451,4 +451,6 @@ test_material_variants :: proc(t: ^testing.T) {
 	testing.expect(t, !plain_present)
 
 	expect_rejected(t, variants("0"), .MalformedGltf, "one variant mapped twice")
+	expect_rejected(t, variants(""), .MalformedGltf, "a mapping without variants")
+	expect_rejected(t, variants("2"), .MalformedGltf, "a variant that does not exist")
 }

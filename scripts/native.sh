@@ -1,0 +1,17 @@
+#!/bin/sh
+# Compile the C++ wrappers in native/ into bin/native/libraster_native.a, unless
+# it is newer than all of them.
+set -eu
+
+lib=bin/native/libraster_native.a
+if [ -f "$lib" ] && [ -z "$(find native scripts/native.sh -newer "$lib" -print -quit)" ]; then
+	exit 0
+fi
+
+mkdir -p bin/native
+for source in native/*.cpp; do
+	object="bin/native/$(basename "$source" .cpp).o"
+	"${CXX:-clang++}" -O2 -fPIC -std=c++17 -Wall -Wextra -Werror -c "$source" -o "$object"
+done
+rm -f "$lib"
+ar rcs "$lib" bin/native/*.o

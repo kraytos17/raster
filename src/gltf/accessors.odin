@@ -74,6 +74,18 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	}
 
 	info.count = count
+	if buffer, decoded := doc.decoded_accessors[index]; decoded {
+		info.buffer_index = buffer
+		info.stride = component_size * components
+		if normalized_value, present := field(accessor, "normalized"); present {
+			normalized, is_bool := normalized_value.(json.Boolean)
+			if !is_bool {
+				return {}, .MalformedGltf
+			}
+			info.normalized = bool(normalized)
+		}
+		return info, .None
+	}
 	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
 		// No bytes back these elements, so nothing else bounds their number.

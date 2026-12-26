@@ -9,6 +9,7 @@ import "core:os"
 import "core:simd"
 import "core:strings"
 import "src:asset"
+import "src:gltf/ktx2"
 import webps "src:gltf/webp"
 import "src:manifest"
 import "src:texture"
@@ -368,7 +369,7 @@ build_texture :: proc(
 	return texture_from_pixels(doc, pixels, width, height, color_space, sampler_state)
 }
 
-// Decodes a PNG, JPEG or WebP file to 0xAARRGGBB pixels, row by row from the
+// Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
 // top. `scratch` holds the decoder's working copy.
 decode_image :: proc(
 	data: []byte,
@@ -383,6 +384,16 @@ decode_image :: proc(
 		bytes, wide, high, webp_err := webps.decode_webp(data, allocator)
 		if webp_err != .None {
 			return nil, 0, 0, webp_err
+		}
+
+		defer delete(bytes, allocator)
+		pixels, err = image_pixels_to_u32(bytes, wide, high, 4, 8, allocator)
+		return pixels, wide, high, err
+	}
+	if ktx2.is_ktx2(data) {
+		bytes, wide, high, ktx_err := ktx2.decode(data, allocator)
+		if ktx_err != .None {
+			return nil, 0, 0, ktx_err
 		}
 
 		defer delete(bytes, allocator)
@@ -469,12 +480,14 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 		if !extensions_ok {
 			return 0, .MalformedGltf
 		}
-		if webp_value, has_webp := field(extensions, "EXT_texture_webp"); has_webp {
-			webp, webp_ok := as_object(webp_value)
-			if !webp_ok {
+		// Each of these names another image in place of the plain source.
+		for name in ([]string{"EXT_texture_webp", "KHR_texture_basisu"}) {
+			value := field(extensions, name) or_continue
+			replacement, is_object := as_object(value)
+			if !is_object {
 				return 0, .MalformedGltf
 			}
-			source_obj = webp
+			source_obj = replacement
 		}
 	}
 

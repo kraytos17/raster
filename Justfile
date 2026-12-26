@@ -13,22 +13,28 @@ doctor:
 	@ldconfig -p | grep -m1 libwebp.so || (echo "missing libwebp" >&2 && exit 1)
 	@ldconfig -p | grep -m1 libSDL3_ttf.so || (echo "missing libSDL3_ttf runtime" >&2 && exit 1)
 	@command -v ld.lld >/dev/null || (echo "missing the lld linker" >&2 && exit 1)
+	@ldconfig -p | grep -m1 libdraco.so || (echo "missing libdraco" >&2 && exit 1)
+	@test -f /usr/lib/libbasisu_encoder.a || (echo "missing basis-universal" >&2 && exit 1)
 	@echo "SDL3 runtime OK"
+
+# Compile the C++ wrappers for the Draco and KTX2 decoders.
+native:
+	@sh scripts/native.sh
 
 # Build the program, skipping the work if nothing changed. Link-time
 # optimization compiles the packages in parallel, about twice as fast as
 # `release` for a few percent more frame time and the same output. Pass
 # x86-64-v4 (just build x86-64-v4) on an AVX-512 CPU.
-build microarch="x86-64-v3":
+build microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/raster src/main -o:speed -microarch:{{ microarch }} -lto:thin-files
 
 # The fastest binary: one compilation unit, slow to build.
-release microarch="x86-64-v3":
+release microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/raster src/main -o:speed -microarch:{{ microarch }}
 
 # Compile in about a second and run, for trying a change. It renders several
 # times slower than `build`.
-dev *args:
+dev *args: native
 	@sh scripts/build.sh bin/raster-dev src/main -o:minimal -microarch:x86-64-v3
 	./bin/raster-dev {{ args }}
 
@@ -42,7 +48,7 @@ check:
 
 # Run the tests of every package that has them, several packages at once. Each
 # package's output is printed when it finishes.
-test:
+test: native
 	#!/usr/bin/env sh
 	mkdir -p bin/test
 	find src -name '*_test.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
@@ -53,7 +59,7 @@ test:
 		exit $status'
 
 # Run one package's tests: `just test-one render`, `just test-one term/cells`.
-test-one pkg:
+test-one pkg: native
 	{{ odin }} test src/{{ pkg }} {{ collection }}
 
 # Full verification: type-check, all tests, app, bench and tools builds.
@@ -61,7 +67,7 @@ verify: check test build bench build-tools
 
 # Build the pbr-profile benchmark. Builds need x86-64-v3 (Haswell or newer)
 # unless x86-64-v4 is passed on an AVX-512 CPU.
-bench microarch="x86-64-v3":
+bench microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/bench src/bench -o:speed -microarch:{{ microarch }}
 
 # Run the app (SDL): `just run`, `just run -- --frames 2`.
@@ -87,7 +93,7 @@ run-terminal-gltf path *args: build
 	./bin/raster --terminal --gltf {{ path }} {{ args }}
 
 # Build the development tools (asset generators, ANSI decoder, terminal check).
-build-tools microarch="x86-64-v3":
+build-tools microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/tools src/tools -o:speed -microarch:{{ microarch }} -lto:thin-files
 
 # Run a development tool: `just tools ansi-to-png frame.ansi frame.png`.

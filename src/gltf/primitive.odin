@@ -404,20 +404,22 @@ primitive_variant_materials :: proc(
 							return nil, mat_idx_err
 						}
 
-						var_idx, var_idx_err := int_field(mapping, "variant", -1)
-						if var_idx_err != .None {
-							return nil, var_idx_err
-						}
-						if mat_idx < 0 ||
-						   mat_idx >= materials_count ||
-						   var_idx < 0 ||
-						   var_idx >= variant_count {
+						indices := array_field(mapping, "variants") or_return
+						if mat_idx < 0 || mat_idx >= materials_count || len(indices) == 0 {
 							return nil, .MalformedGltf
 						}
-						if variant_materials[var_idx] >= 0 {
-							return nil, .MalformedGltf
+						// One material may stand for several variants, but each
+						// variant has at most one.
+						for value in indices {
+							var_idx, is_int := gltf_int(value)
+							if !is_int ||
+							   var_idx < 0 ||
+							   var_idx >= variant_count ||
+							   variant_materials[var_idx] >= 0 {
+								return nil, .MalformedGltf
+							}
+							variant_materials[var_idx] = mat_idx
 						}
-						variant_materials[var_idx] = mat_idx
 					}
 				}
 			}

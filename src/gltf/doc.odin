@@ -25,6 +25,8 @@ Doc :: struct {
 	buffers:        [dynamic]Buffer_Data,
 	// bufferView index to the `buffers` entry holding its decompressed bytes.
 	decoded_views:  map[int]int,
+	// Accessor index to the `buffers` entry holding its Draco decoded elements.
+	decoded_accessors: map[int]int,
 	// Textures built ahead of material decoding.
 	prebuilt:       []Texture_Job,
 	base_directory: string,

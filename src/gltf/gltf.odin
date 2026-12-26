@@ -123,6 +123,8 @@ SUPPORTED_EXTENSIONS := [?]string {
 	"KHR_mesh_quantization",
 	"EXT_meshopt_compression",
 	"EXT_texture_webp",
+	"KHR_draco_mesh_compression",
+	"KHR_texture_basisu",
 }
 
 @(private = "file")
@@ -199,6 +201,9 @@ parse :: proc(
 	}
 	if views_err := decode_meshopt_views(doc); views_err != .None {
 		return {}, views_err
+	}
+	if draco_err := decode_draco_primitives(doc); draco_err != .None {
+		return {}, draco_err
 	}
 	state := Build_State {
 		doc      = doc,
