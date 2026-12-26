@@ -1,4 +1,4 @@
-package demo
+package window
 
 // The overlay's text, drawn with SDL_ttf from fonts built into the program.
 

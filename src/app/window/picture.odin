@@ -1,4 +1,4 @@
-package demo
+package window
 
 // Images dropped on the window: a picture to be shown on the model, or a 360
 // degree panorama to light it. Safe on any thread.

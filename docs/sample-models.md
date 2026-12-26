@@ -65,10 +65,10 @@ and KTX2/Basis textures do not load.
 ```sh
 just build && just bench
 
-# Orbit viewer over every model above (press H for its controls)
-just demo
+# Window: orbit viewer over every model above (H lists the controls)
+just run
 
-# SDL window (mouse look, WASD, E/Q up/down, Tab next animation, ESC quits)
+# The window, starting on one model
 just run-gltf assets/models/DamagedHelmet.glb
 ./bin/raster --gltf assets/models/BoomBox.glb
 
@@ -93,24 +93,23 @@ just tools ansi-to-png /tmp/helmet.ansi /tmp/helmet.png 4
 ## Manual testing checklist (interactive)
 
 Prereqs: `just build && just bench` (or any `just run*` recipe, which
-builds made-to-order). Controls — SDL: mouse look + WASD + E/Q up/down,
-ESC quits. Terminal: WASD/arrows + E/Q, **mouse wheel dollies
+builds made-to-order). Controls — window: drag to orbit, wheel to zoom,
+C for the free camera, H for the rest. Terminal: WASD/arrows + E/Q, **mouse wheel dollies
 forward/back**, ESC or Ctrl-C quits and must
 restore the cursor and shell echo (type something afterwards; the
 presenter uses the alternate screen, so your shell content reappears
 underneath on exit — if the shell is left raw/hidden-cursor after a
 hard kill, run `reset`).
 
-Per model — SDL window first, then terminal spot-check:
+Per model — window first, then terminal spot-check:
 
 - **DamagedHelmet** (`just run-gltf assets/models/DamagedHelmet.glb`):
   dark shell with a bright specular streak on the visor, chin-guard
-  highlights, scratch/normal detail visible when zoomed (move forward
-  with W). Terminal: centered silhouette, highlights not crushed to
+  highlights, scratch/normal detail visible when zoomed (wheel in). Terminal: centered silhouette, highlights not crushed to
   pure black.
 - **BoomBox** (`just run-gltf assets/models/BoomBox.glb`): black and
-  silver body, cyan PLAY button, speaker grille, handle on top. Move
-  close (W) — grille texture should resolve instead of smearing into
+  silver body, cyan PLAY button, speaker grille, handle on top. Zoom
+  in — grille texture should resolve instead of smearing into
   blocks.
 - **Duck** (`just run-terminal-gltf assets/models/Duck.glb`): yellow
   body, orange beak, black eye dot. Fastest sanity check; use it first
@@ -123,7 +122,7 @@ Per model — SDL window first, then terminal spot-check:
   has regressed.
 - **BrainStem** (`./bin/raster --gltf assets/models/BrainStem.glb`):
   animated humanoid robot with distinct per-part colors (teal/gold/grey).
-  It has one animation clip, so Tab restarts it.
+  It has one animation clip, so Tab does nothing.
 - **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
   red, green and blue check marks in two rows above a "Sample pass"
   label.

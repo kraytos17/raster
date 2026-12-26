@@ -1,4 +1,4 @@
-package demo
+package window
 
 // The overlay drawn over the rendered frame, in window pixels. Metrics are for
 // a display scale of 1.
@@ -85,6 +85,7 @@ Hud :: struct {
 @(private = "file")
 HELP := [][2]string {
 	{"drag / right drag", "orbit / pan"},
+	{"C", "free camera: mouse, WASD, Q/E"},
 	{"wheel, ↑ ↓", "zoom"},
 	{"← →", "previous / next model"},
 	{"drop a .glb", "open it"},
@@ -267,14 +268,24 @@ draw_graph :: proc(hud: ^Hud, d: ^State) {
 }
 
 @(private = "file")
-draw_hint :: proc(hud: ^Hud) {
+draw_hint :: proc(hud: ^Hud, flying: bool) {
 	parts := [6]Line {
 		{"H", .Small, ACCENT},
 		{" help   ", .Small, DIM},
 		{"← →", .Small, ACCENT},
 		{" model   ", .Small, DIM},
-		{"1–7", .Small, ACCENT},
-		{" view", .Small, DIM},
+		{"C", .Small, ACCENT},
+		{" fly", .Small, DIM},
+	}
+	if flying {
+		parts = {
+			{"WASD Q E", .Small, ACCENT},
+			{" move   ", .Small, DIM},
+			{"mouse", .Small, ACCENT},
+			{" look   ", .Small, DIM},
+			{"C / esc", .Small, ACCENT},
+			{" orbit", .Small, DIM},
+		}
 	}
 	s := hud.scale
 	size: [2]f32
@@ -363,7 +374,7 @@ draw_overlay :: proc(d: ^State) {
 		draw_model_card(&hud, d)
 		draw_render_card(&hud, d)
 		draw_graph(&hud, d)
-		draw_hint(&hud)
+		draw_hint(&hud, d.flying)
 	}
 
 	message := string(d.toast[:d.toast_length]) if d.now_ns < d.toast_until else ""

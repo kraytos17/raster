@@ -3,7 +3,6 @@ package main
 import "core:fmt"
 import "core:os"
 import "src:app/cli"
-import "src:app/demo"
 import scenes "src:app/scene"
 import "src:app/tty"
 import "src:app/window"
@@ -45,8 +44,8 @@ run :: proc() -> bool {
 	}
 
 	defer tiled.renderer_destroy(&tile_renderer)
-	if options.demo {
-		return demo.run(options, &tile_renderer)
+	if !options.term_mode {
+		return window.run(options, &tile_renderer)
 	}
 	if !scenes.load(options, &loaded, &tile_renderer, &camera) {
 		return false
@@ -71,8 +70,5 @@ run :: proc() -> bool {
 		lights        = loaded.lights,
 		variant_index = loaded.variant_index,
 	}
-	if options.term_mode {
-		return tty.run(&fb, &scene, camera, options)
-	}
-	return window.run(&fb, &scene, camera, options)
+	return tty.run(&fb, &scene, camera, options)
 }

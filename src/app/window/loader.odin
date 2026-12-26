@@ -1,7 +1,7 @@
-package demo
+package window
 
 // Loading off the main thread, so the window keeps drawing. The thread fills its
-// own Loader and nothing else: no SDL, no renderer, none of the demo's state.
+// own Loader and nothing else: no SDL, no renderer, none of the window's state.
 
 import "base:intrinsics"
 import "core:strings"

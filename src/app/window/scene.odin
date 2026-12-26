@@ -1,6 +1,6 @@
-package demo
+package window
 
-// What the demo shows: the model list, the loaded model with its lights and
+// What the window shows: the model list, the loaded model with its lights and
 // floor, and how one frame of it is drawn.
 
 import "core:fmt"
@@ -283,7 +283,7 @@ draw_scene :: proc(
 	return {}
 }
 
-// Renders `width` x `height` into the demo's framebuffer and returns the display
+// Renders `width` x `height` into the window's framebuffer and returns the display
 // ready pixels in `frame.color`. `jitter` offsets the picture within its pixels.
 @(private)
 render_frame :: proc(
@@ -297,7 +297,7 @@ render_frame :: proc(
 	failure: scene.Failure,
 ) {
 	frame = framebuffer.view(&d.fb, width, height)
-	camera := orbit_camera(d.orbit)
+	camera := view_camera(d)
 	camera.jitter = jitter
 	target := &frame
 	if supersample {

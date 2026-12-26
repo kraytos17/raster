@@ -3,8 +3,7 @@
 A real-time 3D renderer that runs entirely on the CPU, written in Odin.
 
 It loads glTF models with physically based materials, animation and shadows,
-and draws them into an SDL3 window, an interactive showcase, or a plain
-terminal. No GPU, no graphics API, no third-party rendering code: transforms,
+and draws them into an SDL3 window or a plain terminal. No GPU, no graphics API, no third-party rendering code: transforms,
 clipping, rasterization, texture filtering, lighting, tone mapping and
 anti-aliasing are all implemented here, with SIMD and a tiled multi-threaded
 pipeline. SDL only puts finished pixels on the screen.
@@ -18,8 +17,7 @@ pipeline. SDL only puts finished pixels on the screen.
 - [Highlights](#highlights)
 - [Quick start](#quick-start)
 - [Requirements](#requirements)
-- [The three ways to run it](#the-three-ways-to-run-it)
-  - [Showcase demo](#showcase-demo)
+- [The two ways to run it](#the-two-ways-to-run-it)
   - [Window](#window)
   - [Terminal](#terminal)
 - [Command line reference](#command-line-reference)
@@ -51,7 +49,7 @@ pipeline. SDL only puts finished pixels on the screen.
 | **Image quality** | Perspective-correct interpolation, trilinear and anisotropic filtering, linear-light HDR, ACES tone mapping, edge anti-aliasing, 4x supersampling |
 | **Speed** | Tile-based multi-threading, tile-local deferred shading, 8-wide SIMD shading, chunk frustum culling, adaptive render resolution |
 | **Terminal output** | Kitty graphics (PNG or shared memory), iTerm2 inline images, Sixel, or true-colour block and braille characters that work anywhere |
-| **Tooling** | An interactive showcase with debug views, benchmarks with framebuffer checksums, a terminal regression check in a real pty |
+| **Tooling** | A viewer with debug views, benchmarks with framebuffer checksums, a terminal regression check in a real pty |
 
 ---
 
@@ -61,16 +59,14 @@ pipeline. SDL only puts finished pixels on the screen.
 git clone git@github.com:kraytos17/raster.git
 cd raster
 just doctor     # check the toolchain and the shared libraries
-just demo       # build, fetch the sample models, open the showcase
+just run        # build, fetch the sample models, open the window
 ```
 
-Without the sample models, the built-in scene and the small committed assets
-still run:
+Without the sample models, the window opens on a test sphere. Other ways in:
 
 ```sh
-just run                                        # window, built-in scene
 just run-gltf assets/models/triangle.gltf       # window, a glTF file
-just run-terminal                               # the same scene in your terminal
+just run-terminal                               # the built-in scene in your terminal
 ```
 
 Run everything from the repository root: asset paths are relative to it.
@@ -85,7 +81,7 @@ Run everything from the repository root: asset paths are relative to it.
 | **OS** | Linux is developed and tested. See [Limitations](#limitations) for others. |
 | **Odin** | A recent compiler on `PATH`, or point `ODIN_BIN` at one. CI uses `dev-2026-12a`. |
 | **SDL3** | `libSDL3.so` |
-| **SDL3_ttf** | `libSDL3_ttf.so`, for the demo's overlay text |
+| **SDL3_ttf** | `libSDL3_ttf.so`, for the window's overlay text |
 | **libwebp** | `libwebp.so`, for WebP textures |
 | **Draco** | `libdraco.so`, for compressed meshes |
 | **Basis Universal** | `libbasisu_encoder.a` (linked statically) and `libzstd`, for KTX2 textures |
@@ -111,14 +107,14 @@ odin build src/main -collection:src=src -out:bin/raster -o:speed -microarch:x86-
 
 ---
 
-## The three ways to run it
+## The two ways to run it
 
-### Showcase demo
+### Window
 
 ```sh
-just demo
-just demo --gltf path/to/model.glb      # start on your own model
-./bin/raster --demo --size 1920x1080
+just run
+just run-gltf path/to/model.glb      # start on your own model
+./bin/raster --size 1920x1080
 ```
 
 An orbit viewer over every `.glb` in `assets/models`, with a backdrop, a floor
@@ -144,11 +140,17 @@ display's real pixel density.
 | Right or middle drag | Pan |
 | Wheel | Zoom |
 
+**Free camera.** `C` leaves the orbit and flies, into and through the model. The
+mouse is captured and looks around, `W` `A` `S` `D` move level with the ground,
+`Q` and `E` go down and up, and `C` or `Esc` returns to the orbit. While flying,
+those letters only move.
+
 **Keyboard**
 
 | Key | Effect |
 |---|---|
 | `←` `→` | Previous / next model |
+| `C` | Free camera on / off |
 | `↑` `↓` | Zoom |
 | `1` | Final render |
 | `2` | Clay: lighting only, no textures |
@@ -178,42 +180,16 @@ display's real pixel density.
 | `U` | Hide the overlay |
 | `F`, `F11` | Fullscreen |
 | `H`, `F1` | Help |
-| `Esc` | Close help, then quit |
+| `Esc` | Close help, leave the free camera, then quit |
 
 The turntable starts after five idle seconds, easing up to speed while the
-resting picture fades away. While you move the view, the demo lowers the render
+resting picture fades away. While you move the view, the window lowers the render
 resolution as needed to hold 60 frames per second; the turntable, which nobody is
 steering, holds 30 and so stays sharper. Once it
 rests, full-resolution frames offset within a pixel are averaged, one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
 supersampled before it appears.
-
-### Window
-
-```sh
-just run                                   # built-in scene
-just run-gltf assets/models/Duck.glb
-./bin/raster --gltf model.glb --supersample --size 1280x720
-```
-
-A free-look camera. The mouse is captured; the title shows the frame rate and
-render size. If the file defines a perspective camera, the view starts there;
-otherwise the model is framed.
-
-| Input | Effect |
-|---|---|
-| Mouse | Look around |
-| `W` `A` `S` `D` | Move |
-| `E` / `Q` | Up / down |
-| `Tab` | Next animation clip |
-| `Esc` | Quit |
-
-Movement speed scales with the distance to the model, so tiny and huge models
-both handle well.
-
-Without `--gltf`, the scene is a textured sphere with geometry that crosses the
-view edges, which exercises clipping and shadows.
 
 ### Terminal
 
@@ -291,18 +267,17 @@ just tools ansi-to-png frame.ansi frame.png 4
 ## Command line reference
 
 ```text
-raster [--demo | --terminal] [options]
+raster [--terminal] [options]
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--gltf PATH` | built-in scene | Load a `.gltf` or `.glb` file |
+| `--gltf PATH` | first model (terminal: built-in scene) | Load a `.gltf` or `.glb` file |
 | `--variant NAME\|INDEX` | file default | Select a material variant |
-| `--demo` | off | The showcase window. Cannot be combined with `--terminal`. |
 | `--terminal` | off | Draw in the terminal |
-| `--size WIDTHxHEIGHT` | 640x480 (demo 1280x720) | Window size in logical units, each side 32 to 8192 |
+| `--size WIDTHxHEIGHT` | 1280x720 | Window size in logical units, each side 32 to 8192 |
 | `--fixed-resolution` | off | Never render below the output size |
-| `--supersample` | off (on in the demo) | Four samples per pixel while the view is still |
+| `--supersample` | off | Terminal images: four samples per pixel while the view is still. The window does this by default (`X`) |
 | `--no-antialias` | off | Leave edges jagged |
 | `--hard-shadows` | off | Single-sample shadows on a fixed-extent map |
 | `--glyphs quad\|half\|braille` | `quad` | Characters used in the terminal |
@@ -323,8 +298,8 @@ never goes below 70 percent, as images are shown pixel for pixel;
 scales down.
 
 **Supersampling** applies only to still views and does not apply to animating
-models or to character output. The window renders one supersampled frame, up to
-3840×2160, at several times the cost of a normal one; the demo builds its own up
+models or to character output. It renders one supersampled frame, up to
+3840×2160, at several times the cost of a normal one; the window builds its own up
 gradually, as described above.
 
 ---
@@ -485,7 +460,7 @@ the sample models and what to look for in each.
 
 ```mermaid
 flowchart TD
-    C[Backdrop and floor, demo only] --> A[Animate: skin and morph moving vertices]
+    C[Backdrop and floor, window only] --> A[Animate: skin and morph moving vertices]
     A --> B[Shadow pass: depth from the sun]
     B --> D[Cull chunks against the frustum]
     D --> E[Prepare: transform, clip, set up triangles, per thread]
@@ -555,8 +530,7 @@ src/
   app/
     cli/             command line parsing and validation
     scene/           asset loading and drawing one frame, for window and terminal
-    window/          free-look window
-    demo/            showcase: orbit camera, input, overlay, fonts
+    window/          orbit and free cameras, input, overlay, fonts
     desktop/         shared window setup: locale, application id, icon
     tty/             terminal loop, raw mode, protocol probing, output
 
@@ -570,7 +544,7 @@ src/
   texture/           texture storage, mip chains, filtering
   environment/       octahedral lighting environments
   framebuffer/       colour, depth and HDR planes; tone mapping, anti-aliasing, PNG
-  backdrop/          demo scenery and floor
+  backdrop/          window scenery and floor
   color/             sRGB conversion
   camera/            camera and framing
   resolution/        adaptive render size
@@ -724,7 +698,7 @@ things faster must leave the checksums identical; the expected values are in
 | `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the demo material |
 | `assets/materials/pbr_demo.rmat` | A text material description |
 | `assets/models/*.obj`, `triangle.gltf` | Small test geometry |
-| `assets/fonts/` | JetBrains Mono, built into the demo |
+| `assets/fonts/` | JetBrains Mono, built into the window |
 | `assets/models/*.glb` | Sample models, downloaded and not committed |
 
 `just fetch-models` downloads Khronos sample models and verifies each against a

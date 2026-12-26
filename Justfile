@@ -70,21 +70,18 @@ verify: check test build bench build-tools
 bench microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/bench src/bench -o:speed -microarch:{{ microarch }}
 
-# Run the app (SDL): `just run`, `just run -- --frames 2`.
+# Open the window: `just run`, `just run -- --frames 2`. The sample models are
+# fetched first; without a network it opens with what assets/models holds.
 run *args: build
+	-@sh scripts/fetch-sample-models.sh
 	./bin/raster {{ args }}
-
-# The interactive showcase: orbit viewer over every model in assets/models
-# (fetched first). `just demo --gltf path.glb --supersample`.
-demo *args: build fetch-models
-	./bin/raster --demo {{ args }}
 
 # Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
 # `--fps N` caps the frame rate (default 60, 0 = uncapped).
 run-terminal *args: build
 	./bin/raster --terminal {{ args }}
 
-# Run a glTF model in SDL: `just run-gltf assets/models/triangle.gltf`.
+# Open a glTF model in the window: `just run-gltf assets/models/triangle.gltf`.
 run-gltf path *args: build
 	./bin/raster --gltf {{ path }} {{ args }}
 

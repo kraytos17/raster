@@ -1,4 +1,4 @@
-package demo
+package window
 
 import "core:math"
 import "core:testing"

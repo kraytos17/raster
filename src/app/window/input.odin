@@ -1,4 +1,4 @@
-package demo
+package window
 
 import "core:math"
 import "core:slice"
@@ -45,13 +45,27 @@ toggle :: proc(d: ^State, value: ^bool, name: string) {
 @(private = "file")
 handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	s := &d.settings
+	// These steer the free camera; the loop reads them as held keys.
+	if d.flying {
+		switch key {
+		case sdl3.K_W, sdl3.K_A, sdl3.K_S, sdl3.K_D, sdl3.K_Q, sdl3.K_E:
+			return
+		case sdl3.K_UP, sdl3.K_DOWN:
+			return
+		}
+	}
 	switch key {
 	case sdl3.K_ESCAPE:
 		if s.help {
 			s.help = false
+		} else if d.flying {
+			set_flying(d, false)
 		} else {
 			d.running = false
 		}
+	case sdl3.K_C:
+		set_flying(d, !d.flying)
+		toast(d, "free camera %s", on_off(d.flying))
 	case sdl3.K_H, sdl3.K_F1:
 		s.help = !s.help
 	case sdl3.K_U:
@@ -68,6 +82,11 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		select_view(d, View_Mode(key - sdl3.K_1))
 	case sdl3.K_R:
 		orbit_reset(&d.orbit)
+		if d.flying {
+			home := d.orbit
+			home.pose = home.home
+			d.free_camera = orbit_camera(home)
+		}
 	case sdl3.K_T:
 		toggle(d, &s.turntable, "turntable")
 		if s.turntable {
@@ -212,7 +231,11 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		}
 	case .MOUSE_MOTION:
 		motion := event.motion
-		if .LEFT in motion.state {
+		if d.flying {
+			fly_look(&d.free_camera, motion.xrel, motion.yrel)
+			d.looked = true
+			d.input_ns = d.now_ns
+		} else if .LEFT in motion.state {
 			orbit_drag(&d.orbit, -motion.xrel * DRAG_SPEED, -motion.yrel * DRAG_SPEED)
 			d.input_ns = d.now_ns
 		} else if .RIGHT in motion.state || .MIDDLE in motion.state {
@@ -224,10 +247,12 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 			d.input_ns = d.now_ns
 		}
 	case .MOUSE_BUTTON_DOWN:
-		orbit_grab(&d.orbit)
+		if !d.flying {
+			orbit_grab(&d.orbit)
+		}
 		d.input_ns = d.now_ns
 	case .MOUSE_WHEEL:
-		if !math.is_nan(event.wheel.y) {
+		if !d.flying && !math.is_nan(event.wheel.y) {
 			orbit_zoom(&d.orbit, event.wheel.y)
 			d.input_ns = d.now_ns
 		}

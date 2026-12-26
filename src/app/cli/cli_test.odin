@@ -15,7 +15,14 @@ test_switches_set_only_their_own_option :: proc(t: ^testing.T) {
 		{"--no-antialias", proc(o: ^Options) { o.no_antialias = true }},
 		{"--hard-shadows", proc(o: ^Options) { o.hard_shadows = true }},
 		{"--supersample", proc(o: ^Options) { o.supersample = true }},
-		{"--terminal", proc(o: ^Options) { o.term_mode = true }},
+		// The terminal has no window to size.
+		{
+			"--terminal",
+			proc(o: ^Options) {
+				o.term_mode = true
+				o.width, o.height = WIDTH, HEIGHT
+			},
+		},
 		{"--", proc(o: ^Options) {  }},
 	}
 	plain, plain_ok := parse({})
@@ -112,7 +119,7 @@ test_bad_command_lines_are_rejected :: proc(t: ^testing.T) {
 		{"--term-protocol"},
 		{"--term-protocol", "kity"},
 		{"--term-protocol", ""},
-		{"--demo", "--terminal"},
+		{"--demo"},
 	}
 	for args in rejected {
 		_, ok := parse(args)
@@ -121,12 +128,13 @@ test_bad_command_lines_are_rejected :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_demo_opens_a_larger_window_unless_sized :: proc(t: ^testing.T) {
-	options, ok := parse({"--demo"})
-	testing.expect(t, ok && options.demo, "flag parses")
-	testing.expect_value(t, [2]int{options.width, options.height}, [2]int{DEMO_WIDTH, DEMO_HEIGHT})
+test_window_has_its_own_default_size_unless_sized :: proc(t: ^testing.T) {
+	options, ok := parse({})
+	testing.expect(t, ok, "no arguments parse")
+	want := [2]int{WINDOW_WIDTH, WINDOW_HEIGHT}
+	testing.expect_value(t, [2]int{options.width, options.height}, want)
 
-	for args in ([][]string{{"--demo", "--size", "800x600"}, {"--size", "800x600", "--demo"}}) {
+	for args in ([][]string{{"--size", "800x600"}, {"--terminal", "--size", "800x600"}}) {
 		sized, sized_ok := parse(args)
 		testing.expect(t, sized_ok, "size parses")
 		testing.expectf(t, [2]int{sized.width, sized.height} == {800, 600}, "%v", args)

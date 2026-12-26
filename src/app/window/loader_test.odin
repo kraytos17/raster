@@ -1,4 +1,4 @@
-package demo
+package window
 
 import "base:runtime"
 import "core:testing"

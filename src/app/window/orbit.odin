@@ -1,6 +1,6 @@
-package demo
+package window
 
-// The demo's camera orbits a target; input moves goals and the camera eases
+// The window's camera orbits a target; input moves goals and the camera eases
 // toward them.
 
 import "core:math"

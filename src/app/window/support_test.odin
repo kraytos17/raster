@@ -1,4 +1,4 @@
-package demo
+package window
 
 import "core:os"
 import "core:testing"
@@ -6,7 +6,7 @@ import "core:testing"
 // A new directory of this test's own; the caller removes it with remove_dir.
 @(private)
 make_dir :: proc(t: ^testing.T) -> string {
-	dir, err := os.make_directory_temp("", "raster-demo-*", context.temp_allocator)
+	dir, err := os.make_directory_temp("", "raster-window-*", context.temp_allocator)
 	testing.expect(t, err == nil, "temporary directory")
 	return dir
 }

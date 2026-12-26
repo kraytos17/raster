@@ -18,8 +18,7 @@ Options :: struct {
 	fixed_size:    bool, // never render below the output size
 	no_antialias:  bool, // leave edges jagged
 	hard_shadows:  bool, // single-sample shadows on a fixed-size map
-	supersample:   bool, // four samples per pixel while the view is still
-	demo:          bool, // the interactive showcase
+	supersample:   bool, // terminal: four samples per pixel while the view is still
 }
 
 @(private = "file")
@@ -93,8 +92,6 @@ parse :: proc(args: []string) -> (Options, bool) {
 			options.supersample = true
 		case "--terminal":
 			options.term_mode = true
-		case "--demo":
-			options.demo = true
 		case "--fps":
 			parsed, ok := strconv.parse_int(value)
 			if ok && parsed >= 0 {
@@ -188,14 +185,8 @@ parse :: proc(args: []string) -> (Options, bool) {
 		fmt.eprintln("raster-odin: --frames requires a frame count (0 = unlimited)")
 		return {}, false
 	}
-	if options.demo {
-		if options.term_mode {
-			fmt.eprintln("raster-odin: --demo needs the window, not --terminal")
-			return {}, false
-		}
-		if !size_given {
-			options.width, options.height = DEMO_WIDTH, DEMO_HEIGHT
-		}
+	if !options.term_mode && !size_given {
+		options.width, options.height = WINDOW_WIDTH, WINDOW_HEIGHT
 	}
 	return options, true
 }
