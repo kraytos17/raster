@@ -1,5 +1,7 @@
 odin := env("ODIN_BIN", "odin")
 collection := "-collection:src=src"
+# The checker flags of ols.json, warnings as errors.
+vet := "-vet -vet-shadowing -vet-tabs -vet-atomic-access -strict-style -disallow-do -warnings-as-errors"
 
 default:
 	@just --list
@@ -30,14 +32,13 @@ dev *args:
 	@sh scripts/build.sh bin/raster-dev src/main -o:minimal -microarch:x86-64-v3
 	./bin/raster-dev {{ args }}
 
-# Parse, type-check, and vet every package (examples-repo CI flags), several at
-# once.
+# Parse, type-check, and vet every package, several at once.
 check:
 	#!/usr/bin/env sh
 	find src -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
 		# Library packages have no entry point to check for.
 		entry=$(grep -qs "^main :: proc" DIR/*.odin || echo -no-entry-point)
-		{{ odin }} check DIR {{ collection }} -strict-style -vet -warnings-as-errors $entry'
+		{{ odin }} check DIR {{ collection }} {{ vet }} $entry'
 
 # Run the tests of every package that has them, several packages at once. Each
 # package's output is printed when it finishes.

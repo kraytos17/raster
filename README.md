@@ -754,7 +754,8 @@ These keep the output reproducible. Changes are expected to follow them.
   result or nothing.
 - **Bad numbers are contained.** Non-finite vertices, factors and colours are
   rejected or clamped, not propagated.
-- **Strict builds.** `-strict-style -vet -warnings-as-errors` must pass.
+- **Strict builds.** `just check` must pass. It uses the same flags as the
+  editor (`ols.json`), so among other things `do` is not allowed.
 
 ---
 
