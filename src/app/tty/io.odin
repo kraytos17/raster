@@ -138,8 +138,15 @@ raw_enter :: proc() -> Raw_Mode {
 }
 
 @(private)
-raw_leave :: proc(mode: ^Raw_Mode, protocol: caps.Protocol) {
+raw_leave :: proc(mode: ^Raw_Mode, protocol: caps.Protocol, held_keys: bool) {
 	if mode.active {
+		if held_keys {
+			// Waiting for the reply swallows releases still on their way, which
+			// would otherwise be typed into the shell.
+			write_all_string(inputs.DISABLE_HELD_KEYS + "\x1b[c")
+			kitty_reply_ok("\x00")
+		}
+
 		posix.tcsetattr(mode.fd, .TCSANOW, &mode.saved)
 		write_all_string(LEAVE_MOUSE)
 	}
@@ -189,6 +196,7 @@ poll_input :: proc(
 	pres: ^cells.State,
 	parser: ^inputs.Parser,
 	keys: ^[dynamic]inputs.Key,
+	dt: f32, // seconds since the last poll, for keys being held
 ) -> bool {
 	input: [64]byte
 	for {
@@ -204,29 +212,18 @@ poll_input :: proc(
 	}
 
 	inputs.tick(parser, keys, time.tick_now())
-	step := cameras.movement_speed(state.camera) * (1.0 / 30.0)
-	forward := vmath.Vec3{math.sin(state.camera.yaw), 0, -math.cos(state.camera.yaw)}
-	right := vmath.Vec3{math.cos(state.camera.yaw), 0, math.sin(state.camera.yaw)}
+	speed := cameras.movement_speed(state.camera)
+	step := speed * (1.0 / 30.0)
 	for key in keys {
 		switch key {
 		case .Quit:
 			state.running = false
-		case .Forward:
-			state.camera.position += forward * step
-		case .Back:
-			state.camera.position -= forward * step
-		case .Left:
-			state.camera.position -= right * step
-		case .Right:
-			state.camera.position += right * step
-		case .Rise:
-			state.camera.position.y += step
-		case .Fall:
-			state.camera.position.y -= step
+		case .Forward, .Back, .Left, .Right, .Rise, .Fall:
+			move(&state.camera, key, step)
 		case .Wheel_Forward:
-			state.camera.position += forward * step * 2
+			move(&state.camera, .Forward, step * 2)
 		case .Wheel_Back:
-			state.camera.position -= forward * step * 2
+			move(&state.camera, .Back, step * 2)
 		case .Next_Animation:
 			scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
 			scene.anim_time = 0
@@ -250,5 +247,29 @@ poll_input :: proc(
 	}
 
 	clear(keys)
+	for key in parser.held {
+		move(&state.camera, key, speed * dt)
+		state.dirty, state.camera_touched = true, true
+	}
 	return !state.running
+}
+
+@(private = "file")
+move :: proc(camera: ^cameras.Camera, key: inputs.Key, distance: f32) {
+	forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
+	right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
+	#partial switch key {
+	case .Forward:
+		camera.position += forward * distance
+	case .Back:
+		camera.position -= forward * distance
+	case .Left:
+		camera.position -= right * distance
+	case .Right:
+		camera.position += right * distance
+	case .Rise:
+		camera.position.y += distance
+	case .Fall:
+		camera.position.y -= distance
+	}
 }

@@ -31,6 +31,58 @@ test_input_csi_and_ss3_arrows_never_quit :: proc(t: ^testing.T) {
 	testing.expect_value(t, parser.length, 0)
 }
 
+// With the kitty keyboard protocol a movement key is down from its press to its
+// release, acts once when pressed, and is let go when focus leaves.
+@(test)
+test_input_holds_movement_keys_until_released :: proc(t: ^testing.T) {
+	parser: Parser
+	keys := make([dynamic]Key)
+	defer delete(keys)
+
+	feed_text(&parser, "\x1b[?11u", &keys)
+	testing.expect(t, parser.enhanced, "the reply turns releases on")
+
+	Case :: struct {
+		bytes: string,
+		held:  bit_set[Key],
+		keys:  []Key,
+	}
+	cases := []Case {
+		{"\x1b[119u", {.Forward}, {.Forward}},
+		{"\x1b[119;1:2u", {.Forward}, {}},
+		{"\x1b[1;1:1C", {.Forward, .Right}, {.Right}},
+		// Shift held changes nothing; arrows may come without parameters.
+		{"\x1b[101;2u\x1b[B", {.Forward, .Right, .Rise, .Back}, {.Rise, .Back}},
+		// A release counts whatever else is held by then.
+		{"\x1b[119;5:3u\x1b[1;1:3C", {.Rise, .Back}, {}},
+		{"\x1b[101;1:3u\x1b[1;1:3B", {}, {}},
+		// Chords and other keys do nothing.
+		{"\x1b[100;5u\x1b[57441;2u", {}, {}},
+		{"\x1b[103u\x1b[103;1:2u\x1b[103;1:3u\x1b[9u", {}, {.Toggle_Glyphs, .Next_Animation}},
+		{"\x1b[97u", {.Left}, {.Left}},
+		{"\x1b[O\x1b[I", {}, {}},
+		{"\x1b[99;5u\x1b[27u", {}, {.Quit, .Quit}},
+	}
+	for c in cases {
+		clear(&keys)
+		feed_text(&parser, c.bytes, &keys)
+		testing.expectf(t, parser.held == c.held, "%q: held %v", c.bytes, parser.held)
+		expect_keys(t, keys, c.keys, c.bytes)
+	}
+}
+
+// A terminal that does not report releases must never leave a key held.
+@(test)
+test_input_holds_nothing_without_release_reports :: proc(t: ^testing.T) {
+	parser: Parser
+	keys := make([dynamic]Key)
+	defer delete(keys)
+
+	feed_text(&parser, "w\x1b[A\x1b[1;5C", &keys)
+	testing.expect_value(t, parser.held, bit_set[Key]{})
+	expect_keys(t, keys, {.Forward, .Forward, .Right}, "legacy keys")
+}
+
 @(test)
 test_input_split_sequence_waits_for_completion :: proc(t: ^testing.T) {
 	parser: Parser

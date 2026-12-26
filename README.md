@@ -223,6 +223,10 @@ just run-terminal-gltf assets/models/DamagedHelmet.glb
 The renderer draws to standard output. The image follows the terminal's size and
 true cell aspect ratio, and refits when you resize.
 
+In a terminal that reports key releases (the kitty keyboard protocol: Ghostty,
+kitty and others), the camera moves for as long as a key is held. Elsewhere it
+moves one step for each press the terminal sends, so at the key repeat rate.
+
 | Input | Effect |
 |---|---|
 | `W` `A` `S` `D`, arrow keys | Move |

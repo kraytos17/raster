@@ -24,6 +24,15 @@ PENDING_CAPACITY :: 128
 @(private)
 ESCAPE_TIMEOUT :: 50 * time.Millisecond
 
+// Keys that move the camera for as long as they are held.
+MOVEMENT :: bit_set[Key]{.Forward, .Back, .Left, .Right, .Rise, .Fall}
+
+// Turns on the kitty keyboard protocol, asking for every key as an escape code
+// with press, repeat and release, and for focus changes; then asks whether the
+// terminal took it. A terminal without the protocol ignores all of it.
+ENABLE_HELD_KEYS :: "\x1b[>11u\x1b[?u\x1b[?1004h"
+DISABLE_HELD_KEYS :: "\x1b[?1004l\x1b[<u"
+
 // Incremental parser: sequences may arrive split across reads, so partial
 // escape sequences stay pending until completed. A lone ESC only becomes
 // Quit after it stays alone for ESCAPE_TIMEOUT, as observed by input_tick.
@@ -31,6 +40,8 @@ Parser :: struct {
 	pending:   [PENDING_CAPACITY]u8,
 	length:    int,
 	esc_since: time.Tick, // first tick that saw the lone ESC, zero = none
+	enhanced:  bool, // the terminal reports releases
+	held:      bit_set[Key], // movement keys down now; only when enhanced
 }
 
 @(private = "file")
@@ -48,8 +59,93 @@ arrow_key :: proc(final: u8) -> (Key, bool) {
 	return {}, false
 }
 
+// What a kitty keyboard event did.
 @(private = "file")
-handle_csi :: proc(params: []u8, final: u8, keys: ^[dynamic]Key) {
+Event :: enum {
+	Press,
+	Repeat,
+	Release,
+}
+
+// The key code, modifier bits and event of `code;modifiers:event` parameters,
+// each of which may be left out.
+@(private = "file")
+key_event :: proc(params: []u8) -> (code, modifiers: int, event: Event) {
+	fields: [2][2]int // of the first two `;` fields, their first two `:` parts
+	field, part: int
+	for b in params {
+		switch b {
+		case ';':
+			field, part = field + 1, 0
+		case ':':
+			part += 1
+		case '0' ..= '9':
+			if field < 2 && part < 2 {
+				fields[field][part] = min(fields[field][part] * 10 + int(b - '0'), 1 << 24)
+			}
+		}
+	}
+
+	event = .Release if fields[1][1] == 3 else .Repeat if fields[1][1] == 2 else .Press
+	return fields[0][0], max(fields[1][0] - 1, 0), event
+}
+
+// Records an event of `key`: movement keys are held from press to release, and
+// every key acts once when pressed.
+@(private = "file")
+apply_event :: proc(parser: ^Parser, key: Key, event: Event, keys: ^[dynamic]Key) {
+	if key in MOVEMENT && parser.enhanced {
+		if event == .Release {
+			parser.held -= {key}
+		} else {
+			parser.held += {key}
+		}
+	}
+	if event == .Press {
+		append(keys, key)
+	}
+}
+
+@(private = "file")
+handle_csi :: proc(parser: ^Parser, params: []u8, final: u8, keys: ^[dynamic]Key) {
+	CTRL :: 4
+	ALT :: 2
+
+	// The answer to the query in ENABLE_HELD_KEYS.
+	if len(params) > 0 && params[0] == '?' {
+		if final == 'u' {
+			parser.enhanced = true
+		}
+		return
+	}
+	// Focus lost: releases will go elsewhere.
+	if len(params) == 0 && final == 'O' {
+		parser.held = {}
+		return
+	}
+	if final == 'u' {
+		code, modifiers, event := key_event(params)
+		if modifiers & CTRL != 0 && (code == 'c' || code == 'C') && event == .Press {
+			append(keys, Key.Quit)
+			return
+		}
+
+		key: Key
+		ok := true
+		switch {
+		case code == 27:
+			key = .Quit
+		case code < 128:
+			key, ok = plain_key(u8(code))
+		case:
+			ok = false
+		}
+		// A chord is not a key, but its release still lets go.
+		if ok && (modifiers & (CTRL | ALT) == 0 || event == .Release) {
+			apply_event(parser, key, event, keys)
+		}
+		return
+	}
 	if len(params) > 0 && params[0] == '<' {
 		// SGR mouse: ESC [ < button ; x ; y (M|m). Only wheel is used.
 		if final != 'M' {
@@ -73,7 +169,9 @@ handle_csi :: proc(params: []u8, final: u8, keys: ^[dynamic]Key) {
 		return
 	}
 	if key, ok := arrow_key(final); ok {
-		append(keys, key)
+		_, _, event := key_event(params)
+		// A terminal without releases sends every repeat as a press.
+		apply_event(parser, key, event, keys)
 	}
 }
 
@@ -152,7 +250,7 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 				continue
 			}
 
-			handle_csi(parser.pending[index + 2:end], final, keys)
+			handle_csi(parser, parser.pending[index + 2:end], final, keys)
 			index = end + 1
 			continue
 		case 'O':

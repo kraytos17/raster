@@ -35,7 +35,8 @@ run :: proc(
 	failure: scenes.Failure
 	summary: Summary
 	defer report_run(failure, summary, options.supersample)
-	defer raw_leave(&raw_mode, output.protocol)
+	held_keys := false
+	defer raw_leave(&raw_mode, output.protocol, held_keys)
 
 	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(options.term_protocol)
 	fps := options.fps
@@ -49,7 +50,6 @@ run :: proc(
 			protocol = .Kitty
 		}
 	}
-
 	output_init(&output)
 	defer output_destroy(&output)
 
@@ -60,6 +60,12 @@ run :: proc(
 		raw_mode.active &&
 		cterm.is_terminal(os.stdin) &&
 		kitty_shm_supported()
+	// Last, as the probes above would swallow the answer. Not through tmux,
+	// which does not pass the protocol on.
+	if protocol == .Kitty && raw_mode.active && !wrap_tmux {
+		write_all_string(input.ENABLE_HELD_KEYS)
+		held_keys = true
+	}
 
 	// A sixel image is drawn pixel for pixel, so a smaller frame would shrink it.
 	fixed_size := options.fixed_size
@@ -78,6 +84,7 @@ run :: proc(
 	grid: Cell_Grid // no terminal matches the empty one
 	presented := 0
 	loop_start := time.tick_now()
+	polled_at := loop_start
 	rendered_at := loop_start
 	moved_at := loop_start
 	for input_state.running {
@@ -88,7 +95,8 @@ run :: proc(
 		}
 
 		frame_start := time.now()
-		if poll_input(&input_state, scene, &output.pres, &parser, &keys) {
+		poll_dt := f32(min(time.duration_seconds(time.tick_lap_time(&polled_at)), 0.1))
+		if poll_input(&input_state, scene, &output.pres, &parser, &keys, poll_dt) {
 			break
 		}
 
