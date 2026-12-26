@@ -8,19 +8,25 @@ import "core:strings"
 import "core:thread"
 import "src:app/cli"
 import "src:asset"
+import environments "src:environment"
 import "src:texture"
 
 @(private)
 Request_Kind :: enum {
 	Model,
+	Image, // a picture or a panorama, as it looks
 	Picture,
+	Panorama,
 }
 
 @(private)
 Request :: struct {
-	kind:    Request_Kind,
-	path:    string, // owned by the loader
-	dropped: bool, // the path was added to the list for this request
+	kind:     Request_Kind,
+	path:     string, // owned by the loader
+	// A model added to the list for this request, or an image newly asked for
+	// rather than one reloaded at another exposure.
+	dropped:  bool,
+	exposure: f32, // of a panorama
 }
 
 @(private)
@@ -30,7 +36,7 @@ Loader :: struct {
 	request: Request,
 	options: cli.Options,
 	result:  ^Model, // nil unless a model loaded
-	picture: texture.Texture, // empty unless a picture loaded
+	image:   Image, // empty unless an image loaded
 	error:   asset.Error,
 }
 
@@ -60,8 +66,8 @@ load_worker :: proc(data: rawptr) {
 		} else {
 			free(model)
 		}
-	case .Picture:
-		loader.picture, loader.error = picture_texture(loader.request.path)
+	case .Image, .Picture, .Panorama:
+		loader.image, loader.error = image_load(loader.request)
 	}
 	intrinsics.atomic_store(&loader.done, true)
 }
@@ -98,7 +104,8 @@ loader_release :: proc(loader: ^Loader) {
 		free(loader.result)
 	}
 
-	texture.destroy(&loader.picture)
+	texture.destroy(&loader.image.picture)
+	environments.destroy_ibl(&loader.image.sky.environment)
 	delete(loader.request.path)
 	loader^ = {}
 }

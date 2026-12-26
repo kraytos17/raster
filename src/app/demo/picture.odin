@@ -1,23 +1,42 @@
 package demo
 
-// Pictures dropped on the window, to be shown on the model. Safe on any thread.
+// Images dropped on the window: a picture to be shown on the model, or a 360
+// degree panorama to light it. Safe on any thread.
 
 import "core:os"
 import "core:strings"
 import "src:asset"
 import colors "src:color"
+import environments "src:environment"
 import "src:gltf"
 import "src:targa"
 import "src:texture"
+import "src:vmath"
 
 // Larger pictures are scaled down: more detail than a model shows on screen.
 @(private = "file")
 MAX_SIDE :: 4096
 
-// Whether a lower-cased path names a kind of picture that can be loaded.
+// The lighting a panorama gives.
 @(private)
-is_picture :: proc(path: string) -> bool {
-	for extension in ([]string{".png", ".jpg", ".jpeg", ".webp", ".tga"}) {
+Sky :: struct {
+	environment: environments.Ibl,
+	sun:         vmath.Vec3, // toward it, if has_sun
+	has_sun:     bool,
+}
+
+// What an image turned out to be: `sky` if is_sky, else `picture`.
+@(private)
+Image :: struct {
+	picture: texture.Texture,
+	sky:     Sky,
+	is_sky:  bool,
+}
+
+// Whether a lower-cased path names a kind of image that can be loaded.
+@(private)
+is_image :: proc(path: string) -> bool {
+	for extension in ([]string{".hdr", ".png", ".jpg", ".jpeg", ".webp", ".tga"}) {
 		if strings.has_suffix(path, extension) {
 			return true
 		}
@@ -25,10 +44,76 @@ is_picture :: proc(path: string) -> bool {
 	return false
 }
 
-// The picture at `path` as a mip-mapped, repeating colour texture.
+// Reads the image `request` names. Unless the request says which it is, a .hdr
+// file or a picture twice as wide as it is high is a panorama.
 @(private)
-picture_texture :: proc(path: string) -> (result: texture.Texture, err: asset.Error) {
-	pixels, width, height := picture_pixels(path) or_return
+image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
+	lower := strings.to_lower(request.path, context.temp_allocator)
+	if strings.has_suffix(lower, ".hdr") {
+		data, read_err := os.read_entire_file(request.path, context.allocator)
+		if read_err != nil {
+			return {}, .FileNotFound
+		}
+
+		defer delete(data)
+		pixels, width, height := environments.load_hdr(data) or_return
+		defer delete(pixels)
+		image.sky, err = sky_from(pixels, width, height, request.exposure)
+		image.is_sky = err == .None
+		return image, err
+	}
+
+	pixels, width, height := picture_pixels(request.path, lower) or_return
+	image.is_sky =
+		request.kind == .Panorama ||
+		request.kind == .Image && abs(f32(width) / f32(height) - 2) < 0.02
+	if !image.is_sky {
+		image.picture, err = picture_texture(pixels, width, height)
+		return image, err
+	}
+
+	linear := make([][3]f32, len(pixels))
+	defer delete(linear)
+	for pixel, i in pixels {
+		for c in 0 ..< 3 {
+			linear[i][c] = colors.byte_to_linear(pixel >> uint(16 - 8 * c) & 0xFF)
+		}
+	}
+
+	delete(pixels)
+	image.sky, err = sky_from(linear, width, height, request.exposure)
+	image.is_sky = err == .None
+	return image, err
+}
+
+@(private = "file")
+sky_from :: proc(
+	pixels: [][3]f32,
+	width, height: int,
+	exposure: f32,
+) -> (
+	sky: Sky,
+	err: asset.Error,
+) {
+	sky.environment, sky.sun, sky.has_sun = environments.from_panorama(
+		pixels,
+		width,
+		height,
+		exposure,
+	) or_return
+	return sky, .None
+}
+
+// The pixels as a mip-mapped, repeating colour texture. Frees them.
+@(private = "file")
+picture_texture :: proc(
+	pixels: []u32,
+	width, height: int,
+) -> (
+	result: texture.Texture,
+	err: asset.Error,
+) {
+	pixels, width, height := pixels, width, height
 	for max(width, height) > MAX_SIDE {
 		pixels, width, height = halve(pixels, width, height)
 	}
@@ -43,9 +128,15 @@ picture_texture :: proc(path: string) -> (result: texture.Texture, err: asset.Er
 	return tex, .None
 }
 
+// An image file other than .hdr as 0xAARRGGBB rows from the top.
 @(private = "file")
-picture_pixels :: proc(path: string) -> (pixels: []u32, width, height: int, err: asset.Error) {
-	lower := strings.to_lower(path, context.temp_allocator)
+picture_pixels :: proc(
+	path, lower: string,
+) -> (
+	pixels: []u32,
+	width, height: int,
+	err: asset.Error,
+) {
 	if strings.has_suffix(lower, ".tga") {
 		image := targa.load(path) or_return
 		return image.pixels, image.width, image.height, .None

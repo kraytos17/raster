@@ -11,11 +11,15 @@ import "src:texture"
 Ibl :: struct {
 	irradiance: Map, // cosine-convolved, divided by pi
 	specular:   Map, // GGX-prefiltered mip chain, roughness 0..1
+	// The surroundings as they are seen, sharper than `specular`. Empty unless
+	// the maps came from a panorama.
+	backdrop:   Map,
 }
 
 destroy_ibl :: proc(env: ^Ibl) {
 	destroy(&env.irradiance)
 	destroy(&env.specular)
+	destroy(&env.backdrop)
 }
 
 // Manifest: `irradiance path` (exactly once) and one or more `specular_mip path`

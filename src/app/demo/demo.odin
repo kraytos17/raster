@@ -6,10 +6,12 @@ package demo
 import "core:fmt"
 import "core:math"
 import "core:slice"
+import "core:strings"
 import "src:app/cli"
 import "src:app/desktop"
 import "src:app/scene"
 import backdrops "src:backdrop"
+import environments "src:environment"
 import "src:framebuffer"
 import "src:resolution"
 import tx "src:texture"
@@ -74,53 +76,60 @@ Settings :: struct {
 
 @(private)
 State :: struct {
-	window:         ^sdl3.Window,
-	renderer:       ^sdl3.Renderer,
-	texture:        ^sdl3.Texture,
-	texture_size:   [2]int,
-	refine:         framebuffer.Accumulator, // the resting view
-	refined:        ^sdl3.Texture, // its average, drawn over `texture`
-	refined_size:   [2]int,
-	refined_ns:     u64, // when the refined picture began to appear, 0 = not shown
-	leaving_ns:     u64, // when it began to fade away again, 0 = it has not
-	turning_ns:     u64, // when the turntable set off, 0 = it is not turning
-	drawn_ns:       u64, // when the last moving frame was drawn, 0 = none just was
-	turn_scaler:    resolution.Scaler, // the render size while it turns
-	fonts:          Fonts,
-	tiles:          ^tiled.Renderer,
-	options:        cli.Options,
-	models:         [dynamic]string,
-	index:          int,
-	model:          ^Model, // on the heap: the renderer points into it
-	fb, samples:    framebuffer.Framebuffer,
-	orbit:          Orbit,
-	settings:       Settings,
-	scaler:         resolution.Scaler,
-	anim_time:      f32,
-	anim_index:     int,
-	anim_count:     int,
-	running:        bool,
-	dirty:          bool, // the frame on screen is out of date
-	supersampled:   bool, // the frame on screen
-	moving:         bool, // the frame on screen was drawn on the move
-	frame_ms:       f32, // cost of the frame on screen
-	history:        [HISTORY_FRAMES]f32,
-	history_next:   int,
-	now_ns:         u64,
-	input_ns:       u64, // last interaction
-	changed_ns:     u64, // last time the image moved
-	loaded_ns:      u64,
-	fresh:          bool, // the model has not been drawn yet
-	toast:          [160]u8,
-	toast_length:   int,
-	toast_until:    u64,
-	wanted_model:   int, // index to load once the loader is free, or -1
-	dropped:        bool, // wanted_model was added for this switch
-	loader:         Loader,
-	wanted_picture: string, // to load once the loader is free, or ""; owned
-	picture:        tx.Texture, // shown on the model while has_picture
-	has_picture:    bool,
-	screenshot:     bool,
+	window:          ^sdl3.Window,
+	renderer:        ^sdl3.Renderer,
+	texture:         ^sdl3.Texture,
+	texture_size:    [2]int,
+	refine:          framebuffer.Accumulator, // the resting view
+	refined:         ^sdl3.Texture, // its average, drawn over `texture`
+	refined_size:    [2]int,
+	refined_ns:      u64, // when the refined picture began to appear, 0 = not shown
+	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
+	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
+	drawn_ns:        u64, // when the last moving frame was drawn, 0 = none just was
+	turn_scaler:     resolution.Scaler, // the render size while it turns
+	fonts:           Fonts,
+	tiles:           ^tiled.Renderer,
+	options:         cli.Options,
+	models:          [dynamic]string,
+	index:           int,
+	model:           ^Model, // on the heap: the renderer points into it
+	fb, samples:     framebuffer.Framebuffer,
+	orbit:           Orbit,
+	settings:        Settings,
+	scaler:          resolution.Scaler,
+	anim_time:       f32,
+	anim_index:      int,
+	anim_count:      int,
+	running:         bool,
+	dirty:           bool, // the frame on screen is out of date
+	supersampled:    bool, // the frame on screen
+	moving:          bool, // the frame on screen was drawn on the move
+	frame_ms:        f32, // cost of the frame on screen
+	history:         [HISTORY_FRAMES]f32,
+	history_next:    int,
+	now_ns:          u64,
+	input_ns:        u64, // last interaction
+	changed_ns:      u64, // last time the image moved
+	loaded_ns:       u64,
+	fresh:           bool, // the model has not been drawn yet
+	toast:           [160]u8,
+	toast_length:    int,
+	toast_until:     u64,
+	wanted_model:    int, // index to load once the loader is free, or -1
+	dropped:         bool, // wanted_model was added for this switch
+	loader:          Loader,
+	wanted_image:    Request, // to load once the loader is free; none if no path
+	picture:         tx.Texture, // shown on the model while has_picture
+	has_picture:     bool,
+	picture_path:    string, // owned
+	sky:             Sky, // a panorama's light, used while has_sky
+	has_sky:         bool,
+	sky_path:        string, // owned
+	exposure:        f32, // of the panorama
+	former_backdrop: backdrops.Style, // to go back to without a panorama
+	image_path:      string, // the last picture that could be read either way; owned
+	screenshot:      bool,
 }
 
 @(private)
@@ -136,27 +145,65 @@ toast :: proc(d: ^State, format: string, args: ..any) {
 // until it is ready.
 @(private = "file")
 start_wanted :: proc(d: ^State) {
-	if d.loader.thread != nil || d.wanted_model < 0 && d.wanted_picture == "" {
+	if d.loader.thread != nil || d.wanted_model < 0 && d.wanted_image.path == "" {
 		return
 	}
 
 	// A toast about something else would hide what is happening.
 	d.toast_length = 0
 	if d.wanted_model >= 0 {
-		request := Request{.Model, d.models[d.wanted_model], d.dropped}
+		request := Request{.Model, d.models[d.wanted_model], d.dropped, 0}
 		loader_start(&d.loader, request, d.options)
 		d.wanted_model, d.dropped = -1, false
 	} else {
-		loader_start(&d.loader, {.Picture, d.wanted_picture, true}, d.options)
-		delete(d.wanted_picture)
-		d.wanted_picture = ""
+		loader_start(&d.loader, d.wanted_image, d.options)
+		cancel_image(d)
 	}
+}
+
+// Asks for an image, in place of any still waiting to be loaded.
+@(private)
+want_image :: proc(d: ^State, kind: Request_Kind, path: string, dropped: bool, exposure: f32) {
+	owned := strings.clone(path)
+	cancel_image(d)
+	d.wanted_image = {kind, owned, dropped, exposure}
+}
+
+@(private)
+cancel_image :: proc(d: ^State) {
+	delete(d.wanted_image.path)
+	d.wanted_image = {}
 }
 
 @(private)
 remove_picture :: proc(d: ^State) {
 	tx.destroy(&d.picture)
+	delete(d.picture_path)
+	d.picture_path = ""
 	d.has_picture = false
+	d.dirty = true
+}
+
+// Puts the panorama's sun, or the model's own, over the model again.
+@(private = "file")
+relight :: proc(d: ^State) {
+	d.model.sky_sun = d.sky.sun if d.has_sky && d.sky.has_sun else nil
+	turn_sun(d.model, 0)
+	if d.model.draws > 0 {
+		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
+	}
+}
+
+// Back to the lighting and backdrop there were before a panorama.
+@(private)
+remove_sky :: proc(d: ^State) {
+	environments.destroy_ibl(&d.sky.environment)
+	delete(d.sky_path)
+	d.sky_path = ""
+	d.has_sky = false
+	d.settings.backdrop = d.former_backdrop
+	d.model.sun_steps = 0
+	relight(d)
 	d.dirty = true
 }
 
@@ -167,28 +214,74 @@ adopt :: proc(d: ^State) -> bool {
 	switch d.loader.request.kind {
 	case .Model:
 		return adopt_model(d)
-	case .Picture:
-		return adopt_picture(d)
+	case .Image, .Picture, .Panorama:
+		return adopt_image(d)
 	}
 	return false
 }
 
 @(private = "file")
-adopt_picture :: proc(d: ^State) -> bool {
-	name := model_name(d.loader.request.path)
+adopt_image :: proc(d: ^State) -> bool {
+	request := d.loader.request
+	name := model_name(request.path)
 	if d.loader.error != .None {
 		reason := error_text(d.loader.error)
 		if d.loader.error == .MalformedImage {
 			reason = "the picture is damaged"
 		}
+
 		toast(d, "could not load %s: %s", name, reason)
 		return false
 	}
 
-	remove_picture(d)
-	d.picture, d.loader.picture = d.loader.picture, {}
-	d.has_picture = true
-	toast(d, "picture applied, Backspace to restore")
+	lower := strings.to_lower(request.path, context.temp_allocator)
+	if !strings.has_suffix(lower, ".hdr") {
+		path := strings.clone(request.path)
+		delete(d.image_path)
+		d.image_path = path
+	}
+	if !d.loader.image.is_sky {
+		// Read the other way, it is no longer the panorama.
+		if d.has_sky && d.sky_path == request.path {
+			remove_sky(d)
+		}
+
+		remove_picture(d)
+		d.picture, d.loader.image.picture = d.loader.image.picture, {}
+		d.picture_path = strings.clone(request.path)
+		d.has_picture = true
+		toast(d, "picture applied, Backspace to restore")
+	} else {
+		// A reload at another exposure is moot once the panorama is gone.
+		if !request.dropped && !(d.has_sky && d.sky_path == request.path) {
+			return false
+		}
+		if d.has_picture && d.picture_path == request.path {
+			remove_picture(d)
+		}
+		if !d.has_sky {
+			d.former_backdrop = d.settings.backdrop
+		}
+
+		path := strings.clone(request.path)
+		delete(d.sky_path)
+
+		d.sky_path = path
+		environments.destroy_ibl(&d.sky.environment)
+		d.sky, d.loader.image.sky = d.loader.image.sky, {}
+		d.has_sky = true
+		d.exposure = request.exposure
+		if request.dropped {
+			d.settings.backdrop = .Sky
+			d.model.sun_steps = 0
+			toast(d, "panorama applied, - and = set exposure, Backspace to restore")
+		} else {
+			toast(d, "exposure %.2f", d.exposure)
+		}
+		relight(d)
+	}
+
+	d.dirty = true
 	d.input_ns = sdl3.GetTicksNS()
 	return true
 }
@@ -223,6 +316,8 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.model, d.loader.result = d.loader.result, nil
 	d.index = index
 	remove_picture(d)
+	d.model.sky_sun = d.sky.sun if d.has_sky && d.sky.has_sun else nil
+	turn_sun(d.model, 0)
 
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground
@@ -489,8 +584,13 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 	defer {
 		loader_destroy(&d.loader)
-		delete(d.wanted_picture)
+		cancel_image(d)
 		tx.destroy(&d.picture)
+		environments.destroy_ibl(&d.sky.environment)
+
+		delete(d.picture_path)
+		delete(d.sky_path)
+		delete(d.image_path)
 		model_destroy(d.model)
 		free(d.model)
 		for path in d.models {

@@ -123,7 +123,10 @@ that catches shadows, and an on-screen overlay. The floor fades away when you
 look from underneath. You can also drop a `.glb` or `.gltf` file onto the window;
 it loads in the background while the current model stays on screen. Drop a
 PNG, JPEG, WebP or TGA picture to see it on the model, or on the test sphere at
-the end of the model list; `Backspace` takes it off again.
+the end of the model list. A 360-degree panorama (a `.hdr`, or any picture
+twice as wide as it is high) lights the model and becomes the backdrop; `-` and
+`=` set its exposure and `I` reads the last picture the other way. `Backspace`
+removes what was dropped.
 
 The overlay shows the model and its triangle and mesh counts, the active view
 and render size, and a frame-rate graph with marks at 60 and 30 frames per
@@ -158,7 +161,9 @@ display's real pixel density.
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
 | `X` | Supersampling of a resting view |
-| `Backspace` | Remove a dropped picture |
+| `-` / `=` | Exposure of a dropped panorama |
+| `I` | Read a dropped picture as a panorama, or back |
+| `Backspace` | Remove a dropped picture or panorama |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
 | `V` | Next material variant |

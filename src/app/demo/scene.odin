@@ -64,6 +64,7 @@ Model :: struct {
 	draws:     int,
 	clips:     int, // animation clips
 	sun_steps: int,
+	sky_sun:   Maybe(vmath.Vec3), // toward a panorama's sun, in place of its own
 }
 
 // Every binary glTF in the model directory, the helmet first, and the test
@@ -178,7 +179,8 @@ update_shadows :: proc(model: ^Model, renderer: ^tiled.Renderer, soft: bool) {
 turn_sun :: proc(model: ^Model, steps: int) {
 	model.sun_steps = (model.sun_steps + steps) %% 24
 	clear(&model.lights)
-	if model.sun_steps == 0 {
+	sky_sun, has_sky_sun := model.sky_sun.?
+	if model.sun_steps == 0 && !has_sky_sun {
 		append(&model.lights, ..model.assets.lights[:])
 		return
 	}
@@ -189,6 +191,9 @@ turn_sun :: proc(model: ^Model, steps: int) {
 	} else {
 		toward = vmath.normalize(vmath.Vec3{0, 3, 4})
 		radiance = vmath.Vec3(shade.SCENE_SUN_SCALE)
+	}
+	if has_sky_sun {
+		toward = sky_sun
 	}
 
 	s, c := math.sincos(f32(model.sun_steps) * SUN_STEP)
@@ -230,6 +235,9 @@ draw_scene :: proc(
 	}
 
 	environment := &model.assets.environment if model.assets.has_environment else nil
+	if d.has_sky {
+		environment = &d.sky.environment
+	}
 	if debug == .None {
 		backdrop.draw(
 			target,

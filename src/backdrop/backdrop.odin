@@ -269,12 +269,21 @@ sky_color :: proc(ctx: ^Backdrop_Ctx, direction: vmath.Vec3, screen: vmath.Vec2)
 	case .Sky:
 		if environment := ctx.backdrop.environment; environment != nil {
 			uv := pbr.octahedral_encode(direction)
-			lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
-			light := environments.sample(&environment.specular, uv.x, uv.y, lod)
+			light: vmath.Vec3
+			scale: f32 = 1
+			if len(environment.backdrop.levels) > 0 {
+				light = environments.sample(&environment.backdrop, uv.x, uv.y, 0)
+			} else {
+				// The lighting's own map, slightly blurred and dimmed.
+				lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
+				light = environments.sample(&environment.specular, uv.x, uv.y, lod)
+				scale = 0.85
+			}
+
 			// The curve the frame goes through, then display encoding.
 			color: vmath.Vec3
 			for c in 0 ..< 3 {
-				x := light[c] * 0.85
+				x := light[c] * scale
 				mapped := clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
 				color[c] = f32(clr.encode_byte(mapped)) / 255
 			}

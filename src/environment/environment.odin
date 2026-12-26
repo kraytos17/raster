@@ -3,6 +3,7 @@ package environment
 import "base:intrinsics"
 import "base:runtime"
 import "core:simd"
+import "src:asset"
 import "src:texture"
 import "src:vmath"
 
@@ -20,6 +21,71 @@ Level :: struct {
 	stride, first: i32, // texels per row with the border, and the first texel
 }
 
+// One level of linear R,G,B,0 texels, row by row.
+Float_Image :: struct {
+	width, height: int,
+	texels:        [][4]f32,
+}
+
+// Room for levels of the given sizes, each with its border.
+@(private = "file")
+map_make :: proc(sizes: [][2]int, allocator: runtime.Allocator) -> (environment: Map, ok: bool) {
+	count := 0
+	for size in sizes {
+		count += (size.x + 2) * (size.y + 2)
+	}
+
+	environment.allocator = allocator
+	alloc_err: runtime.Allocator_Error
+	environment.levels, alloc_err = make([]Level, len(sizes), allocator)
+	if alloc_err == nil {
+		environment.texels, alloc_err = make([][4]f32, count, allocator)
+	}
+	if alloc_err != nil {
+		destroy(&environment)
+		return {}, false
+	}
+
+	first := 0
+	for size, i in sizes {
+		environment.levels[i] = {f32(size.x), f32(size.y), i32(size.x + 2), i32(first)}
+		first += (size.x + 2) * (size.y + 2)
+	}
+	return environment, true
+}
+
+// A map of linear light levels, finest first, which are copied.
+init_floats :: proc(
+	images: []Float_Image,
+	allocator := context.allocator,
+) -> (
+	environment: Map,
+	err: asset.Error,
+) {
+	sizes := make([][2]int, len(images), context.temp_allocator)
+	for image, i in images {
+		sizes[i] = {image.width, image.height}
+	}
+
+	ok: bool
+	environment, ok = map_make(sizes, allocator)
+	if !ok {
+		return {}, .AllocationFailed
+	}
+
+	at := 0
+	for image in images {
+		for y in -1 ..= image.height {
+			for x in -1 ..= image.width {
+				column, row := octahedral_fold(x, y, image.width, image.height)
+				environment.texels[at] = image.texels[row * image.width + column]
+				at += 1
+			}
+		}
+	}
+	return environment, .None
+}
+
 // Decodes every level of `tex`, which can be destroyed afterwards.
 init :: proc(
 	tex: ^texture.Texture,
@@ -28,26 +94,20 @@ init :: proc(
 	environment: Map,
 	err: texture.Error,
 ) {
-	count := 0
-	for level in tex.levels {
-		count += (level.width + 2) * (level.height + 2)
+	sizes := make([][2]int, len(tex.levels), context.temp_allocator)
+	for level, i in tex.levels {
+		sizes[i] = {level.width, level.height}
 	}
 
-	environment.allocator = allocator
-	alloc_err: runtime.Allocator_Error
-	environment.levels, alloc_err = make([]Level, len(tex.levels), allocator)
-	if alloc_err == nil {
-		environment.texels, alloc_err = make([][4]f32, count, allocator)
-	}
-	if alloc_err != nil {
-		destroy(&environment)
+	ok: bool
+	environment, ok = map_make(sizes, allocator)
+	if !ok {
 		return {}, .Out_Of_Memory
 	}
 
 	first := 0
-	for level, i in tex.levels {
+	for level in tex.levels {
 		width, height := level.width, level.height
-		environment.levels[i] = {f32(width), f32(height), i32(width + 2), i32(first)}
 		for y in -1 ..= height {
 			for x in -1 ..= width {
 				column, row := octahedral_fold(x, y, width, height)

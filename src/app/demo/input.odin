@@ -76,12 +76,48 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 			return
 		}
 	case sdl3.K_BACKSPACE:
-		if !d.has_picture {
+		cancel_image(d)
+		if !d.has_picture && !d.has_sky {
 			return
 		}
 
-		remove_picture(d)
-		toast(d, "picture removed")
+		toast(d, "%s removed", "panorama" if d.has_sky else "picture")
+		if d.has_picture {
+			remove_picture(d)
+		}
+		if d.has_sky {
+			remove_sky(d)
+		}
+	case sdl3.K_MINUS, sdl3.K_EQUALS:
+		if !d.has_sky {
+			return
+		}
+
+		// Presses add up while the last change is still being made.
+		exposure := d.wanted_image.exposure
+		if d.wanted_image.path == "" {
+			exposure = d.exposure
+			if d.loader.thread != nil && d.loader.request.kind == .Panorama {
+				exposure = d.loader.request.exposure
+			}
+		}
+
+		exposure *= 1.25 if key == sdl3.K_EQUALS else 0.8
+		want_image(d, .Panorama, d.sky_path, false, clamp(exposure, 1.0 / 16, 16))
+		return
+	case sdl3.K_I:
+		if d.image_path == "" {
+			toast(d, "drop a picture first")
+			return
+		}
+
+		kind: Request_Kind = .Panorama
+		if d.has_sky && d.sky_path == d.image_path {
+			kind = .Picture
+		}
+
+		want_image(d, kind, d.image_path, true, 1)
+		return
 	case sdl3.K_SPACE:
 		toggle(d, &s.paused, "animation paused")
 	case sdl3.K_TAB:
@@ -138,14 +174,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 @(private = "file")
 open_path :: proc(d: ^State, path: string) {
 	lower := strings.to_lower(path, context.temp_allocator)
-	if is_picture(lower) {
-		delete(d.wanted_picture)
-		d.wanted_picture = strings.clone(path)
+	if is_image(lower) {
+		want_image(d, .Image, path, true, 1)
 		return
 	}
 	if !strings.has_suffix(lower, ".glb") && !strings.has_suffix(lower, ".gltf") {
 		name := path[strings.last_index_byte(path, '/') + 1:]
-		toast(d, "cannot open %s: drop .glb, .gltf, .png, .jpg, .webp or .tga", name)
+		toast(d, "cannot open %s: drop .glb, .gltf, .hdr, .png, .jpg, .webp or .tga", name)
 		return
 	}
 	for model, i in d.models {
