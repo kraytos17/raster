@@ -1,7 +1,14 @@
 package framebuffer
 
-import "core:math"
 import "src:color"
+
+// The end of the pixel range that reaches `edge`, which is positive. math.ceil
+// is computed in software, too slow for every subpixel.
+@(private = "file")
+pixel_end :: #force_inline proc(edge: f32) -> int {
+	whole := int(edge)
+	return whole + int(f32(whole) < edge)
+}
 
 box_average_whole :: proc(fb: ^Framebuffer, x0, y0, box_x, box_y: int) -> u32 {
 	sum_r, sum_g, sum_b: f32
@@ -38,12 +45,12 @@ box_average :: proc(fb: ^Framebuffer, fx0, fy0, fx1, fy1: f32) -> u32 {
 	}
 
 	sum_r, sum_g, sum_b, total: f32
-	for sy in int(y0) ..< int(math.ceil(y1)) {
+	for sy in int(y0) ..< pixel_end(y1) {
 		wy := min(fy1, f32(sy + 1)) - max(fy0, f32(sy))
 		if wy <= 0 {
 			continue
 		}
-		for sx in int(x0) ..< int(math.ceil(x1)) {
+		for sx in int(x0) ..< pixel_end(x1) {
 			wx := min(fx1, f32(sx + 1)) - max(fx0, f32(sx))
 			if wx <= 0 {
 				continue
