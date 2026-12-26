@@ -7,6 +7,7 @@ package gltf
 // rewrites bind -> mesh in place per frame.
 
 import "core:math"
+import materials "src:material"
 import "src:mesh"
 import "src:vmath"
 
@@ -208,10 +209,29 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 		stale_tangents ||= !part.tangents_valid
 	}
 	if stale_tangents &&
+	   uses_tangents(sub) &&
 	   len(sub.mesh.tangents) == len(sub.mesh.positions) &&
 	   len(sub.mesh.positions) > 0 {
 		mesh.compute_tangent_frames(&sub.mesh)
 	}
+}
+
+// Whether any material `sub` can be drawn with reads tangents: for a normal map
+// or an anisotropic highlight.
+@(private = "file")
+uses_tangents :: proc(sub: ^Submesh) -> bool {
+	reads :: proc(material: ^materials.Loaded) -> bool {
+		return material.has_normal_map_texture || material.factors.anisotropy != 0
+	}
+	if reads(&sub.material) {
+		return true
+	}
+	for &variant in sub.variant_materials {
+		if reads(&variant) {
+			return true
+		}
+	}
+	return false
 }
 
 // `base` plus its weighted deltas, one block of `stride` vertices per target.
