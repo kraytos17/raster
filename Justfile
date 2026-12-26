@@ -10,28 +10,46 @@ doctor:
 	@ldconfig -p | grep -m1 libSDL3.so || (echo "missing libSDL3 runtime" >&2 && exit 1)
 	@ldconfig -p | grep -m1 libwebp.so || (echo "missing libwebp" >&2 && exit 1)
 	@ldconfig -p | grep -m1 libSDL3_ttf.so || (echo "missing libSDL3_ttf runtime" >&2 && exit 1)
+	@command -v ld.lld >/dev/null || (echo "missing the lld linker" >&2 && exit 1)
 	@echo "SDL3 runtime OK"
 
-# Build the SDL shell. Pass x86-64-v4 (just build x86-64-v4) on an AVX-512 CPU.
+# Build the program, skipping the work if nothing changed. Link-time
+# optimization compiles the packages in parallel, about twice as fast as
+# `release` for a few percent more frame time and the same output. Pass
+# x86-64-v4 (just build x86-64-v4) on an AVX-512 CPU.
 build microarch="x86-64-v3":
-	mkdir -p bin
-	{{ odin }} build src/main {{ collection }} -out:bin/raster -o:speed -microarch:{{ microarch }}
+	@sh scripts/build.sh bin/raster src/main -o:speed -microarch:{{ microarch }} -lto:thin-files
 
-# Parse, type-check, and vet every package (examples-repo CI flags).
+# The fastest binary: one compilation unit, slow to build.
+release microarch="x86-64-v3":
+	@sh scripts/build.sh bin/raster src/main -o:speed -microarch:{{ microarch }}
+
+# Compile in about a second and run, for trying a change. It renders several
+# times slower than `build`.
+dev *args:
+	@sh scripts/build.sh bin/raster-dev src/main -o:minimal -microarch:x86-64-v3
+	./bin/raster-dev {{ args }}
+
+# Parse, type-check, and vet every package (examples-repo CI flags), several at
+# once.
 check:
 	#!/usr/bin/env sh
-	for dir in $(find src -name '*.odin' -exec dirname {} + | sort -u); do
+	find src -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
 		# Library packages have no entry point to check for.
-		entry=$(grep -qs '^main :: proc' "$dir"/*.odin || echo -no-entry-point)
-		{{ odin }} check "$dir" {{ collection }} -strict-style -vet -warnings-as-errors $entry || exit 1
-	done
+		entry=$(grep -qs "^main :: proc" DIR/*.odin || echo -no-entry-point)
+		{{ odin }} check DIR {{ collection }} -strict-style -vet -warnings-as-errors $entry'
 
-# Run the tests of every package that has them, one package at a time.
+# Run the tests of every package that has them, several packages at once. Each
+# package's output is printed when it finishes.
 test:
 	#!/usr/bin/env sh
-	for dir in $(find src -name '*_test.odin' -exec dirname {} + | sort -u); do
-		{{ odin }} test "$dir" {{ collection }} || exit 1
-	done
+	mkdir -p bin/test
+	find src -name '*_test.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
+		name=$(echo DIR | tr / -)
+		output=$({{ odin }} test DIR {{ collection }} -out:bin/test/$name 2>&1)
+		status=$?
+		printf "%s: %s\n" DIR "$output"
+		exit $status'
 
 # Run one package's tests: `just test-one render`, `just test-one term/cells`.
 test-one pkg:
@@ -43,8 +61,7 @@ verify: check test build bench build-tools
 # Build the pbr-profile benchmark. Builds need x86-64-v3 (Haswell or newer)
 # unless x86-64-v4 is passed on an AVX-512 CPU.
 bench microarch="x86-64-v3":
-	mkdir -p bin
-	{{ odin }} build src/bench {{ collection }} -out:bin/bench -o:speed -microarch:{{ microarch }}
+	@sh scripts/build.sh bin/bench src/bench -o:speed -microarch:{{ microarch }}
 
 # Run the app (SDL): `just run`, `just run -- --frames 2`.
 run *args: build
@@ -70,8 +87,7 @@ run-terminal-gltf path *args: build
 
 # Build the development tools (asset generators, ANSI decoder, terminal check).
 build-tools microarch="x86-64-v3":
-	mkdir -p bin
-	{{ odin }} build src/tools {{ collection }} -out:bin/tools -o:speed -microarch:{{ microarch }}
+	@sh scripts/build.sh bin/tools src/tools -o:speed -microarch:{{ microarch }} -lto:thin-files
 
 # Run a development tool: `just tools ansi-to-png frame.ansi frame.png`.
 tools *args: build-tools

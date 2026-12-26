@@ -87,14 +87,14 @@ Run everything from the repository root: asset paths are relative to it.
 | **SDL3** | `libSDL3.so` |
 | **SDL3_ttf** | `libSDL3_ttf.so`, for the demo's overlay text |
 | **libwebp** | `libwebp.so`, for WebP textures |
-| **C linker** | `clang`, which Odin uses to link |
+| **C linker** | `clang`, which Odin uses to link, and `lld` for link-time optimization |
 | **just** | Optional. Every recipe is a short `odin` command you can run by hand. |
 | **curl** | Only to download the sample models |
 
 On Arch Linux:
 
 ```sh
-sudo pacman -S --needed clang just sdl3 sdl3_ttf libwebp curl
+sudo pacman -S --needed clang lld just sdl3 sdl3_ttf libwebp curl
 ```
 
 `just doctor` prints the compiler version and checks the three libraries.
@@ -579,11 +579,13 @@ scripts/             sample model download, git hook install
 
 | Command | What it does |
 |---|---|
-| `just build [microarch]` | Build `bin/raster` |
+| `just build [microarch]` | Build `bin/raster` with link-time optimization (about 13 s); does nothing if it is current |
+| `just release [microarch]` | Build `bin/raster` as one unit, a few percent faster to run (about 22 s) |
+| `just dev [ARGS]` | Compile unoptimized in about 2 s and run; renders several times slower |
 | `just bench [microarch]` | Build `bin/bench` |
 | `just build-tools [microarch]` | Build `bin/tools` |
-| `just check` | Type-check and vet every package, warnings as errors |
-| `just test` | Run every package's tests |
+| `just check` | Type-check and vet every package in parallel, warnings as errors |
+| `just test` | Run every package's tests in parallel |
 | `just test-one PKG` | Test one package, for example `just test-one term/cells` |
 | `just verify` | `check`, `test` and all three builds |
 | `just smoke` | Headless frames in the terminal and the benchmark loader |
