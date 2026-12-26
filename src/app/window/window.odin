@@ -33,7 +33,7 @@ run :: proc(
 		"raster-odin",
 		i32(options.width),
 		i32(options.height),
-		{.RESIZABLE},
+		{.RESIZABLE, .HIGH_PIXEL_DENSITY},
 		&window,
 		&renderer,
 	) {
@@ -44,6 +44,7 @@ run :: proc(
 	defer sdl3.DestroyWindow(window)
 	defer sdl3.DestroyRenderer(renderer)
 	desktop.set_icon(window)
+	sdl3.SetWindowMinimumSize(window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
 
 	target: ^sdl3.Texture // sized to the rendered frame
 	target_size: [2]int
@@ -141,7 +142,8 @@ run :: proc(
 		still := scene.anim_count == 0 && now - moved_ns >= u64(resolution.STILL_DELAY)
 		width, height := resolution.extent(&scaler, fb.width, fb.height, still)
 		frame := framebuffer.view(fb, width, height)
-		if width * height < lowest.x * lowest.y {
+		// The first frame sets it: the framebuffer may have started smaller.
+		if presented == 0 || width * height < lowest.x * lowest.y {
 			lowest = {width, height}
 		}
 		if target_size != {width, height} {

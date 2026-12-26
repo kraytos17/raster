@@ -4,6 +4,10 @@ package desktop
 import "core:strings"
 import "vendor:sdl3"
 
+// The smallest window the overlay is laid out for.
+MIN_WIDTH :: 480
+MIN_HEIGHT :: 360
+
 // Call before sdl3.Init, and before any other SDL call: SDL reads the
 // environment once.
 prepare :: proc() {

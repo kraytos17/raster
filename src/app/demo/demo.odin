@@ -273,7 +273,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		"raster-odin demo",
 		i32(options.width),
 		i32(options.height),
-		{.RESIZABLE},
+		{.RESIZABLE, .HIGH_PIXEL_DENSITY},
 		&d.window,
 		&d.renderer,
 	) {
@@ -284,6 +284,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
 	desktop.set_icon(d.window)
+	sdl3.SetWindowMinimumSize(d.window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
 
 	// Paces the loop while nothing needs rendering.
 	sdl3.SetRenderVSync(d.renderer, 1)
@@ -359,6 +360,11 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		free_all(context.temp_allocator)
 	}
 
-	fmt.printfln("raster-odin: presented %d frames", presented)
+	fmt.printfln(
+		"raster-odin: presented %d frames at %dx%d",
+		presented,
+		d.texture_size.x,
+		d.texture_size.y,
+	)
 	return true
 }

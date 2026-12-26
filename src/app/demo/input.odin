@@ -150,7 +150,10 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 			orbit_rotate(&d.orbit, -motion.xrel * DRAG_SPEED, -motion.yrel * DRAG_SPEED)
 			d.input_ns = d.now_ns
 		} else if .RIGHT in motion.state || .MIDDLE in motion.state {
-			height := f32(max(d.fb.height, 1))
+			// Motion is in logical units, not framebuffer pixels.
+			window_width, window_height: i32
+			sdl3.GetWindowSize(d.window, &window_width, &window_height)
+			height := f32(max(window_height, 1))
 			orbit_pan(&d.orbit, motion.xrel / height, motion.yrel / height)
 			d.input_ns = d.now_ns
 		}
