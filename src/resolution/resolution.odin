@@ -21,6 +21,7 @@ Scaler :: struct {
 	enabled:      bool,
 	budget_ms:    f64,
 	level:        int,
+	coarsest:     int, // the highest level it may drop to
 	samples:      [WINDOW]f64,
 	sample_count: int,
 }
@@ -28,7 +29,8 @@ Scaler :: struct {
 // `target_fps` 0 means uncapped and aims for RESOLUTION_MAX_FPS.
 init :: proc(target_fps: int, enabled: bool) -> Scaler {
 	fps := min(target_fps, MAX_FPS) if target_fps > 0 else MAX_FPS
-	return {enabled = enabled, budget_ms = 0.9 * 1000 / f64(fps)}
+	budget := 0.9 * 1000 / f64(fps)
+	return {enabled = enabled, budget_ms = budget, coarsest = len(SCALES) - 1}
 }
 
 // Records the cost of one frame drawn at the current level.
@@ -51,7 +53,7 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 	full := median / f64(SCALES[s.level] * SCALES[s.level])
 	first, last, limit := 0, s.level, 0.9 * s.budget_ms
 	if median > s.budget_ms {
-		first, last, limit = s.level + 1, len(SCALES) - 1, s.budget_ms
+		first, last, limit = min(s.level + 1, s.coarsest), s.coarsest, s.budget_ms
 		s.level = last
 	}
 	for level in first ..= last {

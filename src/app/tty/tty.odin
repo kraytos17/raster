@@ -70,6 +70,12 @@ run :: proc(
 	// A sixel image is drawn pixel for pixel, so a smaller frame would shrink it.
 	fixed_size := options.fixed_size
 	scaler := resolution.init(fps, !fixed_size && protocol != .Sixel)
+	// Images are shown pixel for pixel, where a large drop in size is plain to
+	// see: never below 70 percent of each side.
+	if protocol == .Kitty || protocol == .ITerm2 {
+		scaler.coarsest = 2
+	}
+
 	drawn_size: [2]int
 	lowest: [2]int
 	samples_fb: framebuffer.Framebuffer

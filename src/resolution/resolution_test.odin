@@ -37,6 +37,19 @@ test_resolution_scaler_reaches_floor_and_recovers :: proc(t: ^testing.T) {
 	}
 }
 
+// However far over budget, it stops at its coarsest allowed level.
+@(test)
+test_resolution_scaler_stops_at_the_coarsest_level :: proc(t: ^testing.T) {
+	s := init(60, true)
+	s.coarsest = 2
+	for level in drive(&s, 100, 10, 5) {
+		testing.expect_value(t, level, 2)
+	}
+	for level in drive(&s, 0, 5, 5) {
+		testing.expect_value(t, level, 0)
+	}
+}
+
 @(test)
 test_resolution_scaler_keeps_full_size_within_budget :: proc(t: ^testing.T) {
 	s := init(60, true)

@@ -314,7 +314,9 @@ restoring the terminal.
 
 **Render resolution.** When frames take too long, they are drawn at 85, 70, 60
 or 50 percent of each side and scaled up. A view that has not changed for
-150 ms is drawn at full size. Sixel output never scales down.
+150 ms is drawn at full size. Kitty and iTerm2 terminal images never go below 70
+percent, as they are shown pixel for pixel; `--fixed-resolution` keeps full size
+at a lower frame rate. Sixel output never scales down.
 
 **Supersampling** applies only to still views and does not apply to animating
 models or to character output. The window renders one supersampled frame, up to
