@@ -98,7 +98,6 @@ sample_trilinear_quad4_lod :: proc(
 @(private)
 U32x8 :: #simd[8]u32
 
-
 @(private)
 I32x8 :: #simd[8]i32
 
@@ -325,7 +324,6 @@ sample_trilinear_rgb_quad4_lod :: proc(
 }
 
 // One texel's colour in linear light, R,G,B order.
-
 texel_rgb :: proc(texel: u32, color_space: Color_Space) -> vmath.Vec3 {
 	bytes := [3]u32{(texel >> 16) & 0xFF, (texel >> 8) & 0xFF, texel & 0xFF}
 	color: vmath.Vec3

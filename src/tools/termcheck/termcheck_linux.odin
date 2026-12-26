@@ -34,7 +34,6 @@ Session :: struct {
 	failures: ^int,
 }
 
-
 run :: proc(model: string) -> bool {
 	animated := false
 	if model != "" {

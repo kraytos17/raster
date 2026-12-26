@@ -121,7 +121,6 @@ measure_box :: proc(work: [][3]int, start, end: int) -> Sixel_Box {
 			hi[c] = max(hi[c], work[i][c])
 		}
 	}
-
 	box := Sixel_Box {
 		start = start,
 		end   = end,

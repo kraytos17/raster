@@ -59,22 +59,12 @@ soft_shadow_view :: proc(
 // Renders the casters into the state's soft shadow map. Until another shadow
 // map is rendered, scene draws with shadows enabled filter this one.
 // `sun_toward` zero means the default sun, as in scene_light_view_projection.
-soft_shadow_map :: proc(
-	state: ^State,
-	sun_toward: vmath.Vec3,
-	casters: []Shadow_Caster,
-) -> bool {
+soft_shadow_map :: proc(state: ^State, sun_toward: vmath.Vec3, casters: []Shadow_Caster) -> bool {
 	sun: vmath.Vec3 = {0, 3, 4} if sun_toward == {} else sun_toward
 	soft := &state.soft_shadow
 	soft.view, soft.texel = soft_shadow_view(vmath.normalize(sun), casters)
 	state.use_soft_shadow = true
 	shadow_pass(soft.depth, shadow.SOFT_SIZE, soft.view, casters, state, true) or_return
-	executor.execute(
-		shadow.Soft,
-		&state.executor,
-		shadow.SOFT_BLOCKS,
-		soft,
-		shadow.update_blocks,
-	)
+	executor.execute(shadow.Soft, &state.executor, shadow.SOFT_BLOCKS, soft, shadow.update_blocks)
 	return true
 }

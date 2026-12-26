@@ -32,6 +32,7 @@ random_triangles :: proc(
 				center.x + rand.float32_range(-size, size),
 				center.y + rand.float32_range(-size, size),
 			}
+
 			// Some helper pixels fall behind the eye.
 			inv_w[corner] = rand.float32_range(-0.2 if i % 5 == 0 else 0.2, 1)
 			z[corner] = rand.float32()
@@ -51,6 +52,7 @@ random_triangles :: proc(
 				vertex.attrs[shade.ATTR_UV], vertex.attrs[shade.ATTR_UV + 1] = 0, 0
 			}
 		}
+
 		err: raster.Setup_Error
 		tri.setup, err = raster.make_screen_triangle(points, inv_w, z)
 		if err == .Backfacing {

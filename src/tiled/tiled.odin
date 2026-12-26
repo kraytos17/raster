@@ -56,11 +56,7 @@ State :: struct {
 	allocator:              runtime.Allocator,
 }
 
-state_init :: proc(
-	state: ^State,
-	concurrency: int,
-	allocator := context.allocator,
-) -> bool {
+state_init :: proc(state: ^State, concurrency: int, allocator := context.allocator) -> bool {
 	state^ = State {
 		allocator            = allocator,
 		use_deferred_shading = true,
@@ -70,11 +66,7 @@ state_init :: proc(
 	}
 
 	state.shadow_map = shadow.init(allocator)
-	state.soft_shadow.depth = make(
-		[]f32,
-		shadow.SOFT_SIZE * shadow.SOFT_SIZE,
-		allocator,
-	)
+	state.soft_shadow.depth = make([]f32, shadow.SOFT_SIZE * shadow.SOFT_SIZE, allocator)
 	state.soft_shadow.blocks = make(
 		[]shadow.Block,
 		shadow.SOFT_BLOCKS * shadow.SOFT_BLOCKS,
@@ -379,16 +371,7 @@ draw_mesh :: proc(
 	}
 
 	draws := [1]Draw{{mesh, textures^, material, chunks}}
-	return draw(
-		fb,
-		draws[:],
-		cam,
-		state,
-		shadows_enabled,
-		shading,
-		clear_framebuffer,
-		diagnostics,
-	)
+	return draw(fb, draws[:], cam, state, shadows_enabled, shading, clear_framebuffer, diagnostics)
 }
 
 // Owns a State with resolved worker concurrency.

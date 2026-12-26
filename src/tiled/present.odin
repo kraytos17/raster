@@ -73,13 +73,7 @@ antialias_band_worker :: proc(ctx: ^Antialias_Ctx, band: int) {
 
 // Smooths the edges of the tonemapped image. The result belongs to `renderer`
 // and is valid until the next call; `fb` is unchanged. False if out of memory.
-antialias :: proc(
-	fb: ^framebuffer.Framebuffer,
-	renderer: ^Renderer,
-) -> (
-	pixels: []u32,
-	ok: bool,
-) {
+antialias :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) -> (pixels: []u32, ok: bool) {
 	if resize(&renderer.antialiased, fb.width * fb.height) != nil {
 		return nil, false
 	}

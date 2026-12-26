@@ -21,7 +21,6 @@ Wave :: struct {
 @(private = "file", rodata)
 WAVES := [?]Wave{{4.0, 1.0, 0.0}, {9.0, 0.45, 1.3}}
 
-
 generate :: proc(dir: string) -> bool {
 	output.make_output_dir(dir) or_return
 	pixels := make([][4]u8, NORMAL_SIZE * NORMAL_SIZE, context.temp_allocator)

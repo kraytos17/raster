@@ -5,7 +5,6 @@ import "core:math"
 import "core:os"
 import "core:path/filepath"
 
-
 make_output_dir :: proc(dir: string) -> bool {
 	err := os.make_directory_all(dir)
 	if err != nil && err != .Exist {
@@ -15,12 +14,10 @@ make_output_dir :: proc(dir: string) -> bool {
 	return true
 }
 
-
 output_path :: proc(dir, name: string) -> string {
 	path, _ := filepath.join({dir, name}, context.temp_allocator)
 	return path
 }
-
 
 write_file :: proc(path: string, data: []byte) -> bool {
 	if err := os.write_entire_file(path, data); err != nil {
@@ -32,7 +29,6 @@ write_file :: proc(path: string, data: []byte) -> bool {
 
 // Writes an uncompressed 32-bit TGA with a bottom-left origin. `bgra` holds
 // size * size pixels, bottom row first.
-
 write_tga :: proc(path: string, size: int, bgra: [][4]u8) -> bool {
 	header := [18]u8 {
 		2  = 2, // uncompressed true-color
@@ -53,7 +49,6 @@ write_tga :: proc(path: string, size: int, bgra: [][4]u8) -> bool {
 }
 
 // Rounds a [0, 1] value to a byte, half up.
-
 unorm_byte :: proc(value: f64) -> u8 {
 	return u8(min(255, math.floor(clamp(value, 0, 1) * 255.0 + 0.5)))
 }

@@ -167,14 +167,7 @@ best_partition :: proc(
 // Half/Quadrant use quadrant-mask space (Half: 0 or 3), Braille returns
 // the dot mask (bit i = subpixel i in row-major order).
 @(private = "file")
-choose_cell :: proc(
-	colors: [8][3]int,
-	sub_w, sub_h: int,
-	mode: Mode,
-) -> (
-	bits: int,
-	fg, bg: u32,
-) {
+choose_cell :: proc(colors: [8][3]int, sub_w, sub_h: int, mode: Mode) -> (bits: int, fg, bg: u32) {
 	n := sub_w * sub_h
 	if mode == .Braille {
 		lum: [8]int

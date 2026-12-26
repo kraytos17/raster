@@ -21,7 +21,6 @@ Builder :: struct {
 	faces:     [dynamic][3]int, // 1-based, shared by position, uv and normal
 }
 
-
 generate :: proc(dir: string) -> bool {
 	context.allocator = context.temp_allocator
 	output.make_output_dir(dir) or_return
