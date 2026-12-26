@@ -41,6 +41,7 @@ CMakeLists.txt  text
 .gitmodules     text
 
 # Binaries
+*.ttf           binary
 *.o             binary
 *.so            binary
 *.a             binary

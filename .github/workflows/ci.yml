@@ -25,7 +25,7 @@ jobs:
       ODIN_SHA256: 891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3
     steps:
       - name: Install system packages
-        run: pacman -Syu --noconfirm --needed clang just sdl3 libwebp git curl
+        run: pacman -Syu --noconfirm --needed clang just sdl3 sdl3_ttf libwebp git curl
 
       - uses: actions/checkout@v7
 

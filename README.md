@@ -57,6 +57,8 @@ left and right arrows to change model, or drop a `.glb` onto the window.
   on some scenes; that binary faults on older CPUs, so it stays opt-in.
 - **Runtime:** SDL3 shared library (`libSDL3.so`). The terminal mode takes
   `--fps N` (default 60, `0` = uncapped).
+- **Fonts:** the `SDL3_ttf` shared library, needed to build and to run. The
+  demo's overlay font, JetBrains Mono, is built in (`assets/fonts/OFL.txt`).
 - **Image library:** `libwebp`, needed to build and to run (WebP textures).
 - **glTF compression:** `EXT_meshopt_compression` geometry and
   `EXT_texture_webp` textures load. Draco, KTX2/Basis textures, and

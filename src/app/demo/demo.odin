@@ -12,6 +12,7 @@ import "src:framebuffer"
 import "src:resolution"
 import "src:tiled"
 import "vendor:sdl3"
+import "vendor:sdl3/ttf"
 
 // Idle time before the model starts turning on its own.
 @(private = "file")
@@ -54,6 +55,7 @@ State :: struct {
 	renderer:     ^sdl3.Renderer,
 	texture:      ^sdl3.Texture,
 	texture_size: [2]int,
+	fonts:        Fonts,
 	tiles:        ^tiled.Renderer,
 	options:      cli.Options,
 	models:       [dynamic]string,
@@ -283,8 +285,20 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyWindow(d.window)
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
+
 	desktop.set_icon(d.window)
 	sdl3.SetWindowMinimumSize(d.window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
+	if !ttf.Init() {
+		fmt.eprintln("raster-odin: overlay font setup failed:", sdl3.GetError())
+		return false
+	}
+
+	defer ttf.Quit()
+	defer fonts_destroy(&d.fonts)
+	if !fonts_init(&d.fonts, d.renderer) {
+		fmt.eprintln("raster-odin: overlay font setup failed:", sdl3.GetError())
+		return false
+	}
 
 	// Paces the loop while nothing needs rendering.
 	sdl3.SetRenderVSync(d.renderer, 1)

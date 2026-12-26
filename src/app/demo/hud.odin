@@ -1,55 +1,94 @@
 package demo
 
-// The overlay drawn over the rendered frame with SDL's built-in 8x8 font, in
-// units of `scale` window pixels.
+// The overlay drawn over the rendered frame, in window pixels. Metrics are for
+// a display scale of 1.
 
 import "core:c"
 import "core:fmt"
+import "core:unicode/utf8"
 import "vendor:sdl3"
 
 @(private = "file")
-GLYPH :: 8
+MARGIN :: 14
 
 @(private = "file")
-LINE :: 12
+PAD :: 12
 
 @(private = "file")
-PAD :: 7
+RADIUS :: 10
 
 @(private = "file")
-MARGIN :: 8
+LINE_GAP :: 4
+
+@(private = "file")
+PLOT_WIDTH :: 196
+
+@(private = "file")
+PLOT_HEIGHT :: 44
+
+// Room right of the plot for the frame rate marks.
+@(private = "file")
+PLOT_LABELS :: 22
+
+@(private = "file")
+GRAPH_WIDTH :: PAD + PLOT_WIDTH + PLOT_LABELS + PAD / 2
+
+@(private = "file")
+GRAPH_HEIGHT :: 92
+
+@(private = "file")
+RANGE_MS :: 50
+
+@(private = "file")
+TOAST_BOTTOM :: 120
 
 @(private = "file")
 FADE_NS :: 450_000_000
 
+// Longer model names are cut, so that the two top cards cannot meet.
 @(private = "file")
-Color :: [4]u8
+NAME_RUNES :: 28
 
 @(private = "file")
-TEXT :: Color{232, 234, 240, 255}
+TEXT :: Color{236, 238, 244, 255}
 
 @(private = "file")
-DIM :: Color{148, 154, 170, 255}
+DIM :: Color{150, 158, 176, 255}
 
 @(private = "file")
 ACCENT :: Color{110, 231, 210, 255}
 
 @(private = "file")
-PANEL :: Color{10, 12, 16, 184}
+WARN :: Color{255, 205, 110, 255}
+
+@(private = "file")
+BAD :: Color{255, 120, 110, 255}
+
+@(private = "file")
+PANEL :: Color{12, 14, 20, 205}
 
 @(private = "file")
 Line :: struct {
 	text:  string,
+	role:  Role,
 	color: Color,
+}
+
+@(private = "file")
+Hud :: struct {
+	renderer:      ^sdl3.Renderer,
+	fonts:         ^Fonts,
+	scale:         f32,
+	width, height: f32,
 }
 
 @(private = "file")
 HELP := [][2]string {
 	{"drag / right drag", "orbit / pan"},
-	{"wheel, up, down", "zoom"},
-	{"left, right", "previous / next model"},
+	{"wheel, ↑ ↓", "zoom"},
+	{"← →", "previous / next model"},
 	{"drop a .glb", "open it"},
-	{"1 - 7", "views: final, clay, albedo, normals,"},
+	{"1 – 7", "views: final, clay, albedo, normals,"},
 	{"", "roughness+metal, wireframe, depth"},
 	{"B / G", "backdrop / floor"},
 	{"[ ]", "turn the sun"},
@@ -64,39 +103,29 @@ HELP := [][2]string {
 }
 
 @(private = "file")
-fill :: proc(renderer: ^sdl3.Renderer, x, y, w, h: f32, color: Color) {
-	sdl3.SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a)
-	rect := sdl3.FRect{x, y, w, h}
-	sdl3.RenderFillRect(renderer, &rect)
+card :: proc(hud: ^Hud, x, y, w, h: f32) {
+	rounded_rect(hud.renderer, x, y, w, h, RADIUS * hud.scale, PANEL)
 }
 
 @(private = "file")
-text :: proc(renderer: ^sdl3.Renderer, x, y: f32, value: string, color: Color) {
-	cstr := fmt.ctprintf("%s", value)
-	sdl3.SetRenderDrawColor(renderer, 0, 0, 0, 160)
-	sdl3.RenderDebugText(renderer, x + 1, y + 1, cstr)
-	sdl3.SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a)
-	sdl3.RenderDebugText(renderer, x, y, cstr)
-}
-
-@(private = "file")
-panel_width :: proc(lines: []Line) -> f32 {
-	longest := 0
-	for line in lines {
-		longest = max(longest, len(line.text))
-	}
-	return f32(longest * GLYPH + 2 * PAD)
-}
-
-// A panel of lines with an accent bar, its top left corner at x, y.
-@(private = "file")
-panel :: proc(renderer: ^sdl3.Renderer, x, y: f32, lines: []Line) {
-	width := panel_width(lines)
-	height := f32(len(lines) * LINE + 2 * PAD - (LINE - GLYPH))
-	fill(renderer, x, y, width, height, PANEL)
-	fill(renderer, x, y, 2, height, ACCENT)
+lines_size :: proc(hud: ^Hud, lines: []Line) -> (size: [2]f32) {
 	for line, i in lines {
-		text(renderer, x + PAD, y + PAD + f32(i * LINE), line.text, line.color)
+		extent := text_size(hud.fonts, line.role, line.text)
+		size.x = max(size.x, extent.x)
+		size.y += extent.y + (LINE_GAP * hud.scale if i > 0 else 0)
+	}
+	return size + 2 * PAD * hud.scale
+}
+
+// A card of lines with its top left corner at x, y.
+@(private = "file")
+panel :: proc(hud: ^Hud, x, y: f32, lines: []Line) {
+	size := lines_size(hud, lines)
+	card(hud, x, y, size.x, size.y)
+	line_y := y + PAD * hud.scale
+	for line in lines {
+		draw_text(hud.fonts, line.role, x + PAD * hud.scale, line_y, line.text, line.color)
+		line_y += text_size(hud.fonts, line.role, line.text).y + LINE_GAP * hud.scale
 	}
 }
 
@@ -110,99 +139,183 @@ grouped :: proc(value: int) -> string {
 }
 
 @(private = "file")
-draw_status :: proc(d: ^State, width: f32) {
-	info := [dynamic]Line{}
-	info.allocator = context.temp_allocator
-	append(&info, Line{"RASTER  software renderer", ACCENT})
-	if len(d.models) > 0 {
-		name := model_name(d.models[d.index])
-		append(&info, Line{fmt.tprintf("%s  %d/%d", name, d.index + 1, len(d.models)), TEXT})
+shortened :: proc(name: string) -> string {
+	if utf8.rune_count_in_string(name) <= NAME_RUNES {
+		return name
 	}
+	return fmt.tprintf("%s…", name[:utf8.rune_offset(name, NAME_RUNES - 1)])
+}
+
+@(private = "file")
+draw_model_card :: proc(hud: ^Hud, d: ^State) {
+	lines := make([dynamic]Line, context.temp_allocator)
+	append(&lines, Line{shortened(model_name(d.models[d.index])), .Title, TEXT})
 	append(
-		&info,
+		&lines,
 		Line {
 			fmt.tprintf(
-				"%s %s, %d %s",
+				"%s %s · %d %s",
 				grouped(d.model.triangles),
 				"triangle" if d.model.triangles == 1 else "triangles",
 				d.model.draws,
 				"mesh" if d.model.draws == 1 else "meshes",
 			),
+			.Body,
 			DIM,
 		},
 	)
 	if d.anim_count > 0 {
 		state := "paused" if d.settings.paused else "playing"
-		append(
-			&info,
-			Line{fmt.tprintf("animation %d/%d %s", d.anim_index + 1, d.anim_count, state), DIM},
-		)
+		text := fmt.tprintf("animation %d/%d · %s", d.anim_index + 1, d.anim_count, state)
+		append(&lines, Line{text, .Body, DIM})
 	}
 
-	panel(d.renderer, MARGIN, MARGIN, info[:])
-	smoothing := "raw"
-	if d.supersampled {
-		smoothing = "4x ssaa"
-	} else if d.settings.antialias {
-		smoothing = "aa"
-	}
-
-	// The cost of a resting frame is not a frame rate: it is drawn once.
-	speed := "CPU only, no GPU"
-	if moving_ms := d.history[(d.history_next + HISTORY_FRAMES - 1) % HISTORY_FRAMES]; d.moving {
-		speed = fmt.tprintf("%.0f fps  %.1f ms, CPU only", 1000 / max(moving_ms, 1), moving_ms)
-	} else if d.frame_ms > 0 {
-		speed = fmt.tprintf("still, drawn in %.0f ms", d.frame_ms)
-	}
-	stats := [3]Line {
-		{VIEW_NAMES[d.settings.view], ACCENT},
-		{fmt.tprintf("%dx%d %s", d.texture_size.x, d.texture_size.y, smoothing), TEXT},
-		{speed, DIM},
-	}
-	panel(d.renderer, width - panel_width(stats[:]) - MARGIN, MARGIN, stats[:])
+	counter := fmt.tprintf("%d / %d · RASTER software renderer", d.index + 1, len(d.models))
+	append(&lines, Line{counter, .Small, DIM})
+	panel(hud, MARGIN * hud.scale, MARGIN * hud.scale, lines[:])
 }
 
-// Cost of recent moving frames, with a line at 60 per second.
 @(private = "file")
-draw_graph :: proc(d: ^State, x, bottom: f32) {
-	HEIGHT :: 34
-	RANGE_MS :: 50
-	fill(d.renderer, x, bottom - HEIGHT - 4, HISTORY_FRAMES + 8, HEIGHT + 4, PANEL)
+draw_render_card :: proc(hud: ^Hud, d: ^State) {
+	size := fmt.tprintf("%d×%d", d.texture_size.x, d.texture_size.y)
+	if d.supersampled {
+		size = fmt.tprintf("%s · 4× SSAA", size)
+	} else if d.settings.antialias {
+		size = fmt.tprintf("%s · AA", size)
+	}
+
+	lines := [3]Line {
+		{VIEW_NAMES[d.settings.view], .Title, ACCENT},
+		{size, .Body, TEXT},
+		{"CPU only, no GPU", .Small, DIM},
+	}
+
+	x := hud.width - lines_size(hud, lines[:]).x - MARGIN * hud.scale
+	panel(hud, x, MARGIN * hud.scale, lines[:])
+}
+
+@(private = "file")
+cost_color :: proc(ms: f32) -> Color {
+	switch {
+	case ms > 33.4:
+		return BAD
+	case ms > 16.7:
+		return WARN
+	}
+	return ACCENT
+}
+
+// The rate while the view moves, or what the resting frame cost, over a plot of
+// recent moving frames with marks at 60 and 30 per second.
+@(private = "file")
+draw_graph :: proc(hud: ^Hud, d: ^State) {
+	s := hud.scale
+	x, y := MARGIN * s, hud.height - (MARGIN + GRAPH_HEIGHT) * s
+	card(hud, x, y, GRAPH_WIDTH * s, GRAPH_HEIGHT * s)
+
+	// The cost of a resting frame is not a frame rate: it is drawn once.
+	title, detail := "still", fmt.tprintf("%.0f ms", d.frame_ms)
+	if d.moving {
+		ms := d.history[(d.history_next + HISTORY_FRAMES - 1) % HISTORY_FRAMES]
+		title, detail = fmt.tprintf("%.0f fps", 1000 / max(ms, 1)), fmt.tprintf("%.1f ms", ms)
+	}
+
+	title_size := text_size(hud.fonts, .Title, title)
+	draw_text(hud.fonts, .Title, x + PAD * s, y + 8 * s, title, TEXT)
+	detail_size := text_size(hud.fonts, .Small, detail)
+	detail_x := x + (PAD + PLOT_WIDTH) * s - detail_size.x
+	draw_text(hud.fonts, .Small, detail_x, y + 8 * s + title_size.y - detail_size.y, detail, DIM)
+
+	left, bottom := x + PAD * s, y + (GRAPH_HEIGHT - PAD) * s
+	bar_width := PLOT_WIDTH * s / HISTORY_FRAMES
 	for i in 0 ..< HISTORY_FRAMES {
 		ms := d.history[(d.history_next + i) % HISTORY_FRAMES]
 		if ms <= 0 {
 			continue
 		}
 
-		bar := max(1, min(ms / RANGE_MS, 1) * HEIGHT)
-		color := ACCENT
-		if ms > 33.4 {
-			color = {255, 120, 110, 255}
-		} else if ms > 16.7 {
-			color = {255, 205, 110, 255}
-		}
-		fill(d.renderer, x + 4 + f32(i), bottom - 2 - bar, 1, bar, color)
+		bar := max(1, min(ms / RANGE_MS, 1) * PLOT_HEIGHT * s)
+		fill(hud.renderer, left + f32(i) * bar_width, bottom - bar, bar_width, bar, cost_color(ms))
 	}
-
-	mark := bottom - 2 - f32(16.7) / RANGE_MS * HEIGHT
-	fill(d.renderer, x + 4, mark, HISTORY_FRAMES, 1, {255, 255, 255, 60})
+	for mark in ([2]struct {
+			ms:    f32,
+			label: string,
+		}{{1000.0 / 60, "60"}, {1000.0 / 30, "30"}}) {
+		line := bottom - mark.ms / RANGE_MS * PLOT_HEIGHT * s
+		fill(hud.renderer, left, line, PLOT_WIDTH * s, max(1, s), {255, 255, 255, 70})
+		height := text_size(hud.fonts, .Small, mark.label).y
+		label_x := left + (PLOT_WIDTH + 5) * s
+		draw_text(hud.fonts, .Small, label_x, line - height / 2, mark.label, DIM)
+	}
 }
 
 @(private = "file")
-draw_help :: proc(d: ^State, width, height: f32) {
-	KEY_COLUMN :: 18
-	w := f32((KEY_COLUMN + 38) * GLYPH + 2 * PAD)
-	h := f32(len(HELP) * LINE + 2 * PAD + LINE + 4)
-	x, y := max(0, (width - w) / 2), max(0, (height - h) / 2)
-	fill(d.renderer, 0, 0, width, height, {0, 0, 0, 120})
-	fill(d.renderer, x, y, w, h, {14, 16, 22, 236})
-	fill(d.renderer, x, y, w, 2, ACCENT)
-	text(d.renderer, x + PAD, y + PAD + 2, "CONTROLS", ACCENT)
-	for row, i in HELP {
-		line := y + PAD + LINE + 6 + f32(i * LINE)
-		text(d.renderer, x + PAD, line, row[0], TEXT)
-		text(d.renderer, x + PAD + KEY_COLUMN * GLYPH, line, row[1], DIM)
+draw_hint :: proc(hud: ^Hud) {
+	parts := [6]Line {
+		{"H", .Small, ACCENT},
+		{" help   ", .Small, DIM},
+		{"← →", .Small, ACCENT},
+		{" model   ", .Small, DIM},
+		{"1–7", .Small, ACCENT},
+		{" view", .Small, DIM},
 	}
+	s := hud.scale
+	size: [2]f32
+	for part in parts {
+		extent := text_size(hud.fonts, part.role, part.text)
+		size.x += extent.x
+		size.y = max(size.y, extent.y)
+	}
+
+	size += 2 * PAD * s
+	x := hud.width - size.x - MARGIN * s
+	if x <= (GRAPH_WIDTH + 2 * MARGIN) * s {
+		return
+	}
+
+	y := hud.height - size.y - MARGIN * s
+	card(hud, x, y, size.x, size.y)
+	part_x := x + PAD * s
+	for part in parts {
+		draw_text(hud.fonts, part.role, part_x, y + PAD * s, part.text, part.color)
+		part_x += text_size(hud.fonts, part.role, part.text).x
+	}
+}
+
+@(private = "file")
+draw_help :: proc(hud: ^Hud) {
+	ROW :: 20
+	COLUMN_GAP :: 24
+	s := hud.scale
+	keys, descriptions: f32
+	for row in HELP {
+		keys = max(keys, text_size(hud.fonts, .Body, row[0]).x)
+		descriptions = max(descriptions, text_size(hud.fonts, .Body, row[1]).x)
+	}
+
+	keys += COLUMN_GAP * s
+	heading := text_size(hud.fonts, .Title, "Controls").y + 8 * s
+	w := keys + descriptions + 2 * PAD * s
+	h := heading + f32(len(HELP)) * ROW * s + 2 * PAD * s
+	x, y := max(0, (hud.width - w) / 2), max(0, (hud.height - h) / 2)
+	fill(hud.renderer, 0, 0, hud.width, hud.height, {0, 0, 0, 140})
+	rounded_rect(hud.renderer, x, y, w, h, RADIUS * s, {18, 21, 29, 244})
+	draw_text(hud.fonts, .Title, x + PAD * s, y + PAD * s, "Controls", ACCENT)
+	for row, i in HELP {
+		line := y + PAD * s + heading + f32(i) * ROW * s
+		draw_text(hud.fonts, .Body, x + PAD * s, line, row[0], TEXT)
+		draw_text(hud.fonts, .Body, x + PAD * s + keys, line, row[1], DIM)
+	}
+}
+
+// The display's scale, held down where the window is too small for it.
+@(private = "file")
+overlay_scale :: proc(window: ^sdl3.Window, width, height: f32) -> f32 {
+	scale := sdl3.GetWindowDisplayScale(window)
+	if scale <= 0 {
+		scale = 1
+	}
+	return clamp(scale, 0.75, max(0.75, min(width / 640, height / 440)))
 }
 
 @(private)
@@ -212,33 +325,36 @@ draw_overlay :: proc(d: ^State) {
 		return
 	}
 
-	scale := f32(clamp(int(window_h) / 360, 1, 4))
-	width, height := f32(window_w) / scale, f32(window_h) / scale
+	hud := Hud {
+		renderer = d.renderer,
+		fonts    = &d.fonts,
+		width    = f32(window_w),
+		height   = f32(window_h),
+	}
+
+	hud.scale = overlay_scale(d.window, hud.width, hud.height)
+	fonts_scale(&d.fonts, hud.scale)
 	sdl3.SetRenderDrawBlendMode(d.renderer, sdl3.BLENDMODE_BLEND)
-	sdl3.SetRenderScale(d.renderer, scale, scale)
-	defer sdl3.SetRenderScale(d.renderer, 1, 1)
 
 	// A new model fades in from the background.
 	age := sdl3.GetTicksNS() - d.loaded_ns
 	if d.loaded_ns != 0 && age < FADE_NS {
 		alpha := u8(255 * (1 - f64(age) / FADE_NS))
-		fill(d.renderer, 0, 0, width, height, {14, 16, 20, alpha})
-		// The frame has to keep being presented until the fade ends.
+		fill(d.renderer, 0, 0, hud.width, hud.height, {14, 16, 20, alpha})
 	}
-	if d.settings.overlay {
-		draw_status(d, width)
-		draw_graph(d, MARGIN, height - MARGIN)
-		hint := [1]Line{{"H help   arrows model   1-7 views", DIM}}
-		x := width - panel_width(hint[:]) - MARGIN
-		if x > HISTORY_FRAMES + 3 * MARGIN {
-			panel(d.renderer, x, height - MARGIN - (GLYPH + 2 * PAD), hint[:])
-		}
+	if d.settings.overlay && d.model.draws > 0 {
+		draw_model_card(&hud, d)
+		draw_render_card(&hud, d)
+		draw_graph(&hud, d)
+		draw_hint(&hud)
 	}
 	if d.toast_length > 0 && d.now_ns < d.toast_until {
-		toast := [1]Line{{string(d.toast[:d.toast_length]), TEXT}}
-		panel(d.renderer, max(0, (width - panel_width(toast[:])) / 2), height - 64, toast[:])
+		toast := [1]Line{{string(d.toast[:d.toast_length]), .Body, TEXT}}
+		size := lines_size(&hud, toast[:])
+		x := max(0, (hud.width - size.x) / 2)
+		panel(&hud, x, hud.height - TOAST_BOTTOM * hud.scale - size.y, toast[:])
 	}
 	if d.settings.help {
-		draw_help(d, width, height)
+		draw_help(&hud)
 	}
 }
