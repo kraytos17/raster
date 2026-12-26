@@ -56,6 +56,10 @@ SHOW_SAMPLES :: 4
 @(private = "file")
 FADE_IN_NS :: 200_000_000
 
+// How often a hidden window looks for events.
+@(private = "file")
+HIDDEN_WAIT_MS :: 100
+
 @(private)
 HISTORY_FRAMES :: 120
 
@@ -628,6 +632,12 @@ fly_step :: proc(d: ^State, dt: f32) -> bool {
 	return moved
 }
 
+// Whether nobody can see the window: minimized, on another desktop or covered.
+@(private)
+is_hidden :: proc(flags: sdl3.WindowFlags) -> bool {
+	return flags & {.HIDDEN, .MINIMIZED, .OCCLUDED} != {}
+}
+
 // The window. False, with the reason printed, when it could not start or
 // stopped because of a failure.
 run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
@@ -771,6 +781,14 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		if loader_poll(&d.loader) {
 			adopt(d)
 			previous_ns = sdl3.GetTicksNS()
+		}
+		// A compositor holds back the frames of a window it does not show, which
+		// stalls the loop and reads as a slow renderer. Nothing is drawn until
+		// the window is back, and the wait stays out of the frame rate graph.
+		if is_hidden(sdl3.GetWindowFlags(d.window)) {
+			d.drawn_ns = 0
+			// Only the wait matters: the events are read by the next round.
+			_ = sdl3.WaitEventTimeout(nil, HIDDEN_WAIT_MS)
 		}
 
 		held := sdl3.GetMouseState(nil, nil) != {}

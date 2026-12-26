@@ -191,6 +191,9 @@ up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
 supersampled before it appears.
 
+A window that cannot be seen (minimized, on another desktop or fully covered)
+draws nothing until it is back.
+
 ### Terminal
 
 ```sh
