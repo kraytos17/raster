@@ -53,19 +53,35 @@ run :: proc(model: string) -> bool {
 
 	// Inside tmux every image is wrapped in a passthrough envelope.
 	os.unset_env("TMUX")
-	failures := 0
-	for protocol in ([]string{"unicode", "kitty", "sixel", "iterm2"}) {
-		run_scenario(protocol, model, animated, &failures)
-		free_all(context.temp_allocator)
+	// A scenario is mostly waiting, so each protocol gets a process of its own
+	// and they run at once.
+	protocols := [?]string{"unicode", "kitty", "sixel", "iterm2"}
+	children: [len(protocols)]posix.pid_t
+	for protocol, i in protocols {
+		children[i] = posix.fork()
+		if children[i] == 0 {
+			failures := 0
+			run_scenario(protocol, model, animated, &failures)
+			posix._exit(0 if failures == 0 else 1)
+		}
 	}
-	return failures == 0
+
+	passed := true
+	for child, i in children {
+		status: c.int
+		if child < 0 || posix.waitpid(child, &status, {}) != child || status != 0 {
+			fmt.printfln("FAIL %s: scenario", protocols[i])
+			passed = false
+		}
+	}
+	return passed
 }
 
 @(private = "file")
 check :: proc(s: ^Session, ok: bool, format: string, args: ..any) {
-	fmt.print("ok   " if ok else "FAIL ")
-	fmt.printf("%s: ", s.protocol)
-	fmt.printfln(format, ..args)
+	// One write a line, as the scenarios share the output.
+	message := fmt.tprintf(format, ..args)
+	fmt.printfln("%s %s: %s", "ok  " if ok else "FAIL", s.protocol, message)
 	s.failures^ += 0 if ok else 1
 }
 
