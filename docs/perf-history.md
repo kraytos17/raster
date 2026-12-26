@@ -923,7 +923,8 @@ the caller waits 35-150 us for the last tile.
 Frame loops allocate next to nothing (window, terminal, `bench frame`). The demo
 makes about 1200 allocations a frame inside SDL and SDL_ttf, which do not show
 in CPU samples. Peak heap: BrainStem 106 MB, DamagedHelmet 201 MB, FlightHelmet
-650 MB (textures 360 MB, the rest decode buffers).
+650 MB (textures 360 MB, much of the rest buffers of the images that are being
+decoded at the same time).
 
 Load wall time and peak RSS: FlightHelmet 0.6-1.1 s, 780 MB; DamagedHelmet
 0.11 s, 200 MB; BrainStem 0.05 s, 50 MB. A 4096x2048 panorama takes 31 ms to
@@ -953,6 +954,9 @@ Kept, each with identical rendered pixels:
 - **Terminal PNG** written as RGB, `Up` filter, level 2: 36 to 8.5 ms for a
   1916x998 frame, output no more than 5% larger. A pty run of BrainStem over
   the PNG path went from 17 to 29 fps.
+- **Decoder working copies** of the encoded images freed as each image is done,
+  not held until the model has loaded: FlightHelmet peak RSS 798 to 739 MB,
+  load time unchanged.
 
 Tried and dropped:
 

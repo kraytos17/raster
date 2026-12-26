@@ -356,11 +356,7 @@ build_texture :: proc(
 		delete(data, doc.allocator)
 	}
 
-	pixels, width, height, decode_err := decode_image(
-		data,
-		doc.allocator,
-		doc_scratch_allocator(doc),
-	)
+	pixels, width, height, decode_err := decode_image(data, doc.allocator)
 	if decode_err != .None {
 		return {}, decode_err
 	}
@@ -370,11 +366,10 @@ build_texture :: proc(
 }
 
 // Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
-// top. `scratch` holds the decoder's working copy.
+// top.
 decode_image :: proc(
 	data: []byte,
 	allocator := context.allocator,
-	scratch := context.temp_allocator,
 ) -> (
 	pixels: []u32,
 	width, height: int,
@@ -421,8 +416,9 @@ decode_image :: proc(
 		}
 	}
 
-	decode_storage := make([]byte, len(data) + 8192, scratch)
-	defer delete(decode_storage, scratch)
+	// The decoder's working copy, as large as the file: freed with this call.
+	decode_storage := make([]byte, len(data) + 8192, allocator)
+	defer delete(decode_storage, allocator)
 	decode_data := decode_storage[:len(data)]
 	copy(decode_data, data)
 
