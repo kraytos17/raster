@@ -20,18 +20,18 @@ Buffer_Data :: struct {
 
 @(private)
 Doc :: struct {
-	arena:          vmem.Arena,
-	root:           json.Object,
-	buffers:        [dynamic]Buffer_Data,
+	arena:             vmem.Arena,
+	root:              json.Object,
+	buffers:           [dynamic]Buffer_Data,
 	// bufferView index to the `buffers` entry holding its decompressed bytes.
-	decoded_views:  map[int]int,
+	decoded_views:     map[int]int,
 	// Accessor index to the `buffers` entry holding its Draco decoded elements.
 	decoded_accessors: map[int]int,
 	// Textures built ahead of material decoding.
-	prebuilt:       []Texture_Job,
-	base_directory: string,
-	allocator:      runtime.Allocator,
-	is_glb:         bool,
+	prebuilt:          []Texture_Job,
+	base_directory:    string,
+	allocator:         runtime.Allocator,
+	is_glb:            bool,
 }
 
 // Scratch allocator for doc-internal parse allocations (buffers, sparse

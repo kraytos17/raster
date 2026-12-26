@@ -86,6 +86,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 		}
 		return info, .None
 	}
+
 	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
 		// No bytes back these elements, so nothing else bounds their number.
@@ -212,6 +213,7 @@ accessor_f32 :: proc(
 		   ) {
 		return nil, 0, 0, .MalformedGltf
 	}
+
 	values = make([]f32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
@@ -271,7 +273,6 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 	if info.normalized {
 		return nil, .MalformedGltf
 	}
-
 	if info.buffer_index >= 0 &&
 	   !accessor_in_bounds(
 			   doc.buffers[info.buffer_index].data,
@@ -282,6 +283,7 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 		   ) {
 		return nil, .MalformedGltf
 	}
+
 	values = make([]u32, info.count, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
@@ -356,6 +358,7 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 		   ) {
 		return nil, 0, .MalformedGltf
 	}
+
 	values = make([]u32, info.count * info.components, doc.allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data

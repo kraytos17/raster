@@ -23,6 +23,7 @@ int rktx_info(const uint8_t *data, size_t size, uint32_t *width, uint32_t *heigh
     if (!open(transcoder, data, size)) {
         return 0;
     }
+
     *width = transcoder.get_width();
     *height = transcoder.get_height();
     return 1;
@@ -34,6 +35,7 @@ int rktx_decode(const uint8_t *data, size_t size, uint8_t *rgba, size_t rgba_siz
     if (!open(transcoder, data, size) || !transcoder.start_transcoding()) {
         return 0;
     }
+
     const size_t pixels = static_cast<size_t>(transcoder.get_width()) * transcoder.get_height();
     if (rgba_size < pixels * 4) {
         return 0;
