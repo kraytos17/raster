@@ -20,5 +20,7 @@ plan/
 # Saved from the demo
 /screenshots/
 
-# Downloaded sample models (see docs/sample-models.md)
+# Downloaded sample models and panoramas (see docs/sample-models.md)
 /assets/models/*.glb
+/assets/models/*/
+/assets/panoramas/

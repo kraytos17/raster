@@ -91,6 +91,7 @@ HELP := [][2]string {
 	{"drop a .glb", "open it"},
 	{"drop a picture", "put it on the model"},
 	{"drop a .hdr", "light it with a panorama"},
+	{"N", "next panorama"},
 	{"- = / I", "exposure / picture or panorama"},
 	{"backspace", "remove what was dropped"},
 	{"1 – 7", "views: final, clay, albedo, normals,"},

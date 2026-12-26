@@ -25,6 +25,9 @@ import "src:vmath"
 MODEL_DIR :: "assets/models"
 
 @(private = "file")
+PANORAMA_DIR :: "assets/panoramas"
+
+@(private = "file")
 SCREENSHOT_DIR :: "screenshots"
 
 @(private = "file")
@@ -67,8 +70,41 @@ Model :: struct {
 	sky_sun:   Maybe(vmath.Vec3), // toward a panorama's sun, in place of its own
 }
 
-// Every binary glTF in the model directory, the helmet first, and the test
-// shape last. The text glTF files there are test fixtures.
+// Every panorama in the panorama directory, in name order. In the temporary
+// allocator.
+@(private)
+list_panoramas :: proc() -> []string {
+	paths := make([dynamic]string, context.temp_allocator)
+	infos, err := os.read_all_directory_by_path(PANORAMA_DIR, context.temp_allocator)
+	if err != nil {
+		return nil
+	}
+	for info in infos {
+		if strings.has_suffix(info.name, ".hdr") {
+			path := strings.concatenate({PANORAMA_DIR, "/", info.name}, context.temp_allocator)
+			append(&paths, path)
+		}
+	}
+
+	slice.sort(paths[:])
+	return paths[:]
+}
+
+// The panorama after `current`: the first one after none, and none after the
+// last.
+@(private)
+next_panorama :: proc(paths: []string, current: string) -> (path: string, found: bool) {
+	at, listed := slice.linear_search(paths, current)
+	next := at + 1 if listed else 0
+	if next >= len(paths) {
+		return "", false
+	}
+	return paths[next], true
+}
+
+// Every binary glTF in the model directory and every folder there that holds a
+// text glTF of its own name, the helmet first, and the test shape last. Loose
+// text glTF files there are test fixtures.
 @(private)
 list_models :: proc(models: ^[dynamic]string) {
 	infos, err := os.read_all_directory_by_path(MODEL_DIR, context.temp_allocator)
@@ -78,10 +114,19 @@ list_models :: proc(models: ^[dynamic]string) {
 	for info in infos {
 		if strings.has_suffix(info.name, ".glb") {
 			append(models, strings.concatenate({MODEL_DIR, "/", info.name}))
+		} else if info.type == .Directory {
+			path := strings.concatenate({MODEL_DIR, "/", info.name, "/", info.name, ".gltf"})
+			if os.exists(path) {
+				append(models, path)
+			} else {
+				delete(path)
+			}
 		}
 	}
 
-	slice.sort(models[:])
+	slice.sort_by(models[:], proc(a, b: string) -> bool {
+		return model_name(a) < model_name(b)
+	})
 	for path, i in models {
 		if strings.has_suffix(path, "/DamagedHelmet.glb") {
 			for k := i; k > 0; k -= 1 {

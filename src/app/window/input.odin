@@ -30,6 +30,37 @@ step_model :: proc(d: ^State, step: int) {
 	}
 }
 
+// Lights the model with the next panorama of the panorama directory, or with
+// the studio again after the last.
+@(private = "file")
+step_panorama :: proc(d: ^State) {
+	paths := list_panoramas()
+	if len(paths) == 0 {
+		toast(d, "no panoramas: run just fetch-showcase")
+		return
+	}
+
+	// From what is coming, so that quick presses add up.
+	current := d.sky_path if d.has_sky else ""
+	if d.wanted_image.kind == .Panorama && d.wanted_image.path != "" {
+		current = d.wanted_image.path
+	} else if d.loader.thread != nil && d.loader.request.kind == .Panorama {
+		current = d.loader.request.path
+	}
+
+	path, found := next_panorama(paths, current)
+	if found {
+		want_image(d, .Panorama, path, true, 1)
+		return
+	}
+
+	cancel_image(d)
+	if d.has_sky {
+		remove_sky(d)
+		toast(d, "studio lighting")
+	}
+}
+
 @(private = "file")
 select_view :: proc(d: ^State, view: View_Mode) {
 	d.settings.view = view
@@ -123,6 +154,9 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 
 		exposure *= 1.25 if key == sdl3.K_EQUALS else 0.8
 		want_image(d, .Panorama, d.sky_path, false, clamp(exposure, 1.0 / 16, 16))
+		return
+	case sdl3.K_N:
+		step_panorama(d)
 		return
 	case sdl3.K_I:
 		if d.image_path == "" {

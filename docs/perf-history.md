@@ -915,13 +915,13 @@ the caller waits 35-150 us for the last tile.
 - Terminal cells: `box_average` is 16% of the frame with its software
   `math.ceil` (another 5%).
 - Terminal PNG images (no shared memory): deflate 16%, PNG filtering 4%.
-- Demo: trilinear 26%, backdrop sky points 9%.
+- Showcase window (then `--demo`): trilinear 26%, backdrop sky points 9%.
 - Load: mip building is 21-42%, PNG unfiltering up to 46%.
 
 ### Allocations and memory
 
-Frame loops allocate next to nothing (window, terminal, `bench frame`). The demo
-makes about 1200 allocations a frame inside SDL and SDL_ttf, which do not show
+Frame loops allocate next to nothing (window, terminal, `bench frame`). The showcase window
+made about 1200 allocations a frame inside SDL and SDL_ttf, which do not show
 in CPU samples. Peak heap: BrainStem 106 MB, DamagedHelmet 201 MB, FlightHelmet
 650 MB (textures 360 MB, much of the rest buffers of the images that are being
 decoded at the same time).

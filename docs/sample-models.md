@@ -1,27 +1,28 @@
-# Sample model collection (detailed visual/regression tests)
+# Sample models and panoramas
 
-Real-world glTF models used to exercise `gltf.load`, the tiled PBR
-app path (`--gltf`), the terminal presenter, and HDR tonemapping beyond
-the tiny in-repo `triangle.gltf` fixture. Binaries live in
-`assets/models/` and are **gitignored** (third-party assets,
-~36 MB total); materialize or refresh them with:
+Third-party assets that exercise the loader and the renderer, and give the window
+something to show. They are downloaded, not committed: every file is listed with
+its SHA-256 and source in `scripts/assets-core.txt` and
+`scripts/assets-showcase.txt`.
 
 ```sh
-just fetch-models        # or: sh scripts/fetch-sample-models.sh [dir]
+just fetch-models      # 7 core models, about 36 MB; `just run` does this too
+just fetch-showcase    # the rest: 49 models and 8 panoramas, about 400 MB more
 ```
 
-The fetch script verifies each file's SHA-256 after download and skips
-files that already match. Source: the KhronosGroup glTF Sample Models
-repository (`2.0/<Name>/glTF-Binary/<Name>.glb`). Licenses are per-model
-model (e.g. DamagedHelmet is CC BY-NC per its README) — keep
-attribution when redistributing; nothing here is committed to this repo.
+A file that already matches its checksum is kept, so an interrupted run resumes.
+Nothing is redistributed by this repository. Keep the attribution below if you
+redistribute a file or publish renders that require it.
 
-## Catalog (measured 2026-12-26)
+In the window, `←` and `→` step through every `.glb` in `assets/models`, and
+every folder there holding a `.gltf` of the same name. `N` steps through the
+panoramas in `assets/panoramas`. Your own files can be added to either folder, or
+dropped onto the window.
 
-Bench stats from `just gltf <file>` (diffuse shading, 640×480, bounding
-camera). App status from `./bin/raster --terminal --gltf <file> --frames 1`
-(PBR tiled, HDR framebuffer + tonemap) and bench checksums are diffuse
-checksums — app output differs by design (PBR).
+## Core models
+
+Measured with `just gltf FILE` (diffuse shading, 640×480, framed on its bounds);
+the checksums are of that diffuse frame, not of the window's image.
 
 | Model | File | Size | SHA-256 (short) | Verts | Tris | Bench checksum | App `--gltf` | Notes |
 |---|---|---|---|---|---|---|---|---|
@@ -33,39 +34,140 @@ checksums — app output differs by design (PBR).
 | BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | 34,159 | 61,666 | `57d7fcb9dd239b5e` | ✓ presented (59 submeshes) | 59 primitives × 59 plain-factor materials, no textures. Skinned and animated; per-part colors distinct, parts shadow each other (one shadow map over all submeshes). |
 | VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | ✓ presented | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color (checksum differs from pre-COLOR_0 baseline `dbc246227936ca32`). Alpha parsed and stored but unused (no blending). |
 
-Loader subset reminder: multi-material scenes load as per-material
-submeshes rendered through the tiled PBR path (serial PBR remains
-single-material). Skinning, morph targets and node animation play;
-emissive and alpha mask/blend are shaded; `COLOR_0` vertex colors
-(VEC3/VEC4) are applied. A file may require only these extensions:
+| Model | Licence |
+|---|---|
+| DamagedHelmet | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |
+| BoomBox | CC0, Microsoft |
+| Duck | SCEA, Sony |
+| Lantern | CC0, sbtron; CC0, Frank Galligan |
+| Avocado | CC0, Microsoft |
+| BrainStem | LicenseRef-Poser-EULA, Keith Hunter |
+| VertexColorTest | CC BY 4.0, Ed Mackey |
 
-- `KHR_materials_clearcoat`
-- `KHR_texture_transform`
-- `KHR_materials_specular`
-- `KHR_materials_unlit`
-- `KHR_materials_sheen`
-- `KHR_materials_anisotropy`
-- `KHR_materials_iridescence`
-- `KHR_materials_transmission`
-- `KHR_materials_volume`
-- `KHR_lights_punctual`
-- `KHR_materials_variants`
-- `KHR_materials_ior`
-- `KHR_materials_emissive_strength`
-- `KHR_mesh_quantization`
-- `EXT_meshopt_compression`
-- `EXT_texture_webp`
+## Showcase
 
-A file requiring any other extension fails with `UnsupportedGltf` before
-any pixels are drawn — that is the designed behavior, not a crash. Draco
-and KTX2/Basis textures do not load.
+From the [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), at a pinned commit.
+
+### Scenes and heavy geometry
+
+Fly into these with `C`.
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| Sponza | Atrium interior, 25 materials; the camera belongs inside | 262,267 | LicenseRef-CRYENGINE-Agreement, Crytek |
+| ABeautifulGame | Chess set, the heaviest model here: expect a few frames a second at full size | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey |
+| CarConcept | Concept car: paint, glass, interior | 213,347 | CC BY 4.0, Eric Chadwick |
+| CommercialRefrigerator | Glass door over rows of bottles | 208,679 | CC BY 4.0, Eric Chadwick; CC BY 4.0, Sean Thomas |
+| FlightHelmet | Leather, rubber, glass and metal on a stand | 94,722 | CC0, Gary Hsu |
+| ChronographWatch | Fine dial and strap detail | 100,002 | CC BY 4.0, Eric Chadwick |
+| AntiqueCamera | Camera on a tripod | 20,066 | CC0, Maximillan Kamps |
+| SciFiHelmet | Dense normal and occlusion maps | 23,358 | CC0, Michael Pavlovic; CC0, Norbert Nopper |
+| TrafficCone | Two cones on asphalt | 17,224 | CC BY 4.0, hinndia; CC0, Rob Tuytel |
+| ToyCar | Clearcoat, sheen cloth and glass together | 108,936 | CC0, Guido Odendahl; CC0, Eric Chadwick |
+
+### Cloth and sheen
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| GlamVelvetSofa | Velvet; `V` switches fabric colours | 4,196 | CC BY 4.0, Eric Chadwick |
+| SheenWoodLeatherSofa | Leather, wood and fabric cushions | 46,492 | CC BY 4.0, Eric Chadwick; CC0, Fran Calvente |
+| SheenChair | Fabric chair with variants | 39,936 | CC0, Eric Chadwick |
+| ChairDamaskPurplegold | Patterned damask | 9,984 | CC BY 4.0, Eric Chadwick |
+| SpecularSilkPouf | Silk with a specular tint | 81,280 | CC BY 4.0, Eric Chadwick |
+| Corset | Stitched fabric and leather | 18,324 | CC0, Microsoft |
+| MaterialsVariantsShoe | `V` cycles three colourways | 22,700 | CC BY 4.0, Shopify |
+
+### Coatings, iridescence and brushed metal
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| ClearcoatWicker | Lacquer over woven wicker | 3,072 | CC0, Eric Chadwick |
+| CarbonFibre | Anisotropic weave under clearcoat | 3,968 | CC BY 4.0, Eric Chadwick |
+| AnisotropyBarnLamp | Brushed copper lamp | 10,203 | CC BY 4.0, Eric Chadwick |
+| PotOfCoals | Emissive coals and a coated pot | 18,223 | CC BY 4.0, Eric Chadwick |
+| IridescenceAbalone | Iridescent shell | 6,036 | CC BY 4.0, Abby Crawford; CC BY 4.0, Eric Chadwick |
+| IridescentDishWithOlives | Iridescent glass dish | 24,448 | CC BY 4.0, Eric Chadwick |
+| IridescenceLamp | Lamp with an iridescent glass base | 18,866 | CC BY 4.0, Eric Chadwick |
+
+### Glass and transmission
+
+Volume thickness is not implemented: see the README limitations.
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| GlassVaseFlowers | Flowers seen through glass vases | 14,036 | CC0, Eric Chadwick; CC0, Rico Cilliers |
+| GlassHurricaneCandleHolder | Glass holder with a printed label | 4,126 | CC BY 4.0, Eric Chadwick |
+| GlassBrokenWindow | Shattered pane | 987 | CC BY 4.0, Eric Chadwick |
+| LightsPunctualLamp | Lamp lit by its own lights | 6,000 | CC BY 4.0, DGG |
+| SunglassesKhronos | Tinted lenses | 13,396 | CC BY 4.0, Eric Chadwick |
+| WaterBottle | Metal and plastic bottle | 4,510 | CC0, Microsoft |
+
+### Animation and morph targets
+
+`Tab` changes clip, `Space` pauses.
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| Fox | Skinned fox with three clips | 576 | CC0, PixelMannen; CC BY 4.0, tomkranis; CC BY 4.0, @AsoboStudio and @scurest |
+| CesiumMan | Skinned walking figure | 4,672 | CC BY 4.0, Cesium |
+| CesiumMilkTruck | Turning wheels | 3,624 | CC BY 4.0, Cesium |
+| MorphStressTest | Many morph targets | 2,412 | CC BY 4.0, Ed Mackey |
+
+### Objects
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| BarramundiFish | Scanned fish | 3,864 | CC0, Microsoft |
+| USDShaderBallForGltf | Material preview ball | 32,996 | CC BY 4.0, Geometry and textures: Chris Rydalch; original specification and validation: André Mazzone; original scene, inspiration and consultation: Thomas Anagnostou; glTF conversion: Eric Chadwick |
+
+### Feature test charts
+
+Each shows one feature as a grid that should read correctly.
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| MetalRoughSpheres | Metalness against roughness | 501,776 | CC BY 4.0, Ed Mackey |
+| ClearCoatTest | Clearcoat | 37,116 | CC BY 4.0, Ed Mackey |
+| TransmissionTest | Transmission | 128,775 | CC0, Adobe |
+| SheenTestGrid | Sheen colour and roughness | 21,646 | CC0, Eric Chadwick |
+| IORTestGrid | Index of refraction | 30,945 | CC0, Eric Chadwick |
+| EmissiveStrengthTest | HDR emission; try bloom with `L` | 90 | CC BY 4.0, Ed Mackey |
+| NormalTangentTest | Normal maps and tangents | 7,774 | CC0, Ed Mackey |
+| TextureTransformMultiTest | UV offset, rotation and scale | 3,956 | CC BY 4.0, Ed Mackey |
+| AlphaBlendModeTest | Opaque, mask and blend | 61 | CC BY 4.0, Ed Mackey |
+| UnlitTest | Unlit materials | 88 | CC BY 4.0, Ed Mackey |
+
+Some models also carry trademarks (Khronos, Cesium, DGG, UX3D logos) that their
+licences do not cover.
+
+## Panoramas
+
+2K HDR panoramas from [Poly Haven](https://polyhaven.com), all CC0. Each lights
+the model and becomes the backdrop; `-` and `=` set the exposure.
+
+| Panorama | Light |
+|---|---|
+| `brown_photostudio_02` | Soft indoor daylight |
+| `forest_slope` | Dappled green woodland |
+| `kloofendal_48d_partly_cloudy_puresky` | Open sky with a high sun |
+| `moonless_golf` | Night, a few hard lamps |
+| `royal_esplanade` | Bright interior hall |
+| `shanghai_bund` | City lights at dusk |
+| `studio_small_09` | White photo studio |
+| `venice_sunset` | Low warm sun over water |
+
+## Loader support
+
+The formats and extensions that load are listed under
+[glTF support](../README.md#gltf-support). A file that *requires* anything else
+fails with `UnsupportedGltf` before anything is drawn.
 
 ## Run them
 
 ```sh
 just build && just bench
 
-# Window: orbit viewer over every model above (H lists the controls)
+# Window: every model in assets/models (H lists the controls)
 just run
 
 # The window, starting on one model
@@ -93,10 +195,9 @@ just tools ansi-to-png /tmp/helmet.ansi /tmp/helmet.png 4
 ## Manual testing checklist (interactive)
 
 Prereqs: `just build && just bench` (or any `just run*` recipe, which
-builds made-to-order). Controls — window: drag to orbit, wheel to zoom,
-C for the free camera, H for the rest. Terminal: WASD/arrows + E/Q, **mouse wheel dollies
-forward/back**, ESC or Ctrl-C quits and must
-restore the cursor and shell echo (type something afterwards; the
+builds made-to-order). Controls — window: drag to orbit, wheel to
+zoom, `C` for the free camera, `H` for the rest. Terminal: WASD/arrows + E/Q,
+**mouse wheel dollies forward/back**, ESC or Ctrl-C quits and must restore the cursor and shell echo (type something afterwards; the
 presenter uses the alternate screen, so your shell content reappears
 underneath on exit — if the shell is left raw/hidden-cursor after a
 hard kill, run `reset`).
@@ -105,8 +206,8 @@ Per model — window first, then terminal spot-check:
 
 - **DamagedHelmet** (`just run-gltf assets/models/DamagedHelmet.glb`):
   dark shell with a bright specular streak on the visor, chin-guard
-  highlights, scratch/normal detail visible when zoomed (wheel in). Terminal: centered silhouette, highlights not crushed to
-  pure black.
+  highlights, scratch/normal detail visible when zoomed (wheel in). Terminal: centred
+  silhouette, highlights not crushed to pure black.
 - **BoomBox** (`just run-gltf assets/models/BoomBox.glb`): black and
   silver body, cyan PLAY button, speaker grille, handle on top. Zoom
   in — grille texture should resolve instead of smearing into
@@ -122,7 +223,7 @@ Per model — window first, then terminal spot-check:
   has regressed.
 - **BrainStem** (`./bin/raster --gltf assets/models/BrainStem.glb`):
   animated humanoid robot with distinct per-part colors (teal/gold/grey).
-  It has one animation clip, so Tab does nothing.
+  It has one animation clip.
 - **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
   red, green and blue check marks in two rows above a "Sample pass"
   label.
@@ -135,7 +236,8 @@ A/B-ing terminals whose font rendering of block glyphs leaves thin
 seams or slivers (half mode only uses space and ▀, which every terminal
 aligns exactly).
 
-Terminal presenter notes: output uses 2×2 quadrant-block glyphs
+Terminal notes for the `unicode` protocol (kitty, iTerm2 and Sixel send images
+instead): output uses 2×2 quadrant-block glyphs
 (▘▝▀▖▌▞▛ plus space) with the best two-color split per cell, i.e. twice
 the horizontal detail of plain half-blocks; the render resolution tracks
 the terminal size and its measured cell aspect (from the window's pixel

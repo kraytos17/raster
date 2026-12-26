@@ -70,10 +70,10 @@ verify: check test build bench build-tools
 bench microarch="x86-64-v3": native
 	@sh scripts/build.sh bin/bench src/bench -o:speed -microarch:{{ microarch }}
 
-# Open the window: `just run`, `just run -- --frames 2`. The sample models are
-# fetched first; without a network it opens with what assets/models holds.
+# Open the window: `just run`, `just run -- --frames 2`. The core sample models
+# are fetched first; without a network it opens with what assets/models holds.
 run *args: build
-	-@sh scripts/fetch-sample-models.sh
+	-@sh scripts/fetch-assets.sh scripts/assets-core.txt
 	./bin/raster {{ args }}
 
 # Run the app in a terminal: `just run-terminal`, `just run-terminal -- --frames 2`.
@@ -159,10 +159,13 @@ heap-aging *args: bench
 gltf *args: bench
 	./bin/bench gltf {{ args }}
 
-# Download sample glTF models into assets/models (gitignored, SHA-256 verified;
-# see docs/sample-models.md).
+# Download the core sample models (about 20 MB; see docs/sample-models.md).
 fetch-models:
-	sh scripts/fetch-sample-models.sh
+	sh scripts/fetch-assets.sh scripts/assets-core.txt
+
+# Download the showcase too: some 50 more models and 8 panoramas, about 400 MB.
+fetch-showcase: fetch-models
+	sh scripts/fetch-assets.sh scripts/assets-showcase.txt
 
 # Remove build outputs.
 clean:

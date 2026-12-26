@@ -1,5 +1,6 @@
 package window
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "src:app/scene"
@@ -21,7 +22,8 @@ test_model_name_is_the_file_name_without_extension :: proc(t: ^testing.T) {
 	}
 }
 
-// Only binary glTF files are offered, and the built-in shape after them.
+// Binary glTF files and folders holding a text one are offered, and the built-in
+// shape after them. Loose text glTF files are not.
 @(test)
 test_model_list_ends_with_the_test_shape :: proc(t: ^testing.T) {
 	models: [dynamic]string
@@ -35,7 +37,14 @@ test_model_list_ends_with_the_test_shape :: proc(t: ^testing.T) {
 	testing.expect(t, len(models) > 0, "never empty")
 	testing.expect_value(t, models[len(models) - 1], scene.TEST_SHAPE)
 	for path in models[:len(models) - 1] {
-		testing.expectf(t, strings.has_suffix(path, ".glb"), "%s", path)
+		name := model_name(path)
+		suffix := fmt.tprintf("/%s/%s.gltf", name, name)
+		testing.expectf(
+			t,
+			strings.has_suffix(path, ".glb") || strings.has_suffix(path, suffix),
+			"%s",
+			path,
+		)
 	}
 }
 
@@ -75,4 +84,22 @@ test_sky_sun_replaces_the_models :: proc(t: ^testing.T) {
 	model.sky_sun = sky
 	turn_sun(&model, 0)
 	testing.expectf(t, vmath.length(sun(&model) - sky) < 1e-5, "got %v", sun(&model))
+}
+
+// N goes from the studio through every panorama and back to the studio.
+@(test)
+test_next_panorama_cycles_through_all_and_none :: proc(t: ^testing.T) {
+	paths := []string{"a.hdr", "b.hdr"}
+	steps := []struct {
+		current, want: string,
+		found:         bool,
+	}{{"", "a.hdr", true}, {"a.hdr", "b.hdr", true}, {"b.hdr", "", false}}
+	for step in steps {
+		path, found := next_panorama(paths, step.current)
+		testing.expect_value(t, path, step.want)
+		testing.expect_value(t, found, step.found)
+	}
+	// A panorama dropped from elsewhere is followed by the first of the folder.
+	path, _ := next_panorama(paths, "/tmp/dropped.hdr")
+	testing.expect_value(t, path, "a.hdr")
 }

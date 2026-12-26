@@ -6,7 +6,8 @@ It loads glTF models with physically based materials, animation and shadows,
 and draws them into an SDL3 window or a plain terminal. No GPU, no graphics API, no third-party rendering code: transforms,
 clipping, rasterization, texture filtering, lighting, tone mapping and
 anti-aliasing are all implemented here, with SIMD and a tiled multi-threaded
-pipeline. SDL only puts finished pixels on the screen.
+pipeline. SDL puts the finished pixels on the screen, and SDL_ttf draws the
+window's overlay text.
 
 [![CI](https://github.com/kraytos17/raster/actions/workflows/ci.yml/badge.svg)](https://github.com/kraytos17/raster/actions/workflows/ci.yml)
 
@@ -42,7 +43,7 @@ pipeline. SDL only puts finished pixels on the screen.
 | Area | What it does |
 |---|---|
 | **Materials** | Metallic-roughness PBR with normal, occlusion and emissive maps, clearcoat, sheen, specular, IOR, anisotropy, iridescence, transmission, volume and unlit |
-| **Lighting** | A sun with shadows, up to 8 directional, point and spot lights, image-based lighting from an environment map |
+| **Lighting** | A sun with shadows, up to 8 further directional, point and spot lights, image-based lighting from an environment map |
 | **Shadows** | Soft filtered shadows from a map fitted to the scene, including holes for cut-out and see-through surfaces |
 | **Transparency** | Alpha cut-outs, alpha blending sorted back to front, screen-space transmission |
 | **Animation** | Skinning, morph targets and node animation, with step, linear and cubic spline interpolation |
@@ -59,7 +60,15 @@ pipeline. SDL only puts finished pixels on the screen.
 git clone git@github.com:kraytos17/raster.git
 cd raster
 just doctor     # check the toolchain and the shared libraries
-just run        # build, fetch the sample models, open the window
+just run        # build, fetch the core sample models, open the window
+```
+
+For much more to look at, about 400 MB of further models and lighting
+panoramas (listed in [docs/sample-models.md](docs/sample-models.md)):
+
+```sh
+just fetch-showcase
+just run        # ← → change model, N changes panorama, C flies
 ```
 
 Without the sample models, the window opens on a test sphere. Other ways in:
@@ -92,7 +101,7 @@ Run everything from the repository root: asset paths are relative to it.
 On Arch Linux:
 
 ```sh
-sudo pacman -S --needed clang lld just sdl3 sdl3_ttf libwebp draco basis-universal curl
+sudo pacman -S --needed clang lld just sdl3 sdl3_ttf libwebp draco basis-universal git curl
 ```
 
 `just doctor` prints the compiler version and checks the libraries.
@@ -117,7 +126,8 @@ just run-gltf path/to/model.glb      # start on your own model
 ./bin/raster --size 1920x1080
 ```
 
-An orbit viewer over every `.glb` in `assets/models`, with a backdrop, a floor
+An orbit viewer over every `.glb` in `assets/models`, and every folder there
+holding a `.gltf` of the same name, with a backdrop, a floor
 that catches shadows, and an on-screen overlay. The floor fades away when you
 look from underneath. You can also drop a `.glb` or `.gltf` file onto the window;
 it loads in the background while the current model stays on screen. Drop a
@@ -125,7 +135,8 @@ PNG, JPEG, WebP or TGA picture to see it on the model, or on the test sphere at
 the end of the model list. A 360-degree panorama (a `.hdr`, or any picture
 twice as wide as it is high) lights the model and becomes the backdrop; `-` and
 `=` set its exposure and `I` reads the last picture the other way. `Backspace`
-removes what was dropped.
+removes what was dropped. `N` steps through the panoramas in
+`assets/panoramas`, then returns to the studio lighting.
 
 The overlay shows the model and its triangle and mesh counts, the active view
 and render size, and a frame-rate graph with marks at 60 and 30 frames per
@@ -168,7 +179,8 @@ those letters only move.
 | `O` | Ambient occlusion on / off (off by default: it costs frame time) |
 | `L` | Bloom on / off: bright light bleeds into its surroundings (off by default) |
 | `X` | Supersampling of a resting view |
-| `-` / `=` | Exposure of a dropped panorama |
+| `N` | Next panorama from `assets/panoramas` |
+| `-` / `=` | Exposure of the panorama |
 | `I` | Read a dropped picture as a panorama, or back |
 | `Backspace` | Remove a dropped picture or panorama |
 | `Space` | Pause animation |
@@ -232,7 +244,7 @@ The best available protocol is chosen in this order:
 
 | Protocol | How pixels travel |
 |---|---|
-| `kitty` | Shared memory when the terminal is on the same machine and not under tmux; otherwise chunked base64 PNG |
+| `kitty` | Shared memory when a probe succeeds (terminal on the same machine, not under tmux, input a terminal); otherwise chunked base64 PNG |
 | `iterm2` | OSC 1337 inline PNG |
 | `sixel` | Median-cut palette of up to 256 colours, ordered dithering, run-length encoded bands |
 | `unicode` | 24-bit colour characters |
@@ -278,7 +290,7 @@ raster [--terminal] [options]
 | `--gltf PATH` | first model (terminal: built-in scene) | Load a `.gltf` or `.glb` file |
 | `--variant NAME\|INDEX` | file default | Select a material variant |
 | `--terminal` | off | Draw in the terminal |
-| `--size WIDTHxHEIGHT` | 1280x720 | Window size in logical units, each side 32 to 8192 |
+| `--size WIDTHxHEIGHT` | 1280x720 (terminal 640x480) | Window size in logical units, each side 32 to 8192 |
 | `--fixed-resolution` | off | Never render below the output size |
 | `--supersample` | off | Terminal images: four samples per pixel while the view is still. The window does this by default (`X`) |
 | `--no-antialias` | off | Leave edges jagged |
@@ -295,8 +307,9 @@ restoring the terminal.
 
 **Render resolution.** When frames take too long, they are drawn at 85, 70, 60
 or 50 percent of each side and scaled up. A view that has not changed for
-150 ms is drawn at full size. A local kitty-protocol terminal, such as Ghostty,
-never goes below 70 percent, as images are shown pixel for pixel;
+150 ms is drawn at full size. A kitty-protocol terminal fed through shared
+memory, such as a local Ghostty, never goes below 70 percent, as images are
+shown pixel for pixel; one sent PNG images can go down to 50.
 `--fixed-resolution` keeps full size at a lower frame rate. Sixel output never
 scales down.
 
@@ -311,7 +324,7 @@ gradually, as described above.
 
 | Variable | Effect |
 |---|---|
-| `RASTER_WORKERS` | Number of threads, at most 8. Defaults to the CPUs the process may use. |
+| `RASTER_WORKERS` | Number of threads, at most 32. Defaults to the CPUs the process may use, as does `0` or an invalid value. |
 | `RASTER_TERM_PROTOCOL` | `kitty`, `iterm2`, `sixel` or `unicode` |
 | `ODIN_BIN` | Odin compiler used by the `just` recipes |
 | `TMUX`, `TERM`, `TERM_PROGRAM` | Read for terminal detection |
@@ -352,8 +365,8 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
 
 - **Sun.** The first directional light in the file, or a default from above and
   in front. It casts the shadows.
-- **Punctual lights.** Up to eight directional, point and spot lights from
-  `KHR_lights_punctual`.
+- **Punctual lights.** Up to eight further directional, point and spot lights
+  from `KHR_lights_punctual`, shaded alongside the sun.
 - **Image-based lighting.** An octahedral environment map with a
   cosine-convolved irradiance map and a GGX-prefiltered mip chain, combined with
   a split-sum approximation of the BRDF integral.
@@ -451,7 +464,9 @@ EXT_meshopt_compression        EXT_texture_webp
 KHR_draco_mesh_compression     KHR_texture_basisu
 ```
 
-`KHR_meshopt_compression` is not supported.
+`KHR_materials_volume` is partial: the attenuation colour and distance are
+applied, but not the volume's thickness, so deeply tinted glass or amber comes
+out too clear or too dense.
 
 Loading is all or nothing: a malformed or unsupported file yields a typed error,
 never a partial model. [`docs/sample-models.md`](docs/sample-models.md) lists
@@ -578,7 +593,7 @@ src/
 assets/              fonts, a material, test models, textures
 native/              C wrappers for the Draco and Basis Universal C++ libraries
 docs/                performance record and sample model catalogue
-scripts/             native wrapper build, sample model download, git hook install
+scripts/             native wrapper build, asset manifests and download, git hook install
 .githooks/           pre-commit check
 .github/workflows/   CI
 ```
@@ -603,7 +618,8 @@ scripts/             native wrapper build, sample model download, git hook insta
 | `just smoke` | Headless frames in the terminal and the benchmark loader |
 | `just terminal-check [MODEL]` | Drive the terminal mode in a real pty |
 | `just doctor` | Check compiler and libraries |
-| `just fetch-models` | Download the sample models |
+| `just fetch-models` | Download the core sample models |
+| `just fetch-showcase` | Download the showcase models and panoramas too |
 | `just gen-assets` | Regenerate committed textures and props |
 | `just hooks-install` | Enable the pre-commit hook |
 | `just clean` | Remove `bin/` |
@@ -612,7 +628,7 @@ scripts/             native wrapper build, sample model download, git hook insta
 
 ### Testing
 
-Over 350 tests sit next to the code they cover, in `*_test.odin` files. They
+Over 400 tests sit next to the code they cover, in `*_test.odin` files. They
 include:
 
 - **Equivalence tests:** SIMD shading against the scalar path, tiled against
@@ -635,8 +651,9 @@ SDL_VIDEO_DRIVER=dummy ./bin/raster --frames 2
 
 ### Continuous integration
 
-Every push to `main` and every pull request runs, in an Arch Linux container
-with a checksum-pinned Odin release: `doctor`, `verify`, `smoke`,
+Pushes to `main` and pull requests that change code run two jobs in an Arch
+Linux container with a checksum-pinned Odin release. One runs `doctor`, `check`
+and `test`. The other builds the app, benchmarks and tools, then runs `smoke`,
 `terminal-check` and a window loop under SDL's dummy driver.
 
 ### Pre-commit hook
@@ -674,7 +691,8 @@ just bench
 the default worker count. `wait` pauses before timing so a profiler can attach.
 Invalid arguments exit with status 2; `./bin/bench` alone lists every mode.
 
-Benchmark switches, all off unless set:
+Benchmark switches, all off unless set. Setting one to anything, even `0`,
+turns it on:
 
 | Variable | Effect |
 |---|---|
@@ -698,14 +716,15 @@ things faster must leave the checksums identical; the expected values are in
 | Asset | Purpose |
 |---|---|
 | `assets/textures/pbr_env*` | Lighting environment: source map, irradiance, seven prefiltered levels and the `.ibl` manifest |
-| `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the demo material |
+| `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the bundled PBR material |
 | `assets/materials/pbr_demo.rmat` | A text material description |
 | `assets/models/*.obj`, `triangle.gltf` | Small test geometry |
 | `assets/fonts/` | JetBrains Mono, built into the window |
-| `assets/models/*.glb` | Sample models, downloaded and not committed |
+| `assets/models/*.glb`, `assets/models/*/` | Sample models, downloaded and not committed |
+| `assets/panoramas/` | HDR panoramas, downloaded and not committed |
 
-`just fetch-models` downloads Khronos sample models and verifies each against a
-pinned SHA-256.
+`just fetch-models` and `just fetch-showcase` download the files listed in
+`scripts/assets-*.txt` and verify each against its pinned SHA-256.
 
 ```text
 tools env-map [DIR]                     generate the environment maps
@@ -761,12 +780,14 @@ These keep the output reproducible. Changes are expected to follow them.
   POSIX `termios`, so the application does not build on Windows. macOS and BSD
   are untested.
 - **Architecture.** x86-64 with AVX2 is assumed by the build recipes.
-- **Threads.** At most eight are used.
+- **Threads.** At most 32 are used.
 - **Transparency** is sorted per triangle: intersecting or cyclically
   overlapping blended triangles can composite wrongly.
 - **Shadows** come from the sun only. Transmissive surfaces cast solid shadows,
   and blended ones have no partial-strength shadows.
 - **Cameras** in files must be perspective.
+- **Volume.** Thickness is ignored, so attenuation in `KHR_materials_volume` is
+  approximate.
 - **Compression.** Draco triangle strips are rejected, and textures are held
   uncompressed in memory, so KTX2 saves file size only.
 - **Scope.** This is a viewer and renderer, not an engine: there is no scene
