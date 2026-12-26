@@ -1,0 +1,63 @@
+package tiled
+
+import "core:math"
+import "core:testing"
+import "src:camera"
+import "src:framebuffer"
+
+// A floor meeting a wall, drawn straight into the depth plane: the crease
+// darkens, the open floor and a lone flat wall do not.
+@(test)
+test_occlusion_darkens_creases_only :: proc(t: ^testing.T) {
+	SIZE :: 256
+	FOV :: f32(1)
+	NEAR :: f32(0.1)
+	FAR :: f32(50)
+	renderer: Renderer
+	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
+	defer renderer_destroy(&renderer)
+	fb, err := framebuffer.init_ex(SIZE, SIZE, true)
+	testing.expect_value(t, err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	cam := camera.Camera {
+		fov_y      = FOV,
+		near_plane = NEAR,
+		far_plane  = FAR,
+	}
+	tan := math.tan(FOV / 2)
+
+	for has_floor in ([2]bool{true, false}) {
+		// The wall faces the eye 5 ahead; the floor lies 1 below it.
+		for y in 0 ..< SIZE {
+			ndc_y := 1 - (f32(y) + 0.5) / SIZE * 2
+			depth := f32(5)
+			if has_floor && ndc_y * tan * depth < -1 {
+				depth = -1 / (ndc_y * tan)
+			}
+			for x in 0 ..< SIZE {
+				offset := NEAR * FAR / (FAR - NEAR)
+				fb.depth[y * SIZE + x] = offset / depth - NEAR / (FAR - NEAR)
+			}
+		}
+		for &value in fb.hdr {
+			value = 1
+		}
+		ambient_occlusion(&fb, cam, &renderer, 0.8)
+
+		// The rows where the floor meets the wall, and ones well clear of it.
+		crease := int((1 + 1 / (5 * tan)) / 2 * SIZE)
+		at :: proc(fb: framebuffer.Framebuffer, row: int) -> f32 {
+			return fb.hdr[(row * fb.width + fb.width / 2) * 3]
+		}
+		if has_floor {
+			beside := min(at(fb, crease - 4), at(fb, crease + 4))
+			testing.expectf(t, beside < 0.9, "crease keeps %v of its light", beside)
+			testing.expectf(t, at(fb, SIZE / 4) > 0.99, "open wall: %v", at(fb, SIZE / 4))
+			testing.expectf(t, at(fb, SIZE - 8) > 0.99, "open floor: %v", at(fb, SIZE - 8))
+		} else {
+			for row in ([3]int{SIZE / 4, crease, SIZE - 8}) {
+				testing.expectf(t, at(fb, row) > 0.99, "flat wall row %d: %v", row, at(fb, row))
+			}
+		}
+	}
+}

@@ -89,6 +89,9 @@ Frame :: struct {
 	clay:          bool, // plain white surfaces, to show lighting on its own
 	// Shown in place of every base colour, cut-out materials aside.
 	base_override: ^texture.Texture,
+	// Reach of the ambient occlusion in world units; 0 leaves it out. Needs an
+	// HDR frame.
+	ao_radius:     f32,
 	debug_view:    tiled.Debug_View, // .None shades normally
 }
 
@@ -212,8 +215,9 @@ gltf_frame :: proc(
 		}
 	}
 
-	// Blended surfaces must also composite over transmissive ones, so with
-	// those present they wait for a pass of their own.
+	// Blended surfaces must also composite over transmissive ones and over the
+	// occlusion, so with either they wait for a pass of their own.
+	occlude := frame.ao_radius > 0
 	blended := make([dynamic]tiled.Draw, context.temp_allocator)
 	for i in 0 ..< len(frame.submeshes^) {
 		sub := &frame.submeshes^[i]
@@ -225,7 +229,7 @@ gltf_frame :: proc(
 			continue
 		}
 
-		late := has_transmissive && active_material.factors.alpha_mode == .Blend
+		late := (has_transmissive || occlude) && active_material.factors.alpha_mode == .Blend
 		append(&blended if late else &draws, submesh_draw(frame, sub, active_material))
 	}
 
@@ -246,6 +250,10 @@ gltf_frame :: proc(
 	}
 	if !tiled.draw(fb, draws[:], cam, state, true, .Pbr, clear_frame) {
 		return anim_count, false
+	}
+	// Over the opaque surfaces only, before anything composites onto them.
+	if occlude {
+		tiled.ambient_occlusion(fb, cam, frame.renderer, frame.ao_radius)
 	}
 	if timings != nil {
 		timings.draw_ms = lap_ms(&tick)
@@ -279,9 +287,9 @@ gltf_frame :: proc(
 		if !drawn {
 			return anim_count, false
 		}
-		if len(blended) > 0 && !tiled.draw(fb, blended[:], cam, state, true, .Pbr, false) {
-			return anim_count, false
-		}
+	}
+	if len(blended) > 0 && !tiled.draw(fb, blended[:], cam, state, true, .Pbr, false) {
+		return anim_count, false
 	}
 	if timings != nil {
 		timings.transmissive_ms = lap_ms(&tick)

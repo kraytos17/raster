@@ -408,6 +408,7 @@ draw_mesh :: proc(
 Renderer :: struct {
 	state:       State,
 	antialiased: [dynamic]u32, // antialias output, reused between frames
+	occlusion:   Occlusion_Buffers,
 }
 
 renderer_init :: proc(
@@ -422,5 +423,6 @@ renderer_init :: proc(
 
 renderer_destroy :: proc(renderer: ^Renderer) {
 	delete(renderer.antialiased)
+	occlusion_destroy(&renderer.occlusion)
 	state_destroy(&renderer.state)
 }

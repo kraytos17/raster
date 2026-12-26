@@ -65,6 +65,7 @@ Settings :: struct {
 	floor:        bool,
 	soft_shadows: bool,
 	environment:  bool, // image-based lighting
+	occlusion:    bool, // ambient occlusion
 	antialias:    bool,
 	supersample:  bool,
 	turntable:    bool,

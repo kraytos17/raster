@@ -137,6 +137,8 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		toast(d, "%s shadows", "soft" if s.soft_shadows else "hard")
 	case sdl3.K_E:
 		toggle(d, &s.environment, "environment lighting")
+	case sdl3.K_O:
+		toggle(d, &s.occlusion, "ambient occlusion")
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
 	case sdl3.K_X:

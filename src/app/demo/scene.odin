@@ -270,6 +270,7 @@ draw_scene :: proc(
 			keep_backdrop = true,
 			clay = settings.view == .Clay,
 			base_override = &d.picture if d.has_picture else nil,
+			ao_radius = 0.06 * model.ground.radius if settings.occlusion else 0,
 			debug_view = debug,
 		},
 		camera,

@@ -160,6 +160,7 @@ display's real pixel density.
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
 | `A` | Anti-aliasing on / off |
+| `O` | Ambient occlusion on / off (off by default: it costs frame time) |
 | `X` | Supersampling of a resting view |
 | `-` / `=` | Exposure of a dropped panorama |
 | `I` | Read a dropped picture as a panorama, or back |

@@ -98,6 +98,7 @@ HELP := [][2]string {
 	{"[ ]", "turn the sun"},
 	{"K / E", "soft shadows / environment light"},
 	{"A / X", "anti-aliasing / supersampling"},
+	{"O", "ambient occlusion"},
 	{"space, tab", "pause / next animation"},
 	{"V", "material variant"},
 	{"T / R", "turntable / reset view"},
@@ -190,6 +191,9 @@ draw_render_card :: proc(hud: ^Hud, d: ^State) {
 		size = fmt.tprintf("%s · 4× SSAA", size)
 	} else if d.settings.antialias {
 		size = fmt.tprintf("%s · AA", size)
+	}
+	if d.settings.occlusion {
+		size = fmt.tprintf("%s · AO", size)
 	}
 
 	lines := [3]Line {
