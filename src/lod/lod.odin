@@ -5,6 +5,7 @@ package lod
 
 import "core:c"
 import "core:math"
+import "core:os"
 import "core:sync"
 import "core:thread"
 import "src:camera"
@@ -23,7 +24,7 @@ foreign lib {
 MIN_TRIANGLES :: 2048
 
 // Each level has about half the triangles of the one before.
-@(private = "file")
+@(private)
 MAX_LEVELS :: 6
 
 // A level that keeps more than this of the one before is not worth its memory.
@@ -62,10 +63,10 @@ destroy :: proc(chain: ^Chain) {
 ATTRIBUTES :: 5
 
 @(private = "file")
-build_chain :: proc(mesh: ^meshes.Mesh) -> (chain: Chain) {
+build_chain :: proc(mesh: ^meshes.Mesh, cache: string) -> (chain: Chain, made: bool) {
 	count := len(mesh.positions)
 	if mesh.topology != .Triangles || len(mesh.indices) < 3 * MIN_TRIANGLES || count == 0 {
-		return {}
+		return {}, false
 	}
 
 	low, high := mesh.positions[0], mesh.positions[0]
@@ -77,6 +78,25 @@ build_chain :: proc(mesh: ^meshes.Mesh) -> (chain: Chain) {
 
 	chain.center = (low + high) * 0.5
 	chain.radius = vmath.length(high - low) * 0.5
+	key: Key
+	if cache != "" {
+		key = mesh_key(mesh)
+		if levels, stored := cache_read(cache, key); stored {
+			chain.levels = levels
+			return chain, false
+		}
+	}
+
+	chain.levels = simplify(mesh)
+	if cache != "" {
+		cache_write(cache, key, chain.levels[:])
+	}
+	return chain, true
+}
+
+@(private = "file")
+simplify :: proc(mesh: ^meshes.Mesh) -> (levels: [dynamic]Level) {
+	count := len(mesh.positions)
 	attributes := make([][ATTRIBUTES]f32, count)
 	defer delete(attributes)
 	for &attribute, i in attributes {
@@ -128,20 +148,22 @@ build_chain :: proc(mesh: ^meshes.Mesh) -> (chain: Chain) {
 		// Each level strays from the one before, so the errors add up at worst.
 		error += strayed * scale
 		level.error = error
-		append(&chain.levels, level)
+		append(&levels, level)
 		if kept < 3 * MIN_TRIANGLES {
 			break
 		}
-		from = chain.levels[len(chain.levels) - 1].indices[:]
+		from = levels[len(levels) - 1].indices[:]
 	}
-	return chain
+	return levels
 }
 
 @(private = "file")
 Queue :: struct {
 	meshes: []^meshes.Mesh,
 	chains: []Chain,
+	cache:  string,
 	next:   int, // atomic
+	made:   int, // atomic, how many chains were not in the cache
 }
 
 @(private = "file")
@@ -152,17 +174,27 @@ run :: proc(data: rawptr) {
 		if index >= len(queue.meshes) {
 			return
 		}
-		queue.chains[index] = build_chain(queue.meshes[index])
+
+		made: bool
+		queue.chains[index], made = build_chain(queue.meshes[index], queue.cache)
+		sync.atomic_add(&queue.made, int(made))
 	}
 }
 
 // The levels of every mesh, made on several threads. Destroy each and delete the
-// slice, with this allocator, which must be safe to share between threads.
-build :: proc(list: []^meshes.Mesh) -> []Chain {
+// slice, with this allocator, which must be safe to share between threads. Levels
+// are kept in the directory `cache` and taken from it when they are there; ""
+// always makes them.
+build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
+	if cache != "" {
+		os.make_directory_all(cache)
+	}
+
 	chains := make([]Chain, len(list))
 	queue := Queue {
 		meshes = list,
 		chains = chains,
+		cache  = cache,
 	}
 
 	workers: [MAX_THREADS - 1]^thread.Thread
@@ -177,6 +209,9 @@ build :: proc(list: []^meshes.Mesh) -> []Chain {
 			thread.join(worker)
 			thread.destroy(worker)
 		}
+	}
+	if cache != "" && sync.atomic_load(&queue.made) > 0 {
+		cache_trim(cache)
 	}
 	return chains
 }

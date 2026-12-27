@@ -1,5 +1,6 @@
 package texture
 
+import "base:intrinsics"
 import "core:mem"
 
 Layout :: enum u8 {
@@ -28,9 +29,18 @@ Error :: enum {
 Level :: struct {
 	width, height: int,
 	layout:        Layout,
-	texels:        []u32,
+	texels:        []u32, // read them with `texel`
+	stride:        i32, // bytes of a texel: 4, or 3 without the alpha of an opaque texture
+	fill:          u32, // what a texel lacks: its alpha, or nothing
 	width_f:       f32,
 	height_f:      f32,
+}
+
+// The texel at `index` of the level's layout, as 0xAARRGGBB.
+texel :: #force_inline proc(level: ^Level, index: int) -> u32 {
+	offset := index * int(level.stride)
+	bytes := ([^]u8)(raw_data(level.texels[:(offset + 7) / 4]))
+	return intrinsics.unaligned_load((^u32)(bytes[offset:])) | level.fill
 }
 
 Wrap :: enum u8 {
@@ -62,4 +72,5 @@ Texture :: struct {
 	min_filter:  Min_Filter,
 	anisotropy:  f32,
 	allocator:   mem.Allocator,
+	owners:      ^int, // how many textures share the levels; nil for one that does not
 }

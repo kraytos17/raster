@@ -74,14 +74,15 @@ bilinear_corners :: proc(
 	corners: [4]u32,
 	fraction_x, fraction_y: f32,
 ) {
+	mip := mip
 	x0, x1: int
 	y0, y1: int
 	x0, x1, fraction_x = wrap_axis(u, wrap_s, mip.width, mip.width_f)
 	y0, y1, fraction_y = wrap_axis(v, wrap_t, mip.height, mip.height_f)
-	corners[0] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x0)]
-	corners[1] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y0, x1)]
-	corners[2] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x0)]
-	corners[3] = mip.texels[layout_index(mip.layout, mip.width, mip.height, y1, x1)]
+	corners[0] = texel(&mip, layout_index(mip.layout, mip.width, mip.height, y0, x0))
+	corners[1] = texel(&mip, layout_index(mip.layout, mip.width, mip.height, y0, x1))
+	corners[2] = texel(&mip, layout_index(mip.layout, mip.width, mip.height, y1, x0))
+	corners[3] = texel(&mip, layout_index(mip.layout, mip.width, mip.height, y1, x1))
 	return
 }
 

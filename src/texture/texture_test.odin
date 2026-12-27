@@ -646,3 +646,55 @@ expect_quad_matches_scalar :: proc(t: ^testing.T, tex: ^Texture, u, v: [4]f32, l
 		)
 	}
 }
+
+// Sizes whose last texels end anywhere in a word, sampled over the whole surface.
+@(test)
+test_opaque_textures_sample_the_same_when_packed :: proc(t: ^testing.T) {
+	for size in ([][2]int{{1, 1}, {4, 4}, {7, 5}, {32, 16}, {33, 18}}) {
+		pixels := make([]u32, size.x * size.y)
+		defer delete(pixels)
+		seed := u32(size.x * 31 + 7)
+		for &pixel in pixels {
+			seed = seed * 1664525 + 1013904223
+			pixel = seed >> 4 | 0xFF00_0000
+		}
+		for space in Color_Space {
+			for filter in ([]Min_Filter{.Linear_Mipmap_Linear, .Nearest_Mipmap_Nearest}) {
+				plain, _ := init(size.x, size.y, pixels, .Tiled_4x4, space)
+				defer destroy(&plain)
+				packed, _ := init(size.x, size.y, pixels, .Tiled_4x4, space)
+				defer destroy(&packed)
+				testing.expect_value(t, pack_opaque(&packed), Error.None)
+				for &level in packed.levels {
+					testing.expect_value(t, level.stride, 3)
+				}
+
+				plain.min_filter, packed.min_filter = filter, filter
+				for step in 0 ..< 200 {
+					at := f32(step) / 100 - 0.5
+					u := [4]f32{at, at + 0.01, at + 0.3, 0.999}
+					v := [4]f32{1 - at, 0.5, at * 3, 0.999}
+					lods := ([4]f32)(f32(step % 9) * 0.7)
+					testing.expect_value(
+						t,
+						sample_trilinear_quad4_lod(&packed, u, v, lods[0]),
+						sample_trilinear_quad4_lod(&plain, u, v, lods[0]),
+					)
+					testing.expect(
+						t,
+						sample_trilinear_rgb4_lods(&packed, u, v, lods) ==
+						sample_trilinear_rgb4_lods(&plain, u, v, lods),
+						"linear colours",
+					)
+				}
+			}
+		}
+
+		// One texel that is not opaque keeps them all.
+		pixels[len(pixels) / 2] &= 0x7FFF_FFFF
+		holed, _ := init(size.x, size.y, pixels, .Tiled_4x4)
+		defer destroy(&holed)
+		testing.expect_value(t, pack_opaque(&holed), Error.None)
+		testing.expect_value(t, holed.levels[0].stride, 4)
+	}
+}

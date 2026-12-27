@@ -66,8 +66,13 @@ make_screen_triangle_points :: proc(
 	tri: Screen_Triangle,
 	err: Setup_Error,
 ) {
+	return make_screen_triangle_fixed(fixed_corners(points), inv_w, z_ndc)
+}
+
+// The corners in sub-pixels, x and y of each.
+fixed_corners :: proc(points: [3]Screen_Point) -> [6]i32 {
 	// Scalar conversion rounds like the packed SIMD path, lane for lane.
-	fixed := [6]i32 {
+	return {
 		vmath.to_fixed(points[0].x),
 		vmath.to_fixed(points[0].y),
 		vmath.to_fixed(points[1].x),
@@ -75,7 +80,6 @@ make_screen_triangle_points :: proc(
 		vmath.to_fixed(points[2].x),
 		vmath.to_fixed(points[2].y),
 	}
-	return make_screen_triangle_fixed(fixed, inv_w, z_ndc)
 }
 
 // Whether make_screen_triangle_fixed accepts these corners.

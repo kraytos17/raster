@@ -45,6 +45,18 @@ test_prebuilt_textures_reach_their_slots :: proc(t: ^testing.T) {
 			texture.Color_Space.Encoded_Bytes,
 		)
 	}
+
+	// Both textures show the same image.
+	testing.expect_value(
+		t,
+		raw_data(first.base_color_texture.levels),
+		raw_data(second.base_color_texture.levels),
+	)
+	testing.expect(
+		t,
+		raw_data(first.base_color_texture.levels) != raw_data(first.normal_map_texture.levels),
+		"another colour space has other mip levels",
+	)
 }
 
 // Textures already built for earlier materials must be freed (the runner

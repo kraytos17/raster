@@ -184,7 +184,10 @@ test_depth_and_chunked_passes_match_the_plain_pass :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(depth), len(plain))
 		testing.expect_value(t, len(chunked), len(plain))
 		for tri, i in plain {
-			testing.expectf(t, depth[i].setup == tri.setup, "depth triangle %d", i)
+			want := tri.setup
+			want.inv_w = 1 // the depth pass has no use for it
+			testing.expectf(t, shade.shadow_setup(&depth[i]) == want, "depth triangle %d", i)
+			testing.expect_value(t, depth[i].bounds, shade.setup_bounds(&want))
 			testing.expectf(t, chunked[i].setup == tri.setup, "chunked triangle %d", i)
 		}
 		testing.expect_value(t, stats.source_chunks, 6)

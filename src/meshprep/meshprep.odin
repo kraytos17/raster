@@ -54,9 +54,15 @@ prepare_depth_range :: proc(
 			continue
 		}
 		if run.unclipped & (1 << uint(at)) != 0 {
-			setup, err := raster.make_screen_triangle_fixed(projected_corners(&run, at))
-			if err == .None {
-				append(out, shade.Shadow_Triangle{setup = setup})
+			corners, _, z := projected_corners(&run, at)
+			if raster.is_front_facing(corners) {
+				bounds := shade.Pixel_Bounds {
+					run.min_x[at],
+					run.min_y[at],
+					run.max_x[at],
+					run.max_y[at],
+				}
+				append(out, shade.Shadow_Triangle{corners, z, bounds})
 			}
 			continue
 		}
@@ -105,15 +111,14 @@ append_depth_triangle :: proc(
 	out: ^[dynamic]shade.Shadow_Triangle,
 	double_sided: bool,
 ) {
-	inverse_w: [3]f32
 	reverse_z: [3]f32
 	screen: [3]raster.Screen_Point
 	for corner in 0 ..< 3 {
-		inverse_w[corner] = 1 / clip[corner].w
-		reverse_z[corner] = clip[corner].z * inverse_w[corner]
+		inverse_w := 1 / clip[corner].w
+		reverse_z[corner] = clip[corner].z * inverse_w
 		screen[corner] = raster.viewport_to_screen(
-			clip[corner].x * inverse_w[corner],
-			clip[corner].y * inverse_w[corner],
+			clip[corner].x * inverse_w,
+			clip[corner].y * inverse_w,
 			width,
 			height,
 		)
@@ -124,14 +129,14 @@ append_depth_triangle :: proc(
 			(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
 		if !(area <= 0) {
 			screen[1], screen[2] = screen[2], screen[1]
-			inverse_w[1], inverse_w[2] = inverse_w[2], inverse_w[1]
 			reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
 		}
 	}
 
-	setup, setup_err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
+	corners := raster.fixed_corners(screen)
+	setup, setup_err := raster.make_screen_triangle_fixed(corners, {1, 1, 1}, reverse_z)
 	if setup_err == .None {
-		append(out, shade.Shadow_Triangle{setup = setup})
+		append(out, shade.Shadow_Triangle{corners, reverse_z, shade.setup_bounds(&setup)})
 	}
 }
 

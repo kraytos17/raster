@@ -1,5 +1,6 @@
 package texture
 
+import "base:intrinsics"
 import cm "core:math"
 import "core:simd"
 import clr "src:color"
@@ -132,18 +133,26 @@ sample_bilinear4 :: #force_inline proc(
 ) -> (
 	blended: [CHANNELS]simd.f32x4,
 ) {
-	load :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
+	load :: #force_inline proc(texels: [^]u8, offsets: I32x8) -> U32x8 {
+		at :: #force_inline proc(texels: [^]u8, offset: i32) -> u32 {
+			return intrinsics.unaligned_load((^u32)(texels[offset:]))
+		}
+
 		o := simd.to_array(offsets)
 		return {
-			texels[o[0]],
-			texels[o[1]],
-			texels[o[2]],
-			texels[o[3]],
-			texels[o[4]],
-			texels[o[5]],
-			texels[o[6]],
-			texels[o[7]],
+			at(texels, o[0]),
+			at(texels, o[1]),
+			at(texels, o[2]),
+			at(texels, o[3]),
+			at(texels, o[4]),
+			at(texels, o[5]),
+			at(texels, o[6]),
+			at(texels, o[7]),
 		}
+	}
+
+	scaled :: #force_inline proc(offsets, alpha: I32x8) -> I32x8 {
+		return offsets + offsets + offsets + (offsets & alpha)
 	}
 
 	decode_srgb :: #force_inline proc(bytes: U32x8) -> F32x8 {
@@ -167,8 +176,16 @@ sample_bilinear4 :: #force_inline proc(
 	}
 
 	// One bounds check for all corners.
-	texels := raw_data(mip.texels[:int(footprint.last) + 1])
-	left, right := load(texels, footprint.left), load(texels, footprint.right)
+	// Three bytes to a texel, and one more when it has an alpha.
+	alpha := I32x8(3 - mip.stride) // all bits, or none
+	texels := ([^]u8)(raw_data(mip.texels[:(int(footprint.last) * int(mip.stride) + 7) / 4]))
+	left := load(texels, scaled(footprint.left, alpha))
+	right := load(texels, scaled(footprint.right, alpha))
+	when CHANNELS == 4 {
+		left |= U32x8(mip.fill)
+		right |= U32x8(mip.fill)
+	}
+
 	right_weight := simd.shuffle(footprint.fx, footprint.fx, 0, 1, 2, 3, 0, 1, 2, 3)
 	left_weight := 1 - right_weight
 	upper_weight := 1 - footprint.fy
@@ -218,10 +235,10 @@ sample_nearest4 :: proc(tex: ^Texture, level: int, u, v: [4]f32) -> [3]simd.f32x
 	}
 
 	texels := simd.u32x4 {
-		mip.texels[offsets[0]],
-		mip.texels[offsets[1]],
-		mip.texels[offsets[2]],
-		mip.texels[offsets[3]],
+		texel(mip, int(offsets[0])),
+		texel(mip, int(offsets[1])),
+		texel(mip, int(offsets[2])),
+		texel(mip, int(offsets[3])),
 	}
 
 	colors: [3]simd.f32x4
@@ -418,7 +435,7 @@ sample_trilinear_rgb4 :: proc(
 	// Untextured materials bind a single white texel.
 	base := &tex.levels[0]
 	if base.width == 1 && base.height == 1 {
-		color := texel_rgb(base.texels[0], tex.color_space)
+		color := texel_rgb(texel(base, 0), tex.color_space)
 		return {simd.f32x4(color.x), simd.f32x4(color.y), simd.f32x4(color.z)}
 	}
 

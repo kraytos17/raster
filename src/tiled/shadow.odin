@@ -371,6 +371,6 @@ tiled_shadow_worker :: proc(ctx: ^Tiled_Shadow_Ctx, tile: int) {
 	}
 	for packed in tile_bin_indices(bins, tile) {
 		tri := binned_triangle(c.state.thread_shadow_prepared, packed)
-		rasterize_shadow_setup(c.depth, c.size, tri.setup, region)
+		rasterize_shadow_setup(c.depth, c.size, shade.shadow_setup(tri), region)
 	}
 }

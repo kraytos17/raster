@@ -4,12 +4,22 @@ package window
 // own Loader and nothing else: no SDL, no renderer, none of the window's state.
 
 import "base:intrinsics"
+import "core:c"
 import "core:strings"
 import "core:thread"
 import "src:app/cli"
 import "src:asset"
 import environments "src:environment"
 import "src:texture"
+
+when ODIN_OS == .Linux {
+	foreign import libc "system:c"
+
+	@(default_calling_convention = "c", private = "file")
+	foreign libc {
+		malloc_trim :: proc(pad: c.size_t) -> c.int ---
+	}
+}
 
 @(private)
 Request_Kind :: enum {
@@ -68,6 +78,10 @@ load_worker :: proc(data: rawptr) {
 		}
 	case .Image, .Picture, .Panorama:
 		loader.image, loader.error = image_load(loader.request)
+	}
+	// Decoding leaves behind hundreds of megabytes that the C library would keep.
+	when ODIN_OS == .Linux {
+		malloc_trim(0)
 	}
 	intrinsics.atomic_store(&loader.done, true)
 }

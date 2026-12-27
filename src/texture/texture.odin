@@ -57,11 +57,11 @@ sample_nearest_channels :: proc(tex: ^Texture, u, v: f32, mip_level: int) -> [4]
 	mip := tex.levels[clamp_level(tex, mip_level)]
 	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
 	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
-	texel := mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+	packed := texel(&mip, layout_index(mip.layout, mip.width, mip.height, y, x))
 	result: [4]f32
 	for channel in 0 ..< 4 {
 		shift := u32(channel * 8)
-		result[channel] = f32((texel >> shift) & 0xFF)
+		result[channel] = f32((packed >> shift) & 0xFF)
 	}
 	return result
 }
@@ -72,15 +72,15 @@ sample_nearest_linear :: proc(tex: ^Texture, u, v: f32, mip_level: int) -> [4]f3
 	mip := tex.levels[clamp_level(tex, mip_level)]
 	x := int(wrap_unit(u, tex.wrap_s) * mip.width_f)
 	y := int(wrap_unit(v, tex.wrap_t) * mip.height_f)
-	texel := mip.texels[layout_index(mip.layout, mip.width, mip.height, y, x)]
+	packed := texel(&mip, layout_index(mip.layout, mip.width, mip.height, y, x))
 	srgb := tex.color_space == .Srgb
 	result: [4]f32
 	for channel in 0 ..< 4 {
 		shift := u32(channel * 8)
 		if srgb && channel < 3 {
-			result[channel] = color.byte_to_linear((texel >> shift) & 0xFF)
+			result[channel] = color.byte_to_linear((packed >> shift) & 0xFF)
 		} else {
-			result[channel] = f32((texel >> shift) & 0xFF) / 255
+			result[channel] = f32((packed >> shift) & 0xFF) / 255
 		}
 	}
 	return result

@@ -51,7 +51,7 @@ pending_bounds :: #force_inline proc(tri: ^Pending_Triangle) -> Pixel_Bounds {
 
 @(private = "file")
 shadow_bounds :: #force_inline proc(tri: ^Shadow_Triangle) -> Pixel_Bounds {
-	return setup_bounds(&tri.setup)
+	return tri.bounds
 }
 
 // The attributes of an unclipped triangle, as preparing it in full gives them.
@@ -71,9 +71,18 @@ fetch_vertices :: proc(
 	}
 }
 
-// Depth passes rasterize coverage and depth only.
+// Depth passes rasterize coverage and depth only. The edges are set up per tile,
+// as they take three times the memory of this.
 Shadow_Triangle :: struct {
-	setup: raster.Screen_Triangle,
+	corners: [6]i32, // x and y of each corner in sub-pixels
+	z:       [3]f32, // reverse-Z depth of the corners
+	bounds:  Pixel_Bounds,
+}
+
+shadow_setup :: #force_inline proc(tri: ^Shadow_Triangle) -> raster.Screen_Triangle {
+	// Only front faces are kept, so this cannot fail.
+	setup, _ := raster.make_screen_triangle_fixed(tri.corners, {1, 1, 1}, tri.z)
+	return setup
 }
 
 Punctual_Kind :: enum u8 {

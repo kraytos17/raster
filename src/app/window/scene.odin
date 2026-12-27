@@ -219,7 +219,7 @@ model_load :: proc(
 		list[i] = &sub.mesh if len(sub.parts) == 0 else &still
 	}
 
-	model.lods = lod.build(list)
+	model.lods = lod.build(list, lod.cache_directory(context.temp_allocator))
 	append(&model.lights, ..model.assets.lights[:])
 	return true, .None
 }

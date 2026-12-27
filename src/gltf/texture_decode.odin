@@ -308,26 +308,7 @@ load_texture :: proc(
 	if index_err != .None || texture_index < 0 {
 		return {}, .MalformedGltf
 	}
-	for &job in doc.prebuilt {
-		if !job.taken && job.texture_index == texture_index && job.color_space == color_space {
-			job.taken = true
-			return job.tex, job.err
-		}
-	}
-	return build_texture(doc, texture_index, color_space)
-}
 
-// Decodes and mip-builds one entry of `textures`. Only reads `doc`, so calls
-// may run at the same time.
-@(private)
-build_texture :: proc(
-	doc: ^Doc,
-	texture_index: int,
-	color_space: texture.Color_Space,
-) -> (
-	texture.Texture,
-	asset.Error,
-) {
 	textures, textures_err := array_field(doc.root, "textures")
 	if textures_err != .None {
 		return {}, textures_err
@@ -343,11 +324,43 @@ build_texture :: proc(
 		return {}, source_err
 	}
 
-	sampler_state, sampler_resolve_err := resolve_texture_sampler(doc, texture_obj)
-	if sampler_resolve_err != .None {
-		return {}, sampler_resolve_err
+	sampler, sampler_err := resolve_texture_sampler(doc, texture_obj)
+	if sampler_err != .None {
+		return {}, sampler_err
 	}
 
+	tex: texture.Texture
+	if job := find_job(doc.prebuilt, source_index, color_space); job != nil {
+		if job.err != .None {
+			return {}, job.err
+		}
+		tex = texture.share(&job.tex)
+	} else {
+		err: asset.Error
+		if tex, err = build_texture(doc, source_index, color_space); err != .None {
+			return {}, err
+		}
+	}
+
+	tex.wrap_s = sampler.wrap_s
+	tex.wrap_t = sampler.wrap_t
+	tex.mag_filter = sampler.mag_filter
+	tex.min_filter = sampler.min_filter
+	tex.anisotropy = sampler.anisotropy
+	return tex, .None
+}
+
+// Decodes and mip-builds one entry of `images`, with the default sampler. Only
+// reads `doc`, so calls may run at the same time.
+@(private)
+build_texture :: proc(
+	doc: ^Doc,
+	source_index: int,
+	color_space: texture.Color_Space,
+) -> (
+	texture.Texture,
+	asset.Error,
+) {
 	data, owned, bytes_err := image_bytes(doc, source_index)
 	if bytes_err != .None {
 		return {}, bytes_err
@@ -362,7 +375,11 @@ build_texture :: proc(
 	}
 
 	defer delete(pixels, doc.allocator)
-	return texture_from_pixels(doc, pixels, width, height, color_space, sampler_state)
+	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, color_space, doc.allocator)
+	if tex_err != .None {
+		return {}, manifest.map_authored_error(tex_err)
+	}
+	return tex, .None
 }
 
 // Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
@@ -492,31 +509,6 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 		return 0, .MalformedGltf
 	}
 	return index, .None
-}
-
-// Decoded pixels to a tiled texture with the glTF sampler applied.
-@(private = "file")
-texture_from_pixels :: proc(
-	doc: ^Doc,
-	pixels: []u32,
-	width, height: int,
-	color_space: texture.Color_Space,
-	sampler: Texture_Sampler_State,
-) -> (
-	texture.Texture,
-	asset.Error,
-) {
-	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, color_space, doc.allocator)
-	if tex_err != .None {
-		return {}, manifest.map_authored_error(tex_err)
-	}
-
-	tex.wrap_s = sampler.wrap_s
-	tex.wrap_t = sampler.wrap_t
-	tex.mag_filter = sampler.mag_filter
-	tex.min_filter = sampler.min_filter
-	tex.anisotropy = sampler.anisotropy
-	return tex, .None
 }
 
 @(private = "file")

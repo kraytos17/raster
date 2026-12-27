@@ -1,5 +1,6 @@
 package texture
 
+import "base:intrinsics"
 import "core:mem"
 import "src:color"
 
@@ -22,6 +23,7 @@ make_level :: proc(
 			height = height,
 			layout = layout,
 			texels = texels,
+			stride = 4,
 			width_f = f32(width),
 			height_f = f32(height),
 		},
@@ -93,7 +95,29 @@ init :: proc(
 	return tex, .None
 }
 
+// Another texture with the same levels, which are freed with the last one that
+// has them. Its sampler may differ. All of them belong to one thread at a time.
+share :: proc(tex: ^Texture) -> Texture {
+	if tex.owners == nil {
+		tex.owners = new(int, tex.allocator)
+		tex.owners^ = 1
+	}
+
+	tex.owners^ += 1
+	return tex^
+}
+
 destroy :: proc(tex: ^Texture) {
+	if tex.owners != nil {
+		tex.owners^ -= 1
+		if tex.owners^ > 0 {
+			tex.levels, tex.owners = nil, nil
+			return
+		}
+
+		free(tex.owners, tex.allocator)
+		tex.owners = nil
+	}
 	for &level in tex.levels {
 		delete(level.texels, tex.allocator)
 	}
@@ -109,6 +133,44 @@ level_count :: proc(tex: ^Texture) -> int {
 @(private)
 clamp_level :: proc(tex: ^Texture, level: int) -> int {
 	return min(level, len(tex.levels) - 1)
+}
+
+// Drops the alpha byte of every texel if all are opaque, which saves a quarter of
+// the memory. Samples stay the same. The levels must be made by init, whose mips
+// of an opaque base are opaque.
+pack_opaque :: proc(tex: ^Texture) -> Error {
+	base := &tex.levels[0]
+	if base.stride != 4 {
+		return .None
+	}
+
+	// Tiles are padded with texels that are not part of the picture.
+	alpha := ~u32(0)
+	for y in 0 ..< base.height {
+		row := layout_row_part(base.layout, base.width, y)
+		for x in 0 ..< base.width {
+			alpha &= base.texels[row + layout_col_part(base.layout, x)]
+		}
+	}
+	if alpha >> 24 != 0xFF {
+		return .None
+	}
+	for &level in tex.levels {
+		// Loads and stores move four bytes, so the last texel needs one to spare.
+		packed, err := make([]u32, (len(level.texels) * 3 + 4) / 4, tex.allocator)
+		if err != nil {
+			return .Out_Of_Memory
+		}
+
+		bytes := ([^]u8)(raw_data(packed))
+		for pixel, i in level.texels {
+			intrinsics.unaligned_store((^u32)(bytes[i * 3:]), pixel)
+		}
+
+		delete(level.texels, tex.allocator)
+		level.texels, level.stride, level.fill = packed, 3, 0xFF00_0000
+	}
+	return .None
 }
 
 @(private = "file")

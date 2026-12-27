@@ -243,7 +243,7 @@ run_pbr_profile :: proc(args: []string) {
 	for row in 0 ..< base_level.height {
 		for col in 0 ..< base_level.width {
 			pixels[row * base_level.width + col] =
-				base_level.texels[texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col)]
+				texture.texel(&base_level, texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col))
 		}
 	}
 

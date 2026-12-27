@@ -7,7 +7,7 @@ import meshes "src:mesh"
 import "src:vmath"
 
 // A unit sphere of rows by 2 * rows quads.
-@(private = "file")
+@(private)
 sphere :: proc(rows: int) -> (mesh: meshes.Mesh) {
 	columns := 2 * rows
 	for row in 0 ..= rows {

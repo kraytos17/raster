@@ -2,7 +2,8 @@ package gltf
 
 // Decoding and mip-building textures is most of a load, and each texture is
 // independent. They are built ahead on several threads; the material decoder
-// then takes them in its own order, with its own error handling.
+// then takes them in its own order, with its own error handling. Every use of an
+// image shares its texels.
 
 import "core:encoding/json"
 import "core:sync"
@@ -15,11 +16,10 @@ MAX_BUILD_THREADS :: 8
 
 @(private)
 Texture_Job :: struct {
-	texture_index: int,
-	color_space:   texture.Color_Space,
-	taken:         bool,
-	tex:           texture.Texture,
-	err:           asset.Error,
+	source:      int, // image index
+	color_space: texture.Color_Space,
+	tex:         texture.Texture, // with the default sampler
+	err:         asset.Error,
 }
 
 // A material object's texture slot: the extension that holds it ("" for the
@@ -67,12 +67,17 @@ slot_parent :: proc(material: json.Object, extension: string) -> (parent: json.O
 	return as_object(value)
 }
 
-// One job per texture slot of each listed material, repeats included.
+// One job per image and colour space that the listed materials use.
 // Malformed entries are skipped: the decoder reports them.
 @(private = "file")
 collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 	materials, materials_err := array_field(doc.root, "materials")
 	if materials_err != .None {
+		return nil
+	}
+
+	textures, textures_err := array_field(doc.root, "textures")
+	if textures_err != .None {
 		return nil
 	}
 
@@ -98,16 +103,46 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 			if index_err != .None || index < 0 {
 				continue
 			}
-			append(&jobs, Texture_Job{texture_index = index, color_space = slot.color_space})
+
+			texture_obj, texture_err := object_at(textures, index)
+			if texture_err != .None {
+				continue
+			}
+
+			source, source_err := texture_source_index(texture_obj)
+			if source_err == .None && find_job(jobs[:], source, slot.color_space) == nil {
+				append(&jobs, Texture_Job{source = source, color_space = slot.color_space})
+			}
 		}
 	}
 	return jobs[:]
 }
 
+@(private)
+find_job :: proc(
+	jobs: []Texture_Job,
+	source: int,
+	color_space: texture.Color_Space,
+) -> ^Texture_Job {
+	for &job in jobs {
+		if job.source == source && job.color_space == color_space {
+			return &job
+		}
+	}
+	return nil
+}
+
+// Texture memory above which a model's opaque textures are packed: it saves a
+// quarter, and costs a few percent of the frame time.
+@(private = "file")
+PACK_ABOVE :: 256 << 20
+
 @(private = "file")
 Build_Queue :: struct {
-	doc:  ^Doc,
-	next: int, // atomic
+	doc:        ^Doc,
+	next:       int, // atomic
+	bytes:      int, // atomic, of the textures built so far
+	pack_above: int,
 }
 
 @(private = "file")
@@ -119,7 +154,18 @@ run_jobs :: proc(queue: ^Build_Queue) {
 		}
 
 		job := &queue.doc.prebuilt[index]
-		job.tex, job.err = build_texture(queue.doc, job.texture_index, job.color_space)
+		if job.err == .None && len(job.tex.levels) == 0 {
+			job.tex, job.err = build_texture(queue.doc, job.source, job.color_space)
+			size := 0
+			for level in job.tex.levels {
+				size += len(level.texels) * size_of(u32)
+			}
+			sync.atomic_add(&queue.bytes, size)
+		}
+		if job.err == .None && sync.atomic_load(&queue.bytes) > queue.pack_above {
+			// On failure the texture stays as it is, or partly packed: both work.
+			texture.pack_opaque(&job.tex)
+		}
 	}
 }
 
@@ -133,24 +179,30 @@ build_worker :: proc(data: rawptr) {
 // Builds the textures of the listed materials ahead of decoding them. The
 // threads only read `doc`; its allocator must be safe to share between them.
 @(private)
-prebuild_textures :: proc(doc: ^Doc, material_indices: []int) {
-	jobs := collect_jobs(doc, material_indices)
-	if len(jobs) < 2 {
-		return
-	}
-
-	doc.prebuilt = jobs
+prebuild_textures :: proc(doc: ^Doc, material_indices: []int, pack_above := PACK_ABOVE) {
+	doc.prebuilt = collect_jobs(doc, material_indices)
 	queue := Build_Queue {
-		doc = doc,
+		doc        = doc,
+		pack_above = pack_above,
 	}
 
+	run_queue(&queue)
+	// Once more for those built before the total was known to be too much.
+	if sync.atomic_load(&queue.bytes) > pack_above {
+		run_queue(&queue)
+	}
+}
+
+@(private = "file")
+run_queue :: proc(queue: ^Build_Queue) {
+	sync.atomic_store(&queue.next, 0)
 	workers: [MAX_BUILD_THREADS - 1]^thread.Thread
-	for &worker in workers[:min(len(jobs), MAX_BUILD_THREADS) - 1] {
+	for &worker in workers[:clamp(len(queue.doc.prebuilt), 1, MAX_BUILD_THREADS) - 1] {
 		// A thread that fails to start leaves its share to the others.
-		worker = thread.create_and_start_with_data(&queue, build_worker)
+		worker = thread.create_and_start_with_data(queue, build_worker)
 	}
 
-	run_jobs(&queue)
+	run_jobs(queue)
 	for worker in workers {
 		if worker != nil {
 			thread.join(worker)
@@ -159,11 +211,11 @@ prebuild_textures :: proc(doc: ^Doc, material_indices: []int) {
 	}
 }
 
-// Frees the textures no material took.
+// Lets go of the textures; those that materials took live on in them.
 @(private)
 destroy_prebuilt :: proc(doc: ^Doc) {
 	for &job in doc.prebuilt {
-		if job.err == .None && !job.taken {
+		if job.err == .None {
 			texture.destroy(&job.tex)
 		}
 	}

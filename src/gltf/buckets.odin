@@ -274,7 +274,7 @@ bucket_records :: proc(
 // Frees the build state once its records live in submeshes. Rigs no submesh
 // took are destroyed.
 @(private = "file")
-release_build_state :: proc(state: ^Build_State, rig_taken: []bool, keys: [dynamic]Bucket_Key) {
+release_build_state :: proc(state: ^Build_State, rig_taken: []bool) {
 	for ri in 0 ..< len(state.rigs) {
 		if !rig_taken[ri] {
 			skin_rig_destroy(state.rigs[ri])
@@ -297,8 +297,46 @@ release_build_state :: proc(state: ^Build_State, rig_taken: []bool, keys: [dynam
 	delete(state.morph_uv1_deltas)
 	delete(state.morph_color_deltas)
 	delete(state.records)
-	delete(keys)
 	meshes.destroy(&state.mesh)
+}
+
+// Gives back what growing the arrays left over, and the rest pose of a submesh in
+// which nothing moves.
+@(private = "file")
+trim_submesh :: proc(sub: ^Submesh) {
+	drop :: proc(array: ^[dynamic]$T) {
+		delete(array^)
+		array^ = {}
+	}
+
+	mesh := &sub.mesh
+	shrink(&mesh.positions)
+	shrink(&mesh.normals)
+	shrink(&mesh.uvs)
+	shrink(&mesh.uv1s)
+	shrink(&mesh.tangents)
+	shrink(&mesh.colors)
+	shrink(&mesh.indices)
+	if len(sub.parts) > 0 {
+		shrink(&sub.bind_positions)
+		shrink(&sub.bind_normals)
+		shrink(&sub.bind_tangents)
+		shrink(&sub.bind_joints)
+		shrink(&sub.bind_weights)
+		shrink(&sub.bind_uvs)
+		shrink(&sub.bind_uv1s)
+		shrink(&sub.bind_colors)
+		return
+	}
+
+	drop(&sub.bind_positions)
+	drop(&sub.bind_normals)
+	drop(&sub.bind_tangents)
+	drop(&sub.bind_joints)
+	drop(&sub.bind_weights)
+	drop(&sub.bind_uvs)
+	drop(&sub.bind_uv1s)
+	drop(&sub.bind_colors)
 }
 
 // Decodes the materials of one submesh, so that destroying it frees whatever
@@ -337,6 +375,12 @@ build_submeshes :: proc(
 ) {
 	result := bucket_records(state, doc, allocator)
 	defer delete(result.variant_sigs)
+	defer delete(result.keys)
+	// Before the textures, which need the room.
+	release_build_state(state, result.rig_taken)
+	for &sub in result.subs {
+		trim_submesh(&sub)
+	}
 
 	// In the order the loop below decodes them.
 	decoded_materials := make([dynamic]int, context.temp_allocator)
@@ -362,7 +406,6 @@ build_submeshes :: proc(
 		}
 	}
 
-	release_build_state(state, result.rig_taken, result.keys)
 	if err != .None {
 		return nil, err
 	}
