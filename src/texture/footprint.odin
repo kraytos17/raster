@@ -91,10 +91,7 @@ lane_mip_lods :: proc(
 		return cache.mixed_lods
 	}
 
-	by_set: [4]f32
-	for i in 0 ..< derivatives.count {
-		by_set[i] = mip_lod(derivatives.sets[i], width, height)
-	}
+	by_set := simd.to_array(mip_lods(derivatives.sets, width, height))
 	for &lod, lane in lods {
 		lod = by_set[derivatives.of[lane]]
 	}
@@ -105,114 +102,148 @@ lane_mip_lods :: proc(
 	return lods
 }
 
-// Column and row parts of a tiled layout_index, for four lanes. `span` is the
-// texel count of a row of tiles.
+// Column and row parts of a tiled layout_index in every lane. `span` is the texel
+// count of a row of tiles.
 @(private)
-tiled_column4 :: #force_inline proc(x: simd.i32x4) -> simd.i32x4 {
+tiled_column :: #force_inline proc(x: $T/#simd[$N]i32) -> T {
 	return simd.shl(simd.shr(x, 2), 4) + (x & 3)
 }
 
 @(private)
-tiled_row4 :: #force_inline proc(y, span: simd.i32x4) -> simd.i32x4 {
+tiled_row :: #force_inline proc(y, span: $T/#simd[$N]i32) -> T {
 	return simd.shr(y, 2) * span + simd.shl(y & 3, 2)
 }
 
-// A coordinate folded into [0, 1] under a wrap mode, for four lanes.
+// A coordinate folded into [0, 1] under a wrap mode, in every lane.
 @(private)
-fold4 :: #force_inline proc(coordinate: simd.f32x4, mode: Wrap) -> (folded: simd.f32x4) {
-	F32x4 :: simd.f32x4
+fold :: #force_inline proc(coordinate: $T/#simd[$N]f32, mode: Wrap) -> (folded: T) {
 	switch mode {
 	case .Repeat:
 		folded = coordinate - simd.floor(coordinate)
 	case .Clamp_To_Edge:
-		folded = simd.clamp(coordinate, F32x4(0), F32x4(1))
+		folded = simd.clamp(coordinate, T(0), T(1))
 	case .Mirrored_Repeat:
-		period := coordinate - F32x4(2) * simd.floor(coordinate * F32x4(0.5)) // [0, 2)
-		folded = simd.select(simd.lanes_le(period, F32x4(1)), period, F32x4(2) - period)
+		period := coordinate - T(2) * simd.floor(coordinate * T(0.5)) // [0, 2)
+		folded = simd.select(simd.lanes_le(period, T(1)), period, T(2) - period)
 	}
 	return
 }
 
-// wrap_axis for four lanes.
+// u in the first four lanes and v in the last, folded by their wrap modes.
 @(private = "file")
-wrap_axis4 :: #force_inline proc(
-	coordinate: simd.f32x4,
-	mode: Wrap,
-	extent: int,
-	extent_f: f32,
-) -> (
-	index0, index1: simd.i32x4,
-	fraction: simd.f32x4,
-) {
-	F32x4 :: simd.f32x4
-	size := simd.i32x4(i32(extent))
-	folded := fold4(coordinate, mode)
-	texel := folded * F32x4(extent_f) - F32x4(0.5)
+fold_uv :: #force_inline proc(tex: ^Texture, u, v: [4]f32) -> F32x8 {
+	joined := simd.shuffle(simd.from_array(u), simd.from_array(v), 0, 1, 2, 3, 4, 5, 6, 7)
+	if tex.wrap_s == tex.wrap_t {
+		return fold(joined, tex.wrap_s)
+	}
+	return simd.select(COLUMNS, fold(joined, tex.wrap_s), fold(joined, tex.wrap_t))
+}
+
+@(private = "file")
+F32x8 :: #simd[8]f32
+
+// The lanes of fold_uv that hold u.
+@(private = "file")
+COLUMNS :: U32x8{max(u32), max(u32), max(u32), max(u32), 0, 0, 0, 0}
+
+// Corner offsets and blend fractions of a quad on one mip level: wrap_axis for
+// both axes, then layout_index. `folded` comes from fold_uv.
+@(private)
+footprint_init :: proc(footprint: ^Footprint, tex: ^Texture, level: int, folded: F32x8) {
+	mip := &tex.levels[level]
+	w, h := mip.width_f, mip.height_f
+	texel := folded * F32x8{w, w, w, w, h, h, h, h} - F32x8(0.5)
 	floored := simd.floor(texel)
-	fraction = texel - floored
-	base := simd.i32x4(floored)
-	next := base + 1
-	if mode == .Repeat {
-		// base is in [-1, extent - 1], so each wrap needs one side only.
-		index0 = simd.select(simd.lanes_lt(base, 0), base + size, base)
-		index1 = simd.select(simd.lanes_ge(next, size), next - size, next)
-	} else {
-		index0 = simd.max(base, simd.i32x4(0))
-		index1 = simd.min(next, size - 1)
-	}
-	return
-}
+	fraction := texel - floored
+	footprint.fx = simd.shuffle(fraction, fraction, 0, 1, 2, 3)
+	footprint.fy = simd.shuffle(fraction, fraction, 4, 5, 6, 7)
 
-// Corner offsets, ordered as in Footprint, and blend fractions of a quad on one
-// mip level.
-@(private = "file")
-quad4_corners :: proc(
-	mip: ^Level,
-	u, v: [4]f32,
-	wrap_s, wrap_t: Wrap,
-) -> (
-	left, right: I32x8,
-	fx, fy: simd.f32x4,
-) {
-	x0, x1, y0, y1: simd.i32x4 = ---, ---, ---, ---
-	x0, x1, fx = wrap_axis4(simd.from_array(u), wrap_s, mip.width, mip.width_f)
-	y0, y1, fy = wrap_axis4(simd.from_array(v), wrap_t, mip.height, mip.height_f)
+	columns, rows := i32(mip.width), i32(mip.height)
+	size := I32x8{columns, columns, columns, columns, rows, rows, rows, rows}
+	base := I32x8(floored)
+	next := base + 1
+	low, high: I32x8
+	if tex.wrap_s == .Repeat || tex.wrap_t == .Repeat {
+		// base is in [-1, extent - 1], so each wrap needs one side only.
+		low = simd.select(simd.lanes_lt(base, I32x8(0)), base + size, base)
+		high = simd.select(simd.lanes_ge(next, size), next - size, next)
+	}
+	if tex.wrap_s != .Repeat || tex.wrap_t != .Repeat {
+		clamped_low, clamped_high := simd.max(base, I32x8(0)), simd.min(next, size - 1)
+		repeats := U32x8(0)
+		if tex.wrap_s == .Repeat {
+			repeats = COLUMNS
+		} else if tex.wrap_t == .Repeat {
+			repeats = ~COLUMNS
+		}
+		low = simd.select(repeats, low, clamped_low)
+		high = simd.select(repeats, high, clamped_high)
+	}
+
+	x0, x1 := simd.shuffle(low, low, 0, 1, 2, 3), simd.shuffle(high, high, 0, 1, 2, 3)
+	y0, y1 := simd.shuffle(low, low, 4, 5, 6, 7), simd.shuffle(high, high, 4, 5, 6, 7)
 	if mip.layout == .Tiled_4x4 {
 		// Corners in one row or column share its part of the offset.
-		span := simd.i32x4(i32(((mip.width + 3) / 4) * 16))
-		column0, column1 := tiled_column4(x0), tiled_column4(x1)
-		row0, row1 := tiled_row4(y0, span), tiled_row4(y1, span)
-		left = simd.shuffle(row0 + column0, row1 + column0, 0, 1, 2, 3, 4, 5, 6, 7)
-		right = simd.shuffle(row0 + column1, row1 + column1, 0, 1, 2, 3, 4, 5, 6, 7)
-		return left, right, fx, fy
-	}
-
-	columns := [2][4]i32{simd.to_array(x0), simd.to_array(x1)}
-	rows := [2][4]i32{simd.to_array(y0), simd.to_array(y1)}
-	offsets: [2][8]i32 = ---
-	for side in 0 ..< 2 {
-		for corner in 0 ..< 8 {
-			row, column := rows[corner / 4][corner % 4], columns[side][corner % 4]
-			offsets[side][corner] = i32(
-				layout_index(mip.layout, mip.width, mip.height, int(row), int(column)),
-			)
+		span := I32x8((columns + 3) / 4 * 16)
+		column0 := tiled_column(simd.shuffle(x0, x0, 0, 1, 2, 3, 0, 1, 2, 3))
+		column1 := tiled_column(simd.shuffle(x1, x1, 0, 1, 2, 3, 0, 1, 2, 3))
+		row := tiled_row(simd.shuffle(y0, y1, 0, 1, 2, 3, 4, 5, 6, 7), span)
+		footprint.left, footprint.right = row + column0, row + column1
+	} else {
+		xs := [2][4]i32{simd.to_array(x0), simd.to_array(x1)}
+		ys := [2][4]i32{simd.to_array(y0), simd.to_array(y1)}
+		offsets: [2][8]i32 = ---
+		for side in 0 ..< 2 {
+			for corner in 0 ..< 8 {
+				offsets[side][corner] = i32(
+					layout_index(
+						mip.layout,
+						mip.width,
+						mip.height,
+						int(ys[corner / 4][corner % 4]),
+						int(xs[side][corner % 4]),
+					),
+				)
+			}
 		}
+		footprint.left, footprint.right = simd.from_array(offsets[0]), simd.from_array(offsets[1])
 	}
-	return simd.from_array(offsets[0]), simd.from_array(offsets[1]), fx, fy
+	// A negative offset turns into a huge one.
+	footprint.last = simd.reduce_max(simd.max(U32x8(footprint.left), U32x8(footprint.right)))
 }
 
-@(private)
-footprint_init :: proc(footprint: ^Footprint, tex: ^Texture, level: int, u, v: [4]f32) {
-	left, right, fx, fy := quad4_corners(&tex.levels[level], u, v, tex.wrap_s, tex.wrap_t)
-	footprint.left, footprint.right = left, right
-	// A negative offset turns into a huge one.
-	footprint.last = simd.reduce_max(simd.max(U32x8(left), U32x8(right)))
-	footprint.fx, footprint.fy = fx, fy
+// lookup_plan for the usual filters, without a branch per lane.
+@(private = "file")
+lookup_plan_trilinear :: #force_inline proc(lookup: ^Lookup, top: int, lods: simd.f32x4) {
+	F32x4 :: simd.f32x4
+	I32x4 :: simd.i32x4
+	// As mip_blend: within 1/32 of a level only that level is sampled.
+	clamped := simd.clamp(lods, F32x4(0), F32x4(f32(top)))
+	low := I32x4(clamped)
+	next := simd.min(low + 1, I32x4(i32(top)))
+	part := clamped - F32x4(low)
+	only_low := simd.lanes_lt(part, F32x4(1.0 / 32))
+	only_next := simd.lanes_gt(part, F32x4(31.0 / 32))
+	high := simd.select(only_low, low, next)
+	low = simd.select(only_next, next, low)
+	part = simd.select(only_low | only_next, F32x4(0), part)
+
+	lowest, highest := simd.reduce_min(low), simd.reduce_max(high)
+	lookup.use_nearest = false
+	lookup.split = highest > lowest + 1
+	lookup.low_level, lookup.high_level = int(lowest), int(highest)
+	// Lanes that are only on the high level.
+	lookup.fraction = simd.select(simd.lanes_gt(low, I32x4(lowest)), F32x4(1), part)
 }
 
 // Finds two neighbouring levels that serve every lane.
 @(private = "file")
 lookup_plan :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, lods: [4]f32) {
+	if tex.min_filter == .Linear_Mipmap_Linear && tex.mag_filter != .Nearest {
+		lookup_plan_trilinear(lookup, len(tex.levels) - 1, simd.from_array(lods))
+		return
+	}
+
 	lookup.split = false
 	fraction: f32
 	lookup.use_nearest, lookup.low_level, lookup.high_level, fraction = filter_plan(tex, lods[0])
@@ -256,9 +287,10 @@ lookup_init :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, u, v, lods: [4
 		return
 	}
 
-	footprint_init(&lookup.footprints[0], tex, lookup.low_level, u, v)
+	folded := fold_uv(tex, u, v)
+	footprint_init(&lookup.footprints[0], tex, lookup.low_level, folded)
 	if lookup.low_level != lookup.high_level {
-		footprint_init(&lookup.footprints[1], tex, lookup.high_level, u, v)
+		footprint_init(&lookup.footprints[1], tex, lookup.high_level, folded)
 	}
 }
 

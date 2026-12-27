@@ -35,7 +35,8 @@ store_diffuse_quads :: proc(
 			derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
 			lods = texture.mip_lod(derivatives, base.width, base.height)
 		} else {
-			mixed := transform_mixed(&quad.mixed[set], material.base_transform)
+			room: texture.Lane_Derivatives = ---
+			mixed := transform_mixed(&quad.mixed[set], material.base_transform, &room)
 			for &lod, lane in lods {
 				lod = texture.mip_lod(mixed.sets[mixed.of[lane]], base.width, base.height)
 			}

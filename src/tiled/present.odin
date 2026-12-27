@@ -86,29 +86,34 @@ accumulate :: proc(acc: ^framebuffer.Accumulator, pixels: []u32, renderer: ^Rend
 
 @(private = "file")
 Antialias_Ctx :: struct {
-	fb:  ^framebuffer.Framebuffer,
-	out: []u32,
+	fb:    ^framebuffer.Framebuffer,
+	lumas: []u8, // a strip for each band
+	out:   []u32,
 }
 
 @(private = "file")
 antialias_band_worker :: proc(ctx: ^Antialias_Ctx, band: int) {
 	begin := band * PRESENT_BAND_ROWS
 	end := min(begin + PRESENT_BAND_ROWS, ctx.fb.height)
-	framebuffer.antialias_rows(ctx.fb, ctx.out, begin, end)
+	length := framebuffer.luma_strip_length(ctx.fb.width, PRESENT_BAND_ROWS)
+	framebuffer.antialias_rows(ctx.fb, ctx.lumas[band * length:][:length], ctx.out, begin, end)
 }
 
 // Smooths the edges of the tonemapped image. The result belongs to `renderer`
 // and is valid until the next call; `fb` is unchanged. False if out of memory.
 antialias :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) -> (pixels: []u32, ok: bool) {
-	if resize(&renderer.antialiased, fb.width * fb.height) != nil {
+	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
+	strips := bands * framebuffer.luma_strip_length(fb.width, PRESENT_BAND_ROWS)
+	if resize(&renderer.antialiased, fb.width * fb.height) != nil ||
+	   resize(&renderer.lumas, strips) != nil {
 		return nil, false
 	}
 	ctx := Antialias_Ctx {
-		fb  = fb,
-		out = renderer.antialiased[:],
+		fb    = fb,
+		lumas = renderer.lumas[:],
+		out   = renderer.antialiased[:],
 	}
 
-	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
 	executor.execute(Antialias_Ctx, &renderer.state.executor, bands, &ctx, antialias_band_worker)
 	return renderer.antialiased[:], true
 }

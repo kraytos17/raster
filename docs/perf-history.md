@@ -1144,3 +1144,49 @@ pixels as before.
 Sorting the triangles of a tile front to back would raise the share skipped to 72%
 on the car and from 12% to 40% on ToyCar, but where depths tie another surface
 could win.
+
+## Edge smoothing and texture lookups
+
+User-mode CPU cycles a frame, `bench frame` at 1920x1080, soft shadows and
+anti-aliasing on, load time subtracted. All 55 sample models render the same
+pixels as before.
+
+| Model | Before, millions | After, millions | Change |
+|---|---|---|---|
+| CarbonFibre | 352 | 315 | -11% |
+| CommercialRefrigerator | 863 | 784 | -9% |
+| CarConcept | 654 | 599 | -8% |
+| DamagedHelmet | 411 | 377 | -8% |
+| ABeautifulGame | 745 | 684 | -8% |
+| PotOfCoals | 572 | 527 | -8% |
+| SheenWoodLeatherSofa | 1147 | 1062 | -7% |
+| TransmissionTest | 2155 | 2009 | -7% |
+| ChronographWatch | 612 | 576 | -6% |
+| ToyCar | 1941 | 1852 | -5% |
+| BrainStem | 271 | 264 | -3% |
+| Duck | 93 | 91 | -2% |
+
+The edge filter alone, in milliseconds of a frame:
+
+| Model | Before | After |
+|---|---|---|
+| CarConcept | 3.3 | 2.1 |
+| SheenWoodLeatherSofa | 2.8 | 1.4 |
+| ABeautifulGame | 2.1 | 1.0 |
+| DamagedHelmet | 1.9 | 1.3 |
+| Duck | 0.4 | 0.4 |
+
+- **Brightness is worked out once.** The filter used to derive it from the colours
+  for each neighbour and each step along an edge. A band of 16 rows now writes it
+  to a strip of bytes first, looks for edges 32 pixels at a time and follows
+  horizontal ones 16 at a time. Pixels with nothing to blend skip the blend.
+- **Mip levels** of a quad's four lanes are planned together. `core:math` has
+  `log2` for one value at a time; the four-lane version gave the same bits for all
+  268 million floats from 1 to 2^32 and takes 2 ns a value instead of 13.
+- **Texel positions** fold u and v in one step, and once for both mip levels.
+- **Nearest filtering** decodes its texels in lanes, and derivatives are no longer
+  copied where a material has no texture transform.
+
+Tried and dropped: one brightness plane for the whole picture (an extra sweep over
+memory, 2-4% slower for Duck), a second or no cache entry for mip levels (no gain).
+What is left of a lookup is mostly waiting for texels.

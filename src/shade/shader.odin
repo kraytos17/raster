@@ -226,18 +226,29 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 	}
 }
 
-// transform_derivatives for a quad that several triangles share.
-transform_mixed :: proc(
+// transform_derivatives for a quad that several triangles share. The result is `d`
+// itself when nothing changes, else `room`.
+transform_mixed :: #force_inline proc(
 	d: ^textures.Lane_Derivatives,
 	t: pbr.Uv_Transform,
-) -> (
-	turned: textures.Lane_Derivatives,
-) {
-	turned = d^
-	for &set in turned.sets[:d.count] {
-		set = transform_derivatives(set, t)
+	room: ^textures.Lane_Derivatives,
+) -> ^textures.Lane_Derivatives {
+	if keeps_derivatives(t) {
+		return d
 	}
-	return turned
+
+	room^ = d^
+	for &set in room.sets[:d.count] {
+		set = turned_derivatives(set, t)
+	}
+	return room
+}
+
+@(private = "file")
+keeps_derivatives :: #force_inline proc(t: pbr.Uv_Transform) -> bool {
+	// Zero scale means unset, as in apply_uv_transform.
+	unit := (t.scale.x == 1 && t.scale.y == 1) || (t.scale.x == 0 && t.scale.y == 0)
+	return t.rotation == 0 && unit
 }
 
 // The derivatives of coordinates after apply_uv_transform; the offset drops out.
@@ -245,9 +256,7 @@ transform_derivatives :: #force_inline proc(
 	d: textures.Quad_Derivatives,
 	t: pbr.Uv_Transform,
 ) -> textures.Quad_Derivatives {
-	// Zero scale means unset, as in apply_uv_transform.
-	unit := (t.scale.x == 1 && t.scale.y == 1) || (t.scale.x == 0 && t.scale.y == 0)
-	if t.rotation == 0 && unit {
+	if keeps_derivatives(t) {
 		return d
 	}
 	return turned_derivatives(d, t)

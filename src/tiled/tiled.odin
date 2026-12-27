@@ -439,6 +439,7 @@ draw_mesh :: proc(
 Renderer :: struct {
 	state:       State,
 	antialiased: [dynamic]u32, // antialias output, reused between frames
+	lumas:       [dynamic]u8, // brightness of its input
 	occlusion:   Occlusion_Buffers,
 	bloom:       Bloom_Buffers,
 	captured:    texture.Texture, // capture_frame's copy, reused between frames
@@ -451,11 +452,13 @@ renderer_init :: proc(
 ) -> bool {
 	workers := executors.resolve_workers(executors.hardware_concurrency(), concurrency)
 	renderer.antialiased = make([dynamic]u32, allocator)
+	renderer.lumas = make([dynamic]u8, allocator)
 	return state_init(&renderer.state, workers, allocator)
 }
 
 renderer_destroy :: proc(renderer: ^Renderer) {
 	delete(renderer.antialiased)
+	delete(renderer.lumas)
 	texture.destroy(&renderer.captured)
 	occlusion_destroy(&renderer.occlusion)
 	bloom_destroy(&renderer.bloom)

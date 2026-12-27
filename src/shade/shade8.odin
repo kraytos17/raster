@@ -40,12 +40,12 @@ sample_bound8 :: #force_no_inline proc(
 		uv := quad.uvs[set]
 		apply_uv_transform(&uv[0], &uv[1], transform^)
 		if quad.mixed != nil {
-			mixed := transform_mixed(&quad.mixed[set], transform^)
+			room: texture.Lane_Derivatives = ---
 			colors[i] = texture.sample_trilinear_rgb4_mixed(
 				tex,
 				uv[0],
 				uv[1],
-				&mixed,
+				transform_mixed(&quad.mixed[set], transform^, &room),
 				&quad.footprints,
 			)
 			continue
@@ -75,12 +75,12 @@ sample_alpha8 :: proc(
 		apply_uv_transform(&uv[0], &uv[1], transform^)
 		packed: [4]u32
 		if quad.mixed != nil {
-			mixed := transform_mixed(&quad.mixed[set], transform^)
+			room: texture.Lane_Derivatives = ---
 			packed = texture.sample_trilinear_quad4_mixed(
 				tex,
 				uv[0],
 				uv[1],
-				&mixed,
+				transform_mixed(&quad.mixed[set], transform^, &room),
 				&quad.footprints,
 			)
 		} else {

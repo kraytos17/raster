@@ -199,14 +199,15 @@ sample_bilinear4 :: #force_inline proc(
 sample_nearest4 :: proc(tex: ^Texture, level: int, u, v: [4]f32) -> [3]simd.f32x4 {
 	mip := &tex.levels[level]
 	LAST :: simd.f32x4(0.99999994) // the highest coordinate inside the level
-	column := simd.clamp(fold4(simd.from_array(u), tex.wrap_s), simd.f32x4(0), LAST)
-	row := simd.clamp(fold4(simd.from_array(v), tex.wrap_t), simd.f32x4(0), LAST)
+
+	column := simd.clamp(fold(simd.from_array(u), tex.wrap_s), simd.f32x4(0), LAST)
+	row := simd.clamp(fold(simd.from_array(v), tex.wrap_t), simd.f32x4(0), LAST)
 	x := simd.i32x4(column * simd.f32x4(mip.width_f))
 	y := simd.i32x4(row * simd.f32x4(mip.height_f))
 	offsets: [4]i32 = ---
 	if mip.layout == .Tiled_4x4 {
 		span := simd.i32x4(i32((mip.width + 3) / 4 * 16))
-		offsets = simd.to_array(tiled_row4(y, span) + tiled_column4(x))
+		offsets = simd.to_array(tiled_row(y, span) + tiled_column(x))
 	} else {
 		xs, ys := simd.to_array(x), simd.to_array(y)
 		for &offset, lane in offsets {
@@ -216,12 +217,29 @@ sample_nearest4 :: proc(tex: ^Texture, level: int, u, v: [4]f32) -> [3]simd.f32x
 		}
 	}
 
-	blue, green, red: [4]f32 = ---, ---, ---
-	for offset, lane in offsets {
-		color := texel_rgb(mip.texels[offset], tex.color_space)
-		red[lane], green[lane], blue[lane] = color.r, color.g, color.b
+	texels := simd.u32x4 {
+		mip.texels[offsets[0]],
+		mip.texels[offsets[1]],
+		mip.texels[offsets[2]],
+		mip.texels[offsets[3]],
 	}
-	return {simd.from_array(blue), simd.from_array(green), simd.from_array(red)}
+
+	colors: [3]simd.f32x4
+	#unroll for channel in 0 ..< 3 {
+		bytes := simd.shr(texels, simd.u32x4(u32(channel * 8))) & simd.u32x4(0xFF)
+		if tex.color_space == .Srgb {
+			b := simd.to_array(bytes)
+			colors[channel] = {
+				clr.byte_to_linear(b[0]),
+				clr.byte_to_linear(b[1]),
+				clr.byte_to_linear(b[2]),
+				clr.byte_to_linear(b[3]),
+			}
+		} else {
+			colors[channel] = simd.f32x4(simd.i32x4(bytes)) / simd.f32x4(255)
+		}
+	}
+	return colors
 }
 
 // Filtered channels to bytes, rounded half up: sRGB colours go through the
