@@ -5,6 +5,7 @@ import "core:math"
 import "core:strings"
 import "core:testing"
 import "src:app/scene"
+import "src:asset"
 import environments "src:environment"
 import "src:gltf"
 import "src:tiled"
@@ -117,6 +118,47 @@ test_the_sun_rises_and_stays_above_the_horizon :: proc(t: ^testing.T) {
 	for move_sun(&model, 0, SUN_STEP) {
 	}
 	testing.expect(t, height(&model) > 80 && height(&model) < 90, "stops below the zenith")
+}
+
+// The sun in a panorama's picture is where the light comes from, however it was
+// moved, and goes home with it.
+@(test)
+test_the_pictured_sun_follows_the_light :: proc(t: ^testing.T) {
+	WIDTH, HEIGHT :: 128, 64
+	pixels := make([][3]f32, WIDTH * HEIGHT, context.temp_allocator)
+	for &pixel in pixels {
+		pixel = 0.35
+	}
+	for y in 14 ..< 17 {
+		for x in 78 ..< 81 {
+			pixels[y * WIDTH + x] = 2000
+		}
+	}
+
+	d := new(State, context.temp_allocator)
+	d.model = new(Model, context.temp_allocator)
+	defer delete(d.model.lights)
+	environment, light, has_sun, err := environments.from_panorama(pixels, WIDTH, HEIGHT, 1)
+	testing.expect_value(t, err, asset.Error.None)
+	testing.expect(t, has_sun, "a sun")
+	d.sky, d.has_sky = {environment, light, has_sun}, true
+	defer environments.destroy_ibl(&d.sky.environment)
+	d.model.sky_sun = light
+
+	testing.expect(t, aim(d, 0, 0), "at home")
+	home := sun(d.model)
+	bright := environments.seen(&d.sky.environment, home).x
+	testing.expectf(t, bright > 20, "seen %v", bright)
+	for step in ([][2]int{{70, 0}, {0, 20}, {-150, 0}, {0, -45}}) {
+		testing.expect(t, aim(d, step.x, step.y), "moved")
+		there := environments.seen(&d.sky.environment, sun(d.model)).x
+		testing.expectf(t, there > 0.7 * bright, "%v: %v of %v", step, there, bright)
+		left := environments.seen(&d.sky.environment, home).x
+		testing.expectf(t, left < 1, "%v: %v left at home", step, left)
+	}
+	testing.expect(t, aim(d, 80, 25), "back")
+	back := environments.seen(&d.sky.environment, home).x
+	testing.expectf(t, back == bright, "%v of %v", back, bright)
 }
 
 // N goes from the studio through every panorama and back to the studio.

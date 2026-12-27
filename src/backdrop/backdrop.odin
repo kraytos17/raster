@@ -291,13 +291,13 @@ sky_color :: proc(ctx: ^Backdrop_Ctx, direction: vmath.Vec3, screen: vmath.Vec2)
 	switch ctx.backdrop.style {
 	case .Sky:
 		if environment := ctx.backdrop.environment; environment != nil {
-			uv := pbr.octahedral_encode(direction)
 			light: vmath.Vec3
 			scale: f32 = 1
 			if len(environment.backdrop.levels) > 0 {
-				light = environments.sample(&environment.backdrop, uv.x, uv.y, 0)
+				light = environments.seen(environment, direction)
 			} else {
 				// The lighting's own map, slightly blurred and dimmed.
+				uv := pbr.octahedral_encode(direction)
 				lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
 				light = environments.sample(&environment.specular, uv.x, uv.y, lod)
 				scale = 0.85

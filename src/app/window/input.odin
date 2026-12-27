@@ -246,18 +246,25 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 
 @(private = "file")
 aim_sun :: proc(d: ^State, turn, lift: int) {
-	if sky_sun, has_sky := d.model.sky_sun.?; has_sky && sky_sun.radiance == {} {
+	sky_sun, has_sky := d.model.sky_sun.?
+	sunless := has_sky && sky_sun.radiance == {}
+	if sunless && lift != 0 {
 		toast(d, "no sun stands out in this panorama")
 		return
 	}
-	if !move_sun(d.model, turn, lift) {
+	if !aim(d, turn, lift) {
 		toast(d, "the sun is as %s as it goes", "high" if lift > 0 else "low")
+		return
+	}
+
+	d.dirty = true
+	if sunless {
+		toast(d, "panorama turned %d°", d.model.sun_turn)
 		return
 	}
 
 	update_shadows(d.model, d.tiles, d.settings.soft_shadows)
 	toast(d, "sun turned %d°, raised %d°", d.model.sun_turn, d.model.sun_lift)
-	d.dirty = true
 }
 
 // Keys that repeat while held.

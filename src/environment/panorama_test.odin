@@ -206,6 +206,33 @@ patch_panorama :: proc(width: int, brightness: f32) -> [][3]f32 {
 	return pixels
 }
 
+// Turning takes the picture along: what was ahead (-Z) is seen a quarter turn round.
+// Raising moves the sun alone, and leaves plain sky where it was.
+@(test)
+test_the_sun_moves_in_the_picture :: proc(t: ^testing.T) {
+	pixels := patch_panorama(2, 2000)
+	defer delete(pixels)
+	env, _, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer destroy_ibl(&env)
+	testing.expect_value(t, err, asset.Error.None)
+	testing.expect(t, has_sun, "a sun")
+
+	ahead, side, up := vmath.Vec3{0, 0, -1}, vmath.Vec3{-1, 0, 0}, vmath.Vec3{0, 1, 0}
+	bright, sky := seen(&env, ahead), seen(&env, side)
+	testing.expectf(t, bright.x > 100 * sky.x, "sun %v, sky %v", bright, sky)
+
+	env.turn = turn_by(math.PI / 2)
+	testing.expectf(t, vmath.length(seen(&env, side) - bright) < 0.01 * bright.x, "turned")
+	testing.expectf(t, vmath.length(seen(&env, ahead) - sky) < 0.01, "%v", seen(&env, ahead))
+
+	env.turn = {}
+	env.glow.shown = up
+	left, raised := seen(&env, ahead), seen(&env, up)
+	testing.expectf(t, vmath.length(left - sky) < 0.1 * sky.x, "left behind %v of %v", left, sky)
+	testing.expectf(t, abs(raised.x / bright.x - 1) < 0.1, "raised %v of %v", raised, bright)
+	testing.expectf(t, vmath.length(seen(&env, side) - sky) < 0.01, "the rest stays")
+}
+
 // A small sun becomes a light as strong as its patch, in its colour. A large lamp
 // does too, but stays visible in what surfaces reflect.
 @(test)

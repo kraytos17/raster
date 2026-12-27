@@ -172,8 +172,8 @@ those letters only move.
 | `7` | Depth |
 | `B` | Backdrop: studio, sky, night |
 | `G` | Floor on / off |
-| `[ ]` | Turn the sun; hold to keep turning |
-| `,` / `.` | Lower / raise the sun |
+| `[ ]` | Turn the sun, and a panorama with it; hold to keep turning |
+| `,` / `.` | Lower / raise the sun, in a panorama's sky too |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
 | `M` | Render size while moving: automatic, 100, 70, 50 or 35 percent of each side. Lower is faster; a resting view is always full size |
@@ -377,6 +377,11 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
   the surroundings so that it does not light twice. A lamp or window too large for
   a highlight stays in the reflections. A panorama without a light that stands out
   lights from all around, without a cast shadow.
+- **Moving a panorama's sun.** Turning it turns the whole panorama: picture,
+  reflections and light stay in step. Raising it moves the sun and its glow across
+  the sky, and fills in the sky where it was; the rest of the picture and the light
+  of the sky stay as they are. A lamp or window that stays in the reflections also
+  stays in the picture: only its light rises.
 - **Exposure.** A panorama is exposed for its sky, or for what its sun lights if
   that would come out too bright. `-` and `=` change it from there.
 - **Punctual lights.** Up to eight further directional, point and spot lights

@@ -56,12 +56,10 @@ gather_ibl_environment :: proc(
 			simd.from_array(vdz),
 			simd.from_array(view_dot),
 		)
-		eu, ev := wide.octahedral_encode(
-			simd.from_array(snx),
-			simd.from_array(sny),
-			simd.from_array(snz),
-		)
 
+		map_x, map_z := environment.into_map(ibl.turn, simd.from_array(snx), simd.from_array(snz))
+		eu, ev := wide.octahedral_encode(map_x, simd.from_array(sny), map_z)
+		rnx, rnz = environment.into_map(ibl.turn, rnx, rnz)
 		su, sv := wide.octahedral_encode(rnx, rny, rnz)
 		ax := simd.to_array(dfg_x)
 		ay := simd.to_array(dfg_y)

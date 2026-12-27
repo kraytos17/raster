@@ -166,6 +166,10 @@ from_panorama :: proc(
 	}
 	if err != .None {
 		destroy_ibl(&env)
+		return
+	}
+	if has_sun && !sun.reflected {
+		env.glow = measure_glow(&env.backdrop, sun.toward)
 	}
 	return env, sun, has_sun, err
 }

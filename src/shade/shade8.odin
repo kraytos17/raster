@@ -476,12 +476,14 @@ store_pbr_quads :: proc(
 	specular, coat_light: Vec8x3
 	if ibl := shader.environment; ibl != nil {
 		n, v := lobe.normal, lobe.view
-		normal_u, normal_v := wide.octahedral_encode(n.x, n.y, n.z)
+		map_x, map_z := environments.into_map(ibl.turn, n.x, n.z)
+		normal_u, normal_v := wide.octahedral_encode(map_x, n.y, map_z)
 		irradiance = environments.sample_base8(&ibl.irradiance, normal_u, normal_v)
 		if factors.env_specular_scale != 0 {
 			scale := F32x8(factors.env_specular_scale)
 			top := F32x8(f32(len(ibl.specular.levels) - 1))
 			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
+			x, z = environments.into_map(ibl.turn, x, z)
 			mirror_u, mirror_v := wide.octahedral_encode(x, y, z)
 			environment := environments.sample8(&ibl.specular, mirror_u, mirror_v, roughness * top)
 

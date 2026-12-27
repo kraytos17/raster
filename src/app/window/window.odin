@@ -193,11 +193,32 @@ remove_picture :: proc(d: ^State) {
 	d.dirty = true
 }
 
+// move_sun, and a panorama with it. Its picture turns as a whole, but only its sun
+// can rise: the horizon has to stay level.
+@(private)
+aim :: proc(d: ^State, turn, lift: int) -> bool {
+	model := d.model
+	move_sun(model, turn, lift) or_return
+	if !d.has_sky {
+		return true
+	}
+
+	environment := &d.sky.environment
+	environment.turn = environments.turn_by(math.to_radians(f32(model.sun_turn)))
+	environment.glow.shown = {}
+	if model.sun_lift != 0 {
+		shown := sun(model)
+		shown.x, shown.z = environments.into_map(environment.turn, shown.x, shown.z)
+		environment.glow.shown = shown
+	}
+	return true
+}
+
 // Puts the panorama's sun, or the model's own, over the model again.
 @(private = "file")
 relight :: proc(d: ^State) {
 	d.model.sky_sun = sun_of_sky(&d.sky) if d.has_sky else nil
-	move_sun(d.model, 0, 0)
+	aim(d, 0, 0)
 	if d.model.draws > 0 {
 		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
 	}
@@ -327,7 +348,7 @@ adopt_model :: proc(d: ^State) -> bool {
 	set_flying(d, false)
 	remove_picture(d)
 	d.model.sky_sun = sun_of_sky(&d.sky) if d.has_sky else nil
-	move_sun(d.model, 0, 0)
+	aim(d, 0, 0)
 
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground

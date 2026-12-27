@@ -14,6 +14,9 @@ Ibl :: struct {
 	// The surroundings as they are seen, sharper than `specular`. Empty unless
 	// the maps came from a panorama.
 	backdrop:   Map,
+	// How far all of it is turned about the vertical. Zero for not at all.
+	turn:       Turn,
+	glow:       Glow, // of the sun in `backdrop`
 }
 
 destroy_ibl :: proc(env: ^Ibl) {
