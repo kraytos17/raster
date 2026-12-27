@@ -1,0 +1,202 @@
+package lod
+
+// Simplified versions of dense meshes, for views that show their triangles
+// smaller than anyone can see. They are made by meshoptimizer (native/meshoptimizer).
+
+import "core:c"
+import "core:math"
+import "core:sync"
+import "core:thread"
+import "src:camera"
+import meshes "src:mesh"
+import "src:vmath"
+
+foreign import lib {"../../bin/native/libraster_native.a", "system:stdc++"}
+
+@(default_calling_convention = "c", private = "file")
+foreign lib {
+	meshopt_simplifyWithAttributes :: proc(out, indices: [^]u32, index_count: c.size_t, positions: [^]f32, vertex_count, position_stride: c.size_t, attributes: [^]f32, attribute_stride: c.size_t, weights: [^]f32, attribute_count: c.size_t, locks: [^]u8, target_index_count: c.size_t, target_error: f32, options: u32, result_error: ^f32) -> c.size_t ---
+	meshopt_simplifyScale :: proc(positions: [^]f32, vertex_count, stride: c.size_t) -> f32 ---
+}
+
+// Meshes with fewer triangles are drawn as they are.
+MIN_TRIANGLES :: 2048
+
+// Each level has about half the triangles of the one before.
+@(private = "file")
+MAX_LEVELS :: 6
+
+// A level that keeps more than this of the one before is not worth its memory.
+@(private = "file")
+MIN_REDUCTION :: 0.8
+
+// The largest deviation of a level, as a part of the mesh's extent.
+@(private = "file")
+MAX_ERROR :: 0.02
+
+@(private = "file")
+MAX_THREADS :: 8
+
+Level :: struct {
+	indices: [dynamic]u32, // into the vertices of the full mesh
+	error:   f32, // how far its surface strays from the full one, in mesh units
+}
+
+// The levels of one mesh, finest first. None for a mesh that has no use for them.
+Chain :: struct {
+	levels: [dynamic]Level,
+	center: vmath.Vec3,
+	radius: f32, // of the sphere around the mesh
+}
+
+destroy :: proc(chain: ^Chain) {
+	for &level in chain.levels {
+		delete(level.indices)
+	}
+	delete(chain.levels)
+	chain^ = {}
+}
+
+// What the simplifier weighs besides positions: normals, then uvs.
+@(private = "file")
+ATTRIBUTES :: 5
+
+@(private = "file")
+build_chain :: proc(mesh: ^meshes.Mesh) -> (chain: Chain) {
+	count := len(mesh.positions)
+	if mesh.topology != .Triangles || len(mesh.indices) < 3 * MIN_TRIANGLES || count == 0 {
+		return {}
+	}
+
+	low, high := mesh.positions[0], mesh.positions[0]
+	for p in mesh.positions {
+		for axis in 0 ..< 3 {
+			low[axis], high[axis] = min(low[axis], p[axis]), max(high[axis], p[axis])
+		}
+	}
+
+	chain.center = (low + high) * 0.5
+	chain.radius = vmath.length(high - low) * 0.5
+	attributes := make([][ATTRIBUTES]f32, count)
+	defer delete(attributes)
+	for &attribute, i in attributes {
+		if i < len(mesh.normals) {
+			n := mesh.normals[i]
+			attribute[0], attribute[1], attribute[2] = n.x, n.y, n.z
+		}
+		if i < len(mesh.uvs) {
+			attribute[3], attribute[4] = mesh.uvs[i].x, mesh.uvs[i].y
+		}
+	}
+
+	// Reflections show a bent normal long before the outline shows a moved edge.
+	weights := [ATTRIBUTES]f32{2, 2, 2, 0.5, 0.5}
+	positions := ([^]f32)(raw_data(mesh.positions))
+	scale := meshopt_simplifyScale(positions, uint(count), size_of(vmath.Vec3))
+	from := mesh.indices[:]
+	error: f32
+	for _ in 0 ..< MAX_LEVELS {
+		level := Level {
+			indices = make([dynamic]u32, len(from)),
+		}
+
+		strayed: f32
+		kept := meshopt_simplifyWithAttributes(
+			raw_data(level.indices),
+			raw_data(from),
+			uint(len(from)),
+			positions,
+			uint(count),
+			size_of(vmath.Vec3),
+			([^]f32)(raw_data(attributes)),
+			size_of([ATTRIBUTES]f32),
+			&weights[0],
+			ATTRIBUTES,
+			nil,
+			uint(len(from) / 6 * 3),
+			MAX_ERROR,
+			0,
+			&strayed,
+		)
+		if kept == 0 || f32(kept) > MIN_REDUCTION * f32(len(from)) {
+			delete(level.indices)
+			break
+		}
+
+		resize(&level.indices, int(kept))
+		shrink(&level.indices)
+		// Each level strays from the one before, so the errors add up at worst.
+		error += strayed * scale
+		level.error = error
+		append(&chain.levels, level)
+		if kept < 3 * MIN_TRIANGLES {
+			break
+		}
+		from = chain.levels[len(chain.levels) - 1].indices[:]
+	}
+	return chain
+}
+
+@(private = "file")
+Queue :: struct {
+	meshes: []^meshes.Mesh,
+	chains: []Chain,
+	next:   int, // atomic
+}
+
+@(private = "file")
+run :: proc(data: rawptr) {
+	queue := (^Queue)(data)
+	for {
+		index := sync.atomic_add(&queue.next, 1)
+		if index >= len(queue.meshes) {
+			return
+		}
+		queue.chains[index] = build_chain(queue.meshes[index])
+	}
+}
+
+// The levels of every mesh, made on several threads. Destroy each and delete the
+// slice, with this allocator, which must be safe to share between threads.
+build :: proc(list: []^meshes.Mesh) -> []Chain {
+	chains := make([]Chain, len(list))
+	queue := Queue {
+		meshes = list,
+		chains = chains,
+	}
+
+	workers: [MAX_THREADS - 1]^thread.Thread
+	for &worker in workers[:clamp(len(list), 1, MAX_THREADS) - 1] {
+		// A thread that fails to start leaves its share to the others.
+		worker = thread.create_and_start_with_data(&queue, run, context)
+	}
+
+	run(&queue)
+	for worker in workers {
+		if worker != nil {
+			thread.join(worker)
+			thread.destroy(worker)
+		}
+	}
+	return chains
+}
+
+// The coarsest level that strays less than `pixels` on a screen `height` pixels
+// high from anywhere in the mesh's sphere, or nil for the full mesh.
+select :: proc(chain: ^Chain, cam: camera.Camera, height: int, pixels: f32) -> (level: ^Level) {
+	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
+	nearest := vmath.length(chain.center - cam.position) - chain.radius
+	if !(nearest > 0) {
+		return nil
+	}
+
+	// World size of a pixel at the nearest point.
+	allowed := pixels * nearest * 2 * math.tan(fov_y / 2) / f32(height)
+	for &candidate in chain.levels {
+		if candidate.error > allowed {
+			break
+		}
+		level = &candidate
+	}
+	return level
+}

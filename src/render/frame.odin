@@ -5,6 +5,7 @@ import "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
+import "src:lod"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:pbr"
@@ -98,6 +99,10 @@ Frame :: struct {
 	// HDR frame.
 	ao_radius:     f32,
 	debug_view:    tiled.Debug_View, // .None shades normally
+	// Simplified meshes by submesh, nil = none, and how many pixels one may stray
+	// from the full mesh; 0 draws the full ones.
+	lods:          []lod.Chain,
+	lod_pixels:    f32,
 }
 
 Frame_Timings :: struct {
@@ -116,10 +121,25 @@ lap_ms :: proc(tick: ^time.Tick) -> f64 {
 }
 
 @(private = "file")
-submesh_draw :: proc(frame: Frame, sub: ^gltf.Submesh, material: ^materials.Loaded) -> tiled.Draw {
+submesh_draw :: proc(
+	frame: Frame,
+	index: int,
+	material: ^materials.Loaded,
+	cam: camera.Camera,
+	height: int,
+) -> tiled.Draw {
+	mesh := &frame.submeshes[index].mesh
 	draw := tiled.Draw {
-		mesh     = &sub.mesh,
+		mesh     = mesh,
 		material = material.factors,
+	}
+	if frame.lod_pixels > 0 && index < len(frame.lods) {
+		if level := lod.select(&frame.lods[index], cam, height, frame.lod_pixels); level != nil {
+			// The same vertices, fewer triangles.
+			simplified := new_clone(mesh^, context.temp_allocator)
+			simplified.indices = level.indices
+			draw.mesh = simplified
+		}
 	}
 
 	bind_submesh_textures(material, &draw.textures, frame.white, frame.lights)
@@ -235,7 +255,7 @@ gltf_frame :: proc(
 		}
 
 		late := (has_transmissive || occlude) && active_material.factors.alpha_mode == .Blend
-		append(&blended if late else &draws, submesh_draw(frame, sub, active_material))
+		append(&blended if late else &draws, submesh_draw(frame, i, active_material, cam, fb.height))
 	}
 
 	state := &frame.renderer.state
@@ -246,7 +266,7 @@ gltf_frame :: proc(
 		for i in 0 ..< len(frame.submeshes^) {
 			sub := &frame.submeshes^[i]
 			if material, found := gltf.variant_material(sub, frame.variant_index); found {
-				append(&draws, submesh_draw(frame, sub, material))
+				append(&draws, submesh_draw(frame, i, material, cam, fb.height))
 			}
 		}
 
@@ -273,7 +293,7 @@ gltf_frame :: proc(
 				continue
 			}
 
-			draw := submesh_draw(frame, sub, active_material)
+			draw := submesh_draw(frame, i, active_material, cam, fb.height)
 			if source_ok {
 				draw.textures.transmission = source
 			}

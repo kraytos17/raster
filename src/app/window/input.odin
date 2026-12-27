@@ -4,10 +4,15 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 import "src:backdrop"
+import "src:resolution"
 import "vendor:sdl3"
 
 @(private = "file")
 DRAG_SPEED :: 0.008 // radians per pixel
+
+// What M goes through, per side; 0 is automatic.
+@(private = "file", rodata)
+MOVING_SCALES := [5]f32{0, 1, 0.7, 0.5, 0.35}
 
 @(private = "file")
 on_off :: proc(value: bool) -> string {
@@ -196,6 +201,16 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		toggle(d, &s.bloom, "bloom")
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
+	case sdl3.K_M:
+		at, _ := slice.linear_search(MOVING_SCALES[:], d.scaler.fixed)
+		scale := MOVING_SCALES[(at + 1) % len(MOVING_SCALES)]
+		resolution.reset(&d.scaler)
+		d.scaler.fixed = scale
+		if scale == 0 {
+			toast(d, "render size while moving: automatic")
+		} else {
+			toast(d, "render size while moving: %.0f%%", scale * 100)
+		}
 	case sdl3.K_X:
 		toggle(d, &s.supersample, "4x supersampling at rest")
 	case sdl3.K_V:

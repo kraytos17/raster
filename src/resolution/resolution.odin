@@ -22,6 +22,7 @@ MAX_FPS :: 60
 // Picks a render size that keeps the frame cost within the frame budget.
 Scaler :: struct {
 	enabled:      bool,
+	fixed:        f32, // a scale chosen by hand, 0 = found from the cost
 	budget_ms:    f64,
 	level:        int,
 	coarsest:     int, // the highest level it may drop to
@@ -44,7 +45,7 @@ init :: proc(target_fps: int, enabled: bool) -> Scaler {
 
 // Records the cost of one frame drawn at the current level.
 record :: proc(s: ^Scaler, cost_ms: f64) {
-	if !s.enabled {
+	if !s.enabled || s.fixed != 0 {
 		return
 	}
 
@@ -101,11 +102,14 @@ cost_per_area :: proc(here, other: Measurement) -> f64 {
 
 // Size to draw the next frame at. A `still` view gets the full size.
 extent :: proc(s: ^Scaler, full_width, full_height: int, still: bool) -> (width, height: int) {
-	if !s.enabled || still || s.level == 0 {
+	scale := s.fixed
+	if scale == 0 {
+		scale = SCALES[s.level] if s.enabled else 1
+	}
+	if still || scale == 1 {
 		return full_width, full_height
 	}
 
-	scale := SCALES[s.level]
 	width = max(int(math.round(f32(full_width) * scale)), 32)
 	height = max(int(math.round(f32(full_height) * scale)), 24)
 	return min(width + width & 1, full_width), min(height + height & 1, full_height)

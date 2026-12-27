@@ -16,6 +16,8 @@ import "src:backdrop"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:gltf"
+import "src:lod"
+import meshes "src:mesh"
 import "src:render"
 import "src:shade"
 import "src:tiled"
@@ -32,6 +34,10 @@ SCREENSHOT_DIR :: "screenshots"
 
 @(private = "file")
 DEBUG_BACKGROUND :: 0xFF0E1014
+
+// How far a simplified mesh may stray on screen while the picture moves.
+@(private = "file")
+MOVING_LOD_PIXELS :: 0.5
 
 @(private = "file")
 SUN_STEP :: math.TAU / 24
@@ -67,6 +73,7 @@ Model :: struct {
 	draws:     int,
 	clips:     int, // animation clips
 	sun_steps: int,
+	lods:      []lod.Chain, // simplified meshes, by submesh
 	sky_sun:   Maybe(vmath.Vec3), // toward a panorama's sun, in place of its own
 }
 
@@ -160,6 +167,11 @@ model_destroy :: proc(model: ^Model) {
 	scene.destroy(&model.assets)
 	delete(model.lights)
 	backdrop.ground_destroy(&model.ground)
+	for &chain in model.lods {
+		lod.destroy(&chain)
+	}
+
+	delete(model.lods)
 	model^ = {}
 }
 
@@ -193,6 +205,15 @@ model_load :: proc(
 
 	model.draws = len(model.assets.submeshes)
 	model.ground = backdrop.ground_init(model.assets.submeshes[:])
+	// Poses would move a mesh away from what its levels were made for.
+	still: meshes.Mesh
+	list := make([]^meshes.Mesh, model.draws)
+	defer delete(list)
+	for &sub, i in model.assets.submeshes {
+		list[i] = &sub.mesh if len(sub.parts) == 0 else &still
+	}
+
+	model.lods = lod.build(list)
 	append(&model.lights, ..model.assets.lights[:])
 	return true, .None
 }
@@ -261,6 +282,7 @@ draw_scene :: proc(
 	d: ^State,
 	target: ^framebuffer.Framebuffer,
 	camera: cameras.Camera,
+	moving := false,
 ) -> scene.Failure {
 	model := d.model
 	settings := d.settings
@@ -317,6 +339,8 @@ draw_scene :: proc(
 			base_override = &d.picture if d.has_picture else nil,
 			ao_radius = 0.06 * model.ground.radius if settings.occlusion else 0,
 			debug_view = debug,
+			lods = model.lods,
+			lod_pixels = MOVING_LOD_PIXELS if moving && debug == .None else 0,
 		},
 		camera,
 	)
@@ -337,6 +361,7 @@ render_frame :: proc(
 	supersample: bool,
 	jitter: [2]f32,
 	antialias: bool,
+	moving := false, // dense meshes may be simplified
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,
@@ -352,7 +377,7 @@ render_frame :: proc(
 		target = &d.samples
 	}
 
-	failure = draw_scene(d, target, camera)
+	failure = draw_scene(d, target, camera, moving)
 	if failure.what != "" {
 		return frame, failure
 	}

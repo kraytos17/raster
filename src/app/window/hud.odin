@@ -99,6 +99,7 @@ HELP := [][2]string {
 	{"B / G", "backdrop / floor"},
 	{"[ ]", "turn the sun"},
 	{"K / E", "soft shadows / environment light"},
+	{"M", "render size while moving: lower is faster"},
 	{"A / X", "anti-aliasing / supersampling"},
 	{"O / L", "ambient occlusion / bloom"},
 	{"space, tab", "pause / next animation"},
@@ -187,6 +188,9 @@ draw_render_card :: proc(hud: ^Hud, d: ^State) {
 	refined := d.refined_ns != 0 && d.leaving_ns == 0
 	shown := d.refined_size if refined else d.texture_size
 	size := fmt.tprintf("%d×%d", shown.x, shown.y)
+	if d.scaler.fixed != 0 && !refined {
+		size = fmt.tprintf("%s · %.0f%%", size, d.scaler.fixed * 100)
+	}
 	if refined && d.settings.supersample {
 		size = fmt.tprintf("%s · %d× SSAA", size, d.refine.count)
 	} else if !refined && d.supersampled {
@@ -270,13 +274,15 @@ draw_graph :: proc(hud: ^Hud, d: ^State) {
 
 @(private = "file")
 draw_hint :: proc(hud: ^Hud, flying: bool) {
-	parts := [6]Line {
+	parts := [8]Line {
 		{"H", .Small, ACCENT},
 		{" help   ", .Small, DIM},
 		{"← →", .Small, ACCENT},
 		{" model   ", .Small, DIM},
 		{"C", .Small, ACCENT},
-		{" fly", .Small, DIM},
+		{" fly   ", .Small, DIM},
+		{"M", .Small, ACCENT},
+		{" speed", .Small, DIM},
 	}
 	if flying {
 		parts = {
@@ -285,9 +291,12 @@ draw_hint :: proc(hud: ^Hud, flying: bool) {
 			{"mouse", .Small, ACCENT},
 			{" look   ", .Small, DIM},
 			{"C / esc", .Small, ACCENT},
-			{" orbit", .Small, DIM},
+			{" orbit   ", .Small, DIM},
+			{"M", .Small, ACCENT},
+			{" speed", .Small, DIM},
 		}
 	}
+
 	s := hud.scale
 	size: [2]f32
 	for part in parts {

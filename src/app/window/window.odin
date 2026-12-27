@@ -454,7 +454,7 @@ settle :: proc(d: ^State) -> scene.Failure {
 	for _ in 0 ..< 3 * resolution.WINDOW {
 		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
 		start := sdl3.GetTicksNS()
-		frame, failure := render_frame(d, width, height, false, {}, d.settings.antialias)
+		frame, failure := render_frame(d, width, height, false, {}, d.settings.antialias, true)
 		if failure.what == "" {
 			// Timed like a shown frame, upload included.
 			failure = upload(d, &d.texture, &d.texture_size, frame)
@@ -480,7 +480,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	}
 
 	shaded := d.settings.view == .Final || d.settings.view == .Clay
-	if d.fresh && animating && shaded {
+	if d.fresh && animating && shaded && d.scaler.fixed == 0 {
 		if failure := settle(d); failure.what != "" {
 			return failure
 		}
@@ -505,7 +505,15 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
 	start := sdl3.GetTicksNS()
-	frame, failure := render_frame(d, width, height, supersample, {}, d.settings.antialias)
+	frame, failure := render_frame(
+		d,
+		width,
+		height,
+		supersample,
+		{},
+		d.settings.antialias,
+		!resting,
+	)
 	if failure.what == "" {
 		failure = upload(d, &d.texture, &d.texture_size, frame)
 	}

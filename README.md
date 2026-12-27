@@ -175,6 +175,7 @@ those letters only move.
 | `[ ]` | Turn the sun, 15 degrees a step |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
+| `M` | Render size while moving: automatic, 100, 70, 50 or 35 percent of each side. Lower is faster; a resting view is always full size |
 | `A` | Anti-aliasing on / off |
 | `O` | Ambient occlusion on / off (off by default: it costs frame time) |
 | `L` | Bloom on / off: bright light bleeds into its surroundings (off by default) |
@@ -197,8 +198,10 @@ those letters only move.
 The turntable starts after five idle seconds, easing up to speed while the
 resting picture fades away. While the picture moves, the window lowers the render
 resolution only as far as needed to hold 30 frames per second, and never below 70
-percent of each side, so that it stays sharp. Once it
-rests, full-resolution frames offset within a pixel are averaged, one at a time,
+percent of each side, so that it stays sharp. `M` picks a size by hand instead,
+down to 35 percent, for more frames per second. Very dense meshes are simplified
+while they move, by no more than half a pixel. Once the picture
+rests, full-resolution frames of the full meshes offset within a pixel are averaged, one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
 supersampled before it appears.
@@ -562,6 +565,7 @@ src/
   color/             sRGB conversion
   camera/            camera and framing
   resolution/        adaptive render size
+  lod/               simplified versions of dense meshes
   executor/          persistent worker threads
 
   gltf/              glTF loader (webp/, draco/ and ktx2/ bind the decoders)
@@ -587,7 +591,8 @@ src/
   tools/             asset generators, ANSI decoder, terminal check
 
 assets/              fonts, a material, test models, textures
-native/              C wrappers for the Draco and Basis Universal C++ libraries
+native/              C wrappers for the Draco and Basis Universal C++ libraries,
+                     and the simplifier of meshoptimizer
 docs/                performance record and sample model catalogue
 scripts/             native wrapper build, asset manifests and download, git hook install
 .githooks/           pre-commit check
@@ -827,6 +832,7 @@ Use a smaller `--size`, `--no-antialias` or `--hard-shadows`, and leave
 
 [MIT](LICENSE).
 
+meshoptimizer, in `native/meshoptimizer`, is under the MIT license of its author.
 JetBrains Mono is distributed under the SIL Open Font License
 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)). Downloaded sample models carry
 their own licenses from the Khronos glTF Sample Models repository; they are not

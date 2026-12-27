@@ -1029,3 +1029,25 @@ Every checksum is unchanged.
 A vector `cos` for the iridescence term gained 2-5% on iridescent models only and
 was dropped for `math.cos`. `core:math` and `core:simd` have no vector `exp`;
 calling the scalar one instead of `wide.exp` cost up to 8%.
+
+## Simplified meshes while the picture moves
+
+Meshes of 2048 triangles or more get up to six simplified index lists when the
+window loads them. A moving frame uses the coarsest that strays less than half a
+pixel; still pictures, the terminal and the benchmarks draw the full mesh.
+Dragging in the window at 1920x1080, against a full-mesh frame of the same view:
+
+| Model | Triangles | Frame rate | PSNR |
+|---|---|---|---|
+| ABeautifulGame | 1,499,072 to 584,942 | 26 to 33 fps | 50 dB |
+| TransmissionTest | 128,775 to 43,164 | 32 to 41 fps | 50 dB |
+| CarConcept | 213,347 to 208,402 | 30 fps | 64 dB |
+
+TransmissionTest is also drawn larger, 1498x842 instead of 1344x756. Making the
+levels takes 0.5 s for ABeautifulGame and under 0.2 s for the others tried. With
+normals weighted 0.5 instead of 2, the reflections of CarConcept changed visibly
+(33 dB).
+
+Tried and dropped: drawing the scenery after the opaque surfaces, only where they
+leave it open. Pixels were identical, but frames were 0-4% faster at best, zoomed
+in, and blended models needed a pass more.
