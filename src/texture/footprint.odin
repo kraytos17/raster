@@ -14,19 +14,21 @@ Footprint :: struct {
 
 // The filter plan of a quad and its footprints on the low and high level. The
 // footprints are not set for nearest filters, nor the second one when both
-// levels are the same.
+// levels are the same. A plan with `split` set has nothing else: the levels of
+// the lanes are too far apart to share one.
 Lookup :: struct {
 	// What the rest depends on. The base size settles the size of every level.
 	width, height:         int,
-	lod:                   f32,
+	lods:                  [4]f32, // by lane
 	layout:                Layout,
 	wrap_s, wrap_t:        Wrap,
 	mag_filter:            Filter,
 	min_filter:            Min_Filter,
 	u, v:                  [4]f32,
 	use_nearest:           bool,
+	split:                 bool,
 	low_level, high_level: int,
-	fraction:              f32,
+	fraction:              simd.f32x4, // of the high level; 1 takes it alone
 	footprints:            [2]Footprint,
 }
 
@@ -38,6 +40,17 @@ Footprint_Cache :: struct {
 	lod_width, lod_height: int, // base size `lod` belongs to
 	lod_derivatives:       Quad_Derivatives, // what `lod` was computed from
 	lod:                   f32,
+	mixed_width:           int, // the same of a quad that several triangles share
+	mixed_height:          int,
+	mixed:                 Lane_Derivatives,
+	mixed_lods:            [4]f32, // by lane
+}
+
+// The derivatives of a quad whose lanes belong to different triangles.
+Lane_Derivatives :: struct {
+	sets:  [4]Quad_Derivatives, // `count` of them
+	count: int,
+	of:    [4]int, // the set of each lane
 }
 
 // mip_lod for this texture, computed once per base size and cache.
@@ -59,6 +72,37 @@ cached_mip_lod :: proc(
 		cache.lod = mip_lod(derivatives, width, height)
 	}
 	return cache.lod
+}
+
+// cached_mip_lod for every lane.
+@(private)
+lane_mip_lods :: proc(
+	tex: ^Texture,
+	derivatives: ^Lane_Derivatives,
+	cache: ^Footprint_Cache,
+) -> (
+	lods: [4]f32,
+) {
+	width, height := tex.levels[0].width, tex.levels[0].height
+	if cache != nil &&
+	   cache.mixed_width == width &&
+	   cache.mixed_height == height &&
+	   cache.mixed.sets == derivatives.sets {
+		return cache.mixed_lods
+	}
+
+	by_set: [4]f32
+	for i in 0 ..< derivatives.count {
+		by_set[i] = mip_lod(derivatives.sets[i], width, height)
+	}
+	for &lod, lane in lods {
+		lod = by_set[derivatives.of[lane]]
+	}
+	if cache != nil {
+		cache.mixed_width, cache.mixed_height = width, height
+		cache.mixed, cache.mixed_lods = derivatives^, lods
+	}
+	return lods
 }
 
 // Column and row parts of a tiled layout_index, for four lanes. `span` is the
@@ -166,13 +210,49 @@ footprint_init :: proc(footprint: ^Footprint, tex: ^Texture, level: int, u, v: [
 	footprint.fx, footprint.fy = fx, fy
 }
 
+// Finds two neighbouring levels that serve every lane.
 @(private = "file")
-lookup_init :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, u, v: [4]f32, lod: f32) {
-	lookup.use_nearest, lookup.low_level, lookup.high_level, lookup.fraction = filter_plan(
-		tex,
-		lod,
-	)
-	if lookup.use_nearest {
+lookup_plan :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, lods: [4]f32) {
+	lookup.split = false
+	fraction: f32
+	lookup.use_nearest, lookup.low_level, lookup.high_level, fraction = filter_plan(tex, lods[0])
+	if lods == lods[0] {
+		lookup.fraction = simd.f32x4(fraction)
+		return
+	}
+
+	lows, highs := [4]int {
+			0 = lookup.low_level,
+		}, [4]int {
+			0 = lookup.high_level,
+		}
+	fractions := [4]f32 {
+		0 = fraction,
+	}
+
+	lookup.split = lookup.use_nearest
+	for lane in 1 ..< 4 {
+		nearest: bool
+		nearest, lows[lane], highs[lane], fractions[lane] = filter_plan(tex, lods[lane])
+		lookup.split ||= nearest
+	}
+
+	low := min(lows[0], lows[1], lows[2], lows[3])
+	high := max(highs[0], highs[1], highs[2], highs[3])
+	lookup.low_level, lookup.high_level = low, high
+	lookup.split ||= high > low + 1
+	for &part, lane in fractions {
+		if lows[lane] > low {
+			part = 1 // only on the high level
+		}
+	}
+	lookup.fraction = simd.from_array(fractions)
+}
+
+@(private = "file")
+lookup_init :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, u, v, lods: [4]f32) {
+	lookup_plan(lookup, tex, lods)
+	if lookup.use_nearest || lookup.split {
 		return
 	}
 
@@ -187,13 +267,12 @@ lookup_init :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, u, v: [4]f32, 
 @(private)
 quad4_lookup :: #force_inline proc(
 	tex: ^Texture,
-	u, v: [4]f32,
-	lod: f32,
+	u, v, lods: [4]f32,
 	cache: ^Footprint_Cache,
 	scratch: ^Lookup,
 ) -> ^Lookup {
 	if cache == nil {
-		lookup_init(scratch, tex, u, v, lod)
+		lookup_init(scratch, tex, u, v, lods)
 		return scratch
 	}
 
@@ -201,7 +280,7 @@ quad4_lookup :: #force_inline proc(
 	lookup := &cache.lookups[intrinsics.count_trailing_zeros(base.width) & 1]
 	if lookup.width != base.width ||
 	   lookup.height != base.height ||
-	   lookup.lod != lod ||
+	   lookup.lods != lods ||
 	   lookup.layout != base.layout ||
 	   lookup.wrap_s != tex.wrap_s ||
 	   lookup.wrap_t != tex.wrap_t ||
@@ -210,11 +289,11 @@ quad4_lookup :: #force_inline proc(
 	   lookup.u != u ||
 	   lookup.v != v {
 		lookup.width, lookup.height = base.width, base.height
-		lookup.lod, lookup.layout = lod, base.layout
+		lookup.lods, lookup.layout = lods, base.layout
 		lookup.wrap_s, lookup.wrap_t = tex.wrap_s, tex.wrap_t
 		lookup.mag_filter, lookup.min_filter = tex.mag_filter, tex.min_filter
 		lookup.u, lookup.v = u, v
-		lookup_init(lookup, tex, u, v, lod)
+		lookup_init(lookup, tex, u, v, lods)
 	}
 	return lookup
 }

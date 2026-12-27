@@ -19,6 +19,17 @@ FULL_REGION :: Raster_Region{0, 0, max(int), max(int)}
 @(private = "file")
 Edge4 :: #simd[4]i64
 
+// Edge values as i64 to f32 conversion rounds them, which AVX2 has no vector
+// form of. Adding MAGIC as an integer makes the bits of the double MAGIC + v,
+// exact below 2^51, so that only the last step rounds.
+@(private = "file")
+edge_to_f32 :: #force_inline proc(v: Edge4) -> simd.f32x4 {
+	MAGIC :: 6755399441055744.0 // 1.5 * 2^52
+	F64x4 :: #simd[4]f64
+	exact := transmute(F64x4)(v + transmute(Edge4)F64x4(MAGIC)) - F64x4(MAGIC)
+	return simd.f32x4(exact)
+}
+
 // Depth-tests one covered quad and emits it if any pixel stays visible. `e1`
 // and `e2` are the unbiased values of the last two edges.
 @(private = "file")
@@ -37,8 +48,8 @@ shade_covered_quad :: proc(
 ) {
 	F32x4 :: simd.f32x4
 	// Unbiased barycentrics: l0 = E12 / area, l1 = E20 / area, l2 = 1 - l0 - l1.
-	l0 := F32x4(e1) * F32x4(tri.inv_area)
-	l1 := F32x4(e2) * F32x4(tri.inv_area)
+	l0 := edge_to_f32(e1) * F32x4(tri.inv_area)
+	l1 := edge_to_f32(e2) * F32x4(tri.inv_area)
 	l2 := 1 - (l0 + l1)
 	visible := coverage
 	if depth != nil {
@@ -136,9 +147,41 @@ rasterize_triangle_quads :: proc(
 		row[edge] = Edge4{first, first + dx, first + dy, first + dx + dy} + offsets[edge]
 		step_x[edge], step_y[edge] = Edge4(2 * dx), Edge4(2 * dy)
 	}
+
+	// An edge that is positive wherever it is lowest leaves nothing covered. Boxes
+	// of long thin triangles are mostly empty, so that is tested for the whole box
+	// and for each row; for a few quads it costs more than looking at them.
+	columns, rows := i64(x_end - 1 - quad_x_begin) / 2, i64(y_end - 1 - quad_y_begin) / 2
+	reject := columns + rows > 3
+	lowest: [3]Edge4 // over a row, less its first value
+	if reject {
+		outside: u8
+		#unroll for edge in 0 ..< 3 {
+			lowest[edge] = Edge4(min(0, 2 * tri.step_x[edge] * columns))
+			in_box := row[edge] + lowest[edge] + Edge4(min(0, 2 * tri.step_y[edge] * rows))
+			outside |= u8(transmute(u8)simd.extract_msbs(in_box) == 0)
+		}
+		if outside != 0 {
+			return
+		}
+	}
 	for quad_y := quad_y_begin; quad_y < y_end; quad_y += 2 {
 		inside_y: u32 = 0b1111 if quad_y + 1 < y_end else 0b0011
 		edges := row
+		defer {
+			#unroll for edge in 0 ..< 3 {
+				row[edge] += step_y[edge]
+			}
+		}
+		if reject {
+			outside: u8
+			#unroll for edge in 0 ..< 3 {
+				outside |= u8(transmute(u8)simd.extract_msbs(row[edge] + lowest[edge]) == 0)
+			}
+			if outside != 0 {
+				continue
+			}
+		}
 		for quad_x := quad_x_begin; quad_x < x_end; quad_x += 2 {
 			inside_x: u32 = 0b1111 if quad_x + 1 < x_end else 0b0101
 			signs := simd.extract_msbs(edges[0] & edges[1] & edges[2])
@@ -163,9 +206,6 @@ rasterize_triangle_quads :: proc(
 			#unroll for edge in 0 ..< 3 {
 				edges[edge] += step_x[edge]
 			}
-		}
-		#unroll for edge in 0 ..< 3 {
-			row[edge] += step_y[edge]
 		}
 	}
 }

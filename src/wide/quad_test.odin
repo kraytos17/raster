@@ -29,20 +29,6 @@ expect_vec4 :: proc(t: ^testing.T, got, want: simd.f32x4, what: string) {
 }
 
 @(test)
-test_trilinear_mix_matches_scalar :: proc(t: ^testing.T) {
-	low := vec4(0.1, 0.5, 0.0, 1.0)
-	high := vec4(0.9, 0.2, 0.7, 0.3)
-	got := trilinear_mix4(low, high, 0.4)
-	a := simd.to_array(low)
-	b := simd.to_array(high)
-	want: [4]f32
-	for lane in 0 ..< 4 {
-		want[lane] = a[lane] + (b[lane] - a[lane]) * 0.4
-	}
-	expect_vec4(t, got, simd.from_array(want), "mix")
-}
-
-@(test)
 test_perturb_matches_scalar :: proc(t: ^testing.T) {
 	n := [4]vmath.Vec3{{0, 0, 1}, {0, 0.6, 0.8}, {1, 0, 0}, {0, 0, 0}}
 	axis := [4]vmath.Vec3{{1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}

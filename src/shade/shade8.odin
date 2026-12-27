@@ -39,6 +39,17 @@ sample_bound8 :: #force_no_inline proc(
 	for &quad, i in quads {
 		uv := quad.uvs[set]
 		apply_uv_transform(&uv[0], &uv[1], transform^)
+		if quad.mixed != nil {
+			mixed := transform_mixed(&quad.mixed[set], transform^)
+			colors[i] = texture.sample_trilinear_rgb4_mixed(
+				tex,
+				uv[0],
+				uv[1],
+				&mixed,
+				&quad.footprints,
+			)
+			continue
+		}
 		colors[i] = texture.sample_trilinear_rgb4(
 			tex,
 			uv[0],
@@ -62,13 +73,25 @@ sample_alpha8 :: proc(
 	for &quad, i in quads {
 		uv := quad.uvs[set]
 		apply_uv_transform(&uv[0], &uv[1], transform^)
-		packed := texture.sample_trilinear_quad4(
-			tex,
-			uv[0],
-			uv[1],
-			transform_derivatives(quad.derivatives[set], transform^),
-			&quad.footprints,
-		)
+		packed: [4]u32
+		if quad.mixed != nil {
+			mixed := transform_mixed(&quad.mixed[set], transform^)
+			packed = texture.sample_trilinear_quad4_mixed(
+				tex,
+				uv[0],
+				uv[1],
+				&mixed,
+				&quad.footprints,
+			)
+		} else {
+			packed = texture.sample_trilinear_quad4(
+				tex,
+				uv[0],
+				uv[1],
+				transform_derivatives(quad.derivatives[set], transform^),
+				&quad.footprints,
+			)
+		}
 		for lane in 0 ..< 4 {
 			alpha[i][lane] = f32(packed[lane] >> 24) / 255
 		}
@@ -176,6 +199,7 @@ store_pbr_quads :: proc(
 				{simd.to_array(uv1.x), simd.to_array(uv1.y)},
 			},
 			derivatives = quad.derivatives,
+			mixed       = quad.mixed,
 		}
 		visible |= quad.visible << uint(4 * i)
 	}

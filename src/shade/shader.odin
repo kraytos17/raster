@@ -208,6 +208,13 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 	if t.rotation == 0 && t.offset.x == 0 && t.offset.y == 0 && scale.x == 1 && scale.y == 1 {
 		return
 	}
+	if t.rotation == 0 {
+		for lane in 0 ..< 4 {
+			u[lane] = t.offset.x + u[lane] * scale.x
+			v[lane] = t.offset.y + v[lane] * scale.y
+		}
+		return
+	}
 
 	c := math.cos(t.rotation)
 	s := math.sin(t.rotation)
@@ -217,6 +224,20 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 		u[lane] = t.offset.x + x * c - y * s
 		v[lane] = t.offset.y + x * s + y * c
 	}
+}
+
+// transform_derivatives for a quad that several triangles share.
+transform_mixed :: proc(
+	d: ^textures.Lane_Derivatives,
+	t: pbr.Uv_Transform,
+) -> (
+	turned: textures.Lane_Derivatives,
+) {
+	turned = d^
+	for &set in turned.sets[:d.count] {
+		set = transform_derivatives(set, t)
+	}
+	return turned
 }
 
 // The derivatives of coordinates after apply_uv_transform; the offset drops out.
@@ -240,6 +261,9 @@ turned_derivatives :: #force_no_inline proc(
 	scale := t.scale
 	if scale.x == 0 && scale.y == 0 {
 		scale = {1, 1}
+	}
+	if t.rotation == 0 {
+		return {duv_dx = d.duv_dx * scale, duv_dy = d.duv_dy * scale}
 	}
 
 	c, s := math.cos(t.rotation), math.sin(t.rotation)

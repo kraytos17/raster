@@ -125,11 +125,17 @@ direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (ou
 		active := simd.to_array(valid & lit & lobe.sheened)
 		h, v, l := simd.to_array(no_h), simd.to_array(lobe.no_v), simd.to_array(no_l)
 		lobes: [8]f32
+		middle: f32 // for the roughness `of`, mostly one for the whole draw
+		of := f32(-1)
 		for lane in 0 ..< 8 {
 			if active[lane] != 0 {
+				if lobe.sheen_rough[lane] != of {
+					of = lobe.sheen_rough[lane]
+					middle = pbr.sheen_middle(of)
+				}
 				lobes[lane] =
 					pbr.charlie_distribution(h[lane], lobe.sheen_rough[lane]) *
-					pbr.sheen_visibility(v[lane], l[lane], lobe.sheen_rough[lane])
+					pbr.sheen_visibility(v[lane], l[lane], lobe.sheen_rough[lane], middle)
 			}
 		}
 		sheen_lobe = simd.from_array(lobes)

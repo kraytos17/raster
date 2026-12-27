@@ -444,18 +444,33 @@ sheen_lambda_l :: proc(x, alpha_g: f32) -> f32 {
 	return a / (1 + b * math.pow(x, c)) + d * x + e
 }
 
-sheen_lambda :: proc(cos_theta, alpha_g: f32) -> f32 {
-	return(
-		abs(cos_theta) < 0.5 ? math.exp(sheen_lambda_l(cos_theta, alpha_g)) : math.exp(2 * sheen_lambda_l(0.5, alpha_g) - sheen_lambda_l(1 - cos_theta, alpha_g)) \
-	)
+// `middle` is sheen_lambda_l at 0.5.
+@(private = "file")
+sheen_lambda :: proc(cos_theta, alpha_g, middle: f32) -> f32 {
+	if abs(cos_theta) < 0.5 {
+		return math.exp(sheen_lambda_l(cos_theta, alpha_g))
+	}
+	return math.exp(2 * middle - sheen_lambda_l(1 - cos_theta, alpha_g))
 }
 
-sheen_visibility :: proc(no_v, no_l, sheen_roughness: f32) -> f32 {
+@(private = "file")
+sheen_alpha :: proc(sheen_roughness: f32) -> f32 {
 	r := vmath.saturate(sheen_roughness)
-	alpha_g := max(r * r, 0.0001)
+	return max(r * r, 0.0001)
+}
+
+// The part of sheen_visibility that depends on the roughness alone.
+sheen_middle :: proc(sheen_roughness: f32) -> f32 {
+	return sheen_lambda_l(0.5, sheen_alpha(sheen_roughness))
+}
+
+sheen_visibility :: proc(no_v, no_l, sheen_roughness, middle: f32) -> f32 {
+	alpha_g := sheen_alpha(sheen_roughness)
 	nv := vmath.saturate(no_v)
 	nl := vmath.saturate(no_l)
-	denominator := (1 + sheen_lambda(nv, alpha_g) + sheen_lambda(nl, alpha_g)) * 4 * nv * nl
+	lambda_v := sheen_lambda(nv, alpha_g, middle)
+	lambda_l := sheen_lambda(nl, alpha_g, middle)
+	denominator := (1 + lambda_v + lambda_l) * 4 * nv * nl
 	return denominator > 0 ? 1 / denominator : 0
 }
 
@@ -486,7 +501,8 @@ apply_sheen_layer :: proc(
 	)
 
 	lobe :=
-		charlie_distribution(no_h, sheen_roughness) * sheen_visibility(no_v, no_l, sheen_roughness)
+		charlie_distribution(no_h, sheen_roughness) *
+		sheen_visibility(no_v, no_l, sheen_roughness, sheen_middle(sheen_roughness))
 	return {
 		base_brdf.x * scaling + color.x * lobe,
 		base_brdf.y * scaling + color.y * lobe,

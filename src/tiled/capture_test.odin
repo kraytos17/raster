@@ -27,8 +27,8 @@ test_capture_frame_matches_a_fresh_texture :: proc(t: ^testing.T) {
 				if hdr {
 					// Out of range values clamp to black and white.
 					value := i % 3 == 0 ? f32(7) : i % 3 == 1 ? -1 : 0.5
-					fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2] = value, value, value
-					pixel = i % 3 == 0 ? 0xFFFFFFFF : i % 3 == 1 ? 0xFF000000 : 0xFF808080
+					fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2] = value, 0.25, 2
+					pixel = i % 3 == 0 ? 0xFFFF40FF : i % 3 == 1 ? 0xFF0040FF : 0xFF8040FF
 				}
 			}
 

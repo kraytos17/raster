@@ -31,6 +31,8 @@ join4 :: #force_inline proc(a, b: [4]simd.f32x4) -> [4]F32x8 {
 Shading_Quad :: struct {
 	samples:     ^Quad_Samples,
 	derivatives: [2]texture.Quad_Derivatives, // by texture coordinate set
+	// In place of `derivatives` where several triangles share the quad, else nil.
+	mixed:       ^[2]texture.Lane_Derivatives,
 	visible:     u32,
 	x, y:        int,
 	depth:       []f32, // the depth plane for alpha masks, which write it themselves
@@ -48,6 +50,7 @@ Quad_Batch :: struct {
 	quads:    [2]Shading_Quad,
 	count:    int,
 	samples:  [2]Quad_Samples,
+	mixed:    [2][2]texture.Lane_Derivatives, // for the quad with the same samples
 }
 
 // Leaves the quads and samples unset, so a triangle costs no clearing.
@@ -65,14 +68,20 @@ quad_batch_init :: proc(
 	batch.count = 0
 }
 
-// Room for the samples of the next quad, unused by a quad that still waits.
-quad_batch_samples :: proc(batch: ^Quad_Batch) -> ^Quad_Samples {
+// Room for the samples of the next quad, and for its derivatives if triangles
+// share it, unused by a quad that still waits.
+quad_batch_room :: proc(
+	batch: ^Quad_Batch,
+) -> (
+	samples: ^Quad_Samples,
+	mixed: ^[2]texture.Lane_Derivatives,
+) {
 	taken := batch.count == 1 && batch.quads[0].samples == &batch.samples[0]
-	return &batch.samples[1 if taken else 0]
+	room := 1 if taken else 0
+	return &batch.samples[room], &batch.mixed[room]
 }
 
-// Adds a quad whose samples are in the room last given out. One such room can
-// serve several quads.
+// Adds a quad whose samples are in the room last given out.
 quad_batch_add :: proc(batch: ^Quad_Batch, quad: Shading_Quad) {
 	batch.quads[batch.count] = quad
 	batch.count += 1
@@ -108,7 +117,7 @@ Draw_Context :: struct {
 
 @(private = "file")
 draw_quad_emit :: proc(ctx: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Quad_Barycentrics) {
-	samples := quad_batch_samples(&ctx.batch)
+	samples, _ := quad_batch_room(&ctx.batch)
 	interpolate_quad(samples, ctx.vertices, quad.a)
 	set0 := texture.quad_derivatives(samples.uv)
 	derivatives := [2]texture.Quad_Derivatives{set0, set0}

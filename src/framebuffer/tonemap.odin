@@ -109,6 +109,37 @@ tonemap_rows :: proc(fb: ^Framebuffer, y_begin, y_end: int) {
 	}
 }
 
+// Writes rows [y_begin, y_end) of the HDR plane to `out`, an image of the same
+// size, clamped to 0..1 but still linear, in bytes.
+quantize_rows :: proc(fb: ^Framebuffer, out: []u32, y_begin, y_end: int) {
+	i, end := y_begin * fb.width, y_end * fb.width
+	for ; i + 8 <= end; i += 8 {
+		source := raw_data(fb.hdr[i * 3:][:24])
+		lanes: [3]F32x8
+		for &lane, k in lanes {
+			lane = intrinsics.unaligned_load((^F32x8)(&source[k * 8]))
+		}
+
+		quantize :: #force_inline proc(v: F32x8) -> U32x8 {
+			clamped := simd.clamp(v, F32x8(0), F32x8(1))
+			return U32x8((#simd[8]i32)(clamped * F32x8(255) + F32x8(0.5)))
+		}
+		red, green, blue := gather_channels(lanes[0], lanes[1], lanes[2])
+		pixels :=
+			U32x8(0xFF000000) |
+			simd.shl(quantize(red), U32x8(16)) |
+			simd.shl(quantize(green), U32x8(8)) |
+			quantize(blue)
+		intrinsics.unaligned_store((^U32x8)(raw_data(out[i:][:8])), pixels)
+	}
+	for ; i < end; i += 1 {
+		r := u32(clamp(fb.hdr[i * 3], 0, 1) * 255 + 0.5)
+		g := u32(clamp(fb.hdr[i * 3 + 1], 0, 1) * 255 + 0.5)
+		b := u32(clamp(fb.hdr[i * 3 + 2], 0, 1) * 255 + 0.5)
+		out[i] = 0xFF000000 | r << 16 | g << 8 | b
+	}
+}
+
 tonemap :: proc(fb: ^Framebuffer) {
 	tonemap_rows(fb, 0, fb.height)
 }

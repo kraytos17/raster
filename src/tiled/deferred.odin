@@ -128,13 +128,12 @@ shade_deferred_tile :: proc(
 	for draw, owner in buffer.draws[:buffer.draw_count] {
 		shade_deferred_draw(fb, &shaders[draw], u8(owner), region, buffer, shading)
 	}
-
 	deferred_buffer_reset(buffer)
 }
 
-// Shades the pixels of one draw. Mip LODs come from the uvs of a triangle's
-// whole quad, as in forward shading, so pixels are shaded together only where
-// those match.
+// Shades the pixels of one draw, a quad at a time however many triangles share
+// it. Mip LODs come from the uvs of a triangle's whole quad, as in forward
+// shading, so each triangle's derivatives go along.
 @(private = "file")
 shade_deferred_draw :: proc(
 	fb: ^framebuffer.Framebuffer,
@@ -162,12 +161,15 @@ shade_deferred_draw :: proc(
 		}
 
 		entry := &buffer.quads[index]
-		samples := shade.quad_batch_samples(&batch)
+		samples, mixed := shade.quad_batch_room(&batch)
 		added: shade.Quad_Samples = ---
-		group_uvs: [4][2]simd.f32x4 = ---
-		group_uvs1: [4][2]simd.f32x4 = ---
-		group_pixels: [4]u32
-		group_count := 0
+		quad := shade.Shading_Quad {
+			samples = samples,
+			x       = region.min_x + index % TILE_QUADS * 2,
+			y       = region.min_y + index / TILE_QUADS * 2,
+		}
+
+		triangles := 0
 		for pixels, slot in won {
 			if pixels == 0 {
 				continue
@@ -175,54 +177,46 @@ shade_deferred_draw :: proc(
 
 			// The first triangle fills the whole quad, later ones replace their
 			// pixels. Lanes nobody won are shaded along but never stored.
-			target := samples if group_count == 0 else &added
+			target := samples if triangles == 0 else &added
 			shade.interpolate_quad(target, entry.vertices[slot], entry.weights[slot])
-			uv, uv1 := target.uv, target.uv1
-			if group_count != 0 {
-				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
-				merge_samples(samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
-			}
-
-			group := 0
-			for group < group_count &&
-			    !(same_uvs(group_uvs[group], uv) &&
-					    (!batch.uses_uv1 || same_uvs(group_uvs1[group], uv1))) {
-				group += 1
-			}
-			if group == group_count {
-				group_uvs[group] = uv
-				group_uvs1[group] = uv1
-				group_count += 1
-			}
-			group_pixels[group] |= u32(pixels)
-		}
-
-		quad_x := region.min_x + index % TILE_QUADS * 2
-		quad_y := region.min_y + index / TILE_QUADS * 2
-		for group in 0 ..< group_count {
-			set0 := texture.quad_derivatives(group_uvs[group])
+			set0 := texture.quad_derivatives(target.uv)
 			derivatives := [2]texture.Quad_Derivatives{set0, set0}
 			if batch.uses_uv1 {
-				derivatives[1] = texture.quad_derivatives(group_uvs1[group])
+				derivatives[1] = texture.quad_derivatives(target.uv1)
 			}
-			shade.quad_batch_add(
-				&batch,
-				{
-					samples = samples,
-					derivatives = derivatives,
-					visible = group_pixels[group],
-					x = quad_x,
-					y = quad_y,
-				},
-			)
+			if triangles == 0 {
+				quad.derivatives = derivatives
+			} else {
+				bits := simd.u32x4(u32(pixels)) & simd.u32x4{1, 2, 4, 8}
+				merge_samples(samples, &added, simd.lanes_ne(bits, simd.u32x4(0)))
+				if quad.mixed == nil && derivatives != quad.derivatives {
+					quad.mixed = mixed
+					for &set, i in mixed {
+						set = {
+							sets = {0 = quad.derivatives[i]},
+							count = 1,
+						}
+					}
+				}
+				if quad.mixed != nil {
+					for &set, i in mixed {
+						set.sets[set.count] = derivatives[i]
+						for &of, lane in set.of {
+							if pixels & (1 << uint(lane)) != 0 {
+								of = set.count
+							}
+						}
+						set.count += 1
+					}
+				}
+			}
+
+			quad.visible |= u32(pixels)
+			triangles += 1
 		}
+		shade.quad_batch_add(&batch, quad)
 	}
 	shade.quad_batch_flush(&batch)
-}
-
-@(private = "file")
-same_uvs :: #force_inline proc(a, b: [2]simd.f32x4) -> bool {
-	return simd.reduce_and(simd.lanes_eq(a.x, b.x) & simd.lanes_eq(a.y, b.y)) != 0
 }
 
 // Takes the pixels of `from` where `mask` is set.

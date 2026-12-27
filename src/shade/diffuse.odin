@@ -30,9 +30,18 @@ store_diffuse_quads :: proc(
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 
 		apply_uv_transform(&u, &v, material.base_transform)
-		derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
-		lod := texture.mip_lod(derivatives, base.width, base.height)
-		bytes[i] = texture.sample_trilinear_bytes4_lod(shader.texture, u, v, lod)
+		lods: [4]f32
+		if quad.mixed == nil {
+			derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
+			lods = texture.mip_lod(derivatives, base.width, base.height)
+		} else {
+			mixed := transform_mixed(&quad.mixed[set], material.base_transform)
+			for &lod, lane in lods {
+				lod = texture.mip_lod(mixed.sets[mixed.of[lane]], base.width, base.height)
+			}
+		}
+
+		bytes[i] = texture.sample_trilinear_bytes4_lods(shader.texture, u, v, lods)
 		visible |= quad.visible << uint(4 * i)
 	}
 

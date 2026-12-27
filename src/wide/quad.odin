@@ -6,9 +6,6 @@ import "core:simd"
 // Quad math in SIMD lanes with the exact scalar operation order per lane, so
 // output is bit-identical to the scalar lane loops. x86-64 baseline has no
 // FMA instructions, so the compiler cannot fuse mul+add pairs and drift.
-trilinear_mix4 :: proc(low, high: simd.f32x4, fraction: f32) -> simd.f32x4 {
-	return low + (high - low) * fraction
-}
 
 // Tangent-space perturb: axis normalize (zero-guarded),
 // bitangent = cross(normal, axis) * handedness, combination normalize

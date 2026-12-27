@@ -294,7 +294,12 @@ test_sheen_layer :: proc(t: ^testing.T) {
 		"charlie D at no_h=0, r=1",
 	)
 	testing.expect_value(t, charlie_distribution(1, 0.5), f32(0))
-	testing.expect_value(t, sheen_visibility(0.3, 0.8, 0.5), sheen_visibility(0.8, 0.3, 0.5))
+	middle := sheen_middle(0.5)
+	testing.expect_value(
+		t,
+		sheen_visibility(0.3, 0.8, 0.5, middle),
+		sheen_visibility(0.8, 0.3, 0.5, middle),
+	)
 
 	base := vmath.Vec3{0.1, 0.2, 0.3}
 	testing.expect_value(t, apply_sheen_layer(base, {0, 0, 0}, 0.5, 0.3, 0.4, 0.6), base)

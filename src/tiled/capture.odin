@@ -35,18 +35,14 @@ capture_rows :: proc(ctx: ^Capture_Ctx, first, last: int) {
 	}
 
 	fb := ctx.fb
-	begin, end := first * fb.width, last * fb.width
 	texels := ctx.tex.levels[0].texels
-	if fb.hdr == nil {
-		copy(texels[begin:end], fb.color[begin:end])
+	if fb.hdr != nil {
+		framebuffer.quantize_rows(fb, texels, first, last)
 		return
 	}
-	for i in begin ..< end {
-		r := u32(clamp(fb.hdr[i * 3], 0, 1) * 255 + 0.5)
-		g := u32(clamp(fb.hdr[i * 3 + 1], 0, 1) * 255 + 0.5)
-		b := u32(clamp(fb.hdr[i * 3 + 2], 0, 1) * 255 + 0.5)
-		texels[i] = 0xFF000000 | r << 16 | g << 8 | b
-	}
+
+	begin, end := first * fb.width, last * fb.width
+	copy(texels[begin:end], fb.color[begin:end])
 }
 
 // A mipmapped copy of the frame so far, for screen-space transmission sampling.

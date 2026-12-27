@@ -1051,3 +1051,32 @@ normals weighted 0.5 instead of 2, the reflections of CarConcept changed visibly
 Tried and dropped: drawing the scenery after the opaque surfaces, only where they
 leave it open. Pixels were identical, but frames were 0-4% faster at best, zoomed
 in, and blended models needed a pass more.
+
+## Each block of pixels shaded once
+
+User-mode CPU cycles a frame, `bench frame` at 1920x1080, soft shadows and
+anti-aliasing on, load time subtracted. Unlike times they do not follow the
+clock, which drops as this machine heats up. All 55 sample models render the same
+pixels as before.
+
+| Model | Before, millions | After, millions | Change |
+|---|---|---|---|
+| ToyCar | 2402 | 1956 | -19% |
+| ABeautifulGame | 1061 | 885 | -17% |
+| SpecularSilkPouf | 471 | 422 | -10% |
+| CarConcept | 919 | 828 | -10% |
+| SheenWoodLeatherSofa | 1227 | 1120 | -9% |
+
+- **One shading a quad.** A 2x2 quad was shaded once for each triangle in it, as
+  every triangle has its own mip level: 1.3 (sofa) to 2.3 (chess) times per quad.
+  Texture lookups now take a level per pixel. This alone saves 7-14%.
+- **Empty tiles and rows are rejected** by the edge equations. ToyCar walked 16.4
+  million quads to find 1.1 million covered ones, and 60% of its triangle-tile
+  pairs held no pixel.
+- **Edge values** converted to float in lanes; AVX2 has no such instruction.
+- **Sheen** computes the `pow` that depends on the roughness alone once a batch.
+- **The frame copy for transmission** is quantized eight pixels at a time.
+
+Tried and dropped: hierarchical Z (2-5% slower), prefetching the next triangle of
+a tile (0.4-2%), leaving a row behind the last edge (no gain), a depth test in
+lanes and perspective weights computed only for visible quads (about 1% each).
