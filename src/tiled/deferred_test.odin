@@ -131,6 +131,12 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 		for &tri, i in triangles {
 			tri.draw = u32(i * draws / len(triangles))
 		}
+		pending := pending_triangles(triangles[:])
+		defer delete(pending)
+		source := Triangle_Source {
+			shaders = shaders[:],
+			clipped = {triangles},
+		}
 		for fb in ([]^framebuffer.Framebuffer{&forward, &deferred}) {
 			slice.fill(fb.color, 0)
 			slice.fill(fb.depth, 0)
@@ -144,12 +150,12 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 					max_y = min((tile_y + 1) * RASTER_TILE_SIZE, HEIGHT),
 				}
 				buffer := &deferred_buffer
-				for &tri in triangles {
+				for &tri, i in triangles {
 					shade.rasterize_prepared(&forward, &shaders[tri.draw], &tri, shading, region)
 					if deferred_buffer_full(buffer, tri.draw) {
-						shade_deferred_tile(&deferred, shaders[:], region, buffer, shading)
+						shade_deferred_tile(&deferred, &source, region, buffer, shading)
 					}
-					rasterize_prepared_deferred(&deferred, &tri, region, nil, buffer)
+					rasterize_prepared_deferred(&deferred, &source, &pending[i], region, nil, buffer)
 				}
 				for won in buffer.won {
 					in_quad := 0
@@ -158,7 +164,7 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 					}
 					most_in_quad = max(most_in_quad, in_quad)
 				}
-				shade_deferred_tile(&deferred, shaders[:], region, buffer, shading)
+				shade_deferred_tile(&deferred, &source, region, buffer, shading)
 			}
 		}
 		testing.expect(t, slice.equal(forward.depth, deferred.depth), "same depth")

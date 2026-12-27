@@ -75,7 +75,24 @@ make_screen_triangle_points :: proc(
 		vmath.to_fixed(points[2].x),
 		vmath.to_fixed(points[2].y),
 	}
+	return make_screen_triangle_fixed(fixed, inv_w, z_ndc)
+}
 
+// Whether make_screen_triangle_fixed accepts these corners.
+is_front_facing :: proc(corners: [6]i32) -> bool {
+	ax, ay, bx, by := corners[0], corners[1], corners[2], corners[3]
+	return vmath.edge_function(ax, ay, bx, by, i64(corners[4]), i64(corners[5])) < 0
+}
+
+// The same from corners already in sub-pixels: x and y of A, B and C.
+make_screen_triangle_fixed :: proc(
+	fixed: [6]i32,
+	inv_w: [3]f32,
+	z_ndc: [3]f32,
+) -> (
+	tri: Screen_Triangle,
+	err: Setup_Error,
+) {
 	ax, ay := fixed[0], fixed[1]
 	bx, by := fixed[2], fixed[3]
 	cx, cy := fixed[4], fixed[5]

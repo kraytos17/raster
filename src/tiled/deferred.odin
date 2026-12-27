@@ -7,6 +7,7 @@ package tiled
 
 import "core:simd"
 import "src:framebuffer"
+import meshes "src:mesh"
 import "src:raster"
 import "src:shade"
 import "src:texture"
@@ -18,8 +19,16 @@ TILE_QUADS :: RASTER_TILE_SIZE / 2
 // weights at all four pixels, including the ones other triangles won.
 @(private = "file")
 Deferred_Quad :: struct {
-	weights:  [4][3]simd.f32x4,
-	vertices: [4]^[3]raster.Clip_Vertex,
+	weights:   [4][3]simd.f32x4,
+	triangles: [4]^shade.Pending_Triangle,
+	vertices:  [4]^[3]raster.Clip_Vertex, // set by fetch_visible
+}
+
+// Where the vertices of pending triangles come from.
+Triangle_Source :: struct {
+	shaders: []shade.Shader, // by draw
+	meshes:  []^meshes.Mesh, // by draw
+	clipped: [][dynamic]shade.Prepared_Triangle, // the lists triangles name
 }
 
 Deferred_Buffer :: struct {
@@ -30,7 +39,17 @@ Deferred_Buffer :: struct {
 	quads:      [TILE_QUADS * TILE_QUADS]Deferred_Quad,
 	draws:      [TILE_DRAWS]u32,
 	draw_count: int,
+	vertices:   [TILE_TRIANGLES][3]raster.Clip_Vertex, // of the visible triangles
+	fetched:    [TILE_TRIANGLES]^shade.Pending_Triangle, // whose they are
+	buckets:    [FETCH_BUCKETS]u16, // one more than an index into `fetched`, by hash
 }
+
+// Each pixel shows one triangle at most.
+@(private = "file")
+TILE_TRIANGLES :: RASTER_TILE_SIZE * RASTER_TILE_SIZE
+
+@(private = "file")
+FETCH_BUCKETS :: 2 * TILE_TRIANGLES
 
 // Draws the buffer can tell apart before it has to be shaded.
 @(private = "file")
@@ -42,7 +61,7 @@ deferred_buffer: Deferred_Buffer
 
 @(private = "file")
 Deferred_Geometry_Ctx :: struct {
-	vertices:           ^[3]raster.Clip_Vertex,
+	triangle:           ^shade.Pending_Triangle,
 	origin_x, origin_y: int,
 	owner:              u8,
 	buffer:             ^Deferred_Buffer,
@@ -69,7 +88,7 @@ record_quad :: proc(
 	ctx.buffer.owners[index][free] = ctx.owner
 	entry := &ctx.buffer.quads[index]
 	entry.weights[free] = quad.a
-	entry.vertices[free] = ctx.vertices
+	entry.triangles[free] = ctx.triangle
 }
 
 deferred_buffer_reset :: proc(buffer: ^Deferred_Buffer) {
@@ -86,7 +105,8 @@ deferred_buffer_full :: proc(buffer: ^Deferred_Buffer, draw: u32) -> bool {
 // `tri` until the tile is shaded.
 rasterize_prepared_deferred :: proc(
 	fb: ^framebuffer.Framebuffer,
-	tri: ^shade.Prepared_Triangle,
+	source: ^Triangle_Source,
+	tri: ^shade.Pending_Triangle,
 	region: raster.Raster_Region,
 	hiz: ^raster.HiZ_Pyramid,
 	buffer: ^Deferred_Buffer,
@@ -97,7 +117,7 @@ rasterize_prepared_deferred :: proc(
 	}
 
 	ctx := Deferred_Geometry_Ctx {
-		vertices = &tri.vertices,
+		triangle = tri,
 		origin_x = region.min_x,
 		origin_y = region.min_y,
 		owner    = u8(buffer.draw_count - 1),
@@ -105,7 +125,7 @@ rasterize_prepared_deferred :: proc(
 	}
 	raster.rasterize_triangle_quads(
 		Deferred_Geometry_Ctx,
-		tri.setup,
+		pending_setup(source, tri),
 		fb.width,
 		fb.height,
 		fb.depth,
@@ -116,19 +136,83 @@ rasterize_prepared_deferred :: proc(
 	)
 }
 
+// The setup of one triangle.
+pending_setup :: proc(
+	source: ^Triangle_Source,
+	tri: ^shade.Pending_Triangle,
+) -> raster.Screen_Triangle {
+	if tri.list >= 0 {
+		return source.clipped[tri.list][tri.source].setup
+	}
+	// Only front-facing triangles get this far.
+	setup, _ := raster.make_screen_triangle_fixed(tri.corners, tri.inverse_w, tri.z)
+	return setup
+}
+
+// The vertices of one triangle.
+fetch_triangle :: proc(
+	source: ^Triangle_Source,
+	tri: ^shade.Pending_Triangle,
+	vertices: ^[3]raster.Clip_Vertex,
+) {
+	if tri.list >= 0 {
+		vertices^ = source.clipped[tri.list][tri.source].vertices
+	} else {
+		shade.fetch_vertices(vertices, &source.shaders[tri.draw], source.meshes[tri.draw], tri)
+	}
+}
+
+// Fetches the vertices of the triangles that stayed visible, each once, and points
+// the quads to them.
+@(private)
+fetch_visible :: proc(source: ^Triangle_Source, buffer: ^Deferred_Buffer) {
+	if buffer.draw_count == 0 {
+		return
+	}
+
+	buffer.buckets = {}
+	count := 0
+	for won, index in buffer.won {
+		if won == {} {
+			continue
+		}
+
+		entry := &buffer.quads[index]
+		for pixels, slot in won {
+			if pixels == 0 {
+				continue
+			}
+
+			tri := entry.triangles[slot]
+			bucket := int(u64(uintptr(tri)) * 0x9E3779B97F4A7C15 >> 55)
+			for buffer.buckets[bucket] != 0 && buffer.fetched[buffer.buckets[bucket] - 1] != tri {
+				bucket = (bucket + 1) % FETCH_BUCKETS
+			}
+			if buffer.buckets[bucket] == 0 {
+				fetch_triangle(source, tri, &buffer.vertices[count])
+				buffer.fetched[count] = tri
+				count += 1
+				buffer.buckets[bucket] = u16(count)
+			}
+			entry.vertices[slot] = &buffer.vertices[buffer.buckets[bucket] - 1]
+		}
+	}
+}
+
 // Shades the recorded pixels, each once and with its own draw, and empties the
 // buffer. A `coarse_contrast` above 0 lets smooth quads of an HDR frame be shaded
 // at one pixel in four.
 shade_deferred_tile :: proc(
 	fb: ^framebuffer.Framebuffer,
-	shaders: []shade.Shader,
+	source: ^Triangle_Source,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
 	coarse_contrast: f32 = 0,
 ) {
+	fetch_visible(source, buffer)
 	for draw, owner in buffer.draws[:buffer.draw_count] {
-		shader := &shaders[draw]
+		shader := &source.shaders[draw]
 		filled: Quad_Set
 		if coarse_contrast > 0 && fb.hdr != nil {
 			filled = shade_coarse_quads(

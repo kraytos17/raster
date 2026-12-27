@@ -7,7 +7,6 @@ import "src:camera"
 import executors "src:executor"
 import "src:framebuffer"
 import meshes "src:mesh"
-import "src:meshprep"
 import pbrs "src:pbr"
 import "src:raster"
 import "src:shade"
@@ -46,9 +45,12 @@ State :: struct {
 	executor:               executors.Executor,
 	bins:                   Tile_Bins,
 	thread_prepared:        [dynamic][dynamic]shade.Prepared_Triangle,
+	thread_pending:         [dynamic][dynamic]shade.Pending_Triangle,
+	thread_clipped:         [dynamic][dynamic]shade.Prepared_Triangle,
 	thread_shadow_prepared: [dynamic][dynamic]shade.Shadow_Triangle,
 	thread_diagnostics:     [dynamic]shade.Stats_Local,
 	draw_shaders:           [dynamic]shade.Shader,
+	draw_meshes:            [dynamic]^meshes.Mesh,
 	work_ranges:            [dynamic]Work_Range,
 	shadow_map:             shadow.Map,
 	soft_shadow:            shadow.Soft,
@@ -79,9 +81,12 @@ state_init :: proc(state: ^State, concurrency: int, allocator := context.allocat
 	)
 
 	state.thread_prepared = make([dynamic][dynamic]shade.Prepared_Triangle, allocator)
+	state.thread_pending = make([dynamic][dynamic]shade.Pending_Triangle, allocator)
+	state.thread_clipped = make([dynamic][dynamic]shade.Prepared_Triangle, allocator)
 	state.thread_shadow_prepared = make([dynamic][dynamic]shade.Shadow_Triangle, allocator)
 	state.thread_diagnostics = make([dynamic]shade.Stats_Local, allocator)
 	state.draw_shaders = make([dynamic]shade.Shader, allocator)
+	state.draw_meshes = make([dynamic]^meshes.Mesh, allocator)
 	state.work_ranges = make([dynamic]Work_Range, allocator)
 	return true
 }
@@ -95,6 +100,16 @@ state_destroy :: proc(state: ^State) {
 	}
 
 	delete(state.thread_prepared)
+	for &chunk in state.thread_pending {
+		delete(chunk)
+	}
+
+	delete(state.thread_pending)
+	for &chunk in state.thread_clipped {
+		delete(chunk)
+	}
+
+	delete(state.thread_clipped)
 	for &chunk in state.thread_shadow_prepared {
 		delete(chunk)
 	}
@@ -102,6 +117,7 @@ state_destroy :: proc(state: ^State) {
 	delete(state.thread_shadow_prepared)
 	delete(state.thread_diagnostics)
 	delete(state.draw_shaders)
+	delete(state.draw_meshes)
 	delete(state.work_ranges)
 	shadow.destroy(&state.shadow_map, allocator)
 	delete(state.soft_shadow.depth, allocator)
@@ -125,6 +141,15 @@ binned_triangle :: proc(prepared: [dynamic][dynamic]$T, packed: u64) -> ^T {
 }
 
 @(private)
+triangle_source :: proc(state: ^State) -> Triangle_Source {
+	return {
+		shaders = state.draw_shaders[:],
+		meshes = state.draw_meshes[:],
+		clipped = state.thread_clipped[:],
+	}
+}
+
+@(private)
 tile_region :: proc(columns, tile, width, height: int) -> raster.Raster_Region {
 	tile_x := tile % columns
 	tile_y := tile / columns
@@ -140,9 +165,10 @@ tile_region :: proc(columns, tile, width, height: int) -> raster.Raster_Region {
 hiz_culls :: proc(
 	c: ^Tiled_Raster_Ctx,
 	hiz: ^raster.HiZ_Pyramid,
-	tri: ^shade.Prepared_Triangle,
+	source: ^Triangle_Source,
+	tri: ^shade.Pending_Triangle,
 ) -> bool {
-	if hiz == nil || !raster.depth_hierarchy_culls_triangle(hiz, tri.setup) {
+	if hiz == nil || !raster.depth_hierarchy_culls_triangle(hiz, pending_setup(source, tri)) {
 		return false
 	}
 	if c.hiz_culled != nil {
@@ -156,15 +182,15 @@ hiz_culls :: proc(
 @(private = "file")
 composite_before :: proc(i, j: u64, user: rawptr) -> bool {
 	state := (^State)(user)
-	a, b := binned_triangle(state.thread_prepared, i), binned_triangle(state.thread_prepared, j)
+	a, b := binned_triangle(state.thread_pending, i), binned_triangle(state.thread_pending, j)
 	a_blend := state.draw_shaders[a.draw].material.alpha_mode == .Blend
 	b_blend := state.draw_shaders[b.draw].material.alpha_mode == .Blend
 	if a_blend != b_blend {
 		return b_blend
 	}
 	if a_blend {
-		a_depth := a.setup.z_ndc[0] + a.setup.z_ndc[1] + a.setup.z_ndc[2]
-		b_depth := b.setup.z_ndc[0] + b.setup.z_ndc[1] + b.setup.z_ndc[2]
+		a_depth := a.z[0] + a.z[1] + a.z[2]
+		b_depth := b.z[0] + b.z[1] + b.z[2]
 		if a_depth != b_depth {
 			return a_depth < b_depth
 		}
@@ -200,8 +226,9 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		hiz_ptr = &hiz
 	}
 
-	prepared := c.state.thread_prepared
-	shaders := c.state.draw_shaders[:]
+	pending := c.state.thread_pending
+	source := triangle_source(c.state)
+	shaders := source.shaders
 	if c.state.has_blend {
 		slice.sort_by_with_data(bin, composite_before, c.state)
 	}
@@ -209,24 +236,28 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	shading: shade.Shading = .Pbr if c.pbr else .Diffuse
 	contrast := c.state.coarse_contrast
 	buffer := &deferred_buffer
+	occlusion: Tile_Occlusion
 	for packed in bin {
-		tri := binned_triangle(prepared, packed)
-		if hiz_culls(c, hiz_ptr, tri) {
+		tri := binned_triangle(pending, packed)
+		if tile_occludes(&occlusion, c.fb, region, tri) || hiz_culls(c, hiz_ptr, &source, tri) {
 			continue
 		}
 
 		deferred :=
 			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
 		if !deferred || deferred_buffer_full(buffer, tri.draw) {
-			shade_deferred_tile(c.fb, shaders, region, buffer, shading, contrast)
+			shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
 		}
 		if deferred {
-			rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
+			rasterize_prepared_deferred(c.fb, &source, tri, region, hiz_ptr, buffer)
 		} else {
-			shade.rasterize_prepared(c.fb, &shaders[tri.draw], tri, shading, region, hiz_ptr)
+			prepared: shade.Prepared_Triangle = ---
+			prepared.setup, prepared.draw = pending_setup(&source, tri), tri.draw
+			fetch_triangle(&source, tri, &prepared.vertices)
+			shade.rasterize_prepared(c.fb, &shaders[tri.draw], &prepared, shading, region, hiz_ptr)
 		}
 	}
-	shade_deferred_tile(c.fb, shaders, region, buffer, shading, contrast)
+	shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
 }
 
 // Serial-equivalent scene render through the tile state: every draw is
@@ -281,6 +312,7 @@ prepare_draws :: proc(
 	}
 
 	clear(&state.draw_shaders)
+	clear(&state.draw_meshes)
 	state.has_blend = false
 	for &draw in draws {
 		state.has_blend |= draw.material.alpha_mode == .Blend
@@ -299,7 +331,9 @@ prepare_draws :: proc(
 				draw_state.shader.light_view_projection = state.soft_shadow.view
 			}
 		}
+
 		append(&state.draw_shaders, draw_state.shader)
+		append(&state.draw_meshes, draw.mesh)
 	}
 
 	clear(&state.work_ranges)
@@ -325,30 +359,29 @@ prepare_draws :: proc(
 	tile_bins_reserve(&state.bins, width, height, tile_bin_count(&state.bins) * 8)
 	worker_count := executors.concurrency(&state.executor)
 	shares := prepare_shares(worker_count, total, tile_bin_count(&state.bins))
-	reserve_prepared(&state.thread_prepared, shares, total)
+	reserve_prepared(&state.thread_pending, shares, total)
+	resize(&state.thread_prepared, max(shares, len(state.thread_prepared)))
+	resize(&state.thread_clipped, max(shares, len(state.thread_clipped)))
 	resize(&state.thread_diagnostics, shares)
 	for &slot in state.thread_diagnostics {
 		slot = {}
 	}
 
 	failed := 0
-	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn   = cast(meshprep.Vertex_Fn)shade.vertex,
-		ranges      = state.work_ranges[:],
+	prepare_ctx := Pending_Prepare_Ctx {
+		state       = state,
 		total       = total,
 		width       = width,
 		height      = height,
 		share_count = shares,
-		out         = &state.thread_prepared,
 		failed      = &failed,
-		diagnostics = &state.thread_diagnostics,
 	}
 	executors.execute(
-		Tiled_Prepare_Ctx,
+		Pending_Prepare_Ctx,
 		&state.executor,
 		shares,
 		&prepare_ctx,
-		tiled_prepare_worker,
+		pending_prepare_worker,
 	)
 	if sync.atomic_load(&failed) != 0 {
 		return false
@@ -359,7 +392,7 @@ prepare_draws :: proc(
 		shade.diagnostics_merge(&slot, diagnostics)
 	}
 
-	bin_triangles(&state.bins, state.thread_prepared[:shares], width, height, &state.executor)
+	bin_triangles(&state.bins, state.thread_pending[:shares], width, height, &state.executor)
 	return true
 }
 

@@ -70,6 +70,54 @@ append_work_ranges :: proc(
 	return total
 }
 
+@(private)
+Pending_Prepare_Ctx :: struct {
+	state:         ^State, // its ranges, and lists for each share
+	total:         int, // triangles across all ranges
+	width, height: int,
+	share_count:   int,
+	failed:        ^int, // atomic flag
+}
+
+// Prepares one share of the camera pass, in list order, so the concatenated lists
+// stay in (draw, triangle) order.
+@(private)
+pending_prepare_worker :: proc(c: ^Pending_Prepare_Ctx, share: int) {
+	state := c.state
+	begin, end := executor.partition_range(c.total, c.share_count, share)
+	clear(&state.thread_clipped[share])
+	offset := 0
+	for range in state.work_ranges {
+		if offset >= end {
+			return
+		}
+
+		low, high := max(begin, offset), min(end, offset + range.count)
+		if low < high {
+			first := range.first_triangle + low - offset
+			if !meshprep.prepare_pending_range(
+				(^shade.Shader)(range.user),
+				range.mesh,
+				range.draw,
+				c.width,
+				c.height,
+				first,
+				first + high - low,
+				share,
+				&state.thread_pending[share],
+				&state.thread_clipped[share],
+				&state.thread_prepared[share],
+				&state.thread_diagnostics[share],
+				range.double_sided,
+			) {
+				sync.atomic_store(c.failed, 1)
+				return
+			}
+		}
+		offset += range.count
+	}
+}
+
 Tiled_Prepare_Ctx :: struct {
 	vertex_fn:   meshprep.Vertex_Fn,
 	ranges:      []Work_Range,
@@ -79,7 +127,6 @@ Tiled_Prepare_Ctx :: struct {
 	share_count: int,
 	out:         ^[dynamic][dynamic]shade.Prepared_Triangle,
 	failed:      ^int, // atomic flag
-	diagnostics: ^[dynamic]shade.Stats_Local,
 }
 
 // Erased-storage boundary (like Tile_Fn): ctx storage is rebuilt per
@@ -152,12 +199,7 @@ tiled_prepare_worker_impl :: proc(
 ) {
 	begin, end := executor.partition_range(c.total, c.share_count, share)
 	prepared := &c.out[share]
-	scratch: shade.Stats_Local
-	local := &scratch
-	if c.diagnostics != nil {
-		local = &c.diagnostics[share]
-	}
-
+	local: shade.Stats_Local
 	offset := 0
 	for range in c.ranges {
 		if offset >= end {
@@ -179,7 +221,7 @@ tiled_prepare_worker_impl :: proc(
 				first,
 				first + high - low,
 				prepared,
-				local,
+				&local,
 				false,
 				range.double_sided,
 			) {

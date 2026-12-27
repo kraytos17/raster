@@ -2,6 +2,7 @@ package tiled
 
 import meshes "src:mesh"
 import "src:vmath"
+import "src:shade"
 
 // A triangle facing +z, `offset` along x.
 triangle_mesh :: proc(z: f32 = 0, offset: f32 = 0, half: f32 = 0.8) -> meshes.Mesh {
@@ -34,4 +35,25 @@ append_quad :: proc(mesh: ^meshes.Mesh, low, high: [2]f32, z: f32) {
 	tangent := vmath.Vec4{1, 0, 0, 1}
 	append(&mesh.tangents, tangent, tangent, tangent, tangent)
 	append(&mesh.indices, first, first + 1, first + 2, first, first + 2, first + 3)
+}
+
+// The camera pass's form of prepared triangles, which are all in list 0.
+@(private)
+pending_triangles :: proc(
+	prepared: []shade.Prepared_Triangle,
+) -> (
+	pending: [dynamic]shade.Pending_Triangle,
+) {
+	for &tri, i in prepared {
+		append(
+			&pending,
+			shade.Pending_Triangle {
+				z = tri.setup.z_ndc,
+				bounds = shade.setup_bounds(&tri.setup),
+				draw = tri.draw,
+				source = u32(i),
+			},
+		)
+	}
+	return pending
 }

@@ -11,6 +11,66 @@ Prepared_Triangle :: struct {
 	draw:     u32, // index of the owning draw in a batched tiled pass
 }
 
+// A triangle of the camera pass before it is known to be visible. Most are not, so
+// it only holds what it takes to find out; its edges and attributes come later.
+Pending_Triangle :: struct {
+	corners:   [6]i32, // x and y of each corner in sub-pixels, unless clipped
+	inverse_w: [3]f32,
+	z:         [3]f32, // reverse-Z depth of the corners
+	bounds:    Pixel_Bounds,
+	draw:      u32, // index of the owning draw
+	source:    u32, // triangle of the mesh, or index into `list` if that is set
+	list:      i16, // list of clipped triangles that holds the rest; -1 = none
+	turned:    bool, // a back face turned to the front
+}
+
+// Half-open box around a triangle.
+Pixel_Bounds :: struct {
+	min_x, min_y, max_x, max_y: i32,
+}
+
+setup_bounds :: proc(setup: ^raster.Screen_Triangle) -> Pixel_Bounds {
+	return {setup.min_x, setup.min_y, setup.max_x, setup.max_y}
+}
+
+triangle_bounds :: proc {
+	prepared_bounds,
+	pending_bounds,
+	shadow_bounds,
+}
+
+@(private = "file")
+prepared_bounds :: #force_inline proc(tri: ^Prepared_Triangle) -> Pixel_Bounds {
+	return setup_bounds(&tri.setup)
+}
+
+@(private = "file")
+pending_bounds :: #force_inline proc(tri: ^Pending_Triangle) -> Pixel_Bounds {
+	return tri.bounds
+}
+
+@(private = "file")
+shadow_bounds :: #force_inline proc(tri: ^Shadow_Triangle) -> Pixel_Bounds {
+	return setup_bounds(&tri.setup)
+}
+
+// The attributes of an unclipped triangle, as preparing it in full gives them.
+fetch_vertices :: proc(
+	vertices: ^[3]raster.Clip_Vertex,
+	shader: ^Shader,
+	mesh: ^meshes.Mesh,
+	tri: ^Pending_Triangle,
+) {
+	corners := [3]int{0, 2, 1} if tri.turned else [3]int{0, 1, 2}
+	for corner, i in corners {
+		index := int(mesh.indices[int(tri.source) * 3 + corner])
+		vertices[i] = shade_source_vertex(Shader, vertex, shader, mesh, index)
+		if tri.turned {
+			turn_vertex(&vertices[i])
+		}
+	}
+}
+
 // Depth passes rasterize coverage and depth only.
 Shadow_Triangle :: struct {
 	setup: raster.Screen_Triangle,
@@ -161,10 +221,16 @@ fixup_backfacing :: proc(
 	screen[1], screen[2] = screen[2], screen[1]
 	inverse_w[1], inverse_w[2] = inverse_w[2], inverse_w[1]
 	reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
-	for corner in 0 ..< 3 {
-		for c in 0 ..< 3 {
-			vertices[corner].attrs[ATTR_NORMAL + c] = -vertices[corner].attrs[ATTR_NORMAL + c]
-			vertices[corner].attrs[ATTR_TANGENT + c] = -vertices[corner].attrs[ATTR_TANGENT + c]
-		}
+	for &vertex in vertices {
+		turn_vertex(&vertex)
+	}
+}
+
+// Makes a vertex of a back face shade as seen from behind.
+@(private = "file")
+turn_vertex :: #force_inline proc(vertex: ^raster.Clip_Vertex) {
+	for c in 0 ..< 3 {
+		vertex.attrs[ATTR_NORMAL + c] = -vertex.attrs[ATTR_NORMAL + c]
+		vertex.attrs[ATTR_TANGENT + c] = -vertex.attrs[ATTR_TANGENT + c]
 	}
 }

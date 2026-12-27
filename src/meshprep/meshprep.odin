@@ -31,13 +31,13 @@ prepare_depth_range :: proc(
 	double_sided: bool,
 ) -> bool {
 	last := min(end, len(mesh.indices) / 3)
-	hidden: u32
+	run: Projected = ---
 	stats: shade.Stats_Local
 	for triangle_index in begin ..< last {
 		at := (triangle_index - begin) % DISCARD_LANES
 		if at == 0 {
 			count := min(DISCARD_LANES, last - triangle_index)
-			hidden = discard_early(
+			discard_early(
 				mvp,
 				mesh,
 				triangle_index,
@@ -47,9 +47,17 @@ prepare_depth_range :: proc(
 				1,
 				double_sided,
 				&stats,
+				&run,
 			)
 		}
-		if hidden & (1 << uint(at)) != 0 {
+		if run.dropped & (1 << uint(at)) != 0 {
+			continue
+		}
+		if run.unclipped & (1 << uint(at)) != 0 {
+			setup, err := raster.make_screen_triangle_fixed(projected_corners(&run, at))
+			if err == .None {
+				append(out, shade.Shadow_Triangle{setup = setup})
+			}
 			continue
 		}
 
@@ -279,7 +287,8 @@ prepare_mesh_range_tracked :: proc(
 	}
 
 	last := min(end, len(mesh.indices) / 3)
-	hidden: u32 // of the current run of DISCARD_LANES triangles
+	run: Projected = ---
+	run.dropped = 0
 	for triangle_index in begin ..< last {
 		if mesh.topology != .Triangles {
 			if !prepare_thin_primitive(
@@ -303,7 +312,7 @@ prepare_mesh_range_tracked :: proc(
 		when intrinsics.type_is_struct(Ctx) {
 			if at == 0 {
 				count := min(DISCARD_LANES, last - triangle_index)
-				hidden = discard_early(
+				discard_early(
 					user.model_view_projection,
 					mesh,
 					triangle_index,
@@ -313,10 +322,11 @@ prepare_mesh_range_tracked :: proc(
 					guard_band,
 					double_sided,
 					local,
+					&run,
 				)
 			}
 		}
-		if hidden & (1 << uint(at)) != 0 {
+		if run.dropped & (1 << uint(at)) != 0 {
 			continue
 		}
 
@@ -338,6 +348,103 @@ prepare_mesh_range_tracked :: proc(
 		winding: Winding = .Double_Sided if double_sided else .Front_Only
 		for clipped_index in 0 ..< fan.count {
 			append_prepared(fan.triangles[clipped_index], width, height, winding, prepared, local)
+		}
+	}
+	return true
+}
+
+// prepare_mesh_range_tracked for the camera pass, which leaves the attributes to
+// shade.fetch_vertices. Clipped triangles, lines and points have none in the mesh:
+// they go to `clipped` in full, which is list number `list`. `scratch` is room to work in.
+prepare_pending_range :: proc(
+	shader: ^shade.Shader,
+	mesh: ^meshes.Mesh,
+	draw: u32,
+	width, height: int,
+	begin, end: int,
+	list: int,
+	out: ^[dynamic]shade.Pending_Triangle,
+	clipped: ^[dynamic]shade.Prepared_Triangle,
+	scratch: ^[dynamic]shade.Prepared_Triangle,
+	local: ^shade.Stats_Local,
+	double_sided: bool,
+) -> bool {
+	last := min(end, len(mesh.indices) / 3)
+	run: Projected = ---
+	run.dropped, run.unclipped = 0, 0
+	for triangle_index in begin ..< last {
+		at := (triangle_index - begin) % DISCARD_LANES
+		if at == 0 && mesh.topology == .Triangles {
+			discard_early(
+				shader.model_view_projection,
+				mesh,
+				triangle_index,
+				min(DISCARD_LANES, last - triangle_index),
+				width,
+				height,
+				1,
+				double_sided,
+				local,
+				&run,
+			)
+		}
+
+		bit := u32(1) << uint(at)
+		if run.dropped & bit != 0 {
+			continue
+		}
+		if run.unclipped & bit != 0 {
+			local.source_triangles += 1
+			local.clipped_triangles += 1
+			corners, inverse_w, z := projected_corners(&run, at)
+			if raster.is_front_facing(corners) {
+				local.prepared_triangles += 1
+				local.rasterized_triangle_submissions += 1
+				append(
+					out,
+					shade.Pending_Triangle {
+						corners = corners,
+						inverse_w = inverse_w,
+						z = z,
+						bounds = {run.min_x[at], run.min_y[at], run.max_x[at], run.max_y[at]},
+						draw = draw,
+						source = u32(triangle_index),
+						list = -1,
+						turned = run.turned & bit != 0,
+					},
+				)
+			}
+			continue
+		}
+		if !prepare_mesh_range_tracked(
+			shade.Shader,
+			shade.vertex,
+			shader,
+			mesh,
+			width,
+			height,
+			1,
+			triangle_index,
+			triangle_index + 1,
+			scratch,
+			local,
+			true,
+			double_sided,
+		) {
+			return false
+		}
+		for &tri in scratch {
+			append(
+				out,
+				shade.Pending_Triangle {
+					z = tri.setup.z_ndc,
+					bounds = shade.setup_bounds(&tri.setup),
+					draw = draw,
+					source = u32(len(clipped)),
+					list = i16(list),
+				},
+			)
+			append(clipped, tri)
 		}
 	}
 	return true

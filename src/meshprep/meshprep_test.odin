@@ -266,3 +266,88 @@ test_line_with_an_end_behind_the_eye_is_clipped :: proc(t: ^testing.T) {
 	testing.expect(t, covered[SIZE / 2 - 1][SIZE / 2 + 1], "drawn towards the far end")
 	testing.expect(t, !covered[SIZE / 2 + 1][SIZE / 2 - 3], "nothing on the other side")
 }
+
+// The camera pass puts off what the full preparation does at once: both must end
+// up with the same triangles, bit for bit.
+@(test)
+test_pending_triangles_match_the_plain_pass :: proc(t: ^testing.T) {
+	mesh := assorted_mesh()
+	defer mesh_delete(&mesh)
+	for &normal, i in mesh.normals {
+		normal = {f32(i), 1, -f32(i)}
+		mesh.uvs[i] = {f32(i) / 3, f32(i) / 7}
+	}
+	shader := shade.Shader {
+		model_view_projection = vmath.perspective_reverse_z(1, 1.5, 0.5, 100),
+		light_view_projection = vmath.perspective_reverse_z(0.5, 1, 1, 50),
+	}
+	for topology in ([2]meshes.Topology{.Triangles, .Lines}) {
+		mesh.topology = topology
+		for double_sided in ([2]bool{false, true}) {
+			plain, scratch, clipped: [dynamic]shade.Prepared_Triangle
+			pending: [dynamic]shade.Pending_Triangle
+			defer delete(plain)
+			defer delete(scratch)
+			defer delete(clipped)
+			defer delete(pending)
+			plain_stats: shade.Stats
+			local: shade.Stats_Local
+			testing.expect(
+				t,
+				prepare_mesh(
+					shade.Shader,
+					shade.vertex,
+					&shader,
+					&mesh,
+					64,
+					48,
+					1,
+					&plain,
+					&plain_stats,
+					double_sided,
+				),
+			)
+			testing.expect(
+				t,
+				prepare_pending_range(
+					&shader,
+					&mesh,
+					0,
+					64,
+					48,
+					0,
+					99,
+					0,
+					&pending,
+					&clipped,
+					&scratch,
+					&local,
+					double_sided,
+				),
+			)
+			pending_stats: shade.Stats
+			shade.diagnostics_merge(&local, &pending_stats)
+			testing.expect_value(t, pending_stats, plain_stats)
+			testing.expect_value(t, len(pending), len(plain))
+
+			unclipped := 0
+			for &tri, i in pending {
+				setup: raster.Screen_Triangle
+				vertices: [3]raster.Clip_Vertex
+				if tri.list < 0 {
+					unclipped += 1
+					setup, _ = raster.make_screen_triangle_fixed(tri.corners, tri.inverse_w, tri.z)
+					shade.fetch_vertices(&vertices, &shader, &mesh, &tri)
+				} else {
+					setup, vertices = clipped[tri.source].setup, clipped[tri.source].vertices
+				}
+				testing.expectf(t, setup == plain[i].setup, "setup %d", i)
+				testing.expectf(t, vertices == plain[i].vertices, "vertices %d", i)
+				testing.expectf(t, tri.bounds == shade.setup_bounds(&setup), "bounds %d", i)
+			}
+			if topology == .Triangles {
+				testing.expect(t, unclipped > 0 && unclipped < len(pending), "both kinds")
+			}
+		}
+	}
+}

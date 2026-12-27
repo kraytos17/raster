@@ -1108,3 +1108,39 @@ with a colour channel off by more than 4 of 255.
   they show, would save 14%. Most of its frame is geometry, and its paint sparkles.
 - **A sixteenth of the pixels is probed first,** so a detailed tile falls back to
   full shading early. Without that, DamagedHelmet lost 2% even at 20 percent.
+
+## Hidden triangles cost less
+
+Of the 213,000 triangles of CarConcept, 111,000 reach the tiles, which look at
+185,000 pairs of triangle and tile; only 19,000 of those show a pixel in the end.
+
+User-mode CPU cycles a frame, `bench frame` at 1920x1080, soft shadows and
+anti-aliasing on, load time subtracted. All 55 sample models render the same
+pixels as before.
+
+| Model | Before, millions | After, millions | Change |
+|---|---|---|---|
+| CarConcept | 837 | 670 | -20% |
+| ABeautifulGame | 886 | 736 | -17% |
+| CommercialRefrigerator | 912 | 858 | -6% |
+| BrainStem | 282 | 268 | -5% |
+| ChronographWatch | 633 | 611 | -3% |
+| ToyCar | 1971 | 1915 | -3% |
+| SheenWoodLeatherSofa | 1138 | 1139 | 0% |
+| AlphaBlendModeTest | 686 | 696 | +2% |
+| Duck | 93 | 94 | +2% |
+
+- **Attributes are fetched last,** once a tile is done and only for triangles that
+  show in it. Three vertices with 24 attributes each used to be shaded and copied
+  for every triangle. This saved 10% on the car and 15% on the chess set.
+- **A tile keeps the depth of its farthest pixel** and skips triangles behind it:
+  62% of the pairs of the car. It is looked up again every 16 triangles, which is
+  safe as pixels only get nearer. Hierarchical Z follows every write instead, and
+  that cost more than it saved.
+- **Triangles wait as 76 bytes,** corners, depths and a box, not 488. Their edges
+  are set up when a tile draws them. Projection reuses the eight lanes of the early
+  discard.
+
+Sorting the triangles of a tile front to back would raise the share skipped to 72%
+on the car and from 12% to 40% on ToyCar, but where depths tie another surface
+could win.

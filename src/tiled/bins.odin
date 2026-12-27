@@ -2,6 +2,7 @@ package tiled
 
 import "core:slice"
 import executors "src:executor"
+import "src:shade"
 
 RASTER_TILE_SIZE :: 16
 
@@ -137,17 +138,10 @@ bin_count_worker :: proc(ctx: ^Bin_Work_Ctx($T), worker: int) {
 	stride := tile_bin_count(bins) + 1
 	local := bins.worker_cursors[worker * stride:][:stride]
 	slice.fill(local, 0)
-	for triangle in c.worker_triangles[worker] {
-		first_column, column_end := clamped_tile_range(
-			triangle.setup.min_x,
-			triangle.setup.max_x,
-			c.width,
-		)
-		first_row, row_end := clamped_tile_range(
-			triangle.setup.min_y,
-			triangle.setup.max_y,
-			c.height,
-		)
+	for &triangle in c.worker_triangles[worker] {
+		bounds := shade.triangle_bounds(&triangle)
+		first_column, column_end := clamped_tile_range(bounds.min_x, bounds.max_x, c.width)
+		first_row, row_end := clamped_tile_range(bounds.min_y, bounds.max_y, c.height)
 		for row in first_row ..< row_end {
 			for column in first_column ..< column_end {
 				local[row * bins.columns + column + 1] += 1
@@ -162,18 +156,10 @@ bin_fill_worker :: proc(ctx: ^Bin_Work_Ctx($T), worker: int) {
 	bins := c.bins
 	stride := tile_bin_count(bins) + 1
 	cursors := bins.worker_cursors[worker * stride:][:stride]
-	chunk := c.worker_triangles[worker]
-	for index in 0 ..< len(chunk) {
-		first_column, column_end := clamped_tile_range(
-			chunk[index].setup.min_x,
-			chunk[index].setup.max_x,
-			c.width,
-		)
-		first_row, row_end := clamped_tile_range(
-			chunk[index].setup.min_y,
-			chunk[index].setup.max_y,
-			c.height,
-		)
+	for &triangle, index in c.worker_triangles[worker] {
+		bounds := shade.triangle_bounds(&triangle)
+		first_column, column_end := clamped_tile_range(bounds.min_x, bounds.max_x, c.width)
+		first_row, row_end := clamped_tile_range(bounds.min_y, bounds.max_y, c.height)
 		for row in first_row ..< row_end {
 			for column in first_column ..< column_end {
 				tile := row * bins.columns + column

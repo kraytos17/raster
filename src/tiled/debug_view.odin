@@ -85,20 +85,27 @@ debug_tile_worker :: proc(ctx: ^Debug_Ctx, tile: int) {
 	}
 
 	region := tile_region(bins.columns, tile, ctx.fb.width, ctx.fb.height)
-	prepared := ctx.state.thread_prepared
+	prepared := ctx.state.thread_pending
 	buffer := &deferred_buffer
+	source := triangle_source(ctx.state)
 	for packed in bin {
 		tri := binned_triangle(prepared, packed)
 		if deferred_buffer_full(buffer, tri.draw) {
-			shade_debug_tile(ctx, region, buffer)
+			shade_debug_tile(ctx, &source, region, buffer)
 		}
-		rasterize_prepared_deferred(ctx.fb, tri, region, nil, buffer)
+		rasterize_prepared_deferred(ctx.fb, &source, tri, region, nil, buffer)
 	}
-	shade_debug_tile(ctx, region, buffer)
+	shade_debug_tile(ctx, &source, region, buffer)
 }
 
 @(private = "file")
-shade_debug_tile :: proc(ctx: ^Debug_Ctx, region: raster.Raster_Region, buffer: ^Deferred_Buffer) {
+shade_debug_tile :: proc(
+	ctx: ^Debug_Ctx,
+	source: ^Triangle_Source,
+	region: raster.Raster_Region,
+	buffer: ^Deferred_Buffer,
+) {
+	fetch_visible(source, buffer)
 	for won, index in buffer.won {
 		if won == {} {
 			continue

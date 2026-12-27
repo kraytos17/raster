@@ -42,6 +42,12 @@ test_coarse_shading_keeps_detail_and_follows_gradients :: proc(t: ^testing.T) {
 		}
 	}
 
+	pending := pending_triangles(triangles[:])
+	defer delete(pending)
+	source := Triangle_Source {
+		shaders = shaders[:],
+		clipped = {triangles},
+	}
 	region := raster.Raster_Region{0, 0, SIZE, SIZE}
 	full, full_err := framebuffer.init_ex(SIZE, SIZE, true)
 	testing.expect_value(t, full_err, framebuffer.Error.None)
@@ -54,17 +60,10 @@ test_coarse_shading_keeps_detail_and_follows_gradients :: proc(t: ^testing.T) {
 			slice.fill(fb.depth, 0)
 			slice.fill(fb.hdr, 0)
 			buffer := &deferred_buffer
-			for &tri in triangles {
-				rasterize_prepared_deferred(fb, &tri, region, nil, buffer)
+			for &tri in pending {
+				rasterize_prepared_deferred(fb, &source, &tri, region, nil, buffer)
 			}
-			shade_deferred_tile(
-				fb,
-				shaders[:],
-				region,
-				buffer,
-				shading,
-				0.1 if fb == &coarse else 0,
-			)
+			shade_deferred_tile(fb, &source, region, buffer, shading, 0.1 if fb == &coarse else 0)
 		}
 
 		changed := 0
