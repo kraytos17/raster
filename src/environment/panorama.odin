@@ -4,13 +4,11 @@ package environment
 // its middle column looks along -Z, its right half turns toward +X and its top
 // row is straight up.
 
-import "base:runtime"
 import "core:math"
 import "src:asset"
 import "src:vmath"
 
 // Sides of the octahedral maps made from a panorama.
-@(private = "file")
 SOURCE_SIZE :: 256
 
 @(private = "file")
@@ -152,11 +150,11 @@ from_panorama :: proc(
 }
 
 // What lights a surface from all around: `diffuse` spread over a hemisphere, and
-// `reflected` over the lobes of rising roughness.
-@(private = "file")
+// `reflected` over the lobes of rising roughness. Both are octahedral, SOURCE_SIZE
+// texels a side.
 light_maps :: proc(
 	diffuse, reflected: Float_Image,
-	allocator: runtime.Allocator,
+	allocator := context.allocator,
 ) -> (
 	irradiance_map, specular_map: Map,
 	err: asset.Error,

@@ -5,7 +5,9 @@ package window
 
 import "core:c"
 import "core:fmt"
+import "core:strings"
 import "core:unicode/utf8"
+import "src:catalogue"
 import "vendor:sdl3"
 
 @(private = "file")
@@ -48,6 +50,10 @@ FADE_NS :: 450_000_000
 // Longer model names are cut, so that the two top cards cannot meet.
 @(private = "file")
 NAME_RUNES :: 28
+
+// The least window width, at a scale of 1, that has room for a note on the model.
+@(private = "file")
+NOTE_WIDTH :: 900
 
 @(private = "file")
 TEXT :: Color{236, 238, 244, 255}
@@ -239,7 +245,18 @@ draw_model_card :: proc(hud: ^Hud, d: ^State) {
 		append(&lines, Line{text, .Body, DIM})
 	}
 
-	counter := fmt.tprintf("%d / %d · RASTER software renderer", d.index + 1, len(d.models))
+	counter := fmt.tprintf("%d / %d", d.index + 1, len(d.models))
+	entry, listed := catalogue.find(&d.catalogue, model_name(d.models[d.index]))
+	if listed {
+		// Longer than a name, so only where the two top cards cannot meet.
+		if hud.width >= NOTE_WIDTH * hud.scale {
+			note, _ := strings.remove_all(entry.note, "`", context.temp_allocator)
+			append(&lines, Line{note, .Small, TEXT})
+		}
+
+		counter = fmt.tprintf("%s · %s", counter, d.catalogue.sections[entry.section].title)
+	}
+
 	append(&lines, Line{counter, .Small, DIM})
 	panel(hud, MARGIN * hud.scale, MARGIN * hud.scale, lines[:])
 }

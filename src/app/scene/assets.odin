@@ -1,6 +1,7 @@
 package scene
 
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "src:app/cli"
 import "src:asset"
@@ -39,6 +40,11 @@ resolve_variant :: proc(arg: string, names: []string) -> (index: int, result: Va
 	return -1, .Unknown_Name
 }
 
+// Softboxes in a dark room, which light a glTF scene unless something else is asked
+// for.
+@(private = "file")
+STUDIO_PATH :: "assets/textures/studio.ibl"
+
 // Everything the app loads before drawing, for either scene kind.
 Assets :: struct {
 	mesh:            meshes.Mesh,
@@ -51,6 +57,7 @@ Assets :: struct {
 	white:           texture.Texture,
 	environment:     environments.Ibl,
 	has_environment: bool,
+	sky:             environments.Ibl, // the light of an open sky, with has_environment
 	error:           asset.Error, // why a glTF scene failed to load
 }
 
@@ -69,16 +76,18 @@ load :: proc(
 	loaded.variant_index = -1
 	if options.gltf_path != "" {
 		load_gltf_scene(options, loaded, renderer, camera) or_return
-		environment, environment_err := environments.load(render.ENVIRONMENT_PATH)
+		environment, environment_err := environments.load(STUDIO_PATH)
+		sky: environments.Ibl
 		if environment_err == .None {
-			loaded.environment, loaded.has_environment = environment, true
-		} else {
-			fmt.eprintfln(
-				"raster-odin: environment lighting off, could not load %s: %v",
-				render.ENVIRONMENT_PATH,
-				environment_err,
-			)
+			sky, environment_err = environments.load(render.ENVIRONMENT_PATH)
 		}
+		if environment_err != .None {
+			environments.destroy_ibl(&environment)
+			fmt.eprintln("raster-odin: environment lighting off:", environment_err)
+			return true
+		}
+
+		loaded.environment, loaded.sky, loaded.has_environment = environment, sky, true
 		return true
 	}
 
@@ -116,9 +125,8 @@ destroy :: proc(loaded: ^Assets) {
 	meshes.destroy(&loaded.mesh)
 	texture.destroy(&loaded.tex)
 	texture.destroy(&loaded.white)
-	if loaded.has_environment {
-		environments.destroy_ibl(&loaded.environment)
-	}
+	environments.destroy_ibl(&loaded.environment)
+	environments.destroy_ibl(&loaded.sky)
 	for name in loaded.variant_names {
 		delete(name)
 	}
@@ -132,6 +140,14 @@ TEST_SHAPE :: "builtin:sphere"
 
 @(private = "file")
 test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
+	data, read_err := os.read_entire_file("assets/textures/checker.png", context.allocator)
+	if read_err != nil {
+		return nil, .FileNotFound
+	}
+
+	defer delete(data)
+	pixels, width, height := gltf.decode_image(data) or_return
+	defer delete(pixels)
 	mesh := meshes.load_obj("assets/models/clipping_sphere.obj") or_return
 	// The file runs its texture coordinates from the bottom and leftward as seen
 	// from outside; pictures read from the top and rightward.
@@ -140,20 +156,7 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 	}
 
 	meshes.compute_tangent_frames(&mesh)
-	image, image_err := targa.load("assets/textures/checker.tga")
-	if image_err != .None {
-		meshes.destroy(&mesh)
-		return nil, image_err
-	}
-
-	defer delete(image.pixels)
-	checker, texture_err := texture.init(
-		image.width,
-		image.height,
-		image.pixels,
-		.Tiled_4x4,
-		.Srgb,
-	)
+	checker, texture_err := texture.init(width, height, pixels, .Tiled_4x4, .Srgb)
 	if texture_err != .None {
 		meshes.destroy(&mesh)
 		return nil, .AllocationFailed

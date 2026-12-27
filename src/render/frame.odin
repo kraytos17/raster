@@ -76,7 +76,8 @@ bind_submesh_textures :: proc(
 	}
 }
 
-// Environment that lights glTF scenes, relative to the repository root.
+// Environment of an open sky, relative to the repository root. It lights the tests and
+// benchmarks too.
 ENVIRONMENT_PATH :: "assets/textures/pbr_env.ibl"
 
 // Caller-owned state of one glTF frame.

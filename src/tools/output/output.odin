@@ -48,6 +48,28 @@ write_tga :: proc(path: string, size: int, bgra: [][4]u8) -> bool {
 	return write_file(path, data[:])
 }
 
+// Writes linear R,G,B as a Radiance .hdr picture of flat RGBE pixels, top row first.
+write_hdr :: proc(path: string, width, height: int, pixels: [][3]f32) -> bool {
+	data := make([dynamic]byte, context.temp_allocator)
+	append(&data, "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n")
+	append(&data, fmt.tprintf("-Y %d +X %d\n", height, width))
+	for pixel in pixels {
+		brightest := max(pixel.r, pixel.g, pixel.b)
+		if brightest < 1e-32 {
+			append(&data, 0, 0, 0, 0)
+			continue
+		}
+
+		fraction, exponent := math.frexp(brightest)
+		scale := fraction * 256 / brightest
+		for value in pixel {
+			append(&data, u8(min(value * scale + 0.5, 255)))
+		}
+		append(&data, u8(exponent + 128))
+	}
+	return write_file(path, data[:])
+}
+
 // Rounds a [0, 1] value to a byte, half up.
 unorm_byte :: proc(value: f64) -> u8 {
 	return u8(min(255, math.floor(clamp(value, 0, 1) * 255.0 + 0.5)))

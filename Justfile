@@ -103,6 +103,10 @@ gen-assets: build-tools
 	./bin/tools normal-map
 	./bin/tools props
 
+# Rewrite the model tables of docs/sample-models.md from the catalogue.
+catalogue: build-tools
+	./bin/tools catalogue
+
 # Terminal presenter pty regression (wheel/arrow storms, resize, idle, ESC quit):
 # `just terminal-check`, `just terminal-check assets/models/Duck.glb`.
 terminal-check *args: build build-tools

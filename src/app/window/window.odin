@@ -12,6 +12,7 @@ import "src:app/desktop"
 import "src:app/scene"
 import backdrops "src:backdrop"
 import cameras "src:camera"
+import "src:catalogue"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:resolution"
@@ -99,6 +100,7 @@ State :: struct {
 	tiles:           ^tiled.Renderer,
 	options:         cli.Options,
 	models:          [dynamic]string,
+	catalogue:       catalogue.Catalogue,
 	index:           int,
 	model:           ^Model, // on the heap: the renderer points into it
 	fb, samples:     framebuffer.Framebuffer,
@@ -358,11 +360,17 @@ adopt_model :: proc(d: ^State) -> bool {
 
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground
-	d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect)
+	view := catalogue.DEFAULT_VIEW
+	if entry, listed := catalogue.find(&d.catalogue, model_name(d.models[index])); listed {
+		view = entry.view
+	}
+
+	d.orbit = orbit_init(d.model.assets.submeshes[:], ground.center, ground.radius, aspect, view)
 	title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
 	sdl3.SetWindowTitle(d.window, title)
 	d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
 	d.toast_length = 0
+
 	// The new model starts at full size, and fades in once it is drawn.
 	resolution.reset(&d.scaler)
 	d.loaded_ns = 0
@@ -719,13 +727,15 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		}
 
 		delete(d.models)
+		catalogue.destroy(&d.catalogue)
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
 		framebuffer.accumulator_destroy(&d.refine)
 		free(d)
 	}
 
-	list_models(&d.models)
+	d.catalogue, _ = catalogue.load()
+	list_models(&d.models, &d.catalogue)
 	if options.gltf_path != "" {
 		found := false
 		for path, i in d.models {
@@ -838,6 +848,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		held := sdl3.GetMouseState(nil, nil) != {}
 		if !held &&
 		   !d.flying &&
+		   !d.orbit.inside &&
 		   d.settings.turntable &&
 		   d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
 			if d.turning_ns == 0 {

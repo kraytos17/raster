@@ -14,6 +14,7 @@ import "src:app/scene"
 import "src:asset"
 import "src:backdrop"
 import cameras "src:camera"
+import "src:catalogue"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
@@ -126,10 +127,10 @@ next_panorama :: proc(paths: []string, current: string) -> (path: string, found:
 }
 
 // Every binary glTF in the model directory and every folder there that holds a
-// text glTF of its own name, the helmet first, and the test shape last. Loose
-// text glTF files there are test fixtures.
+// text glTF of its own name, in the order of the catalogue, and the test shape last.
+// Loose text glTF files there are test fixtures.
 @(private)
-list_models :: proc(models: ^[dynamic]string) {
+list_models :: proc(models: ^[dynamic]string, list: ^catalogue.Catalogue) {
 	infos, err := os.read_all_directory_by_path(MODEL_DIR, context.temp_allocator)
 	if err != nil {
 		return
@@ -147,18 +148,13 @@ list_models :: proc(models: ^[dynamic]string) {
 		}
 	}
 
+	context.user_ptr = list
 	slice.sort_by(models[:], proc(a, b: string) -> bool {
-		return model_name(a) < model_name(b)
+		listing := (^catalogue.Catalogue)(context.user_ptr)
+		first, second := model_name(a), model_name(b)
+		ranks := [2]int{catalogue.rank(listing, first), catalogue.rank(listing, second)}
+		return ranks[0] < ranks[1] if ranks[0] != ranks[1] else first < second
 	})
-	for path, i in models {
-		if strings.has_suffix(path, "/DamagedHelmet.glb") {
-			for k := i; k > 0; k -= 1 {
-				models[k] = models[k - 1]
-			}
-			models[0] = path
-			break
-		}
-	}
 	append(models, strings.clone(scene.TEST_SHAPE))
 }
 
@@ -357,7 +353,11 @@ draw_scene :: proc(
 		contrast /= d.scaler.fixed
 	}
 
-	environment := &model.assets.environment if model.assets.has_environment else nil
+	environment: ^environments.Ibl
+	if model.assets.has_environment {
+		outdoors := settings.backdrop == .Sky
+		environment = &model.assets.sky if outdoors else &model.assets.environment
+	}
 	if d.has_sky {
 		environment = &d.sky.environment
 	}

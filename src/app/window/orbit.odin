@@ -5,6 +5,7 @@ package window
 
 import "core:math"
 import "src:camera"
+import "src:catalogue"
 import "src:gltf"
 import "src:vmath"
 
@@ -45,6 +46,7 @@ Orbit :: struct {
 	home:       Orbit_Pose, // what reset returns to
 	radius:     f32, // of the scene, sets the zoom limits and clip planes
 	inverted:   bool, // the view was upside down when the drag began
+	inside:     bool, // it starts within the model, where a turntable hits walls
 }
 
 // How far from `center` a camera looking down at `pitch` has to be for every
@@ -74,18 +76,28 @@ fit_distance :: proc(
 	return distance
 }
 
-// Frames the model, centred on `center` within `radius`, from slightly above
-// and aside.
+// Frames the model, centred on `center` within `radius`, as `view` has it.
 @(private)
-orbit_init :: proc(submeshes: []gltf.Submesh, center: vmath.Vec3, radius, aspect: f32) -> Orbit {
-	PITCH :: -0.22
+orbit_init :: proc(
+	submeshes: []gltf.Submesh,
+	center: vmath.Vec3,
+	radius, aspect: f32,
+	view := catalogue.DEFAULT_VIEW,
+) -> Orbit {
 	home := Orbit_Pose {
-		yaw      = -0.55,
-		pitch    = PITCH,
-		distance = max(fit_distance(submeshes, center, PITCH, aspect), radius * 0.45),
-		target   = center,
+		yaw    = view.yaw,
+		pitch  = view.pitch,
+		target = center + vmath.Vec3{view.at.x, view.at.y, view.at.z} * radius,
 	}
-	return {pose = home, goal = home, home = home, radius = radius}
+
+	inside := view.distance > 0
+	if inside {
+		home.distance = view.distance * radius
+	} else {
+		fitted := max(fit_distance(submeshes, center, view.pitch, aspect), radius * 0.45)
+		home.distance = fitted / view.zoom
+	}
+	return {pose = home, goal = home, home = home, radius = radius, inside = inside}
 }
 
 @(private)
@@ -112,8 +124,8 @@ orbit_drag :: proc(orbit: ^Orbit, right, down: f32) {
 orbit_zoom :: proc(orbit: ^Orbit, steps: f32) {
 	orbit.goal.distance = clamp(
 		orbit.goal.distance * math.pow(0.88, steps),
-		orbit.radius * 0.45,
-		orbit.home.distance * 4,
+		min(orbit.radius * 0.45, orbit.home.distance * 0.5),
+		max(orbit.radius * 4, orbit.home.distance * 4),
 	)
 }
 

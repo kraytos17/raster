@@ -28,65 +28,122 @@ destroy_ibl :: proc(env: ^Ibl) {
 }
 
 // Manifest: `irradiance path` (exactly once) and one or more `specular_mip path`
-// entries, finest to coarsest, each a complete halving chain of TGA images.
+// entries, finest to coarsest, a complete halving chain. The images are all TGA, or
+// all .hdr, which can hold light brighter than white.
 load_buffer :: proc(source: string, base_directory: string) -> (env: Ibl, err: asset.Error) {
-	irradiance: texture.Texture
-	have_irradiance := false
-	images: [dynamic]targa.Image
-	defer manifest.release_images(&images)
+	// The irradiance first, then the chain.
+	paths := make([dynamic]string, 1)
+	defer {
+		for path in paths {
+			delete(path)
+		}
+		delete(paths)
+	}
 
 	rest := source
 	for line, ok := manifest.next_line(&rest); ok; line, ok = manifest.next_line(&rest) {
 		separator := strings.index_any(line, " \t")
 		if separator < 0 {
-			return {}, fail_load(&irradiance, .MalformedMaterial)
+			return {}, .MalformedMaterial
 		}
 
 		key := line[:separator]
 		relative := manifest.trim_line(line[separator + 1:])
 		if len(relative) == 0 || manifest.has_material_separator(relative) {
-			return {}, fail_load(&irradiance, .MalformedMaterial)
+			return {}, .MalformedMaterial
 		}
 
-		path, path_err := manifest.resolve_texture_path(base_directory, relative)
-		if path_err != .None {
-			return {}, fail_load(&irradiance, path_err)
+		path := manifest.resolve_texture_path(base_directory, relative) or_return
+		switch {
+		case key == "irradiance" && paths[0] == "":
+			paths[0] = path
+		case key == "specular_mip":
+			append(&paths, path)
+		case:
+			delete(path)
+			return {}, .MalformedMaterial
+		}
+	}
+	if paths[0] == "" || len(paths) == 1 {
+		return {}, .MalformedMaterial
+	}
+	if strings.has_suffix(paths[0], ".hdr") {
+		return load_bright(paths[:])
+	}
+	return load_authored(paths[:])
+}
+
+@(private = "file")
+load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
+	images := make([]Float_Image, len(paths))
+	defer {
+		for image in images {
+			delete(image.texels)
+		}
+		delete(images)
+	}
+	for path, i in paths {
+		data, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {
+			return {}, .FileNotFound
 		}
 
+		defer delete(data)
+		pixels, width, height := load_hdr(data) or_return
+		defer delete(pixels)
+
+		// From the second level on, half of the one before; the last is 1x1.
+		size := images[i - 1].width / 2 if i > 1 else width
+		if width != height || width != size || i > 0 && (width == 1) != (i == len(paths) - 1) {
+			return {}, .MalformedMaterial
+		}
+
+		texels, alloc_err := make([][4]f32, len(pixels))
+		if alloc_err != nil {
+			return {}, .AllocationFailed
+		}
+		for pixel, k in pixels {
+			texels[k].rgb = pixel
+		}
+		images[i] = {width, height, texels}
+	}
+
+	env.irradiance = init_floats(images[:1]) or_return
+	env.specular, err = init_floats(images[1:])
+	if err != .None {
+		destroy_ibl(&env)
+	}
+	return env, err
+}
+
+@(private = "file")
+load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
+	irradiance: texture.Texture
+	images: [dynamic]targa.Image
+	defer manifest.release_images(&images)
+	for path, i in paths {
 		image, image_err := targa.load(path)
-		delete(path)
 		if image_err != .None {
 			return {}, fail_load(&irradiance, image_err)
 		}
-		switch key {
-		case "irradiance":
-			if have_irradiance {
-				delete(image.pixels)
-				return {}, fail_load(&irradiance, .MalformedMaterial)
-			}
-			tex, tex_err := texture.init(
-				image.width,
-				image.height,
-				image.pixels,
-				.Tiled_4x4,
-				.Encoded_Bytes,
-			)
-			delete(image.pixels)
-			if tex_err != .None {
-				return {}, fail_load(&irradiance, manifest.map_authored_error(tex_err))
-			}
-
-			irradiance = tex
-			have_irradiance = true
-		case "specular_mip":
+		if i > 0 {
 			append(&images, image)
-		case:
-			delete(image.pixels)
-			return {}, fail_load(&irradiance, .MalformedMaterial)
+			continue
 		}
-	}
-	if !have_irradiance || len(images) == 0 {
-		return {}, fail_load(&irradiance, .MalformedMaterial)
+
+		tex, tex_err := texture.init(
+			image.width,
+			image.height,
+			image.pixels,
+			.Tiled_4x4,
+			.Encoded_Bytes,
+		)
+
+		delete(image.pixels)
+		if tex_err != .None {
+			return {}, manifest.map_authored_error(tex_err)
+		}
+		irradiance = tex
 	}
 
 	authored := make([]texture.Authored_Image, len(images))

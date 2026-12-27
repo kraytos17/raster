@@ -1,0 +1,10 @@
+# Softboxes in a dark room, prefiltered.
+irradiance studio_irradiance.hdr
+specular_mip studio_specular_0.hdr
+specular_mip studio_specular_1.hdr
+specular_mip studio_specular_2.hdr
+specular_mip studio_specular_3.hdr
+specular_mip studio_specular_4.hdr
+specular_mip studio_specular_5.hdr
+specular_mip studio_specular_6.hdr
+specular_mip studio_specular_7.hdr

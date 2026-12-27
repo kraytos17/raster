@@ -138,7 +138,7 @@ twice as wide as it is high) lights the model, which then stands in it; `-` and
 removes what was dropped. `N` steps through the panoramas in
 `assets/panoramas`, then returns to the studio lighting.
 
-The overlay shows the model and its triangle and mesh counts, the active view
+The overlay shows the model, what to look at in it, its triangle and mesh counts, the active view
 and render size, and a frame-rate graph with marks at 60 and 30 frames per
 second. It scales with the desktop's display scale. The window renders at the
 display's real pixel density.
@@ -170,7 +170,7 @@ those letters only move.
 | `5` | Roughness (green) and metalness (blue) |
 | `6` | Wireframe |
 | `7` | Depth |
-| `B` | Backdrop: studio, sky, night |
+| `B` | Backdrop: studio, sky (with light to match), night |
 | `G` | Floor on / off. Off, a panorama is shown as if far away, without shadows |
 | `[ ]` | Turn the sun, and a panorama with it; hold to keep turning |
 | `,` / `.` | Lower / raise the sun, in a panorama's sky too |
@@ -402,6 +402,9 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
 - **Image-based lighting.** An octahedral environment map with a
   cosine-convolved irradiance map and a GGX-prefiltered mip chain, combined with
   a split-sum approximation of the BRDF integral.
+- **Studio.** Without a panorama, models are lit by softboxes in a dark room: a key
+  light in front, a weaker fill, two narrow lights from behind that draw the edges
+  of a model, and one overhead. The maps are HDR, so the boxes show as highlights.
 
 ### Shadows
 
@@ -654,6 +657,7 @@ scripts/             native wrapper build, asset manifests and download, git hoo
 | `just fetch-models` | Download the core sample models |
 | `just fetch-showcase` | Download the showcase models and panoramas too |
 | `just gen-assets` | Regenerate committed textures and props |
+| `just catalogue` | Rewrite the tables of `docs/sample-models.md` from the catalogue |
 | `just hooks-install` | Enable the pre-commit hook |
 | `just clean` | Remove `bin/` |
 
@@ -748,7 +752,9 @@ things faster must leave the checksums identical; the expected values are in
 
 | Asset | Purpose |
 |---|---|
-| `assets/textures/pbr_env*` | Lighting environment: source map, irradiance, seven prefiltered levels and the `.ibl` manifest |
+| `assets/textures/studio*` | Default lighting: irradiance and eight prefiltered levels in HDR, and the `.ibl` manifest |
+| `assets/textures/pbr_env*` | Light of an open sky, also used by tests and benchmarks |
+| `assets/models/catalogue.txt` | Order, sections, first views and notes of the sample models |
 | `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the bundled PBR material |
 | `assets/materials/pbr_demo.rmat` | A text material description |
 | `assets/models/*.obj`, `triangle.gltf` | Small test geometry |
@@ -761,6 +767,7 @@ things faster must leave the checksums identical; the expected values are in
 
 ```text
 tools env-map [DIR]                     generate the environment maps
+tools catalogue                         rewrite the model tables of the documentation
 tools normal-map [DIR]                  generate the demo normal map
 tools props [DIR]                       generate the prop models
 tools ansi-to-png IN OUT [SCALE]        draw captured terminal output

@@ -6,17 +6,20 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "src:catalogue"
 import "src:tools/decode"
 import "src:tools/envmap"
 import "src:tools/normalmap"
+import "src:tools/output"
 import "src:tools/props"
 import "src:tools/termcheck"
 
 USAGE :: `usage: tools COMMAND [ARGS]
 
-  env-map [DIR]                    PBR environment maps (default assets/textures)
+  env-map [DIR]                    sky and studio lighting (default assets/textures)
   normal-map [DIR]                 PBR demo normal map (default assets/textures)
   props [DIR]                      prop OBJ models (default assets/models)
+  catalogue                        model tables of docs/sample-models.md
   ansi-to-png INPUT OUTPUT [SCALE] draw captured terminal output (default scale 4)
   terminal-check [MODEL]           pty regression check of ./bin/raster --terminal`
 
@@ -24,6 +27,29 @@ main :: proc() {
 	if !run(os.args[1:]) {
 		os.exit(1)
 	}
+}
+
+@(private = "file")
+write_catalogue :: proc(path: string) -> bool {
+	list, ok := catalogue.load()
+	if !ok {
+		fmt.eprintln("tools: could not read", catalogue.PATH)
+		return false
+	}
+
+	defer catalogue.destroy(&list)
+	document, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil {
+		fmt.eprintfln("tools: could not read %s: %v", path, os.error_string(err))
+		return false
+	}
+
+	updated, marked := catalogue.update_document(&list, string(document), context.temp_allocator)
+	if !marked {
+		fmt.eprintfln("tools: %s has no marks for the tables", path)
+		return false
+	}
+	return output.write_file(path, transmute([]byte)updated)
 }
 
 @(private = "file")
@@ -46,6 +72,10 @@ run :: proc(args: []string) -> bool {
 	case "props":
 		if len(rest) <= 1 {
 			return props.generate(rest[0] if len(rest) == 1 else "assets/models")
+		}
+	case "catalogue":
+		if len(rest) == 0 {
+			return write_catalogue("docs/sample-models.md")
 		}
 	case "ansi-to-png":
 		if len(rest) == 2 {

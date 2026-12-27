@@ -12,7 +12,7 @@ import "core:strings"
 import environments "src:environment"
 import "src:tools/output"
 
-@(private = "file")
+@(private)
 Vec3d :: [3]f64
 
 @(private = "file")
@@ -36,10 +36,9 @@ HORIZON :: Vec3d{0.50, 0.55, 0.60}
 @(private = "file")
 GROUND :: Vec3d{0.07, 0.07, 0.09}
 
-
 generate :: proc(dir: string) -> bool {
 	output.make_output_dir(dir) or_return
-	write_env_level(output.output_path(dir, "pbr_env.tga"), ENV_SIZE, -1) or_return
+	write_studio(dir) or_return
 	irradiance := output.output_path(dir, "pbr_env_irradiance.tga")
 	write_env_level(irradiance, IRRADIANCE_SIZE, -1, diffuse = true) or_return
 

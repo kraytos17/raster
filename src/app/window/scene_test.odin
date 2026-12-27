@@ -6,6 +6,7 @@ import "core:strings"
 import "core:testing"
 import "src:app/scene"
 import "src:asset"
+import "src:catalogue"
 import environments "src:environment"
 import "src:gltf"
 import "src:tiled"
@@ -37,7 +38,8 @@ test_model_list_ends_with_the_test_shape :: proc(t: ^testing.T) {
 		}
 		delete(models)
 	}
-	list_models(&models)
+	listing: catalogue.Catalogue
+	list_models(&models, &listing)
 	testing.expect(t, len(models) > 0, "never empty")
 	testing.expect_value(t, models[len(models) - 1], scene.TEST_SHAPE)
 	for path in models[:len(models) - 1] {

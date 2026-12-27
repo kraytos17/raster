@@ -32,21 +32,31 @@ the checksums are of that diffuse frame, not of the window's image.
 | Lantern | `Lantern.glb` | 9,872,848 | `2d7ea69e1f4b` | 4,145 | 5,394 | `3ca87b9806d993ec` | ✓ presented | Lantern with emissive glass, which glows. Good HDR range check. |
 | Avocado | `Avocado.glb` | 8,328,156 | `85ae91e60ed5` | 406 | 682 | `e10c089a09e7621b` | ✓ presented | Low-poly avocado; factors default (metallic/roughness 1.0 printed by bench). Framing regression case: whole fruit must sit inside the frame with margin (previously cropped). |
 | BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | 34,159 | 61,666 | `57d7fcb9dd239b5e` | ✓ presented (59 submeshes) | 59 primitives × 59 plain-factor materials, no textures. Skinned and animated; per-part colors distinct, parts shadow each other (one shadow map over all submeshes). |
-| VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | ✓ presented | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color (checksum differs from pre-COLOR_0 baseline `dbc246227936ca32`). Alpha parsed and stored but unused (no blending). |
+| VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | ✓ presented | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color (checksum differs from pre-COLOR_0 baseline `dbc246227936ca32`). |
 
-| Model | Licence |
-|---|---|
-| DamagedHelmet | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |
-| BoomBox | CC0, Microsoft |
-| Duck | SCEA, Sony |
-| Lantern | CC0, sbtron; CC0, Frank Galligan |
-| Avocado | CC0, Microsoft |
-| BrainStem | LicenseRef-Poser-EULA, Keith Hunter |
-| VertexColorTest | CC BY 4.0, Ed Mackey |
+## Catalogue
 
-## Showcase
+The window shows the models in this order, your own files before the test charts,
+and starts each from a view that suits it. Order, views and these tables come from
+`assets/models/catalogue.txt`; after editing it, run `just catalogue`. All but the
+core models are from the
+[Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), at a
+pinned commit.
 
-From the [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), at a pinned commit.
+<!-- Made from assets/models/catalogue.txt by `just catalogue`. -->
+
+### Core models
+
+`just run` downloads these.
+
+| Model | What to look at | Triangles | Licence |
+|---|---|---|---|
+| DamagedHelmet | Battle-worn helmet: dark metal, glass, emissive screens | 15,452 | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |
+| BoomBox | Glossy plastic and a glowing button | 6,036 | CC0, Microsoft |
+| Duck | The classic; smallest and quickest to load | 4,212 | SCEA, Sony |
+| Lantern | Wood, iron and glowing glass | 5,394 | CC0, sbtron; CC0, Frank Galligan |
+| Avocado | Low polygons, high detail textures | 682 | CC0, Microsoft |
+| BrainStem | Animated robot of 59 parts, without textures | 61,666 | LicenseRef-Poser-EULA, Keith Hunter |
 
 ### Scenes and heavy geometry
 
@@ -54,8 +64,8 @@ Fly into these with `C`.
 
 | Model | What to look at | Triangles | Licence |
 |---|---|---|---|
-| Sponza | Atrium interior, 25 materials; the camera belongs inside | 262,267 | LicenseRef-CRYENGINE-Agreement, Crytek |
-| ABeautifulGame | Chess set, the heaviest model here: expect a few frames a second at full size | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey |
+| Sponza | Atrium interior, 25 materials; zoom out for the outside | 262,267 | LicenseRef-CRYENGINE-Agreement, Crytek |
+| ABeautifulGame | Chess set, the heaviest model here | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey |
 | CarConcept | Concept car: paint, glass, interior | 213,347 | CC BY 4.0, Eric Chadwick |
 | CommercialRefrigerator | Glass door over rows of bottles | 208,679 | CC BY 4.0, Eric Chadwick; CC BY 4.0, Sean Thomas |
 | FlightHelmet | Leather, rubber, glass and metal on a stand | 94,722 | CC0, Gary Hsu |
@@ -138,6 +148,9 @@ Each shows one feature as a grid that should read correctly.
 | TextureTransformMultiTest | UV offset, rotation and scale | 3,956 | CC BY 4.0, Ed Mackey |
 | AlphaBlendModeTest | Opaque, mask and blend | 61 | CC BY 4.0, Ed Mackey |
 | UnlitTest | Unlit materials | 88 | CC BY 4.0, Ed Mackey |
+| VertexColorTest | Colours per vertex | 36 | CC BY 4.0, Ed Mackey |
+
+<!-- End of the catalogue. -->
 
 Some models also carry trademarks (Khronos, Cesium, DGG, UX3D logos) that their
 licences do not cover.
@@ -145,7 +158,7 @@ licences do not cover.
 ## Panoramas
 
 4K HDR panoramas from [Poly Haven](https://polyhaven.com), all CC0. Each lights
-the model and becomes the backdrop; `-` and `=` set the exposure.
+the model, which stands in it; `-` and `=` set the exposure.
 
 | Panorama | Light |
 |---|---|

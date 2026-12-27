@@ -1,0 +1,89 @@
+# Sample models, in the order the window shows them.
+#
+# [Section], > text for the documentation, then a line for each model:
+#   name | triangles | licence | view | what to look at
+#
+# A view changes how the model is first seen, all of it optional:
+#   yaw=, pitch=   degrees; yaw 0 looks at the front, negative pitch looks down
+#   zoom=          times closer than what shows all of it
+#   at=x,y,z       looked at, from the middle, in radii of the model
+#   distance=      from there, in radii, in place of zoom: for views from inside
+#
+# Models that are not listed come before the last section. The tables in
+# docs/sample-models.md are made from this file by `just catalogue`.
+
+[Core models]
+> `just run` downloads these.
+DamagedHelmet | 15,452 | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |  | Battle-worn helmet: dark metal, glass, emissive screens
+BoomBox | 6,036 | CC0, Microsoft |  | Glossy plastic and a glowing button
+Duck | 4,212 | SCEA, Sony |  | The classic; smallest and quickest to load
+Lantern | 5,394 | CC0, sbtron; CC0, Frank Galligan |  | Wood, iron and glowing glass
+Avocado | 682 | CC0, Microsoft |  | Low polygons, high detail textures
+BrainStem | 61,666 | LicenseRef-Poser-EULA, Keith Hunter |  | Animated robot of 59 parts, without textures
+
+[Scenes and heavy geometry]
+> Fly into these with `C`.
+Sponza | 262,267 | LicenseRef-CRYENGINE-Agreement, Crytek | distance=0.42 yaw=90 pitch=2 at=0,-0.12,0 | Atrium interior, 25 materials; zoom out for the outside
+ABeautifulGame | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey | pitch=-26 zoom=1.2 | Chess set, the heaviest model here
+CarConcept | 213,347 | CC BY 4.0, Eric Chadwick |  | Concept car: paint, glass, interior
+CommercialRefrigerator | 208,679 | CC BY 4.0, Eric Chadwick; CC BY 4.0, Sean Thomas | yaw=-22 | Glass door over rows of bottles
+FlightHelmet | 94,722 | CC0, Gary Hsu |  | Leather, rubber, glass and metal on a stand
+ChronographWatch | 100,002 | CC BY 4.0, Eric Chadwick |  | Fine dial and strap detail
+AntiqueCamera | 20,066 | CC0, Maximillan Kamps |  | Camera on a tripod
+SciFiHelmet | 23,358 | CC0, Michael Pavlovic; CC0, Norbert Nopper | yaw=-28 | Dense normal and occlusion maps
+TrafficCone | 17,224 | CC BY 4.0, hinndia; CC0, Rob Tuytel | pitch=-18 zoom=1.3 | Two cones on asphalt
+ToyCar | 108,936 | CC0, Guido Odendahl; CC0, Eric Chadwick | pitch=-20 zoom=1.25 | Clearcoat, sheen cloth and glass together
+
+[Cloth and sheen]
+GlamVelvetSofa | 4,196 | CC BY 4.0, Eric Chadwick |  | Velvet; `V` switches fabric colours
+SheenWoodLeatherSofa | 46,492 | CC BY 4.0, Eric Chadwick; CC0, Fran Calvente |  | Leather, wood and fabric cushions
+SheenChair | 39,936 | CC0, Eric Chadwick |  | Fabric chair with variants
+ChairDamaskPurplegold | 9,984 | CC BY 4.0, Eric Chadwick |  | Patterned damask
+SpecularSilkPouf | 81,280 | CC BY 4.0, Eric Chadwick |  | Silk with a specular tint
+Corset | 18,324 | CC0, Microsoft |  | Stitched fabric and leather
+MaterialsVariantsShoe | 22,700 | CC BY 4.0, Shopify |  | `V` cycles three colourways
+
+[Coatings, iridescence and brushed metal]
+ClearcoatWicker | 3,072 | CC0, Eric Chadwick |  | Lacquer over woven wicker
+CarbonFibre | 3,968 | CC BY 4.0, Eric Chadwick |  | Anisotropic weave under clearcoat
+AnisotropyBarnLamp | 10,203 | CC BY 4.0, Eric Chadwick |  | Brushed copper lamp
+PotOfCoals | 18,223 | CC BY 4.0, Eric Chadwick | pitch=-32 | Emissive coals and a coated pot
+IridescenceAbalone | 6,036 | CC BY 4.0, Abby Crawford; CC BY 4.0, Eric Chadwick |  | Iridescent shell
+IridescentDishWithOlives | 24,448 | CC BY 4.0, Eric Chadwick | pitch=-24 zoom=1.15 | Iridescent glass dish
+IridescenceLamp | 18,866 | CC BY 4.0, Eric Chadwick |  | Lamp with an iridescent glass base
+
+[Glass and transmission]
+> Refraction and absorption follow each material's thickness.
+DragonAttenuation | 134,995 | CC0, Adobe; Stanford scan terms, Morgan McGuire's Computer Graphics Archive; Stanford scan terms, Stanford University Computer Graphics Laboratory | yaw=-18 pitch=-10 zoom=2.4 at=-0.05,-0.02,-0.33 | Amber dragon: absorption by thickness over a checked cloth; `V` switches to a surface tint
+MosquitoInAmber | 14,349 | CC BY 4.0, Loic Norgeot; CC BY 4.0, Sketchfab |  | Cloudy amber with an insect inside
+GlassVaseFlowers | 14,036 | CC0, Eric Chadwick; CC0, Rico Cilliers |  | Flowers seen through glass vases
+GlassHurricaneCandleHolder | 4,126 | CC BY 4.0, Eric Chadwick |  | Glass holder with a printed label
+GlassBrokenWindow | 987 | CC BY 4.0, Eric Chadwick | yaw=-20 | Shattered pane
+LightsPunctualLamp | 6,000 | CC BY 4.0, DGG |  | Lamp lit by its own lights
+SunglassesKhronos | 13,396 | CC BY 4.0, Eric Chadwick | yaw=-25 zoom=1.15 | Tinted lenses
+WaterBottle | 4,510 | CC0, Microsoft |  | Metal and plastic bottle
+
+[Animation and morph targets]
+> `Tab` changes clip, `Space` pauses.
+Fox | 576 | CC0, PixelMannen; CC BY 4.0, tomkranis; CC BY 4.0, @AsoboStudio and @scurest | yaw=-50 | Skinned fox with three clips
+CesiumMan | 4,672 | CC BY 4.0, Cesium | yaw=-35 | Skinned walking figure
+CesiumMilkTruck | 3,624 | CC BY 4.0, Cesium |  | Turning wheels
+MorphStressTest | 2,412 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-14 zoom=1.2 | Many morph targets
+
+[Objects]
+BarramundiFish | 3,864 | CC0, Microsoft |  | Scanned fish
+USDShaderBallForGltf | 32,996 | CC BY 4.0, Geometry and textures: Chris Rydalch; original specification and validation: André Mazzone; original scene, inspiration and consultation: Thomas Anagnostou; glTF conversion: Eric Chadwick |  | Material preview ball
+
+[Feature test charts]
+> Each shows one feature as a grid that should read correctly.
+MetalRoughSpheres | 501,776 | CC BY 4.0, Ed Mackey | yaw=-25 pitch=-12 zoom=1.2 | Metalness against roughness
+ClearCoatTest | 37,116 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.35 | Clearcoat
+TransmissionTest | 128,775 | CC0, Adobe | yaw=0 pitch=-6 zoom=1.85 at=0.03,0.08,-0.3 | Transmission
+SheenTestGrid | 21,646 | CC0, Eric Chadwick | yaw=0 pitch=-4 zoom=1.35 | Sheen colour and roughness
+IORTestGrid | 30,945 | CC0, Eric Chadwick | yaw=0 pitch=-4 zoom=1.35 | Index of refraction
+EmissiveStrengthTest | 90 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.15 | HDR emission; try bloom with `L`
+NormalTangentTest | 7,774 | CC0, Ed Mackey | yaw=0 pitch=-4 zoom=1.25 | Normal maps and tangents
+TextureTransformMultiTest | 3,956 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.25 | UV offset, rotation and scale
+AlphaBlendModeTest | 61 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Opaque, mask and blend
+UnlitTest | 88 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.1 | Unlit materials
+VertexColorTest | 36 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Colours per vertex
