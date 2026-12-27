@@ -133,16 +133,16 @@ test_resolution_extent_has_a_floor :: proc(t: ^testing.T) {
 	testing.expect_value(t, [2]int{width, height}, [2]int{32, 24})
 }
 
-// A scale chosen by hand holds whatever frames cost, except at rest.
+// A scale chosen by hand holds whatever frames cost, at rest too.
 @(test)
 test_resolution_fixed_scale_ignores_cost :: proc(t: ^testing.T) {
 	for enabled in ([]bool{true, false}) {
 		s := init(60, enabled)
 		s.fixed = 0.5
 		drive(&s, 100, 10, 5)
-		width, height := extent(&s, 1920, 1080, false)
-		testing.expect_value(t, [2]int{width, height}, [2]int{960, 540})
-		width, height = extent(&s, 1920, 1080, true)
-		testing.expect_value(t, [2]int{width, height}, [2]int{1920, 1080})
+		for still in ([]bool{false, true}) {
+			width, height := extent(&s, 1920, 1080, still)
+			testing.expect_value(t, [2]int{width, height}, [2]int{960, 540})
+		}
 	}
 }

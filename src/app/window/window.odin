@@ -425,6 +425,12 @@ upload :: proc(
 	return {}
 }
 
+// Whether less than full quality was asked for, moving or not.
+@(private = "file")
+is_reduced :: proc(d: ^State) -> bool {
+	return d.scaler.fixed != 0 && d.scaler.fixed < 1
+}
+
 // Adds one more image to the resting view's average, if it still wants any.
 @(private = "file")
 refine :: proc(d: ^State) -> scene.Failure {
@@ -432,7 +438,9 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if d.refine.count >= target {
 		return {}
 	}
-	if err := framebuffer.accumulator_fit(&d.refine, d.fb.width, d.fb.height); err != .None {
+
+	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, true)
+	if err := framebuffer.accumulator_fit(&d.refine, width, height); err != .None {
 		return {"refining failed", err}
 	}
 
@@ -447,11 +455,12 @@ refine :: proc(d: ^State) -> scene.Failure {
 	// The offsets smooth the edges; the filter is only for a lone image.
 	frame, failure := render_frame(
 		d,
-		d.fb.width,
-		d.fb.height,
+		width,
+		height,
 		false,
 		framebuffer.sample_offset(d.refine.count) if target > 1 else {},
 		target == 1 && d.settings.antialias,
+		is_reduced(d),
 	)
 	if failure.what != "" {
 		return failure
@@ -528,6 +537,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		d.fresh &&
 		resting &&
 		shaded &&
+		!is_reduced(d) &&
 		d.settings.supersample &&
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
@@ -539,7 +549,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		supersample,
 		{},
 		d.settings.antialias,
-		!resting,
+		!resting || is_reduced(d),
 	)
 	if failure.what == "" {
 		failure = upload(d, &d.texture, &d.texture_size, frame)

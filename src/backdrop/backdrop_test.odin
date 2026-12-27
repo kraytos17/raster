@@ -139,6 +139,48 @@ render :: proc(
 	return slice.clone(fb.hdr)
 }
 
+// A panorama is its own floor: nothing is painted over it, the model only darkens the
+// ground it touches.
+@(test)
+test_a_panorama_is_only_shaded_by_the_model :: proc(t: ^testing.T) {
+	WIDTH :: 160
+	HEIGHT :: 90
+	parts := [1]gltf.Submesh{square(1, 0)}
+	defer square_destroy(&parts[0])
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+	texels: [9][4]f16
+	slice.fill(texels[:], [4]f16{0.4, 0.4, 0.4, 0})
+	environment := environments.Ibl {
+		backdrop = {size = 1, texels = texels[:]},
+	}
+	// Down at the model, with the ground well away from it in the corners.
+	cam := camera.Camera {
+		position = {0, 6, 0},
+		pitch    = -math.PI / 2,
+		fov_y    = 1.2,
+	}
+	scenery := Scenery{style = .Sky, environment = &environment}
+	open := render(t, WIDTH, HEIGHT, 2, cam, scenery)
+	defer delete(open)
+	scenery.ground = &ground
+	shaded := render(t, WIDTH, HEIGHT, 2, cam, scenery)
+	defer delete(shaded)
+
+	at :: proc(x, y: int) -> int {
+		return (y * WIDTH + x) * 3
+	}
+	middle, corner := at(WIDTH / 2, HEIGHT / 2), at(3, 3)
+	testing.expectf(t, shaded[middle] < 0.3 * open[middle], "under it: %v", shaded[middle])
+	testing.expectf(
+		t,
+		abs(shaded[corner] / open[corner] - 1) < 0.01,
+		"away from it: %v of %v",
+		shaded[corner],
+		open[corner],
+	)
+}
+
 // Odd sizes, any worker count: the same pixels. A floor shows only below the
 // horizon, and Sky without an environment is the Studio sweep.
 @(test)
@@ -184,13 +226,11 @@ test_draw_covers_the_frame_the_same_for_any_worker_count :: proc(t: ^testing.T) 
 	testing.expect(t, !slice.equal(studio, night), "Night")
 
 	// With surroundings, Sky shows them: red here.
-	texels := [1][4]f32{{4, 0, 0, 0}}
-	red, err := environments.init_floats({{1, 1, texels[:]}})
-	testing.expect(t, err == .None, "map")
+	texels: [9][4]f16 // one texel and its border
+	slice.fill(texels[:], [4]f16{4, 0, 0, 0})
 	environment := environments.Ibl {
-		backdrop = red,
+		backdrop = {size = 1, texels = texels[:]},
 	}
-	defer environments.destroy_ibl(&environment)
 	sky := render(t, WIDTH, HEIGHT, 1, cam, {style = .Sky, environment = &environment})
 	defer delete(sky)
 	for i := 0; i < len(sky); i += 3 {

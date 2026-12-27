@@ -163,7 +163,7 @@ gltf *args: bench
 fetch-models:
 	sh scripts/fetch-assets.sh scripts/assets-core.txt
 
-# Download the showcase too: some 50 more models and 8 panoramas, about 400 MB.
+# Download the showcase too: some 50 more models and 8 panoramas, about 550 MB.
 fetch-showcase: fetch-models
 	sh scripts/fetch-assets.sh scripts/assets-showcase.txt
 

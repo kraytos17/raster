@@ -1240,6 +1240,14 @@ Drawing a sky that fills 1920x1080, in milliseconds:
 The rays of eight points are looked up together. Before, each went alone through a
 sampler that works on eight at once. The photographed sky keeps every bit.
 
+Since then a panorama is looked up at every pixel, not every second one, from a map
+of 2048x2048 instead of 1024x1024 texels, and laid on the floor. For the usual view of
+the helmet at 1920x1080 that takes 8.3 ms, against 6.2 before. Written straight
+forward it took 18: colours went through the display curve and back, and shadows were
+worked out at every pixel. Now light goes into the frame as it is, and only the shade
+on the floor is worked out at every second pixel. The map is in half precision, 32 MB,
+and is made on eight threads. A 4096x2048 panorama loads in 470 ms.
+
 Moving the sun takes 4-6 ms: two modelled skies of 32x32 directions at 1.4 ms each,
 and the lighting maps scaled by the change between them. The glow around the sun
 moves in those maps too. For that they are made a second time without it, which adds

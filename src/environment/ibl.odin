@@ -13,7 +13,7 @@ Ibl :: struct {
 	specular:   Map, // GGX-prefiltered mip chain, roughness 0..1
 	// The surroundings as they are seen, sharper than `specular`. Empty unless
 	// the maps came from a panorama.
-	backdrop:   Map,
+	backdrop:   Picture,
 	// How far all of it is turned about the vertical. Zero for not at all.
 	turn:       Turn,
 	glow:       Glow, // of the sun in `backdrop`
@@ -24,7 +24,7 @@ destroy_ibl :: proc(env: ^Ibl) {
 	daylight_destroy(env)
 	destroy(&env.irradiance)
 	destroy(&env.specular)
-	destroy(&env.backdrop)
+	picture_destroy(&env.backdrop)
 }
 
 // Manifest: `irradiance path` (exactly once) and one or more `specular_mip path`

@@ -100,13 +100,14 @@ cost_per_area :: proc(here, other: Measurement) -> f64 {
 	return clamp((other.cost_ms - here.cost_ms) / (other.area - here.area), 0, highest)
 }
 
-// Size to draw the next frame at. A `still` view gets the full size.
+// Size to draw the next frame at. A `still` view gets the full size, unless a scale
+// was chosen by hand.
 extent :: proc(s: ^Scaler, full_width, full_height: int, still: bool) -> (width, height: int) {
 	scale := s.fixed
 	if scale == 0 {
-		scale = SCALES[s.level] if s.enabled else 1
+		scale = SCALES[s.level] if s.enabled && !still else 1
 	}
-	if still || scale == 1 {
+	if scale == 1 {
 		return full_width, full_height
 	}
 

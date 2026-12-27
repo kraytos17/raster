@@ -351,6 +351,12 @@ draw_scene :: proc(
 		debug = .Depth
 	}
 
+	// Rougher at a size chosen for speed.
+	contrast: f32 = MOVING_CONTRAST
+	if d.scaler.fixed != 0 {
+		contrast /= d.scaler.fixed
+	}
+
 	environment := &model.assets.environment if model.assets.has_environment else nil
 	if d.has_sky {
 		environment = &d.sky.environment
@@ -398,7 +404,7 @@ draw_scene :: proc(
 			debug_view = debug,
 			lods = model.lods,
 			lod_pixels = MOVING_LOD_PIXELS if moving && debug == .None else 0,
-			coarse_contrast = MOVING_CONTRAST if moving else 0,
+			coarse_contrast = contrast if moving else 0,
 		},
 		camera,
 	)

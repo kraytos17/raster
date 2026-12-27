@@ -127,7 +127,7 @@ test_grey_panorama_lights_evenly :: proc(t: ^testing.T) {
 		for lookup in ([]struct {
 				map_: ^Map,
 				lod:  f32,
-			}{{&grey.irradiance, 0}, {&grey.specular, 0}, {&grey.specular, 7}, {&grey.backdrop, 0}}) {
+			}{{&grey.irradiance, 0}, {&grey.specular, 0}, {&grey.specular, 7}}) {
 			got := sample(lookup.map_, direction.x, direction.y, lookup.lod)
 			testing.expectf(t, abs(got.x - 0.7) < 0.01, "%v at %v: %v", lookup.lod, direction, got)
 		}
@@ -171,7 +171,7 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 		expected,
 	)
 
-	look :: proc(environment: ^Map, direction: vmath.Vec3) -> vmath.Vec3 {
+	reflected :: proc(environment: ^Map, direction: vmath.Vec3) -> vmath.Vec3 {
 		u, v := octahedral_uv({f64(direction.x), f64(direction.y), f64(direction.z)})
 		return sample(environment, f32(u), f32(v), 0)
 	}
@@ -181,16 +181,15 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 	}{{{1, 0, 0}, 0}, {{-1, 0, 0}, 2}, {{0, 1, 0}, 1}}
 	for side in sides {
 		// Not the irradiance: the sun dominates it on the sides it lights.
-		for surroundings in ([]^Map{&env.backdrop, &env.specular}) {
-			got := look(surroundings, side.direction)
+		for got in ([]vmath.Vec3{seen(&env, side.direction), reflected(&env.specular, side.direction)}) {
 			strongest := max(got.x, got.y, got.z)
 			testing.expectf(t, got[side.channel] == strongest, "%v: %v", side.direction, got)
 		}
 	}
 
 	// Its light is in the sun now, not in what the surfaces reflect.
-	seen, lighting := look(&env.backdrop, expected).x, look(&env.specular, expected).x
-	testing.expectf(t, seen > 100, "seen %v", seen)
+	shown, lighting := seen(&env, expected).x, reflected(&env.specular, expected).x
+	testing.expectf(t, shown > 100, "seen %v", shown)
 	testing.expectf(t, lighting < 3, "lighting %v", lighting)
 }
 
@@ -301,8 +300,6 @@ test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
 		if outdoors {
 			light := env.daylight.sun
 			testing.expectf(t, light.r > 1.5 * light.g && light.g > 1.5 * light.b, "sun %v", light)
-			ground := env.daylight.ground
-			testing.expectf(t, max(ground.r, ground.g, ground.b) < 0.8, "ground %v", ground)
 			for texel, i in env.irradiance.texels {
 				dimmer := texel.b > 0 && texel.b < photographed[i].b
 				testing.expectf(t, dimmer, "%v of %v", texel, photographed[i])
@@ -337,7 +334,7 @@ test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
 
 		// The picture's exposure shows in how bright the patch is seen.
 		u, v := octahedral_uv({0, 0, -1})
-		scale := sample(&env.backdrop, f32(u), f32(v), 0).x / c.brightness
+		scale := look(&env.backdrop, {f32(u), f32(v)}).x / c.brightness
 		side := math.TAU / f32(PANORAMA_WIDTH) * f32(c.width)
 		want := c.brightness * scale * side * side
 		testing.expectf(

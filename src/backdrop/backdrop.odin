@@ -301,18 +301,12 @@ STUDIO_LOW := vmath.Vec3{0.085, 0.092, 0.108}
 STUDIO_HIGH := vmath.Vec3{0.235, 0.250, 0.285}
 
 @(private = "file")
-floor_tint :: proc(style: Style, environment: ^environments.Ibl) -> vmath.Vec3 {
+floor_tint :: proc(style: Style) -> vmath.Vec3 {
 	switch style {
 	case .Studio:
 		return {0.205, 0.215, 0.240}
 	case .Sky:
-		tint := vmath.Vec3{0.46, 0.44, 0.42}
-		if environment != nil && environment.daylight.height != 0 {
-			for c in 0 ..< 3 {
-				tint[c] *= math.pow(environment.daylight.ground[c], 1 / 2.2)
-			}
-		}
-		return tint
+		return {0.46, 0.44, 0.42}
 	case .Night:
 		return {0.075, 0.080, 0.125}
 	}
@@ -346,20 +340,13 @@ sky_lanes :: proc(
 	vignette := 1 - 0.35 * simd.clamp((ndc_x * ndc_x + Lanes(ndc_y * ndc_y)) * 0.5, 0, 1)
 	environment := ctx.backdrop.environment
 	if ctx.backdrop.style == .Sky && environment != nil {
-		light: environments.Rgb8
-		scale: Lanes = 1
-		if len(environment.backdrop.levels) > 0 {
-			light = environments.seen8(environment, dx, dy, dz)
-		} else {
-			// The lighting's own map, slightly blurred and dimmed.
-			u, v := wide.octahedral_encode(dx, dy, dz)
-			lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
-			light = environments.sample8(&environment.specular, u, v, Lanes(lod))
-			scale = 0.85
-		}
+		// The lighting's own map, slightly blurred and dimmed.
+		u, v := wide.octahedral_encode(dx, dy, dz)
+		lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
+		light := environments.sample8(&environment.specular, u, v, Lanes(lod))
 		for c in 0 ..< 3 {
 			// The curve the frame goes through, then display encoding.
-			x := light[c] * scale
+			x := light[c] * 0.85
 			mapped := x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)
 			colors[c] = clr.encode_lanes(mapped) / 255 * (0.75 + 0.25 * vignette)
 		}
@@ -386,13 +373,55 @@ sky_lanes :: proc(
 	return colors
 }
 
-// Lays the floor, its contact shade and its cast shadow over `colors`.
+// Height over the floor that a panorama counts as taken from, right over the model,
+// and how far away what stands around is taken to be, in radii of the model.
 @(private = "file")
-floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
+VANTAGE :: 2
+
+@(private = "file")
+SURROUND :: 4.5
+
+// The directions in which a panorama is seen along unit rays for the model to stand
+// on its ground: to where a ray meets the floor or a sphere around it, from the
+// point the panorama was taken. Not of unit length.
+@(private = "file")
+grounded :: proc(ctx: ^Backdrop_Ctx, dx, dy, dz: Lanes) -> (x, y, z: Lanes) {
+	if ctx.floor <= 0 {
+		return dx, dy, dz
+	}
+
+	ground := ctx.backdrop.ground
+	height := VANTAGE * ground.radius
+	eye := ctx.eye - {ground.center.x, ground.height + height, ground.center.z}
+	// The eye stays inside, however far it goes.
+	from := vmath.dot(eye, eye)
+	reach := max(SURROUND * ground.radius, 1.5 * math.sqrt(from))
+	along := dx * eye.x + dy * eye.y + dz * eye.z
+	t := simd.sqrt(along * along + (reach * reach - from)) - along
+	down := simd.lanes_lt(dy, Lanes(0))
+	t = simd.select(down, simd.min(t, Lanes(-height - eye.y) / dy), t)
+
+	// Over to the panorama far away as the floor fades, both seen as unit vectors.
+	hx, hy, hz := wide.normalize(dx * t + eye.x, dy * t + eye.y, dz * t + eye.z)
+	return dx + (hx - dx) * ctx.floor, dy + (hy - dy) * ctx.floor, dz + (hz - dz) * ctx.floor
+}
+
+// What the rays through a row of points find on the floor.
+@(private = "file")
+Floor_Points :: struct {
+	seen:    #simd[POINTS]u32,
+	reach:   Lanes, // from the middle, in radii of the model
+	alpha:   Lanes, // how much of the floor shows
+	contact: Lanes,
+	hidden:  Lanes, // from the sun, times `alpha`
+}
+
+@(private = "file")
+floor_points :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes) -> (points: Floor_Points, found: bool) {
 	ground := ctx.backdrop.ground
 	down := simd.lanes_lt(ray.y, Lanes(0))
 	if simd.reduce_or(down) == 0 {
-		return
+		return {}, false
 	}
 
 	t := Lanes(ground.height - ctx.eye.y) / ray.y
@@ -408,7 +437,7 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 	alpha := Lanes(ctx.floor) * (1 - smooth(0.9, 3.2, reach))
 	seen := down & simd.lanes_gt(alpha, Lanes(0))
 	if simd.reduce_or(seen) == 0 {
-		return
+		return {}, false
 	}
 
 	contact: [POINTS]f32
@@ -424,15 +453,9 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 		}
 	}
 
-	pool := 1 - smooth(0, 2.2, reach)
-	lit := (0.82 + 0.38 * pool) * (1 - 0.72 * simd.from_array(contact))
-	tint := ctx.tint
-	for c in 0 ..< 3 {
-		surface := Lanes(tint[c]) * lit
-		colors[c] = simd.select(seen, colors[c] + (surface - colors[c]) * alpha, colors[c])
-	}
+	points = {seen, reach, alpha, simd.from_array(contact), 0}
 	if ctx.shadow == nil {
-		return
+		return points, true
 	}
 
 	m := ctx.shadow.view
@@ -457,31 +480,81 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 		wanted,
 	)
 
-	hidden := alpha * (1 - simd.from_array(visible))
-	for c in 0 ..< 3 {
-		shaded := 1 - Lanes(ctx.backdrop.shade[c]) * hidden
-		colors[c] = simd.select(seen, colors[c] * shaded, colors[c])
+	points.hidden = alpha * (1 - simd.from_array(visible))
+	return points, true
+}
+
+// How much of the light on the floor the contact with the model leaves.
+@(private = "file")
+open_share :: proc(contact: Lanes) -> Lanes {
+	return 1 - 0.72 * contact
+}
+
+// Lays the floor, its contact shade and its cast shadow over `colors`.
+@(private = "file")
+floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
+	points, found := floor_points(ctx, ray)
+	if !found {
+		return
 	}
+
+	pool := 1 - smooth(0, 2.2, points.reach)
+	lit := (0.82 + 0.38 * pool) * open_share(points.contact)
+	for c in 0 ..< 3 {
+		surface := Lanes(ctx.tint[c]) * lit
+		color := colors[c] + (surface - colors[c]) * points.alpha
+		color *= 1 - Lanes(ctx.backdrop.shade[c]) * points.hidden
+		colors[c] = simd.select(points.seen, color, colors[c])
+	}
+}
+
+// How much of a panorama's light the model leaves on the ground, where it touches
+// it and in its shadow. False if all of it everywhere.
+@(private = "file")
+shade_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes) -> (left: [3]Lanes, shaded: bool) {
+	points: Floor_Points
+	points, shaded = floor_points(ctx, ray)
+	if !shaded {
+		return {1, 1, 1}, false
+	}
+
+	open := 1 - (1 - open_share(points.contact)) * points.alpha
+	for c in 0 ..< 3 {
+		shown := open * (1 - Lanes(ctx.backdrop.shade[c]) * points.hidden)
+		// From display values to light: to the power of about 2.2.
+		light := shown * shown * simd.sqrt(simd.sqrt(shown))
+		left[c] = simd.select(points.seen, light, Lanes(1))
+	}
+	return left, true
+}
+
+// The rays through POINTS pixels of row `y`, from `x0` on and `spacing` apart, and
+// where they are on the screen, -1 to 1.
+@(private = "file")
+rays :: proc(
+	ctx: ^Backdrop_Ctx,
+	x0, y, spacing: int,
+) -> (
+	ray: [3]Lanes,
+	ndc_x: Lanes,
+	ndc_y: f32,
+) {
+	width, height := ctx.fb.width, ctx.fb.height
+	// Offset against the camera's jitter, as the geometry moves with it.
+	ndc_y = 1 - (f32(y) + 0.5 - ctx.jitter.y) / f32(height) * 2
+	column := Lanes{0, 1, 2, 3, 4, 5, 6, 7} * f32(spacing) + (f32(x0) + 0.5)
+	ndc_x = (column - Lanes(ctx.jitter.x)) / Lanes(f32(width)) * 2 - 1
+	for c in 0 ..< 3 {
+		ray[c] = Lanes(ctx.forward[c] + ctx.up[c] * ndc_y) + Lanes(ctx.right[c]) * ndc_x
+	}
+	return ray, ndc_x, ndc_y
 }
 
 // The scenery, display encoded, at POINTS pixels of row `y`, from `x0` on and
 // SPACING apart.
 @(private = "file")
 scenery_points :: proc(ctx: ^Backdrop_Ctx, x0, y: int) -> (colors: [3]Lanes) {
-	width, height := ctx.fb.width, ctx.fb.height
-	// Offset against the camera's jitter, as the geometry moves with it.
-	ndc_y := 1 - (f32(y) + 0.5 - ctx.jitter.y) / f32(height) * 2
-	column: [POINTS]f32
-	for &value, lane in column {
-		value = f32(x0 + lane * SPACING) + 0.5
-	}
-
-	ndc_x := (simd.from_array(column) - Lanes(ctx.jitter.x)) / Lanes(f32(width)) * 2 - 1
-	ray: [3]Lanes
-	for c in 0 ..< 3 {
-		ray[c] = Lanes(ctx.forward[c] + ctx.up[c] * ndc_y) + Lanes(ctx.right[c]) * ndc_x
-	}
-
+	ray, ndc_x, ndc_y := rays(ctx, x0, y, SPACING)
 	colors = sky_lanes(ctx, ray, ndc_x, ndc_y)
 	if ctx.floor > 0 {
 		floor_lanes(ctx, ray, &colors)
@@ -569,6 +642,79 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	}
 }
 
+// The brightest light a panorama puts in the frame, which shows as white. A sun's
+// thousands would flood what glass and bloom spread out.
+@(private = "file")
+PANORAMA_MAX :: 4
+
+// Pixels of a row that a panorama is drawn in at a time.
+@(private = "file")
+CHUNK :: 128
+
+// backdrop_band for a panorama. It has detail, so it is looked up at every pixel;
+// only the shade on its ground is worked out at every second one.
+@(private = "file")
+panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
+	fb := ctx.fb
+	width := fb.width
+	top := band * BAND_ROWS
+	bottom := min(top + BAND_ROWS, fb.height)
+	for left := 0; left < width; left += CHUNK {
+		right := min(left + CHUNK, width)
+		// Points up to the one after the last pixel.
+		shade: [BAND_ROWS / SPACING + 1][3][CHUNK / SPACING + POINTS]f32
+		shaded := false
+		if ctx.floor > 0 {
+			for &row, i in shade {
+				for x := left; x <= right; x += POINTS * SPACING {
+					ray, _, _ := rays(ctx, x, top + i * SPACING, SPACING)
+					light, any_shade := shade_lanes(ctx, ray)
+					shaded ||= any_shade
+					for c in 0 ..< 3 {
+						(^[POINTS]f32)(&row[c][(x - left) / SPACING])^ = simd.to_array(light[c])
+					}
+				}
+			}
+		}
+		for y in top ..< bottom {
+			row := (y - top) / SPACING
+			down := f32((y - top) % SPACING) / SPACING
+			for x := left; x < right; x += POINTS {
+				ray, ndc_x, ndc_y := rays(ctx, x, y, 1)
+				dx, dy, dz := grounded(ctx, wide.normalize(ray.x, ray.y, ray.z))
+				light := environments.seen8(ctx.backdrop.environment, dx, dy, dz)
+				// Darkens toward the corners of the view, and hides the banding of
+				// slow gradients with a little noise.
+				corner := simd.clamp((ndc_x * ndc_x + Lanes(ndc_y * ndc_y)) * 0.5, 0, 1)
+				vignette := 1 - 0.0875 * corner
+				noise := simd.swizzle(dither(x, y), 0, 1, 2, 3, 4, 5, 6, 7)
+				scale := vignette * vignette * (1 + noise * (2.2 / 255))
+				out: [3][POINTS]f32
+				for c in 0 ..< 3 {
+					color := simd.min(light[c], Lanes(PANORAMA_MAX)) * scale
+					if shaded {
+						at := (x - left) / SPACING
+						above := simd.from_array((^[POINTS]f32)(&shade[row][c][at])^)
+						below := simd.from_array((^[POINTS]f32)(&shade[row + 1][c][at])^)
+						between := above + (below - above) * down
+						here := simd.swizzle(between, 0, 0, 1, 1, 2, 2, 3, 3)
+						next := simd.swizzle(between, 0, 1, 1, 2, 2, 3, 3, 4)
+						color *= (here + next) * 0.5
+					}
+					out[c] = simd.to_array(color)
+				}
+				for i in 0 ..< min(POINTS, right - x) {
+					at := (y * width + x + i) * 3
+					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = out[0][i], out[1][i], out[2][i]
+				}
+			}
+		}
+	}
+	for &depth in fb.depth[top * width:bottom * width] {
+		depth = 0
+	}
+}
+
 // Fills the HDR plane of `fb` with the scenery seen by `cam` and clears its
 // depth. The floor takes the renderer's soft shadow map when that was rendered.
 draw :: proc(
@@ -592,11 +738,17 @@ draw :: proc(
 		up       = up * half,
 		jitter   = cam.jitter,
 	}
+
+	panorama := false // a photographed one, floor included
+	if environment := backdrop.environment; environment != nil {
+		panorama = backdrop.style == .Sky && len(environment.backdrop.texels) > 0
+	}
 	if backdrop.ground != nil {
 		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)
-		ctx.tint = floor_tint(backdrop.style, backdrop.environment)
+		ctx.tint = floor_tint(backdrop.style)
 	}
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS
-	executor.execute(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, backdrop_band)
+	draw_band := panorama_band if panorama else backdrop_band
+	executor.execute(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, draw_band)
 }

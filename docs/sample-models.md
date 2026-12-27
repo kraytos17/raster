@@ -7,7 +7,7 @@ its SHA-256 and source in `scripts/assets-core.txt` and
 
 ```sh
 just fetch-models      # 7 core models, about 36 MB; `just run` does this too
-just fetch-showcase    # the rest: 51 models and 8 panoramas, about 400 MB more
+just fetch-showcase    # the rest: 51 models and 8 panoramas, about 550 MB more
 ```
 
 A file that already matches its checksum is kept, so an interrupted run resumes.
@@ -144,7 +144,7 @@ licences do not cover.
 
 ## Panoramas
 
-2K HDR panoramas from [Poly Haven](https://polyhaven.com), all CC0. Each lights
+4K HDR panoramas from [Poly Haven](https://polyhaven.com), all CC0. Each lights
 the model and becomes the backdrop; `-` and `=` set the exposure.
 
 | Panorama | Light |

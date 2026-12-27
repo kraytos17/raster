@@ -83,31 +83,92 @@ Hud :: struct {
 }
 
 @(private = "file")
-HELP := [][2]string {
-	{"drag / right drag", "orbit / pan"},
-	{"C", "free camera: mouse, WASD, Q/E"},
-	{"wheel, ↑ ↓", "zoom"},
-	{"← →", "previous / next model"},
-	{"drop a .glb", "open it"},
-	{"drop a picture", "put it on the model"},
-	{"drop a .hdr", "light it with a panorama"},
-	{"N", "next panorama"},
-	{"- = / I", "exposure / picture or panorama"},
-	{"backspace", "remove what was dropped"},
-	{"1 – 7", "views: final, clay, albedo, normals,"},
-	{"", "roughness+metal, wireframe, depth"},
-	{"B / G", "backdrop / floor"},
-	{"[ ] / , .", "turn / lower and raise the sun"},
-	{"K / E", "soft shadows / environment light"},
-	{"M", "render size while moving: lower is faster"},
-	{"A / X", "anti-aliasing / supersampling"},
-	{"O / L", "ambient occlusion / bloom"},
-	{"space, tab", "pause / next animation"},
-	{"V", "material variant"},
-	{"T / R", "turntable / reset view"},
-	{"P", "save a screenshot"},
-	{"F / U", "fullscreen / hide overlay"},
-	{"H, esc", "close help, quit"},
+Help_Section :: struct {
+	name: string,
+	rows: [][2]string,
+}
+
+// Every control there is.
+@(private = "file")
+HELP := []Help_Section {
+	{
+		"Camera",
+		{
+			{"left drag", "orbit"},
+			{"right drag", "pan, middle drag too"},
+			{"wheel, ↑ ↓", "zoom"},
+			{"R", "reset the view"},
+			{"T", "turntable on / off"},
+			{"C", "free camera on / off"},
+			{"  mouse", "look around"},
+			{"  W A S D", "fly"},
+			{"  Q  E", "fly down / up"},
+		},
+	},
+	{
+		"Model",
+		{
+			{"← →", "previous / next model"},
+			{"drop .glb", "open a model, .gltf too"},
+			{"space", "pause the animation"},
+			{"tab", "next animation"},
+			{"V", "next material variant"},
+		},
+	},
+	{
+		"Panorama and pictures",
+		{
+			{"N", "next panorama"},
+			{"drop .hdr", "stand in a panorama"},
+			{"- =", "exposure down / up"},
+			{"drop .png", "picture on the model"},
+			{"I", "picture as a panorama"},
+			{"backspace", "remove either"},
+		},
+	},
+	{
+		"Light and scene",
+		{
+			{"[ ]", "turn the sun"},
+			{", .", "lower / raise the sun"},
+			{"K", "soft / hard shadows"},
+			{"E", "environment light"},
+			{"B", "studio, sky or night"},
+			{"G", "floor on / off"},
+		},
+	},
+	{
+		"View",
+		{
+			{"1", "final render"},
+			{"2", "clay, lighting only"},
+			{"3", "albedo"},
+			{"4", "normals"},
+			{"5", "roughness and metal"},
+			{"6", "wireframe"},
+			{"7", "depth"},
+		},
+	},
+	{
+		"Quality",
+		{
+			{"M", "lower quality, more fps"},
+			{"A", "anti-aliasing"},
+			{"X", "supersampling at rest"},
+			{"O", "ambient occlusion"},
+			{"L", "bloom"},
+		},
+	},
+	{
+		"Window",
+		{
+			{"P", "save a screenshot"},
+			{"F, F11", "fullscreen"},
+			{"U", "overlay on / off"},
+			{"H, F1", "this help"},
+			{"esc", "back, then quit"},
+		},
+	},
 }
 
 @(private = "file")
@@ -188,7 +249,7 @@ draw_render_card :: proc(hud: ^Hud, d: ^State) {
 	refined := d.refined_ns != 0 && d.leaving_ns == 0
 	shown := d.refined_size if refined else d.texture_size
 	size := fmt.tprintf("%d×%d", shown.x, shown.y)
-	if d.scaler.fixed != 0 && !refined {
+	if d.scaler.fixed != 0 {
 		size = fmt.tprintf("%s · %.0f%%", size, d.scaler.fixed * 100)
 	}
 	if refined && d.settings.supersample {
@@ -320,29 +381,97 @@ draw_hint :: proc(hud: ^Hud, flying: bool) {
 	}
 }
 
+// The help is laid out in rows of this height, headings included.
 @(private = "file")
-draw_help :: proc(hud: ^Hud) {
-	ROW :: 20
-	COLUMN_GAP :: 24
-	s := hud.scale
-	keys, descriptions: f32
-	for row in HELP {
-		keys = max(keys, text_size(hud.fonts, .Body, row[0]).x)
-		descriptions = max(descriptions, text_size(hud.fonts, .Body, row[1]).x)
-	}
+HELP_ROW :: 21
 
-	keys += COLUMN_GAP * s
-	heading := text_size(hud.fonts, .Title, "Controls").y + 8 * s
-	w := keys + descriptions + 2 * PAD * s
-	h := heading + f32(len(HELP)) * ROW * s + 2 * PAD * s
-	x, y := max(0, (hud.width - w) / 2), max(0, (hud.height - h) / 2)
+// Widths of the keys and of a whole column. Body text is 8.5 wide a letter.
+@(private = "file")
+HELP_KEYS :: 11 * 8.5
+
+@(private = "file")
+HELP_COLUMN :: HELP_KEYS + 24 * 8.5
+
+@(private = "file")
+HELP_GAP :: 28
+
+@(private = "file")
+HELP_MOST_COLUMNS :: 4
+
+@(private = "file")
+Help_Layout :: struct {
+	columns: int,
+	first:   [HELP_MOST_COLUMNS + 1]int, // section of each column
+	size:    [2]f32, // at a scale of 1
+}
+
+// The sections in up to `columns` columns, in order, as short as that goes.
+@(private = "file")
+help_layout :: proc(columns: int) -> (layout: Help_Layout) {
+	// A heading, the rows and a row of space, but for the last in a column.
+	longest := 0
+	for section in HELP {
+		longest = max(longest, len(section.rows) + 2)
+	}
+	for limit := longest;; limit += 1 {
+		column, used := 0, 0
+		layout.first = {}
+		for section, i in HELP {
+			rows := len(section.rows) + 2
+			if used + rows > limit {
+				column, used = column + 1, 0
+				if column >= columns {
+					break
+				}
+				layout.first[column] = i
+			}
+			used += rows
+		}
+		if column < columns {
+			layout.columns = column + 1
+			layout.first[column + 1] = len(HELP)
+			layout.size = {
+				f32(column + 1) * (HELP_COLUMN + HELP_GAP) - HELP_GAP + 4 * PAD,
+				f32(limit - 1) * HELP_ROW + 4 * PAD,
+			}
+			return layout
+		}
+	}
+}
+
+// The layout that can be drawn the largest in the window, up to `scale`.
+@(private = "file")
+fit_help :: proc(width, height, scale: f32) -> (best: Help_Layout, fitted: f32) {
+	for columns in 1 ..= HELP_MOST_COLUMNS {
+		layout := help_layout(columns)
+		fit := min(scale, width / layout.size.x, height / layout.size.y)
+		if fit > fitted {
+			best, fitted = layout, fit
+		}
+	}
+	return best, fitted
+}
+
+@(private = "file")
+draw_help :: proc(hud: ^Hud, layout: Help_Layout) {
+	s := hud.scale
+	size := layout.size * s
+	x, y := (hud.width - size.x) / 2, (hud.height - size.y) / 2
 	fill(hud.renderer, 0, 0, hud.width, hud.height, {0, 0, 0, 140})
-	rounded_rect(hud.renderer, x, y, w, h, RADIUS * s, {18, 21, 29, 244})
-	draw_text(hud.fonts, .Title, x + PAD * s, y + PAD * s, "Controls", ACCENT)
-	for row, i in HELP {
-		line := y + PAD * s + heading + f32(i) * ROW * s
-		draw_text(hud.fonts, .Body, x + PAD * s, line, row[0], TEXT)
-		draw_text(hud.fonts, .Body, x + PAD * s + keys, line, row[1], DIM)
+	rounded_rect(hud.renderer, x, y, size.x, size.y, RADIUS * s, {18, 21, 29, 244})
+	for column in 0 ..< layout.columns {
+		left := x + (2 * PAD + f32(column) * (HELP_COLUMN + HELP_GAP)) * s
+		line := y + 2 * PAD * s
+		for section in HELP[layout.first[column]:layout.first[column + 1]] {
+			draw_text(hud.fonts, .Body, left, line, section.name, ACCENT)
+			line += HELP_ROW * s
+			for row in section.rows {
+				draw_text(hud.fonts, .Body, left, line, row[0], TEXT)
+				draw_text(hud.fonts, .Body, left + HELP_KEYS * s, line, row[1], DIM)
+				line += HELP_ROW * s
+			}
+			line += HELP_ROW * s
+		}
 	}
 }
 
@@ -371,16 +500,20 @@ draw_overlay :: proc(d: ^State) {
 	}
 
 	hud.scale = overlay_scale(d.window, hud.width, hud.height)
+	help: Help_Layout
+	if d.settings.help {
+		help, hud.scale = fit_help(hud.width, hud.height, hud.scale)
+	}
+
 	fonts_scale(&d.fonts, hud.scale)
 	sdl3.SetRenderDrawBlendMode(d.renderer, sdl3.BLENDMODE_BLEND)
-
 	// A new model fades in from the background.
 	age := sdl3.GetTicksNS() - d.loaded_ns
 	if d.loaded_ns != 0 && age < FADE_NS {
 		alpha := u8(255 * (1 - f64(age) / FADE_NS))
 		fill(d.renderer, 0, 0, hud.width, hud.height, {14, 16, 20, alpha})
 	}
-	if d.settings.overlay && d.model.draws > 0 {
+	if d.settings.overlay && d.model.draws > 0 && !d.settings.help {
 		draw_model_card(&hud, d)
 		draw_render_card(&hud, d)
 		draw_graph(&hud, d)
@@ -404,6 +537,6 @@ draw_overlay :: proc(d: ^State) {
 		panel(&hud, x, hud.height - TOAST_BOTTOM * hud.scale - size.y, toast[:])
 	}
 	if d.settings.help {
-		draw_help(&hud)
+		draw_help(&hud, help)
 	}
 }

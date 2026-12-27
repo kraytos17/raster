@@ -59,7 +59,7 @@ ring_distance :: proc(ring: int) -> f32 {
 }
 
 @(private)
-measure_glow :: proc(backdrop: ^Map, sun: ^Sun) -> (glow: Glow) {
+measure_glow :: proc(backdrop: ^Picture, sun: ^Sun) -> (glow: Glow) {
 	home := sun.toward
 	AROUND :: 64
 
@@ -77,7 +77,7 @@ measure_glow :: proc(backdrop: ^Map, sun: ^Sun) -> (glow: Glow) {
 			direction := home * cosine + (right * c + top * s) * sine
 			direction.y = same_side(direction.y, home.y)
 			uv := pbr.octahedral_encode(direction)
-			light := sample(backdrop, uv.x, uv.y, 0)
+			light := look(backdrop, uv)
 			for c in 0 ..< 3 {
 				around[c][step] = light[c]
 			}
@@ -167,12 +167,12 @@ without_glow :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
 	uv := pbr.octahedral_encode(direction)
 	ring, fraction := ring_at(vmath.length(direction - glow.home))
 	gain := math.lerp(glow.gain[ring], glow.gain[ring + 1], fraction)
-	light := sample(&env.backdrop, uv.x, uv.y, 0) / gain
+	light := look(&env.backdrop, uv) / gain
 	return light + (glow.sky - light) * plain
 }
 
-// The surroundings as seen along unit directions of the scene. Only with a
-// backdrop map.
+// The surroundings as seen in directions of the scene, of any length. Only with a
+// backdrop.
 seen8 :: proc(env: ^Ibl, dx, dy, dz: #simd[8]f32) -> (light: Rgb8) {
 	distances :: #force_inline proc(x, y, z: #simd[8]f32, from: vmath.Vec3) -> #simd[8]f32 {
 		dx, dy, dz := x - from.x, y - from.y, z - from.z
@@ -182,7 +182,7 @@ seen8 :: proc(env: ^Ibl, dx, dy, dz: #simd[8]f32) -> (light: Rgb8) {
 	x, z := into_map(env.turn, dx, dz)
 	y := dy
 	u, v := wide.octahedral_encode(x, y, z)
-	light = sample_base8(&env.backdrop, u, v)
+	light = look8(&env.backdrop, u, v)
 	glow := &env.glow
 	if glow.shown == {} || glow.home == {} {
 		return light
@@ -191,6 +191,7 @@ seen8 :: proc(env: ^Ibl, dx, dy, dz: #simd[8]f32) -> (light: Rgb8) {
 		light *= sample_base8(&env.daylight.tint, u, v)
 	}
 
+	x, y, z = wide.normalize(x, y, z)
 	old, new := distances(x, y, z, glow.home), distances(x, y, z, glow.shown)
 	if simd.reduce_min(simd.min(old, new)) >= GLOW_REACH {
 		return light

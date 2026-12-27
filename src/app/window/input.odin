@@ -10,9 +10,10 @@ import "vendor:sdl3"
 @(private = "file")
 DRAG_SPEED :: 0.008 // radians per pixel
 
-// What M goes through, per side; 0 is automatic.
+// The render sizes M goes through, per side: from automatic, 0, ever faster, and
+// then full size whatever it costs.
 @(private = "file", rodata)
-MOVING_SCALES := [5]f32{0, 1, 0.7, 0.5, 0.35}
+RENDER_SCALES := [5]f32{0, 0.7, 0.5, 0.35, 1}
 
 @(private = "file")
 on_off :: proc(value: bool) -> string {
@@ -202,14 +203,17 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
 	case sdl3.K_M:
-		at, _ := slice.linear_search(MOVING_SCALES[:], d.scaler.fixed)
-		scale := MOVING_SCALES[(at + 1) % len(MOVING_SCALES)]
+		at, _ := slice.linear_search(RENDER_SCALES[:], d.scaler.fixed)
+		scale := RENDER_SCALES[(at + 1) % len(RENDER_SCALES)]
 		resolution.reset(&d.scaler)
 		d.scaler.fixed = scale
-		if scale == 0 {
-			toast(d, "render size while moving: automatic")
-		} else {
-			toast(d, "render size while moving: %.0f%%", scale * 100)
+		switch scale {
+		case 0:
+			toast(d, "render quality: automatic, full at rest")
+		case 1:
+			toast(d, "render quality: always full")
+		case:
+			toast(d, "render quality: %.0f%%, faster", scale * 100)
 		}
 	case sdl3.K_X:
 		toggle(d, &s.supersample, "4x supersampling at rest")

@@ -19,9 +19,6 @@ IRRADIANCE_SIZE :: 16
 @(private = "file")
 SPECULAR_SIZE :: 128
 
-@(private = "file")
-BACKDROP_SIZE :: 1024
-
 // Brightest value that lights a surface: a sun's thousands would turn into
 // sparkles.
 @(private = "file")
@@ -67,7 +64,7 @@ Sun :: struct {
 	reflected: bool,
 }
 
-@(private = "file")
+@(private)
 Panorama :: struct {
 	pixels:        [][3]f32,
 	width, height: int,
@@ -127,10 +124,7 @@ from_panorama :: proc(
 		destroy_ibl(&env)
 	}
 
-	backdrop := octahedral_image(&panorama, BACKDROP_SIZE, 1) or_return
-	defer delete(backdrop.texels)
-
-	env.backdrop = init_floats({backdrop}, allocator) or_return
+	env.backdrop = picture_init(&panorama, allocator) or_return
 	reflections := source if sun.reflected else without
 	env.irradiance, env.specular = light_maps(without, reflections, allocator) or_return
 	if !has_sun || sun.reflected {
@@ -247,7 +241,7 @@ luminance :: proc(c: [3]f32) -> f32 {
 }
 
 // The exposed panorama along `direction`, bilinear.
-@(private = "file")
+@(private)
 sample_panorama :: proc(p: ^Panorama, direction: [3]f64) -> [3]f32 {
 	u := math.atan2(direction.x, -direction.z) / math.TAU + 0.5
 	v := math.acos(clamp(direction.y, -1, 1)) / math.PI

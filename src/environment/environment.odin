@@ -290,7 +290,7 @@ sample_base8 :: proc(environment: ^Map, u, v: #simd[8]f32) -> Rgb8 {
 }
 
 // The colours of environment_bilinear8, one vector per channel.
-@(private = "file")
+@(private)
 environment_rgb8 :: #force_inline proc(colors: [4]F32x8) -> Rgb8 {
 	c04 := simd.shuffle(colors[0], colors[2], 0, 1, 2, 3, 8, 9, 10, 11)
 	c15 := simd.shuffle(colors[0], colors[2], 4, 5, 6, 7, 12, 13, 14, 15)

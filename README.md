@@ -63,7 +63,7 @@ just doctor     # check the toolchain and the shared libraries
 just run        # build, fetch the core sample models, open the window
 ```
 
-For much more to look at, about 400 MB of further models and lighting
+For much more to look at, about 550 MB of further models and lighting
 panoramas (listed in [docs/sample-models.md](docs/sample-models.md)):
 
 ```sh
@@ -133,7 +133,7 @@ look from underneath. You can also drop a `.glb` or `.gltf` file onto the window
 it loads in the background while the current model stays on screen. Drop a
 PNG, JPEG, WebP or TGA picture to see it on the model, or on the test sphere at
 the end of the model list. A 360-degree panorama (a `.hdr`, or any picture
-twice as wide as it is high) lights the model and becomes the backdrop; `-` and
+twice as wide as it is high) lights the model, which then stands in it; `-` and
 `=` set its exposure and `I` reads the last picture the other way. `Backspace`
 removes what was dropped. `N` steps through the panoramas in
 `assets/panoramas`, then returns to the studio lighting.
@@ -171,12 +171,12 @@ those letters only move.
 | `6` | Wireframe |
 | `7` | Depth |
 | `B` | Backdrop: studio, sky, night |
-| `G` | Floor on / off |
+| `G` | Floor on / off. Off, a panorama is shown as if far away, without shadows |
 | `[ ]` | Turn the sun, and a panorama with it; hold to keep turning |
 | `,` / `.` | Lower / raise the sun, in a panorama's sky too |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
-| `M` | Render size while moving: automatic, 100, 70, 50 or 35 percent of each side. Lower is faster; a resting view is always full size |
+| `M` | Render quality, moving or not: automatic, then 70, 50 and 35 percent of each side, each faster than the last, then always full |
 | `A` | Anti-aliasing on / off |
 | `O` | Ambient occlusion on / off (off by default: it costs frame time) |
 | `L` | Bloom on / off: bright light bleeds into its surroundings (off by default) |
@@ -199,8 +199,9 @@ those letters only move.
 The turntable starts after five idle seconds, easing up to speed while the
 resting picture fades away. While the picture moves, the window lowers the render
 resolution only as far as needed to hold 30 frames per second, and never below 70
-percent of each side, so that it stays sharp. `M` picks a size by hand instead,
-down to 35 percent, for more frames per second. Very dense meshes are simplified
+percent of each side, so that it stays sharp. `M` trades quality for more frames
+per second by hand: a smaller picture, down to 35 percent, and rougher shading, also
+while the view rests. Very dense meshes are simplified
 while they move, by no more than half a pixel, and smooth surfaces are shaded at
 one pixel in four. The simplified meshes are kept in `raster-odin/lod` in your
 cache directory (`~/.cache` by default, at most 512 MB), which can be deleted at
@@ -377,6 +378,11 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
   the surroundings so that it does not light twice. A lamp or window too large for
   a highlight stays in the reflections. A panorama without a light that stands out
   lights from all around, without a cast shadow.
+- **Standing in a panorama.** Its ground is laid on the floor, as if it had been
+  taken from two model radii above the model, and the rest stands around the model
+  at a distance, so the model stands on the photographed ground and casts its shadows
+  there. Walls close to where the picture was taken bend a little where they meet
+  the ground.
 - **Moving a panorama's sun.** Turning it turns the whole panorama: picture,
   reflections and light stay in step. Raising it moves the sun and its glow across
   the sky and the reflections, and fills in the sky where it was. A lamp or window

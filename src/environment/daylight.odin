@@ -75,7 +75,6 @@ Halo :: [HALO_RINGS + 1]f32
 Daylight :: struct {
 	height:           f32, // sine of the sun's height; 0 for as photographed
 	sun:              vmath.Vec3, // times the sun's own radiance
-	ground:           vmath.Vec3, // times the light on the ground
 	tint:             Map, // times the light from each direction, in mips; if open_sky
 	// The lighting maps as photographed, kept once they are changed.
 	irradiance:       [][4]f32,
@@ -159,7 +158,7 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 
 	tints: [2]^Map // of the irradiance and of the specular map
 	irradiance: Map
-	day.sun, day.ground = 1, 1
+	day.sun = 1
 	around: vmath.Vec3 = 1
 	if env.glow.open_sky {
 		irradiance = change_sky(env, shown) or_return
@@ -196,7 +195,6 @@ change_sky :: proc(env: ^Ibl, shown: vmath.Vec3) -> (irradiance: Map, err: asset
 
 	exposure := math.pow(change, -ADAPTED if change < 1 else -1)
 	day.sun = new.sun / old.sun * clearing(env.glow.color / old.sun, old.air, new.air) * exposure
-	day.ground = new.ground / old.ground * exposure
 
 	images: [SKY_LEVELS]Float_Image
 	first := 0

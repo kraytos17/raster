@@ -22,7 +22,7 @@ test_ibl_manifest_loads_a_specular_chain :: proc(t: ^testing.T) {
 	defer destroy_ibl(&env)
 	testing.expect_value(t, len(env.irradiance.levels), 5)
 	testing.expect_value(t, len(env.specular.levels), 2)
-	testing.expect_value(t, len(env.backdrop.levels), 0)
+	testing.expect_value(t, len(env.backdrop.texels), 0)
 }
 
 // Every failure returns nothing and leaves nothing allocated.

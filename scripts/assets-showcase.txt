@@ -144,11 +144,11 @@ fdbdbfb6a76edeb6626f28a1401bc1536bb1c864131a64e90fbc3df2d2d191bd models/Sponza/S
 e2ab2939dda535ad28779e41c20c98368f630f29c5824a0a5a430f47b3b6da12 models/Sponza/white.png https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Sponza/glTF/white.png
 
 # Poly Haven panoramas, CC0
-153ca0cb899575c00f5b23065958d250a0f73e8789c8cf5957ccea313baf2bb6 panoramas/brown_photostudio_02.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/brown_photostudio_02_2k.hdr
-aa76871c301a2ea5977043e48036b53bb3f26eff0d96fa833789a7738569c279 panoramas/forest_slope.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/forest_slope_2k.hdr
-5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198 panoramas/kloofendal_48d_partly_cloudy_puresky.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr
-d85421f5a0ed59f6f761babf088b80472e7b3b122e492f30668393dd1c1363bd panoramas/moonless_golf.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/moonless_golf_2k.hdr
-2bd8099000281b03ddabc815d05ebacba8c75feb09e6cd9c376907b471f8fa14 panoramas/royal_esplanade.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/royal_esplanade_2k.hdr
-ed4be21489e86a915bc872072e7e6d83c163a2d2fbb1c260979f7b9224a3322b panoramas/shanghai_bund.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/shanghai_bund_2k.hdr
-36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f panoramas/studio_small_09.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr
-cbfac020ee17ab36016ccc7fbe9020b828587b9864af6ecda0a93089914889a6 panoramas/venice_sunset.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/venice_sunset_2k.hdr
+368251c254a47dc7aaf532a515c0bd9ad3708ce5a3c5bb520b1628bcb9a37bc0 panoramas/brown_photostudio_02.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/brown_photostudio_02_4k.hdr
+112c4035c56e7699637ec798800edaade535cba6f3bfb8b0a602172c4ec30e52 panoramas/forest_slope.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/forest_slope_4k.hdr
+3061c00a16ecae748e84fd6c44c04804f539c118bb66325db858bad87b11bf88 panoramas/kloofendal_48d_partly_cloudy_puresky.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/kloofendal_48d_partly_cloudy_puresky_4k.hdr
+d114c8e235f7aeacc30a9efe3b8545ea4202f7a33933071a1066efb904f4ea16 panoramas/moonless_golf.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/moonless_golf_4k.hdr
+8336f5c099fa1e0c6203574a12561f37675d8a32a6dbac151fc11fc0458319ca panoramas/royal_esplanade.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/royal_esplanade_4k.hdr
+2e72825fd2502ae649f59035ecc9887c7d217dfe1a32e7915146d587fa2816e3 panoramas/shanghai_bund.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/shanghai_bund_4k.hdr
+71a876b4315e691cc095e7340228dc9bc48417c26a681b4fc30938161fc85e39 panoramas/studio_small_09.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/studio_small_09_4k.hdr
+f243a060f84df1437705d2e50bbdbcce66aa55ddb2d913c18eb3f87873213b10 panoramas/venice_sunset.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/venice_sunset_4k.hdr
