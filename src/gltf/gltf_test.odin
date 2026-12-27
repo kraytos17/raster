@@ -96,6 +96,7 @@ test_node_transforms_are_baked :: proc(t: ^testing.T) {
 			expect_near(t, mesh.positions[i], position)
 		}
 		expect_near(t, mesh.normals[0], c.normal)
+		expect_near(t, front(mesh), c.normal)
 		got := mesh.tangents[0]
 		expect_near(t, got.xyz, c.tangent.xyz)
 		testing.expectf(t, got.w == c.tangent.w, "%s: handedness %v", c.nodes, got.w)

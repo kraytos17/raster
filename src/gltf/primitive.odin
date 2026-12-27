@@ -704,6 +704,11 @@ append_primitive :: proc(
 		return emit_err
 	}
 
+	mirrored := skin_mats == nil && determinant < 0 && topology == .Triangles
+	if mirrored {
+		turn_round(state.mesh.indices[index_start:])
+	}
+
 	material_index, material_err := int_field(primitive, "material", -1)
 	if material_err != .None {
 		return material_err
@@ -728,6 +733,7 @@ append_primitive :: proc(
 			has_normals = attrs.has_normals,
 			has_tangents = attrs.has_tangents,
 			node_index = node_index,
+			mirrored = mirrored,
 			morph_count = prim_morph_count,
 			morph_start = prim_morph_start,
 			morph_weights = morph_weights,

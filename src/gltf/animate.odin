@@ -272,6 +272,11 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 	if !skinned {
 		world = node_world(rig, part.node)
 		normal_rows, determinant = normal_matrix(world)
+		mirrored := determinant < 0 && sub.mesh.topology == .Triangles
+		if mirrored != part.mirrored {
+			turn_round(sub.mesh.indices[part.first_index:][:part.index_count])
+			part.mirrored = mirrored
+		}
 	}
 	for local in 0 ..< part.vertex_count {
 		vertex := part.first_vertex + local

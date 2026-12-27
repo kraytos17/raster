@@ -170,6 +170,15 @@ normal_matrix :: proc(world: vmath.Mat4) -> (rows: [3]vmath.Vec3, determinant: f
 	return rows, determinant
 }
 
+// Reverses which side of the triangles is the front. A transform that mirrors does
+// the same to what it moves.
+@(private)
+turn_round :: proc(indices: []u32) {
+	for i := 0; i + 2 < len(indices); i += 3 {
+		indices[i + 1], indices[i + 2] = indices[i + 2], indices[i + 1]
+	}
+}
+
 // A vertex range of a submesh that animation rewrites.
 Anim_Part :: struct {
 	first_vertex, vertex_count: int,
@@ -177,6 +186,7 @@ Anim_Part :: struct {
 	rig:                        ^Skin_Rig,
 	rig_owned:                  bool,
 	node:                       int, // node rig only: the node whose world transform applies
+	mirrored:                   bool, // node rig only: its triangles are turned round for that
 	normals_valid:              bool, // the primitive authored normals
 	tangents_valid:             bool,
 	morph_node:                 int,
@@ -250,6 +260,7 @@ Prim_Record :: struct {
 	has_normals:              bool,
 	has_tangents:             bool,
 	node_index:               int,
+	mirrored:                 bool, // by the node's transform; its triangles are turned round
 	node_scale:               f32, // of the node's transform; 1 for a skin
 	morph_count:              int,
 	morph_start:              int,

@@ -10,6 +10,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 import "src:asset"
+import meshes "src:mesh"
 import "src:vmath"
 
 cat :: proc(parts: ..string) -> string {
@@ -346,6 +347,13 @@ expect_rejected :: proc(
 	if err == .None {
 		destroy(&submeshes)
 	}
+}
+
+// The direction the first triangle faces.
+front :: proc(mesh: ^meshes.Mesh) -> vmath.Vec3 {
+	a, b, c := mesh.indices[0], mesh.indices[1], mesh.indices[2]
+	origin := mesh.positions[a]
+	return vmath.normalize(vmath.cross(mesh.positions[b] - origin, mesh.positions[c] - origin))
 }
 
 expect_near :: proc(t: ^testing.T, got, want: vmath.Vec3, loc := #caller_location) {

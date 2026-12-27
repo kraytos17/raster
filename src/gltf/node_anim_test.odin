@@ -174,6 +174,30 @@ test_node_animation_grows_from_zero_scale :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.mesh.normals[0], vmath.Vec3{0, 0, 1})
 }
 
+// Turned inside out and back again by its scale, it keeps its front.
+@(test)
+test_node_animation_that_mirrors_keeps_the_front :: proc(t: ^testing.T) {
+	submeshes, ok := load_animated(
+		t,
+		`{"children":[1],"scale":[0,0,0]},{"mesh":0,"scale":[-1,1,1]}`,
+		`0`,
+		`{"primitives":[` + TRIANGLE + `]}`,
+		0,
+		.scale,
+	)
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	sub := &submeshes[0]
+	for time in ([]f32{1, 0, 1.5}) {
+		apply_animation(sub, time)
+		if time > 0 {
+			expect_near(t, front(&sub.mesh), {0, 0, 1})
+		}
+	}
+}
+
 @(test)
 test_static_vertices_of_a_skinned_submesh_stay :: proc(t: ^testing.T) {
 	skinned ::

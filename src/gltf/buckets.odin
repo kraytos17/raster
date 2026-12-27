@@ -131,6 +131,7 @@ append_record :: proc(
 			rig                  = state.rigs[rig_index],
 			rig_owned            = !rig_taken[rig_index],
 			node                 = -1 if record.skinned else record.node_index,
+			mirrored             = record.mirrored,
 			normals_valid        = record.has_normals,
 			tangents_valid       = record.has_tangents,
 			morph_node           = record.node_index,
