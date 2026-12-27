@@ -39,6 +39,12 @@ DEBUG_BACKGROUND :: 0xFF0E1014
 @(private = "file")
 MOVING_LOD_PIXELS :: 0.5
 
+// How much neighbouring pixels of a surface may differ, as a share of their
+// brightness, for it to be shaded coarsely while the picture moves. Fine patterns
+// on cloth start to smudge at 0.2.
+@(private = "file")
+MOVING_CONTRAST :: 0.1
+
 @(private = "file")
 SUN_STEP :: math.TAU / 24
 
@@ -341,6 +347,7 @@ draw_scene :: proc(
 			debug_view = debug,
 			lods = model.lods,
 			lod_pixels = MOVING_LOD_PIXELS if moving && debug == .None else 0,
+			coarse_contrast = MOVING_CONTRAST if moving else 0,
 		},
 		camera,
 	)
@@ -361,7 +368,7 @@ render_frame :: proc(
 	supersample: bool,
 	jitter: [2]f32,
 	antialias: bool,
-	moving := false, // dense meshes may be simplified
+	moving := false, // may be drawn with simpler meshes and shading
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,

@@ -56,6 +56,7 @@ State :: struct {
 	cutout_shader:          Depth_Shader, // of the last pass; work_ranges points at it
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
+	coarse_contrast:        f32, // up to which smooth quads are shaded coarsely; 0 = never
 	has_blend:              bool, // some draw of this pass is alpha blended
 	allocator:              runtime.Allocator,
 }
@@ -206,6 +207,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	}
 
 	shading: shade.Shading = .Pbr if c.pbr else .Diffuse
+	contrast := c.state.coarse_contrast
 	buffer := &deferred_buffer
 	for packed in bin {
 		tri := binned_triangle(prepared, packed)
@@ -216,7 +218,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		deferred :=
 			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
 		if !deferred || deferred_buffer_full(buffer, tri.draw) {
-			shade_deferred_tile(c.fb, shaders, region, buffer, shading)
+			shade_deferred_tile(c.fb, shaders, region, buffer, shading, contrast)
 		}
 		if deferred {
 			rasterize_prepared_deferred(c.fb, tri, region, hiz_ptr, buffer)
@@ -224,7 +226,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 			shade.rasterize_prepared(c.fb, &shaders[tri.draw], tri, shading, region, hiz_ptr)
 		}
 	}
-	shade_deferred_tile(c.fb, shaders, region, buffer, shading)
+	shade_deferred_tile(c.fb, shaders, region, buffer, shading, contrast)
 }
 
 // Serial-equivalent scene render through the tile state: every draw is

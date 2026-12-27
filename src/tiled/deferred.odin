@@ -11,7 +11,7 @@ import "src:raster"
 import "src:shade"
 import "src:texture"
 
-@(private = "file")
+@(private)
 TILE_QUADS :: RASTER_TILE_SIZE / 2
 
 // Up to four triangles visible in one 2x2 quad. Weights are the perspective
@@ -117,21 +117,37 @@ rasterize_prepared_deferred :: proc(
 }
 
 // Shades the recorded pixels, each once and with its own draw, and empties the
-// buffer.
+// buffer. A `coarse_contrast` above 0 lets smooth quads of an HDR frame be shaded
+// at one pixel in four.
 shade_deferred_tile :: proc(
 	fb: ^framebuffer.Framebuffer,
 	shaders: []shade.Shader,
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
+	coarse_contrast: f32 = 0,
 ) {
 	for draw, owner in buffer.draws[:buffer.draw_count] {
-		shade_deferred_draw(fb, &shaders[draw], u8(owner), region, buffer, shading)
+		shader := &shaders[draw]
+		filled: Quad_Set
+		if coarse_contrast > 0 && fb.hdr != nil {
+			filled = shade_coarse_quads(
+				fb,
+				shader,
+				u8(owner),
+				region.min_x,
+				region.min_y,
+				buffer,
+				shading,
+				coarse_contrast,
+			)
+		}
+		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, filled)
 	}
 	deferred_buffer_reset(buffer)
 }
 
-// Shades the pixels of one draw, a quad at a time however many triangles share
+// Shades the pixels of one draw outside the `filled` quads, a quad at a time however many triangles share
 // it. Mip LODs come from the uvs of a triangle's whole quad, as in forward
 // shading, so each triangle's derivatives go along.
 @(private = "file")
@@ -142,11 +158,12 @@ shade_deferred_draw :: proc(
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
+	filled: Quad_Set,
 ) {
 	batch: shade.Quad_Batch = ---
 	shade.quad_batch_init(&batch, fb, shader, shading)
 	for recorded, index in buffer.won {
-		if recorded == {} {
+		if recorded == {} || index in filled {
 			continue
 		}
 

@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:gltf"
@@ -47,6 +48,14 @@ bench_supersample_enabled :: proc() -> bool {
 bench_soft_shadows_enabled :: proc() -> bool {
 	_, enabled := os.lookup_env_alloc("RASTER_SOFT_SHADOWS", context.temp_allocator)
 	return enabled
+}
+
+// The contrast up to which surfaces are shaded coarsely; 0 without the variable.
+@(private)
+bench_coarse_contrast :: proc() -> f32 {
+	text := os.get_env_alloc("RASTER_COARSE", context.temp_allocator)
+	contrast, _ := strconv.parse_f32(text)
+	return contrast
 }
 
 // One rendered configuration: optional PBR maps plus a diffuse control.

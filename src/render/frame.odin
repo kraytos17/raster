@@ -81,28 +81,31 @@ ENVIRONMENT_PATH :: "assets/textures/pbr_env.ibl"
 
 // Caller-owned state of one glTF frame.
 Frame :: struct {
-	submeshes:     ^[dynamic]gltf.Submesh,
-	white:         ^texture.Texture,
-	lights:        []gltf.Light,
-	renderer:      ^tiled.Renderer,
-	environment:   ^environments.Ibl, // nil = flat ambient
-	soft_shadows:  bool, // filtered shadows fitted to the scene
-	variant_index: int,
-	anim_time:     f32,
-	anim_index:    int,
+	submeshes:       ^[dynamic]gltf.Submesh,
+	white:           ^texture.Texture,
+	lights:          []gltf.Light,
+	renderer:        ^tiled.Renderer,
+	environment:     ^environments.Ibl, // nil = flat ambient
+	soft_shadows:    bool, // filtered shadows fitted to the scene
+	variant_index:   int,
+	anim_time:       f32,
+	anim_index:      int,
 	// The caller has drawn a backdrop and cleared depth, so keep the frame.
-	keep_backdrop: bool,
-	clay:          bool, // plain white surfaces, to show lighting on its own
+	keep_backdrop:   bool,
+	clay:            bool, // plain white surfaces, to show lighting on its own
 	// Shown in place of every base colour, cut-out materials aside.
-	base_override: ^texture.Texture,
+	base_override:   ^texture.Texture,
 	// Reach of the ambient occlusion in world units; 0 leaves it out. Needs an
 	// HDR frame.
-	ao_radius:     f32,
-	debug_view:    tiled.Debug_View, // .None shades normally
+	ao_radius:       f32,
+	debug_view:      tiled.Debug_View, // .None shades normally
 	// Simplified meshes by submesh, nil = none, and how many pixels one may stray
 	// from the full mesh; 0 draws the full ones.
-	lods:          []lod.Chain,
-	lod_pixels:    f32,
+	lods:            []lod.Chain,
+	lod_pixels:      f32,
+	// Smooth surfaces whose neighbouring pixels differ by at most this share of
+	// their brightness are shaded at a lower rate in an HDR frame; 0 shades all.
+	coarse_contrast: f32,
 }
 
 Frame_Timings :: struct {
@@ -255,10 +258,14 @@ gltf_frame :: proc(
 		}
 
 		late := (has_transmissive || occlude) && active_material.factors.alpha_mode == .Blend
-		append(&blended if late else &draws, submesh_draw(frame, i, active_material, cam, fb.height))
+		append(
+			&blended if late else &draws,
+			submesh_draw(frame, i, active_material, cam, fb.height),
+		)
 	}
 
 	state := &frame.renderer.state
+	state.coarse_contrast = frame.coarse_contrast
 	clear_frame := !frame.keep_backdrop
 	if frame.debug_view != .None {
 		// Every surface, blended and transmissive ones included, as opaque.

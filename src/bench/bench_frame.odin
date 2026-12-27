@@ -138,6 +138,7 @@ app_scene_draw :: proc(
 				soft_shadows = scene.soft_shadows,
 				variant_index = -1,
 				anim_time = anim_time,
+				coarse_contrast = bench_coarse_contrast(),
 			},
 			scene.camera,
 			timings,

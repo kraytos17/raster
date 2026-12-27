@@ -200,8 +200,9 @@ resting picture fades away. While the picture moves, the window lowers the rende
 resolution only as far as needed to hold 30 frames per second, and never below 70
 percent of each side, so that it stays sharp. `M` picks a size by hand instead,
 down to 35 percent, for more frames per second. Very dense meshes are simplified
-while they move, by no more than half a pixel. Once the picture
-rests, full-resolution frames of the full meshes offset within a pixel are averaged, one at a time,
+while they move, by no more than half a pixel, and smooth surfaces are shaded at
+one pixel in four. Once the picture rests, full-resolution frames of the full
+meshes, with every pixel shaded, are offset within a pixel and averaged one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
 supersampled before it appears.

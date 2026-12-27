@@ -1080,3 +1080,31 @@ pixels as before.
 Tried and dropped: hierarchical Z (2-5% slower), prefetching the next triangle of
 a tile (0.4-2%), leaving a row behind the last edge (no gain), a depth test in
 lanes and perspective weights computed only for visible quads (about 1% each).
+
+## Smooth surfaces shaded coarsely in motion
+
+While the window's picture moves, one pixel of each 2x2 quad is shaded first. If
+it is within 10 percent of the quads around it, the other three follow the
+gradient; otherwise they are shaded too. Still pictures, screenshots and the
+terminal shade every pixel, bit for bit as before.
+
+User-mode CPU cycles a frame, `RASTER_COARSE=0.1 bench frame` at 1344x756, the size
+a drag in a 1920x1080 window often gets. The last column is the share of pixels
+with a colour channel off by more than 4 of 255.
+
+| Model | Every pixel, millions | Coarse, millions | Change | Pixels off by > 4 |
+|---|---|---|---|---|
+| ToyCar | 1179 | 902 | -23% | 0.20% |
+| SpecularSilkPouf | 249 | 198 | -21% | 0.16% |
+| CarbonFibre | 183 | 166 | -9% | 0.12% |
+| SheenWoodLeatherSofa | 620 | 581 | -6% | 0.70% |
+| ABeautifulGame | 596 | 574 | -4% | 0.18% |
+| DamagedHelmet | 221 | 222 | 0% | 0.07% |
+| CarConcept | 524 | 530 | +1% | 0.39% |
+
+- **The limit is a trade.** At 20 percent the sofa gains 23% and the car 5%, but
+  the pattern of the cloth smudges visibly.
+- **CarConcept has little to gain:** shading a quarter of all its pixels, whatever
+  they show, would save 14%. Most of its frame is geometry, and its paint sparkles.
+- **A sixteenth of the pixels is probed first,** so a detailed tile falls back to
+  full shading early. Without that, DamagedHelmet lost 2% even at 20 percent.
