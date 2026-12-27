@@ -90,6 +90,10 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 			parent := slot_parent(material, slot.extension) or_continue
 			value := field(parent, slot.key) or_continue
 			info := as_object(value) or_continue
+			if slot.key == "occlusionTexture" && occlusion_is_packed(doc, material) {
+				continue
+			}
+
 			index, index_err := int_field(info, "index", -1)
 			if index_err != .None || index < 0 {
 				continue

@@ -1,12 +1,11 @@
 package shade
 
-// Shades one or two quads of metallic-roughness pixels, optionally with sheen
-// and clearcoat, staying in SIMD lanes from the texture samples to the
-// framebuffer. Lanes 0 to 3 are the first quad, 4 to 7 the second. Every
-// operation keeps the order of the scalar path (store_pbr_quad_scalar), so each
-// lane is bit-identical to it. Unlit, anisotropic, iridescent and transmissive
-// draws stay on the scalar path.
+// Shades one or two quads of physically based pixels, staying in SIMD lanes from
+// the texture samples to the framebuffer. Lanes 0 to 3 are the first quad, 4 to
+// 7 the second. Every operation keeps the order of the scalar path
+// (store_pbr_quad_scalar), so each lane is bit-identical to it.
 
+import "core:math"
 import "core:simd"
 import environments "src:environment"
 import "src:pbr"
@@ -14,17 +13,6 @@ import "src:shadow"
 import "src:texture"
 import "src:vmath"
 import "src:wide"
-
-// Whether store_pbr_quads8 covers every term shade_pbr would evaluate for this
-// draw.
-pbr_core_eligible :: proc(shader: ^Shader, base: ^pbr.Material) -> bool {
-	return(
-		!base.unlit &&
-		base.anisotropy == 0 &&
-		base.iridescence == 0 &&
-		(base.transmission == 0 || shader.transmission_texture == nil) \
-	)
-}
 
 // White where the slot is empty. Inlined, so an empty slot costs one check.
 @(private = "file")
@@ -168,7 +156,7 @@ split_sum8 :: #force_inline proc(
 
 // Shades and stores one or two quads.
 @(private)
-store_pbr_quads8 :: proc(
+store_pbr_quads :: proc(
 	color: []u32,
 	hdr: []f32,
 	width: int,
@@ -198,6 +186,7 @@ store_pbr_quads8 :: proc(
 	geometric := join3(first.normal, second.normal)
 	position := join3(first.position, second.position)
 	vertex_color := join4(first.color, second.color)
+	tangent := join4(first.tangent, second.tangent)
 	mapped := geometric
 	if shader.normal_map != nil {
 		texel := sample_slot8(
@@ -206,13 +195,13 @@ store_pbr_quads8 :: proc(
 			factors.normal_texcoord,
 			&factors.normal_transform,
 		)
-
-		tangent := join4(first.tangent, second.tangent)
 		mapped = mapped_normal8(tangent, geometric, texel)
 	}
 
 	eye := splat3(shader.eye_position)
-	lobe: Lobe8
+	// Zeroing it would cost every pixel; a layer's fields are set with its flag.
+	lobe: Lobe8 = ---
+	lobe.has_brushed, lobe.has_film = base.anisotropy != 0, base.iridescence != 0
 	lobe.normal = normalize3(mapped)
 	lobe.view = normalize3({eye.x - position.x, eye.y - position.y, eye.z - position.z})
 	view_dot := dot8(lobe.normal, lobe.view)
@@ -235,12 +224,18 @@ store_pbr_quads8 :: proc(
 		factors.emissive_texcoord,
 		&factors.emissive_transform,
 	)
-	occlusion := sample_slot8(
-		textures,
-		shader.occlusion_texture,
-		factors.occlusion_texcoord,
-		&factors.occlusion_transform,
-	)
+	// Usually one image holds both.
+	occlusion := metal_rough
+	if shader.occlusion_texture != shader.metallic_roughness_texture ||
+	   factors.occlusion_texcoord != factors.mr_texcoord ||
+	   factors.occlusion_transform != factors.mr_transform {
+		occlusion = sample_slot8(
+			textures,
+			shader.occlusion_texture,
+			factors.occlusion_texcoord,
+			&factors.occlusion_transform,
+		)
+	}
 	specular_factor := sample_slot8(
 		textures,
 		shader.specular_texture,
@@ -253,6 +248,7 @@ store_pbr_quads8 :: proc(
 		factors.specular_color_texcoord,
 		&factors.specular_color_transform,
 	)
+
 	alpha := one
 	if base.alpha_mode != .Opaque {
 		alpha = sample_alpha8(
@@ -268,6 +264,7 @@ store_pbr_quads8 :: proc(
 	roughness := sat8(F32x8(factors.perceptual_roughness) * metal_rough.y)
 	dielectric := one - metal
 	d0 := F32x8(pbr.dielectric_f0(base^))
+
 	// A zero specular factor or colour means unset.
 	strength := one_if_zero8(sat8(F32x8(base.specular_factor) * specular_factor.z))
 	base_color: Vec8x3
@@ -278,8 +275,89 @@ store_pbr_quads8 :: proc(
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
 	}
+	if base.unlit {
+		store8(color, hdr, width, base, quads, base_color, alpha, visible)
+		return
+	}
 
 	lobe.alpha2 = roughness_alpha2(roughness)
+	if lobe.has_brushed {
+		stretch := F32x8(base.anisotropy)
+		cosine := F32x8(math.cos(factors.anisotropy_rotation))
+		sine := F32x8(math.sin(factors.anisotropy_rotation))
+		direction := [2]F32x8{cosine, sine}
+		if shader.anisotropy_texture != nil {
+			texel := sample_slot8(
+				textures,
+				shader.anisotropy_texture,
+				factors.anisotropy_texcoord,
+				&factors.anisotropy_transform,
+			)
+
+			stretch = sat8(stretch * texel.z)
+			x, y := texel.x * F32x8(2) - one, texel.y * F32x8(2) - one
+			squared := x * x + y * y
+			inverse := one / simd.sqrt(squared)
+			x, y = x * inverse, y * inverse
+			set := simd.lanes_gt(squared, zero)
+			direction.x = simd.select(set, cosine * x - sine * y, direction.x)
+			direction.y = simd.select(set, sine * x + cosine * y, direction.y)
+		}
+		brushed_init8(&lobe.brushed, &lobe, tangent, direction, stretch, roughness)
+	}
+	if lobe.has_film {
+		film := &lobe.film
+		film.ior = base.iridescence_ior if base.iridescence_ior >= 1 else 1.3
+		film.strength = F32x8(base.iridescence)
+		if shader.iridescence_texture != nil {
+			texel := sample_slot8(
+				textures,
+				shader.iridescence_texture,
+				factors.iridescence_texcoord,
+				&factors.iridescence_transform,
+			)
+			film.strength = sat8(film.strength * texel.x)
+		}
+
+		// A zero thickness means unset.
+		thickest := base.iridescence_thickness_maximum
+		unset := F32x8(thickest if thickest != 0 else 400)
+		film.thickness = unset
+		if shader.iridescence_thickness_texture != nil {
+			texel := sample_slot8(
+				textures,
+				shader.iridescence_thickness_texture,
+				factors.iridescence_thickness_texcoord,
+				&factors.iridescence_thickness_transform,
+			)
+
+			thinnest := F32x8(base.iridescence_thickness_minimum)
+			thickness := thinnest + (F32x8(thickest) - thinnest) * texel.y
+			film.thickness = simd.select(simd.lanes_ne(thickness, zero), thickness, unset)
+		}
+	}
+
+	transmission, kept_diffuse: F32x8
+	transmits := base.transmission != 0 && shader.transmission_texture != nil
+	if transmits {
+		transmission = F32x8(base.transmission)
+		if shader.transmission_factor_texture != nil {
+			texel := sample_slot8(
+				textures,
+				shader.transmission_factor_texture,
+				factors.transmission_texcoord,
+				&factors.transmission_transform,
+			)
+			transmission = sat8(transmission * texel.x)
+		}
+
+		// Light that passes through a surface is not scattered back by it.
+		kept_diffuse = one - transmission
+		for c in 0 ..< 3 {
+			lobe.diffuse[c] *= kept_diffuse
+		}
+	}
+
 	coat_roughness: F32x8
 	lobe.has_coat = base.clearcoat != 0
 	if lobe.has_coat {
@@ -403,6 +481,32 @@ store_pbr_quads8 :: proc(
 		}
 	}
 
+	transmitted: Vec8x3
+	through: Mask8
+	if transmits {
+		thickness := F32x8(base.thickness)
+		if shader.thickness_texture != nil {
+			texel := sample_slot8(
+				textures,
+				shader.thickness_texture,
+				factors.thickness_texcoord,
+				&factors.thickness_transform,
+			)
+			thickness *= texel.y
+		}
+		transmitted, through = transmitted8(
+			shader,
+			base,
+			&lobe,
+			position,
+			base_color,
+			transmission,
+			thickness,
+			roughness,
+			visible,
+		)
+	}
+
 	ambient_occlusion := sat8(one + (occlusion.x - one) * F32x8(base.occlusion_strength))
 	result: Vec8x3
 	for c in 0 ..< 3 {
@@ -414,9 +518,31 @@ store_pbr_quads8 :: proc(
 				ambient_occlusion
 			diffuse = simd.select(lobe.sheened, layered, diffuse)
 		}
+		if transmits {
+			diffuse = simd.select(through, diffuse * kept_diffuse, diffuse)
+		}
+
 		result[c] =
 			direct[c] + diffuse + specular[c] * ambient_occlusion + coat_light[c] + emissive[c]
+		if transmits {
+			result[c] += transmitted[c]
+		}
 	}
+	store8(color, hdr, width, base, quads, result, alpha, visible)
+}
+
+// Writes the visible lanes that pass the alpha test.
+@(private = "file")
+store8 :: #force_inline proc(
+	color: []u32,
+	hdr: []f32,
+	width: int,
+	base: ^pbr.Material,
+	quads: []Shading_Quad,
+	result: Vec8x3,
+	alpha: F32x8,
+	visible: u32,
+) {
 	if hdr != nil && base.alpha_mode == .Opaque && visible == 0xFF {
 		store_hdr_quads8(hdr, width, quads, result)
 		return

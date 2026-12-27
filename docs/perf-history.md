@@ -1001,3 +1001,31 @@ frame drawn smaller and scaled up bilinearly, relative to a full-size one:
 Catmull-Rom scaling adds 5 to 12 points without a consistent gain in PSNR, so it was
 not built. The window holds 30 fps, not 60, at no less than 70 percent. The
 scaler also tells fixed cost from pixel cost by comparing two sizes.
+
+## Every material shaded in lanes, packed maps read once
+
+Measured with `bench frame` at 1920x1080, soft shadows and anti-aliasing on.
+Every checksum is unchanged.
+
+| Model | Speedup |
+|---|---|
+| UnlitTest | 4.1x |
+| SunglassesKhronos | 2.1x |
+| CarbonFibre | 2.0x |
+| IridescentDishWithOlives, IridescenceAbalone, MosquitoInAmber | 1.7x |
+| USDShaderBallForGltf, GlassBrokenWindow | 1.6x |
+| TransmissionTest | 1.3x |
+| ChronographWatch, CommercialRefrigerator | 1.2x |
+| ABeautifulGame, BoomBox, WaterBottle, SheenWoodLeatherSofa | 1.05-1.07x |
+
+- **Transmission, iridescence, anisotropy and unlit** materials are shaded eight
+  pixels at a time. The scalar path took 40-55% of the samples of such models; it
+  is now only the reference the tests compare against.
+- **Transmissive surfaces are deferred** like the others, so hidden layers of
+  glass are not shaded.
+- **Occlusion packed with metallic-roughness** in one image is loaded and sampled
+  once. Peak memory of ABeautifulGame: 1775 to 1533 MB.
+
+A vector `cos` for the iridescence term gained 2-5% on iridescent models only and
+was dropped for `math.cos`. `core:math` and `core:simd` have no vector `exp`;
+calling the scalar one instead of `wide.exp` cost up to 8%.

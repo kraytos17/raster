@@ -246,6 +246,36 @@ Texture_Dest :: struct {
 	transform: ^pbr.Uv_Transform,
 }
 
+// Whether the occlusion map is the metallic-roughness map: the same image, read
+// the same way. Exporters usually pack both into one.
+@(private)
+occlusion_is_packed :: proc(doc: ^Doc, material: json.Object) -> bool {
+	pbr_value := field(material, "pbrMetallicRoughness") or_return
+	core := as_object(pbr_value) or_return
+	sources, samplers: [2]int
+	for value, i in ([2]json.Value{field(material, "occlusionTexture") or_return, field(core, "metallicRoughnessTexture") or_return}) {
+		info := as_object(value) or_return
+		index, index_err := int_field(info, "index", -1)
+		textures, textures_err := array_field(doc.root, "textures")
+		if index_err != .None || index < 0 || textures_err != .None {
+			return false
+		}
+
+		entry, entry_err := object_at(textures, index)
+		if entry_err != .None {
+			return false
+		}
+
+		source_err, sampler_err: asset.Error
+		sources[i], source_err = texture_source_index(entry)
+		samplers[i], sampler_err = int_field(entry, "sampler", -1)
+		if source_err != .None || sampler_err != .None {
+			return false
+		}
+	}
+	return sources[0] == sources[1] && samplers[0] == samplers[1]
+}
+
 // Decodes `key` of `parent` into `dest` if present. Destroys `material` on error.
 @(private)
 decode_texture_slot :: proc(
@@ -358,7 +388,19 @@ decode_material :: proc(
 		}
 
 		material.factors.occlusion_strength = vmath.saturate(f32(strength))
-		if slot_err := decode_texture_slot(
+		if occlusion_is_packed(doc, mat_obj) {
+			// decode_pbr_core loads the image; only how to look it up is read here.
+			coord, coord_err := texture_info_coord(info)
+			transform, _, transform_err := texture_info_transform(info)
+			if coord_err != .None || transform_err != .None {
+				mats.destroy(&material)
+				return {}, coord_err if coord_err != .None else transform_err
+			}
+
+			material.occlusion_in_metallic_roughness = true
+			material.factors.occlusion_texcoord = coord
+			material.factors.occlusion_transform = transform
+		} else if slot_err := decode_texture_slot(
 			doc,
 			&material,
 			mat_obj,

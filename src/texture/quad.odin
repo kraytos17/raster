@@ -331,6 +331,41 @@ sample_trilinear_rgb4_lod :: proc(
 	}
 }
 
+// sample_trilinear_rgb4_lod with a LOD per lane.
+sample_trilinear_rgb4_lods :: proc(tex: ^Texture, u, v, lods: [4]f32) -> Rgb4 {
+	fractions: [4]f32
+	use_nearest, low_level, high_level, first := filter_plan(tex, lods[0])
+	fractions[0] = first
+	alike := !use_nearest
+	for lane in 1 ..< 4 {
+		_, low, high, fraction := filter_plan(tex, lods[lane])
+		fractions[lane] = fraction
+		alike &&= low == low_level && high == high_level
+	}
+	if !alike {
+		lanes: [3][4]f32
+		for lane in 0 ..< 4 {
+			color := sample_trilinear_rgb(tex, u[lane], v[lane], lods[lane])
+			lanes[0][lane], lanes[1][lane], lanes[2][lane] = color.r, color.g, color.b
+		}
+		return {simd.from_array(lanes[0]), simd.from_array(lanes[1]), simd.from_array(lanes[2])}
+	}
+
+	srgb := tex.color_space == .Srgb
+	footprint: Footprint = ---
+	footprint_init(&footprint, tex, low_level, u, v)
+	color := sample_bilinear4(&tex.levels[low_level], &footprint, srgb, 3)
+	if low_level != high_level {
+		footprint_init(&footprint, tex, high_level, u, v)
+		high := sample_bilinear4(&tex.levels[high_level], &footprint, srgb, 3)
+		blend := simd.from_array(fractions)
+		#unroll for channel in 0 ..< 3 {
+			color[channel] += (high[channel] - color[channel]) * blend
+		}
+	}
+	return {color[2], color[1], color[0]}
+}
+
 // sample_trilinear_rgb4_lod with one R,G,B vector per lane.
 sample_trilinear_rgb_quad4_lod :: proc(
 	tex: ^Texture,

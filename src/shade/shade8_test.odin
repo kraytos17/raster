@@ -76,7 +76,7 @@ transform :: proc(r: ^Random) -> pbr.Uv_Transform {
 // Random draws of one or two quads over every feature the SIMD path supports
 // must store exactly what the scalar path stores.
 @(test)
-test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
+test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 	random := Random{0x9E3779B97F4A7C15}
 	r := &random
 	// Two sizes, a single texel and an anisotropic texture per colour space.
@@ -117,25 +117,36 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 	differing, changed := 0, 0
 	for draw in 0 ..< 6000 {
 		shader := Shader {
-			eye_position                = direction(r) * 3,
-			sun_direction               = vmath.normalize(direction(r)),
-			sun_radiance                = color(r) * 3,
-			ambient                     = unit(r),
-			shadow_bias                 = shadow.BIAS,
-			shadow_slope                = shadow.SLOPE,
-			shading                     = .Pbr,
-			texture                     = pick(r, &colors, 1),
-			metallic_roughness_texture  = pick(r, &bytes, 0.5),
-			normal_map                  = pick(r, &bytes, 0.5),
-			emissive_texture            = pick(r, &colors, 0.3),
-			occlusion_texture           = pick(r, &bytes, 0.3),
-			specular_texture            = pick(r, &bytes, 0.2),
-			specular_color_texture      = pick(r, &bytes, 0.2),
-			clearcoat_texture           = pick(r, &bytes, 0.4),
-			clearcoat_roughness_texture = pick(r, &bytes, 0.4),
-			sheen_color_texture         = pick(r, &bytes, 0.4),
-			sheen_roughness_texture     = pick(r, &bytes, 0.4),
-			environment                 = &environment if unit(r) < 0.8 else nil,
+			eye_position                  = direction(r) * 3,
+			sun_direction                 = vmath.normalize(direction(r)),
+			sun_radiance                  = color(r) * 3,
+			ambient                       = unit(r),
+			shadow_bias                   = shadow.BIAS,
+			shadow_slope                  = shadow.SLOPE,
+			shading                       = .Pbr,
+			texture                       = pick(r, &colors, 1),
+			metallic_roughness_texture    = pick(r, &bytes, 0.5),
+			normal_map                    = pick(r, &bytes, 0.5),
+			emissive_texture              = pick(r, &colors, 0.3),
+			occlusion_texture             = pick(r, &bytes, 0.3),
+			specular_texture              = pick(r, &bytes, 0.2),
+			specular_color_texture        = pick(r, &bytes, 0.2),
+			clearcoat_texture             = pick(r, &bytes, 0.4),
+			clearcoat_roughness_texture   = pick(r, &bytes, 0.4),
+			sheen_color_texture           = pick(r, &bytes, 0.4),
+			sheen_roughness_texture       = pick(r, &bytes, 0.4),
+			anisotropy_texture            = pick(r, &bytes, 0.4),
+			iridescence_texture           = pick(r, &bytes, 0.4),
+			iridescence_thickness_texture = pick(r, &bytes, 0.4),
+			transmission_factor_texture   = pick(r, &bytes, 0.4),
+			thickness_texture             = pick(r, &bytes, 0.4),
+			transmission_texture          = pick(r, &bytes, 0.8),
+			environment                   = &environment if unit(r) < 0.8 else nil,
+		}
+		for &column in shader.model_view_projection {
+			for &element in column {
+				element = unit(r) * 2 - 1
+			}
 		}
 		if unit(r) < 0.7 {
 			shader.shadow_map = &hard
@@ -165,6 +176,24 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 			material.sheen_color_factor = color(r)
 			material.sheen_roughness_factor = factor(r)
 		}
+		material.unlit = unit(r) < 0.05
+		if unit(r) < 0.4 {
+			material.anisotropy = factor(r)
+			material.anisotropy_rotation = unit(r) * 6
+		}
+		if unit(r) < 0.4 {
+			// Films so thick that no colour is left, too.
+			material.iridescence = factor(r)
+			material.iridescence_ior = 0 if unit(r) < 0.2 else 1 + unit(r)
+			material.iridescence_thickness_minimum = factor(r) * 300
+			material.iridescence_thickness_maximum = factor(r) * (900 if unit(r) < 0.8 else 9000)
+		}
+		if unit(r) < 0.4 {
+			material.transmission = factor(r)
+			material.thickness = factor(r)
+			material.attenuation_color = color(r)
+			material.attenuation_distance = factor(r)
+		}
 		texcoords := [?]^int {
 			&material.base_texcoord,
 			&material.mr_texcoord,
@@ -177,6 +206,11 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 			&material.coat_rough_texcoord,
 			&material.sheen_color_texcoord,
 			&material.sheen_roughness_texcoord,
+			&material.anisotropy_texcoord,
+			&material.iridescence_texcoord,
+			&material.iridescence_thickness_texcoord,
+			&material.transmission_texcoord,
+			&material.thickness_texcoord,
 		}
 		for texcoord in texcoords {
 			texcoord^ = int(unit(r) * 2)
@@ -193,9 +227,22 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 			&material.coat_rough_transform,
 			&material.sheen_color_transform,
 			&material.sheen_roughness_transform,
+			&material.anisotropy_transform,
+			&material.iridescence_transform,
+			&material.iridescence_thickness_transform,
+			&material.transmission_transform,
+			&material.thickness_transform,
 		}
 		for slot in transforms {
 			slot^ = transform(r)
+		}
+		// One image for both maps, read alike or not.
+		if unit(r) < 0.3 {
+			shader.occlusion_texture = shader.metallic_roughness_texture
+			if unit(r) < 0.7 {
+				material.occlusion_texcoord = material.mr_texcoord
+				material.occlusion_transform = material.mr_transform
+			}
 		}
 		shader.material = material
 
@@ -264,7 +311,6 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 		}
 		count := 1 if unit(r) < 0.3 else 2
 		base := pbr_draw_material(&shader)
-		testing.expect(t, pbr_core_eligible(&shader, &base), "material is eligible")
 
 		before: [8]u32
 		hdr_before: [24]f32
@@ -277,7 +323,7 @@ test_store_pbr_quads8_matches_the_scalar_path :: proc(t: ^testing.T) {
 		for use_hdr in ([]bool{false, true}) {
 			color, hdr := [2][8]u32{before, before}, [2][24]f32{hdr_before, hdr_before}
 			planes := [2][]f32{hdr[0][:], hdr[1][:]} if use_hdr else {}
-			store_pbr_quads8(color[0][:], planes[0], 4, &shader, &base, quads[:count])
+			store_pbr_quads(color[0][:], planes[0], 4, &shader, &base, quads[:count])
 			for &quad in quads[:count] {
 				store_pbr_quad_scalar(color[1][:], planes[1], 4, &shader, &base, &quad)
 			}

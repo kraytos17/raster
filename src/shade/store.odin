@@ -120,30 +120,10 @@ store_pbr_pixel :: #force_inline proc(
 	}
 }
 
-// Textured PBR store for one or two quads of a draw, in SIMD lanes where the
-// material allows. Two cost much less than twice one.
-@(private)
-store_pbr_quads :: proc(
-	color: []u32,
-	hdr: []f32,
-	width: int,
-	shader: ^Shader,
-	base: ^pbr.Material,
-	quads: []Shading_Quad,
-) {
-	if pbr_core_eligible(shader, base) {
-		store_pbr_quads8(color, hdr, width, shader, base, quads)
-		return
-	}
-	for &quad in quads {
-		store_pbr_quad_scalar(color, hdr, width, shader, base, &quad)
-	}
-}
-
 // Covers every material, one pixel at a time: base/MR/normal RGB gathers,
 // tangent-space perturb, per-lane resolve and shadow test, then IBL
 // (irradiance, per-lane-LOD specular, coat lobe) and shade. The reference for
-// store_pbr_quads8.
+// store_pbr_quads.
 @(private)
 store_pbr_quad_scalar :: proc(
 	color: []u32,

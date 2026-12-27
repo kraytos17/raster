@@ -247,3 +247,34 @@ test_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
 		testing.expectf(t, result == nil, "%v returned pixels", c)
 	}
 }
+
+// One image holding both maps is loaded once; a different sampler, or a missing
+// metallic-roughness map, needs a texture of its own.
+@(test)
+test_occlusion_packed_with_metallic_roughness_is_loaded_once :: proc(t: ^testing.T) {
+	Case :: struct {
+		texture: int,
+		packed:  bool,
+	}
+	for c in ([]Case{{0, true}, {1, true}, {2, false}}) {
+		glb := triangle_glb(
+			{
+				texture_info = `},"metallicRoughnessTexture":{"index":0`,
+				material = fmt.tprintf(
+					`,"occlusionTexture":{{"index":%d,"texCoord":1,"strength":0.5}}`,
+					c.texture,
+				),
+				textures = `[{"source":0},{"source":0},{"source":0,"sampler":0}]`,
+				root = `,"samplers":[{"wrapS":33071}]`,
+			},
+		)
+		submeshes := load_ok(t, glb) or_continue
+		defer destroy(&submeshes)
+		material := &submeshes[0].material
+		testing.expect_value(t, material.occlusion_in_metallic_roughness, c.packed)
+		testing.expect_value(t, material.has_occlusion_texture, !c.packed)
+		testing.expect(t, material.has_metallic_roughness_texture, "metallic-roughness map")
+		testing.expect_value(t, material.factors.occlusion_texcoord, 1)
+		testing.expect_value(t, material.factors.occlusion_strength, 0.5)
+	}
+}

@@ -116,7 +116,8 @@ exp_table := [32]u64 {
 }
 
 // e^x in every lane, bit for bit what glibc's expf returns (checked for every
-// x from -6.5 to 0): 2^(steps/32) from the table times a cubic for the rest.
+// x from -120 to 0, where one differs): 2^(steps/32) from the table times a
+// cubic for the rest. x must stay above -700.
 exp :: #force_inline proc "contextless" (x: $T/#simd[$N]f32) -> T {
 	F64 :: #simd[N]f64
 	U64 :: #simd[N]u64

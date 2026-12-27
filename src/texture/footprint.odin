@@ -157,7 +157,7 @@ quad4_corners :: proc(
 	return simd.from_array(offsets[0]), simd.from_array(offsets[1]), fx, fy
 }
 
-@(private = "file")
+@(private)
 footprint_init :: proc(footprint: ^Footprint, tex: ^Texture, level: int, u, v: [4]f32) {
 	left, right, fx, fy := quad4_corners(&tex.levels[level], u, v, tex.wrap_s, tex.wrap_t)
 	footprint.left, footprint.right = left, right

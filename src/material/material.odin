@@ -40,6 +40,8 @@ Loaded :: struct {
 	has_normal_map_texture:            bool,
 	has_emissive_texture:              bool,
 	has_occlusion_texture:             bool,
+	// The occlusion map is the metallic-roughness texture, not one of its own.
+	occlusion_in_metallic_roughness:   bool,
 	has_clearcoat_texture:             bool,
 	has_clearcoat_roughness_texture:   bool,
 	has_specular_texture:              bool,

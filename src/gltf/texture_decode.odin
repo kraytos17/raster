@@ -468,7 +468,7 @@ decode_image :: proc(
 }
 
 // EXT_texture_webp's source replaces the plain one when present.
-@(private = "file")
+@(private)
 texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 	source_obj := texture_obj
 	if extensions_value, has_extensions := field(texture_obj, "extensions"); has_extensions {

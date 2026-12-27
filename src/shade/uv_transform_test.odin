@@ -63,7 +63,7 @@ shade_scaled :: proc(
 	}
 	base := pbr_draw_material(&shader)
 	store_diffuse_quads(colors[0][:], nil, 4, &shader, quads)
-	store_pbr_quads8(colors[1][:], nil, 4, &shader, &base, quads)
+	store_pbr_quads(colors[1][:], nil, 4, &shader, &base, quads)
 	store_pbr_quad_scalar(colors[2][:], nil, 4, &shader, &base, &quads[0])
 	return
 }

@@ -34,6 +34,10 @@ normalize3 :: #force_inline proc(v: Vec8x3) -> Vec8x3 {
 Lobe8 :: struct {
 	normal, view, diffuse, f0: Vec8x3,
 	no_v, alpha2:              F32x8,
+	has_brushed:               bool, // anisotropy
+	brushed:                   Brushed8,
+	has_film:                  bool, // iridescence
+	film:                      Film8,
 	has_coat:                  bool,
 	coat, coat_alpha2:         F32x8,
 	has_sheen:                 bool,
@@ -99,6 +103,11 @@ direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (ou
 	x4 := x2 * x2
 	x5 := x4 * one_minus_cosine
 	specular_scale := ggx8(no_h, lobe.alpha2) * smith8(lobe.no_v, no_l, lobe.alpha2)
+	if lobe.has_brushed {
+		brushed := brushed_specular8(&lobe.brushed, half, light, no_h, lobe.no_v, no_l)
+		specular_scale = simd.select(lobe.brushed.on, brushed, specular_scale)
+	}
+
 	diffuse_scale := F32x8(1 / f32(math.PI))
 	valid :=
 		simd.lanes_gt(no_l, zero) &
@@ -139,10 +148,26 @@ direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (ou
 			coat_fresnel
 	}
 
+	reflected: Vec8x3
+	strongest: F32x8
+	if lobe.has_film {
+		reflected = film_fresnel8(&lobe.film, lobe.f0, vo_h)
+		for c in 0 ..< 3 {
+			fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
+			reflected[c] = fresnel + (reflected[c] - fresnel) * lobe.film.strength
+		}
+		strongest = max3(reflected)
+	}
+
 	scale := no_l * visibility
 	for c in 0 ..< 3 {
 		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
-		brdf := lobe.diffuse[c] * (one - fresnel) * diffuse_scale + fresnel * specular_scale
+		diffuse := lobe.diffuse[c] * (one - fresnel) * diffuse_scale
+		brdf := diffuse + fresnel * specular_scale
+		if lobe.has_film {
+			filmed := (one - strongest) * diffuse + reflected[c] * specular_scale
+			brdf = simd.select(simd.lanes_gt(lobe.film.strength, zero), filmed, brdf)
+		}
 		if lobe.has_sheen {
 			brdf = simd.select(
 				lobe.sheened,

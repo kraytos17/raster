@@ -34,6 +34,8 @@ bind_submesh_textures :: proc(
 	}
 	if material.has_occlusion_texture {
 		textures.occlusion = &material.occlusion_texture
+	} else if material.occlusion_in_metallic_roughness {
+		textures.occlusion = &material.metallic_roughness_texture
 	}
 	if material.has_clearcoat_texture {
 		textures.clearcoat = &material.clearcoat_texture
@@ -277,13 +279,8 @@ gltf_frame :: proc(
 			}
 			append(&draws, draw)
 		}
-
-		// Transmissive surfaces composite forward, without shadows.
-		deferred := state.use_deferred_shading
-		state.use_deferred_shading = false
-		drawn := tiled.draw(fb, draws[:], cam, state, false, .Pbr, false)
-		state.use_deferred_shading = deferred
-		if !drawn {
+		// Without shadows.
+		if !tiled.draw(fb, draws[:], cam, state, false, .Pbr, false) {
 			return anim_count, false
 		}
 	}
