@@ -1,0 +1,9 @@
+# Polished marble. Textures: marble_01 from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+clearcoat 1.0
+clearcoat_roughness 0.05
+tiling 2
+base_color_texture ../textures/library/marble_01_diff_1k.jpg
+arm_texture ../textures/library/marble_01_arm_1k.jpg
+normal_map_texture ../textures/library/marble_01_nor_gl_1k.jpg

@@ -1,0 +1,7 @@
+# Rusting painted steel. Textures: rusty_metal_02 from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 2
+base_color_texture ../textures/library/rusty_metal_02_diff_1k.jpg
+arm_texture ../textures/library/rusty_metal_02_arm_1k.jpg
+normal_map_texture ../textures/library/rusty_metal_02_nor_gl_1k.jpg

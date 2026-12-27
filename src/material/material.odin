@@ -8,6 +8,7 @@ import "core:strconv"
 import "core:strings"
 import "src:asset"
 import environments "src:environment"
+import "src:images"
 import "src:manifest"
 import "src:pbr"
 import "src:targa"
@@ -42,6 +43,7 @@ Loaded :: struct {
 	has_occlusion_texture:             bool,
 	// The occlusion map is the metallic-roughness texture, not one of its own.
 	occlusion_in_metallic_roughness:   bool,
+	tiling:                            f32, // repeats across a model, 0 = as its coordinates have it
 	has_clearcoat_texture:             bool,
 	has_clearcoat_roughness_texture:   bool,
 	has_specular_texture:              bool,
@@ -128,8 +130,9 @@ parse_float :: proc(token: string) -> (value: f32, ok: bool) {
 }
 
 // Descriptor: base_color r g b, metallic, roughness, env_specular,
-// base_color_texture, metallic_roughness_texture, normal_map_texture,
-// ibl_manifest. Texture paths resolve relative to `base_directory`.
+// clearcoat, clearcoat_roughness, tiling, base_color_texture,
+// metallic_roughness_texture, arm_texture (occlusion, roughness and metalness in one),
+// normal_map_texture, ibl_manifest. Texture paths resolve relative to `base_directory`.
 load_buffer :: proc(
 	source: string,
 	base_directory: string,
@@ -187,7 +190,7 @@ load_buffer :: proc(
 				return {}, .MalformedMaterial
 			}
 			material.factors.base_color = {channels[0], channels[1], channels[2]}
-		case "metallic", "roughness", "env_specular":
+		case "metallic", "roughness", "env_specular", "clearcoat", "clearcoat_roughness", "tiling":
 			if len(payload) == 0 || manifest.has_material_separator(payload) {
 				destroy(&material)
 				return {}, .MalformedMaterial
@@ -203,11 +206,18 @@ load_buffer :: proc(
 				material.factors.metallic = vmath.saturate(value)
 			case "roughness":
 				material.factors.perceptual_roughness = vmath.saturate(value)
+			case "clearcoat":
+				material.factors.clearcoat = vmath.saturate(value)
+			case "clearcoat_roughness":
+				material.factors.clearcoat_roughness = vmath.saturate(value)
+			case "tiling":
+				material.tiling = max(value, 0)
 			case:
 				material.factors.env_specular_scale = vmath.saturate(value)
 			}
 		case "base_color_texture",
 		     "metallic_roughness_texture",
+		     "arm_texture",
 		     "normal_map_texture",
 		     "ibl_manifest":
 			if len(payload) == 0 || manifest.has_material_separator(payload) {
@@ -239,7 +249,7 @@ load_buffer :: proc(
 				continue
 			}
 
-			image, image_err := targa.load(path)
+			image, image_err := load_image(path)
 			if image_err != .None {
 				destroy(&material)
 				return {}, image_err
@@ -259,13 +269,20 @@ load_buffer :: proc(
 				destroy(&material)
 				return {}, manifest.map_authored_error(tex_err)
 			}
+			if !strings.has_suffix(path, ".tga") {
+				tex.mag_filter, tex.min_filter = .Linear, .Linear_Mipmap_Linear
+			}
 			switch key {
 			case "base_color_texture":
 				material.base_color_texture = tex
 				material.has_base_color_texture = true
-			case "metallic_roughness_texture":
+			case "metallic_roughness_texture", "arm_texture":
 				material.metallic_roughness_texture = tex
 				material.has_metallic_roughness_texture = true
+				if key == "arm_texture" {
+					material.occlusion_in_metallic_roughness = true
+					material.factors.occlusion_strength = 1
+				}
 			case:
 				material.normal_map_texture = tex
 				material.has_normal_map_texture = true
@@ -276,6 +293,22 @@ load_buffer :: proc(
 		}
 	}
 	return material, .None
+}
+
+@(private = "file")
+load_image :: proc(path: string) -> (image: targa.Image, err: asset.Error) {
+	if strings.has_suffix(path, ".tga") {
+		return targa.load(path)
+	}
+
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		return {}, .FileNotFound
+	}
+
+	defer delete(data)
+	image.pixels, image.width, image.height = images.decode(data) or_return
+	return image, .None
 }
 
 // Loads a `.rmat` file; relative texture paths resolve from its directory.

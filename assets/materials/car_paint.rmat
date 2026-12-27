@@ -1,0 +1,6 @@
+# Deep red car paint under a clear coat.
+base_color 0.42 0.012 0.018
+metallic 0.35
+roughness 0.38
+clearcoat 1.0
+clearcoat_roughness 0.03

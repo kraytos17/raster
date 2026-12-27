@@ -1,0 +1,7 @@
+# Embossed steel plate. Textures: metal_plate from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 4
+base_color_texture ../textures/library/metal_plate_diff_1k.jpg
+arm_texture ../textures/library/metal_plate_arm_1k.jpg
+normal_map_texture ../textures/library/metal_plate_nor_gl_1k.jpg

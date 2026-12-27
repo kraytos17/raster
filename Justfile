@@ -163,11 +163,12 @@ heap-aging *args: bench
 gltf *args: bench
 	./bin/bench gltf {{ args }}
 
-# Download the core sample models (about 20 MB; see docs/sample-models.md).
+# Download the core sample models (about 85 MB; see docs/sample-models.md).
 fetch-models:
 	sh scripts/fetch-assets.sh scripts/assets-core.txt
 
-# Download the showcase too: some 50 more models and 8 panoramas, about 550 MB.
+# Download the showcase too: 50 more models, 11 panoramas and 12 materials, about
+# 640 MB.
 fetch-showcase: fetch-models
 	sh scripts/fetch-assets.sh scripts/assets-showcase.txt
 

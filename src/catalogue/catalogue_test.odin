@@ -69,6 +69,38 @@ test_catalogue_points_at_the_bad_line :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+test_panorama_settings :: proc(t: ^testing.T) {
+	list, ok := parse_panoramas(strings.clone("# c\nlawn | 1.5 | 0.8 | Grass\n"))
+	defer destroy_panoramas(&list)
+	testing.expect(t, ok, "read")
+	lawn, first := find_panorama(&list, "lawn")
+	testing.expect_value(t, lawn, Panorama{"lawn", "Grass", 1.5, 0.8})
+	other, last := find_panorama(&list, "mine")
+	testing.expect_value(t, other, DEFAULT_PANORAMA)
+	testing.expect(t, first < last, "unlisted come last")
+	for source in ([]string{"lawn | 1 | 2", "lawn | x | 2 | a", "lawn | 1 | -1 | a", "lawn | 0 | 1 | a", "l | 1 | 2 | a | b"}) {
+		bad, bad_ok := parse_panoramas(strings.clone(source))
+		defer destroy_panoramas(&bad)
+		testing.expectf(t, !bad_ok, "%q", source)
+	}
+
+	bundled, bundled_ok := load_panoramas()
+	defer destroy_panoramas(&bundled)
+	testing.expect(t, bundled_ok, PANORAMAS_PATH)
+	data, err := os.read_entire_file("scripts/assets-showcase.txt", context.temp_allocator)
+	testing.expect(t, err == nil, "list of downloads")
+	for entry in bundled.entries {
+		file := strings.concatenate({"panoramas/", entry.name, ".hdr"}, context.temp_allocator)
+		testing.expectf(
+			t,
+			strings.contains(string(data), file),
+			"%s is not downloaded",
+			entry.name,
+		)
+	}
+}
+
 // Every downloaded model is listed once, and the documentation is up to date.
 @(test)
 test_the_catalogue_is_complete :: proc(t: ^testing.T) {

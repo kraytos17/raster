@@ -10,6 +10,7 @@ import "core:thread"
 import "src:app/cli"
 import "src:asset"
 import environments "src:environment"
+import materials "src:material"
 import "src:texture"
 
 when ODIN_OS == .Linux {
@@ -27,6 +28,7 @@ Request_Kind :: enum {
 	Image, // a picture or a panorama, as it looks
 	Picture,
 	Panorama,
+	Material,
 }
 
 @(private)
@@ -47,6 +49,7 @@ Loader :: struct {
 	options: cli.Options,
 	result:  ^Model, // nil unless a model loaded
 	image:   Image, // empty unless an image loaded
+	surface: ^materials.Loaded, // nil unless a material loaded
 	error:   asset.Error,
 }
 
@@ -78,6 +81,14 @@ load_worker :: proc(data: rawptr) {
 		}
 	case .Image, .Picture, .Panorama:
 		loader.image, loader.error = image_load(loader.request)
+	case .Material:
+		surface := new(materials.Loaded)
+		surface^, loader.error = materials.load(loader.request.path)
+		if loader.error == .None {
+			loader.surface = surface
+		} else {
+			free(surface)
+		}
 	}
 	// Decoding leaves behind hundreds of megabytes that the C library would keep.
 	when ODIN_OS == .Linux {
@@ -116,6 +127,10 @@ loader_release :: proc(loader: ^Loader) {
 	if loader.result != nil {
 		model_destroy(loader.result)
 		free(loader.result)
+	}
+	if loader.surface != nil {
+		materials.destroy(loader.surface)
+		free(loader.surface)
 	}
 
 	texture.destroy(&loader.image.picture)

@@ -1,0 +1,7 @@
+# Worn concrete. Textures: concrete_floor_worn_001 from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 2
+base_color_texture ../textures/library/concrete_floor_worn_001_diff_1k.jpg
+arm_texture ../textures/library/concrete_floor_worn_001_arm_1k.jpg
+normal_map_texture ../textures/library/concrete_floor_worn_001_nor_gl_1k.jpg

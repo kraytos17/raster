@@ -14,6 +14,7 @@
 
 [Core models]
 > `just run` downloads these.
+FlightHelmet | 94,722 | CC0, Gary Hsu |  | Leather, rubber, glass and metal on a stand
 DamagedHelmet | 15,452 | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |  | Battle-worn helmet: dark metal, glass, emissive screens
 BoomBox | 6,036 | CC0, Microsoft |  | Glossy plastic and a glowing button
 Duck | 4,212 | SCEA, Sony |  | The classic; smallest and quickest to load
@@ -27,7 +28,6 @@ Sponza | 262,267 | LicenseRef-CRYENGINE-Agreement, Crytek | distance=0.42 yaw=90
 ABeautifulGame | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey | pitch=-26 zoom=1.2 | Chess set, the heaviest model here
 CarConcept | 213,347 | CC BY 4.0, Eric Chadwick |  | Concept car: paint, glass, interior
 CommercialRefrigerator | 208,679 | CC BY 4.0, Eric Chadwick; CC BY 4.0, Sean Thomas | yaw=-22 | Glass door over rows of bottles
-FlightHelmet | 94,722 | CC0, Gary Hsu |  | Leather, rubber, glass and metal on a stand
 ChronographWatch | 100,002 | CC BY 4.0, Eric Chadwick |  | Fine dial and strap detail
 AntiqueCamera | 20,066 | CC0, Maximillan Kamps |  | Camera on a tripod
 SciFiHelmet | 23,358 | CC0, Michael Pavlovic; CC0, Norbert Nopper | yaw=-28 | Dense normal and occlusion maps

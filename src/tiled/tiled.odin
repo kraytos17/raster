@@ -456,6 +456,11 @@ renderer_init :: proc(
 	return state_init(&renderer.state, workers, allocator)
 }
 
+// How many threads draw.
+worker_count :: proc(renderer: ^Renderer) -> int {
+	return executors.concurrency(&renderer.state.executor)
+}
+
 renderer_destroy :: proc(renderer: ^Renderer) {
 	delete(renderer.antialiased)
 	delete(renderer.lumas)

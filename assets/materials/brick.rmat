@@ -1,0 +1,7 @@
+# Red brick wall. Textures: red_brick from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 2
+base_color_texture ../textures/library/red_brick_diff_1k.jpg
+arm_texture ../textures/library/red_brick_arm_1k.jpg
+normal_map_texture ../textures/library/red_brick_nor_gl_1k.jpg

@@ -10,6 +10,7 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:testing"
 import "src:asset"
+import "src:images"
 
 @(private = "file")
 DRACO_QUAD ::
@@ -131,7 +132,7 @@ test_rejects_bad_draco_data :: proc(t: ^testing.T) {
 test_decode_ktx2 :: proc(t: ^testing.T) {
 	quadrants := [4][3]int{{255, 0, 0}, {0, 200, 10}, {30, 60, 250}, {90, 91, 92}}
 	for fixture in ([]string{KTX2_ETC1S, KTX2_UASTC}) {
-		pixels, width, height, err := decode_image(unhex(fixture))
+		pixels, width, height, err := images.decode(unhex(fixture))
 		defer delete(pixels)
 		testing.expect_value(t, err, asset.Error.None)
 		testing.expect_value(t, width, 8)
@@ -154,7 +155,7 @@ test_decode_ktx2 :: proc(t: ^testing.T) {
 
 @(test)
 test_rejects_truncated_ktx2 :: proc(t: ^testing.T) {
-	pixels, _, _, err := decode_image(unhex(KTX2_UASTC)[:60])
+	pixels, _, _, err := images.decode(unhex(KTX2_UASTC)[:60])
 	testing.expect_value(t, err, asset.Error.MalformedImage)
 	testing.expect(t, pixels == nil)
 }

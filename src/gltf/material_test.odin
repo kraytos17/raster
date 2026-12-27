@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:slice"
 import "core:testing"
 import "src:asset"
+import "src:images"
 import mats "src:material"
 import "src:pbr"
 import "src:vmath"
@@ -184,7 +185,7 @@ test_image_pixels_convert_to_argb :: proc(t: ^testing.T) {
 				for &b, i in pixels {
 					b = byte(i * 7 + 3)
 				}
-				got, err := image_pixels_to_u32(
+				got, err := images.pixels_to_u32(
 					pixels,
 					width,
 					1,
@@ -242,7 +243,7 @@ test_image_pixels_bad_format_rejected :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		pixels := make([]byte, c.length, context.temp_allocator)
-		result, err := image_pixels_to_u32(pixels, c.width, c.height, c.channels, c.depth)
+		result, err := images.pixels_to_u32(pixels, c.width, c.height, c.channels, c.depth)
 		testing.expectf(t, err == .UnsupportedGltf, "%v: %v", c, err)
 		testing.expectf(t, result == nil, "%v returned pixels", c)
 	}

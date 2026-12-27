@@ -4,16 +4,11 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 import "src:backdrop"
-import "src:resolution"
+import "src:catalogue"
 import "vendor:sdl3"
 
 @(private = "file")
 DRAG_SPEED :: 0.008 // radians per pixel
-
-// The render sizes M goes through, per side: from automatic, 0, ever faster, and
-// then full size whatever it costs.
-@(private = "file", rodata)
-RENDER_SCALES := [5]f32{0, 0.7, 0.5, 0.35, 1}
 
 @(private = "file")
 on_off :: proc(value: bool) -> string {
@@ -40,7 +35,7 @@ step_model :: proc(d: ^State, step: int) {
 // the studio again after the last.
 @(private = "file")
 step_panorama :: proc(d: ^State) {
-	paths := list_panoramas()
+	paths := list_panoramas(&d.panoramas)
 	if len(paths) == 0 {
 		toast(d, "no panoramas: run just fetch-showcase")
 		return
@@ -54,9 +49,10 @@ step_panorama :: proc(d: ^State) {
 		current = d.loader.request.path
 	}
 
-	path, found := next_panorama(paths, current)
+	path, found := next_path(paths, current)
 	if found {
-		want_image(d, .Panorama, path, true, 1)
+		listed, _ := catalogue.find_panorama(&d.panoramas, model_name(path))
+		want_image(d, .Panorama, path, true, listed.exposure)
 		return
 	}
 
@@ -65,6 +61,32 @@ step_panorama :: proc(d: ^State) {
 		remove_sky(d)
 		toast(d, "studio lighting")
 	}
+}
+
+// Shows the model in the next bundled material, or in its own again after the last.
+@(private = "file")
+step_material :: proc(d: ^State) {
+	// From what is coming, so that quick presses add up.
+	current := d.surface_path
+	if d.wanted_image.kind == .Material && d.wanted_image.path != "" {
+		current = d.wanted_image.path
+	} else if d.loader.thread != nil && d.loader.request.kind == .Material {
+		current = d.loader.request.path
+	} else if d.failed_surface != "" {
+		current = d.failed_surface
+	}
+
+	path, found := next_path(list_materials(), current)
+	delete(d.failed_surface)
+	d.failed_surface = ""
+	if found {
+		want_image(d, .Material, path, true, 1)
+		return
+	}
+
+	cancel_image(d)
+	remove_surface(d)
+	toast(d, "the model's own materials")
 }
 
 @(private = "file")
@@ -106,7 +128,7 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_H, sdl3.K_F1:
 		s.help = !s.help
 	case sdl3.K_U:
-		s.overlay = !s.overlay
+		s.overlay = Overlay((int(s.overlay) + 1) % len(Overlay))
 	case sdl3.K_RIGHT:
 		step_model(d, 1)
 	case sdl3.K_LEFT:
@@ -133,11 +155,12 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		}
 	case sdl3.K_BACKSPACE:
 		cancel_image(d)
-		if !d.has_picture && !d.has_sky {
+		if !d.has_picture && !d.has_sky && d.surface == nil {
 			return
 		}
 
-		toast(d, "%s removed", "panorama" if d.has_sky else "picture")
+		toast(d, "back to the model as it is")
+		remove_surface(d)
 		if d.has_picture {
 			remove_picture(d)
 		}
@@ -203,18 +226,11 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
 	case sdl3.K_M:
-		at, _ := slice.linear_search(RENDER_SCALES[:], d.scaler.fixed)
-		scale := RENDER_SCALES[(at + 1) % len(RENDER_SCALES)]
-		resolution.reset(&d.scaler)
-		d.scaler.fixed = scale
-		switch scale {
-		case 0:
-			toast(d, "render quality: automatic, full at rest")
-		case 1:
-			toast(d, "render quality: always full")
-		case:
-			toast(d, "render quality: %.0f%%, faster", scale * 100)
-		}
+		set_quality(d, (d.quality + 1) % len(QUALITIES))
+		toast(d, "quality: %s", QUALITIES[d.quality].name)
+	case sdl3.K_Y:
+		step_material(d)
+		return
 	case sdl3.K_X:
 		toggle(d, &s.supersample, "4x supersampling at rest")
 	case sdl3.K_V:

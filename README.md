@@ -63,12 +63,12 @@ just doctor     # check the toolchain and the shared libraries
 just run        # build, fetch the core sample models, open the window
 ```
 
-For much more to look at, about 550 MB of further models and lighting
-panoramas (listed in [docs/sample-models.md](docs/sample-models.md)):
+For much more to look at, about 640 MB of further models, lighting panoramas
+and materials (listed in [docs/sample-models.md](docs/sample-models.md)):
 
 ```sh
 just fetch-showcase
-just run        # ← → change model, N changes panorama, C flies
+just run        # ← → change model, N changes panorama, Y material
 ```
 
 Without the sample models, the window opens on a test sphere. Other ways in:
@@ -135,13 +135,20 @@ PNG, JPEG, WebP or TGA picture to see it on the model, or on the test sphere at
 the end of the model list. A 360-degree panorama (a `.hdr`, or any picture
 twice as wide as it is high) lights the model, which then stands in it; `-` and
 `=` set its exposure and `I` reads the last picture the other way. `Backspace`
-removes what was dropped. `N` steps through the panoramas in
-`assets/panoramas`, then returns to the studio lighting.
+brings the model back as it was. `N` steps through the panoramas in
+`assets/panoramas`, then returns to the studio lighting. `Y` does the
+same with the materials in `assets/materials`: it shows the whole model, cut-outs
+aside, in each of them.
 
-The overlay shows the model, what to look at in it, its triangle and mesh counts, the active view
-and render size, and a frame-rate graph with marks at 60 and 30 frames per
-second. It scales with the desktop's display scale. The window renders at the
-display's real pixel density.
+The overlay shows the model and what to look at in it, what the picture is made
+with (view, size, samples, light, material and so on), the most useful keys, and how
+fast it goes: the frame rate now, on average and of the slowest hundredth, a graph
+of the last 240 frames whose scale grows with the rate, up to 480 frames per second,
+with the rate aimed for dashed, and the milliseconds each stage of a frame takes. `U` reduces it to
+the frame rate alone, then hides it; a small window shows less. It scales with the
+desktop's display scale, and is drawn anew ten times a second and when something is
+changed, so it costs next to nothing. The window renders at the display's real
+pixel density.
 
 **Mouse**
 
@@ -176,7 +183,7 @@ those letters only move.
 | `,` / `.` | Lower / raise the sun, in a panorama's sky too |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
-| `M` | Render quality, moving or not: automatic, then 70, 50 and 35 percent of each side, each faster than the last, then always full |
+| `M` | Quality: sharp at 30 frames per second, smooth at 60, fastest at 120, then a fixed 50 and 35 percent of each side, then always full |
 | `A` | Anti-aliasing on / off |
 | `O` | Ambient occlusion on / off (off by default: it costs frame time) |
 | `L` | Bloom on / off: bright light bleeds into its surroundings (off by default) |
@@ -184,14 +191,15 @@ those letters only move.
 | `N` | Next panorama from `assets/panoramas` |
 | `-` / `=` | Exposure of the panorama |
 | `I` | Read a dropped picture as a panorama, or back |
-| `Backspace` | Remove a dropped picture or panorama |
+| `Backspace` | Remove a material, dropped picture or panorama |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
 | `V` | Next material variant |
+| `Y` | Next material from `assets/materials`, then the model's own |
 | `T` | Turntable |
 | `R` | Reset the view |
 | `P` | Save a PNG to `screenshots/`, without the overlay |
-| `U` | Hide the overlay |
+| `U` | Overlay: full, frame rate only, hidden |
 | `F`, `F11` | Fullscreen |
 | `H`, `F1` | Help |
 | `Esc` | Close help, leave the free camera, then quit |
@@ -199,9 +207,10 @@ those letters only move.
 The turntable starts after five idle seconds, easing up to speed while the
 resting picture fades away. While the picture moves, the window lowers the render
 resolution only as far as needed to hold 30 frames per second, and never below 70
-percent of each side, so that it stays sharp. `M` trades quality for more frames
-per second by hand: a smaller picture, down to 35 percent, and rougher shading, also
-while the view rests. Very dense meshes are simplified
+percent of each side, so that it stays sharp. `M` aims for 60 or 120
+frames per second, going down to 35 percent, or fixes the size and coarser shading
+by hand, also while the view rests. A frame that is late for the display is shown at
+once where the display allows it, not a whole refresh later. Very dense meshes are simplified
 while they move, by no more than half a pixel, and smooth surfaces are shaded at
 one pixel in four. The simplified meshes are kept in `raster-odin/lod` in your
 cache directory (`~/.cache` by default, at most 512 MB), which can be deleted at
@@ -606,6 +615,7 @@ src/
   gltf/              glTF loader (webp/, draco/ and ktx2/ bind the decoders)
   mesh/              meshes, OBJ, grids, chunk bounds
   material/          .rmat material files
+  images/            PNG, JPEG, WebP and KTX2 files as pixels
   manifest/          text manifest parsing
   targa/             TGA images
   asset/             load error type
@@ -756,11 +766,12 @@ things faster must leave the checksums identical; the expected values are in
 | `assets/textures/pbr_env*` | Light of an open sky, also used by tests and benchmarks |
 | `assets/models/catalogue.txt` | Order, sections, first views and notes of the sample models |
 | `assets/textures/pbr_*.tga` | Base colour, metallic-roughness and normal maps of the bundled PBR material |
-| `assets/materials/pbr_demo.rmat` | A text material description |
+| `assets/materials/*.rmat` | Text material descriptions; `pbr_demo` is for tests and benchmarks |
+| `assets/panoramas.txt` | Order, exposure and height of the panoramas |
 | `assets/models/*.obj`, `triangle.gltf` | Small test geometry |
 | `assets/fonts/` | JetBrains Mono, built into the window |
 | `assets/models/*.glb`, `assets/models/*/` | Sample models, downloaded and not committed |
-| `assets/panoramas/` | HDR panoramas, downloaded and not committed |
+| `assets/panoramas/`, `assets/textures/library/` | HDR panoramas and material textures, downloaded and not committed |
 
 `just fetch-models` and `just fetch-showcase` download the files listed in
 `scripts/assets-*.txt` and verify each against its pinned SHA-256.
@@ -790,6 +801,12 @@ metallic_roughness_texture ../textures/pbr_mr.tga
 normal_map_texture ../textures/pbr_normal.tga
 ibl_manifest ../textures/pbr_env.ibl
 ```
+
+`clearcoat` and `clearcoat_roughness`, 0 to 1, lay a varnish over the surface.
+`arm_texture` takes the place of `metallic_roughness_texture` where the map also holds
+occlusion, in red; `metallic` and `roughness` then multiply it, so set both to 1.
+`tiling` is how often the textures repeat across a model in the window. Textures may
+be TGA, PNG, JPEG, WebP or KTX2.
 
 ---
 

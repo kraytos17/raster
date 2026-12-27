@@ -1,0 +1,9 @@
+# Varnished floorboards. Textures: wood_floor from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+clearcoat 0.6
+clearcoat_roughness 0.15
+tiling 2
+base_color_texture ../textures/library/wood_floor_diff_1k.jpg
+arm_texture ../textures/library/wood_floor_arm_1k.jpg
+normal_map_texture ../textures/library/wood_floor_nor_gl_1k.jpg

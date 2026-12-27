@@ -1,0 +1,9 @@
+# Glazed floor tiles. Textures: floor_tiles_06 from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+clearcoat 0.8
+clearcoat_roughness 0.08
+tiling 2
+base_color_texture ../textures/library/floor_tiles_06_diff_1k.jpg
+arm_texture ../textures/library/floor_tiles_06_arm_1k.jpg
+normal_map_texture ../textures/library/floor_tiles_06_nor_gl_1k.jpg

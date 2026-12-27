@@ -160,7 +160,7 @@ test_a_panorama_is_only_shaded_by_the_model :: proc(t: ^testing.T) {
 		pitch    = -math.PI / 2,
 		fov_y    = 1.2,
 	}
-	scenery := Scenery{style = .Sky, environment = &environment}
+	scenery := Scenery{style = .Sky, environment = &environment, vantage = 2}
 	open := render(t, WIDTH, HEIGHT, 2, cam, scenery)
 	defer delete(open)
 	scenery.ground = &ground
@@ -179,6 +179,41 @@ test_a_panorama_is_only_shaded_by_the_model :: proc(t: ^testing.T) {
 		shaded[corner],
 		open[corner],
 	)
+}
+
+// A red sky with nothing below it: its own light falls on a grey ground, which turns
+// red again toward the horizon, and the sky stays as it was.
+@(test)
+test_a_mere_sky_gets_a_plain_ground :: proc(t: ^testing.T) {
+	SIDE :: 64
+	parts := [1]gltf.Submesh{square(1, 0)}
+	defer square_destroy(&parts[0])
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+	red: [9][4]f16
+	slice.fill(red[:], [4]f16{1, 0, 0, 0})
+	grey: [9][4]f32
+	slice.fill(grey[:], [4]f32{1, 1, 1, 0})
+	levels := [1]environments.Level{{1, 1, 3, 0}}
+	environment := environments.Ibl {
+		backdrop = {size = 1, texels = red[:]},
+		irradiance = {levels = levels[:], texels = grey[:]},
+	}
+	cam := camera.Camera {
+		position = {0, 1, 0},
+	}
+	scenery := Scenery{style = .Sky, environment = &environment}
+	open := render(t, SIDE, SIDE, 2, cam, scenery)
+	defer delete(open)
+	scenery.ground = &ground
+	shown := render(t, SIDE, SIDE, 2, cam, scenery)
+	defer delete(shown)
+
+	half := SIDE / 2 * SIDE * 3
+	testing.expect(t, slice.equal(open[:half], shown[:half]), "ground in the sky")
+	near, far := (SIDE * SIDE - 1) * 3, (SIDE / 2 * SIDE + 1) * 3
+	testing.expectf(t, shown[near + 2] > 0.1, "no grey ground: %v", shown[near:][:3])
+	testing.expectf(t, shown[far + 2] < 0.02, "no haze: %v", shown[far:][:3])
 }
 
 // Odd sizes, any worker count: the same pixels. A floor shows only below the

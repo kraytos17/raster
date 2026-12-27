@@ -35,6 +35,20 @@ test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(material.environment.specular.levels), 7)
 }
 
+@(test)
+test_material_buffer_reads_coats_and_packed_maps :: proc(t: ^testing.T) {
+	SOURCE :: "clearcoat 0.8\nclearcoat_roughness 0.1\ntiling 3\narm_texture ../textures/pbr_mr.tga\n"
+	coated, err := load_buffer(SOURCE, "assets/materials")
+	testing.expect_value(t, err, asset.Error.None)
+	defer destroy(&coated)
+	testing.expect_value(t, coated.factors.clearcoat, f32(0.8))
+	testing.expect_value(t, coated.factors.clearcoat_roughness, f32(0.1))
+	testing.expect_value(t, coated.tiling, f32(3))
+	testing.expect(t, coated.has_metallic_roughness_texture, "roughness and metalness")
+	testing.expect(t, coated.occlusion_in_metallic_roughness, "occlusion")
+	testing.expect_value(t, coated.factors.occlusion_strength, f32(1))
+}
+
 // What the descriptor does not name keeps the default; factors are clamped to
 // 0..1.
 @(test)

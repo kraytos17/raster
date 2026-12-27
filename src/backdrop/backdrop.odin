@@ -170,6 +170,9 @@ Scenery :: struct {
 	environment: ^environments.Ibl, // nil falls back to Studio
 	ground:      ^Ground, // nil = no floor
 	sun_toward:  vmath.Vec3,
+	// Height over the floor that a panorama counts as taken from, right over the model,
+	// in radii of the model. 0 if it only shows a sky, which then gets a plain ground.
+	vantage:     f32,
 	shade:       vmath.Vec3, // the part of the floor's display value its shadow takes
 }
 
@@ -219,6 +222,8 @@ Backdrop_Ctx :: struct {
 	forward, right, up: vmath.Vec3, // right and up span the view plane at depth 1
 	floor:              f32, // how much of the floor shows, 0 to 1
 	tint:               vmath.Vec3, // the floor's display colour
+	plain:              vmath.Vec3, // the light off the ground under a mere sky
+	horizon:            [HORIZON]vmath.Vec3, // the light all round that it fades into
 	jitter:             [2]f32, // the camera's, in pixels
 }
 
@@ -373,11 +378,7 @@ sky_lanes :: proc(
 	return colors
 }
 
-// Height over the floor that a panorama counts as taken from, right over the model,
-// and how far away what stands around is taken to be, in radii of the model.
-@(private = "file")
-VANTAGE :: 2
-
+// How far away what stands around in a panorama is taken to be, in radii of the model.
 @(private = "file")
 SURROUND :: 4.5
 
@@ -386,12 +387,12 @@ SURROUND :: 4.5
 // point the panorama was taken. Not of unit length.
 @(private = "file")
 grounded :: proc(ctx: ^Backdrop_Ctx, dx, dy, dz: Lanes) -> (x, y, z: Lanes) {
-	if ctx.floor <= 0 {
+	if ctx.floor <= 0 || ctx.backdrop.vantage <= 0 {
 		return dx, dy, dz
 	}
 
 	ground := ctx.backdrop.ground
-	height := VANTAGE * ground.radius
+	height := ctx.backdrop.vantage * ground.radius
 	eye := ctx.eye - {ground.center.x, ground.height + height, ground.center.z}
 	// The eye stays inside, however far it goes.
 	from := vmath.dot(eye, eye)
@@ -404,6 +405,80 @@ grounded :: proc(ctx: ^Backdrop_Ctx, dx, dy, dz: Lanes) -> (x, y, z: Lanes) {
 	// Over to the panorama far away as the floor fades, both seen as unit vectors.
 	hx, hy, hz := wide.normalize(dx * t + eye.x, dy * t + eye.y, dz * t + eye.z)
 	return dx + (hx - dx) * ctx.floor, dy + (hy - dy) * ctx.floor, dz + (hz - dz) * ctx.floor
+}
+
+// How much of the light that comes off level ground the plain one reflects.
+@(private = "file")
+PLAIN_ALBEDO :: 0.28
+
+// Where the plain ground begins to pass into the haze at the horizon, and where it is
+// lost in it, in radii of the model.
+@(private = "file")
+HAZE :: [2]f32{3, 45}
+
+// Directions round the horizon that its light is kept for.
+@(private = "file")
+HORIZON :: 64
+
+// The light round the horizon without its details, which would show as streaks on
+// the ground.
+@(private = "file")
+horizon_ring :: proc(environment: ^environments.Ibl) -> (ring: [HORIZON]vmath.Vec3) {
+	BLUR :: 5
+	for &light, i in ring {
+		// The reverse of how plain_ground finds its place in the ring.
+		quarter, part := i * 4 / HORIZON, f32(i * 4 % HORIZON) / HORIZON
+		x, z := 1 - part, part
+		switch quarter {
+		case 1:
+			x, z = -part, 1 - part
+		case 2:
+			x, z = part - 1, -part
+		case 3:
+			x, z = part, part - 1
+		}
+		light = environments.seen(environment, {x, 0.03, z})
+	}
+	for _ in 0 ..< 2 {
+		sharp := ring
+		for &light, i in ring {
+			sum: vmath.Vec3
+			for k in -BLUR ..= BLUR {
+				sum += sharp[(i + k + HORIZON) % HORIZON]
+			}
+			light = sum / (2 * BLUR + 1)
+		}
+	}
+	return ring
+}
+
+// Lays a plain ground over the lower half of a sky seen along unit rays.
+@(private = "file")
+plain_ground :: proc(ctx: ^Backdrop_Ctx, dx, dy, dz: Lanes, light: ^[3]Lanes) {
+	below := simd.lanes_lt(dy, Lanes(0))
+	if simd.reduce_or(below) == 0 {
+		return
+	}
+
+	ground := ctx.backdrop.ground
+	height := (ctx.eye.y - ground.height) / ground.radius
+	reach := simd.sqrt(dx * dx + dz * dz) * height / simd.max(-dy, Lanes(1e-5))
+	haze := smooth(HAZE.x, HAZE.y, reach)
+	// Once round is 0 to 4: along a square with its corners on the axes.
+	along := dx / simd.max(simd.abs(dx) + simd.abs(dz), Lanes(1e-6))
+	round := simd.select(simd.lanes_ge(dz, Lanes(0)), 1 - along, 3 + along)
+	horizon: [3][POINTS]f32
+	for at, lane in simd.to_array(round * (HORIZON / 4)) {
+		i := int(at)
+		light := mix(ctx.horizon[i % HORIZON], ctx.horizon[(i + 1) % HORIZON], at - f32(i))
+		horizon[0][lane], horizon[1][lane], horizon[2][lane] = light.r, light.g, light.b
+	}
+	for c in 0 ..< 3 {
+		near := Lanes(ctx.plain[c])
+		color := near + (simd.from_array(horizon[c]) - near) * haze
+		color = light[c] + (color - light[c]) * ctx.floor
+		light[c] = simd.select(below, color, light[c])
+	}
 }
 
 // What the rays through a row of points find on the floor.
@@ -683,6 +758,10 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 				ray, ndc_x, ndc_y := rays(ctx, x, y, 1)
 				dx, dy, dz := grounded(ctx, wide.normalize(ray.x, ray.y, ray.z))
 				light := environments.seen8(ctx.backdrop.environment, dx, dy, dz)
+				if ctx.floor > 0 && ctx.backdrop.vantage <= 0 {
+					plain_ground(ctx, dx, dy, dz, &light)
+				}
+
 				// Darkens toward the corners of the view, and hides the banding of
 				// slow gradients with a little noise.
 				corner := simd.clamp((ndc_x * ndc_x + Lanes(ndc_y * ndc_y)) * 0.5, 0, 1)
@@ -746,6 +825,15 @@ draw :: proc(
 	if backdrop.ground != nil {
 		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)
 		ctx.tint = floor_tint(backdrop.style)
+	}
+	if panorama && backdrop.ground != nil && backdrop.vantage <= 0 {
+		ctx.horizon = horizon_ring(backdrop.environment)
+		up := pbr.octahedral_encode({0, 1, 0})
+		sky := environments.sample(&backdrop.environment.irradiance, up.x, up.y, 0)
+		for c in 0 ..< 3 {
+			// The shade tells how much brighter it is in the sun.
+			ctx.plain[c] = PLAIN_ALBEDO * sky[c] / math.pow(1 - backdrop.shade[c], 2.2)
+		}
 	}
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS

@@ -1,0 +1,7 @@
+# Denim. Textures: denmin_fabric_02 from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 5
+base_color_texture ../textures/library/denmin_fabric_02_diff_1k.jpg
+arm_texture ../textures/library/denmin_fabric_02_arm_1k.jpg
+normal_map_texture ../textures/library/denmin_fabric_02_nor_gl_1k.jpg

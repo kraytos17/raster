@@ -8,6 +8,7 @@ import "src:asset"
 import cameras "src:camera"
 import environments "src:environment"
 import "src:gltf"
+import "src:images"
 import meshes "src:mesh"
 import "src:pbr"
 import "src:render"
@@ -146,7 +147,7 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 	}
 
 	defer delete(data)
-	pixels, width, height := gltf.decode_image(data) or_return
+	pixels, width, height := images.decode(data) or_return
 	defer delete(pixels)
 	mesh := meshes.load_obj("assets/models/clipping_sphere.obj") or_return
 	// The file runs its texture coordinates from the bottom and leftward as seen

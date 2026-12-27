@@ -6,8 +6,8 @@ its SHA-256 and source in `scripts/assets-core.txt` and
 `scripts/assets-showcase.txt`.
 
 ```sh
-just fetch-models      # 7 core models, about 36 MB; `just run` does this too
-just fetch-showcase    # the rest: 51 models and 8 panoramas, about 550 MB more
+just fetch-models      # 8 core models, about 85 MB; `just run` does this too
+just fetch-showcase    # the rest: 50 models, 11 panoramas and 12 materials, about 640 MB more
 ```
 
 A file that already matches its checksum is kept, so an interrupted run resumes.
@@ -16,8 +16,9 @@ redistribute a file or publish renders that require it.
 
 In the window, `←` and `→` step through every `.glb` in `assets/models`, and
 every folder there holding a `.gltf` of the same name. `N` steps through the
-panoramas in `assets/panoramas`. Your own files can be added to either folder, or
-dropped onto the window.
+panoramas in `assets/panoramas`, and `Y` puts the materials of `assets/materials` on
+the model. Your own files can be added to any of these folders, and models and
+panoramas also dropped onto the window.
 
 ## Core models
 
@@ -51,6 +52,7 @@ pinned commit.
 
 | Model | What to look at | Triangles | Licence |
 |---|---|---|---|
+| FlightHelmet | Leather, rubber, glass and metal on a stand | 94,722 | CC0, Gary Hsu |
 | DamagedHelmet | Battle-worn helmet: dark metal, glass, emissive screens | 15,452 | CC BY 4.0, ctxwing; CC-BY-NC-4.0, theblueturtle_ |
 | BoomBox | Glossy plastic and a glowing button | 6,036 | CC0, Microsoft |
 | Duck | The classic; smallest and quickest to load | 4,212 | SCEA, Sony |
@@ -68,7 +70,6 @@ Fly into these with `C`.
 | ABeautifulGame | Chess set, the heaviest model here | 1,499,072 | CC BY 4.0, MaterialX Project; CC BY 4.0, Ed Mackey |
 | CarConcept | Concept car: paint, glass, interior | 213,347 | CC BY 4.0, Eric Chadwick |
 | CommercialRefrigerator | Glass door over rows of bottles | 208,679 | CC BY 4.0, Eric Chadwick; CC BY 4.0, Sean Thomas |
-| FlightHelmet | Leather, rubber, glass and metal on a stand | 94,722 | CC0, Gary Hsu |
 | ChronographWatch | Fine dial and strap detail | 100,002 | CC BY 4.0, Eric Chadwick |
 | AntiqueCamera | Camera on a tripod | 20,066 | CC0, Maximillan Kamps |
 | SciFiHelmet | Dense normal and occlusion maps | 23,358 | CC0, Michael Pavlovic; CC0, Norbert Nopper |
@@ -162,14 +163,46 @@ the model, which stands in it; `-` and `=` set the exposure.
 
 | Panorama | Light |
 |---|---|
-| `brown_photostudio_02` | Soft indoor daylight |
+| `noon_grass` | Lawn under a high sun |
+| `brown_photostudio_02` | Loft with soft window light |
 | `forest_slope` | Dappled green woodland |
-| `kloofendal_48d_partly_cloudy_puresky` | Open sky with a high sun |
-| `moonless_golf` | Night, a few hard lamps |
+| `venice_sunset` | Low warm sun over water |
+| `spruit_sunrise` | Grassland at sunrise |
+| `cannon` | Overcast hilltop |
+| `kloofendal_48d_partly_cloudy_puresky` | Blue sky with scattered clouds |
+| `studio_small_09` | White photo studio |
 | `royal_esplanade` | Bright interior hall |
 | `shanghai_bund` | City lights at dusk |
-| `studio_small_09` | White photo studio |
-| `venice_sunset` | Low warm sun over water |
+| `dikhololo_night` | Night in the bush, lights on the horizon |
+
+`assets/panoramas.txt` sets their order, exposure, and how high above the floor each
+counts as taken from. `kloofendal_48d_partly_cloudy_puresky` shows only a sky, so the
+model stands on a plain ground lit by it.
+
+## Materials
+
+`Y` in the window steps through these, on any model. The descriptions are in
+`assets/materials`. The 1K textures are from [Poly Haven](https://polyhaven.com), all
+CC0, and are downloaded to `assets/textures/library`.
+
+| Material | Textures |
+|---|---|
+| `bark` | `bark_brown_02` |
+| `brick` | `red_brick` |
+| `car_paint` | none: plain values |
+| `chrome` | none: plain values |
+| `concrete` | `concrete_floor_worn_001` |
+| `copper` | none: plain values |
+| `denim` | `denmin_fabric_02` |
+| `gold` | none: plain values |
+| `gravel` | `gravel_stones` |
+| `leather` | `brown_leather` |
+| `marble` | `marble_01` |
+| `metal_plate` | `metal_plate` |
+| `plaster` | `white_plaster_02` |
+| `rust` | `rusty_metal_02` |
+| `tiles` | `floor_tiles_06` |
+| `wood` | `wood_floor` |
 
 ## Loader support
 

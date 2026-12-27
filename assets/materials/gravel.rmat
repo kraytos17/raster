@@ -1,0 +1,7 @@
+# Loose gravel. Textures: gravel_stones from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 2
+base_color_texture ../textures/library/gravel_stones_diff_1k.jpg
+arm_texture ../textures/library/gravel_stones_arm_1k.jpg
+normal_map_texture ../textures/library/gravel_stones_nor_gl_1k.jpg

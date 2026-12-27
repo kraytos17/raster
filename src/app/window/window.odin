@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import "src:app/cli"
 import "src:app/desktop"
 import "src:app/scene"
@@ -15,6 +16,7 @@ import cameras "src:camera"
 import "src:catalogue"
 import environments "src:environment"
 import "src:framebuffer"
+import materials "src:material"
 import "src:resolution"
 import tx "src:texture"
 import "src:tiled"
@@ -33,10 +35,47 @@ TURNTABLE_RATE :: 0.28 // radians per second
 @(private = "file")
 TURNTABLE_EASE_NS :: 1_500_000_000
 
-// The frame rate the render size is lowered for. Any scaling visibly softens the
-// picture, so a moving view gives up frame rate first.
-@(private = "file")
-MOVING_FPS :: 30
+// What M goes through: a frame rate to lower the render size for, or a size.
+@(private)
+Quality :: struct {
+	name:     string,
+	fps:      int, // 0 for the fixed `scale`
+	coarsest: int, // level of resolution.SCALES it may go down to
+	scale:    f32, // per side
+}
+
+// Any scaling visibly softens the picture, so by default a moving view gives up frame
+// rate first.
+@(private, rodata)
+QUALITIES := [?]Quality {
+	{name = "sharp, 30 fps", fps = 30, coarsest = resolution.SHARP_LEVEL},
+	{name = "smooth, 60 fps", fps = 60, coarsest = len(resolution.SCALES) - 1},
+	{name = "fastest, 120 fps", fps = 120, coarsest = len(resolution.SCALES) - 1},
+	{name = "fixed 50%", scale = 0.5},
+	{name = "fixed 35%", scale = 0.35},
+	{name = "always full", scale = 1},
+}
+
+@(private)
+set_quality :: proc(d: ^State, index: int) {
+	d.quality = index
+	quality := QUALITIES[index]
+	if quality.fps > 0 {
+		resolution.retarget(&d.scaler, quality.fps, quality.coarsest)
+	} else {
+		resolution.reset(&d.scaler)
+		d.scaler.fixed = quality.scale
+	}
+	d.history = {}
+}
+
+// How much of the overlay is shown.
+@(private)
+Overlay :: enum {
+	Full,
+	Compact, // the frame rate alone
+	Off,
+}
 
 // How long the refined picture takes to give way once the turntable moves.
 @(private = "file")
@@ -63,7 +102,7 @@ FADE_IN_NS :: 200_000_000
 HIDDEN_WAIT_MS :: 100
 
 @(private)
-HISTORY_FRAMES :: 120
+HISTORY_FRAMES :: 240
 
 @(private)
 Settings :: struct {
@@ -78,10 +117,14 @@ Settings :: struct {
 	supersample:  bool,
 	turntable:    bool,
 	paused:       bool,
-	overlay:      bool,
+	overlay:      Overlay,
 	help:         bool,
 	fullscreen:   bool,
 }
+
+// A field of State has the name of the package.
+@(private = "file")
+Panoramas :: catalogue.Panoramas
 
 @(private)
 State :: struct {
@@ -110,6 +153,9 @@ State :: struct {
 	looked:          bool, // the mouse turned the free camera since the last frame
 	settings:        Settings,
 	scaler:          resolution.Scaler,
+	quality:         int, // of QUALITIES
+	stages:          [Stage]f32, // milliseconds each takes, on average
+	hud:             Hud_Cache,
 	anim_time:       f32,
 	anim_index:      int,
 	anim_count:      int,
@@ -140,6 +186,11 @@ State :: struct {
 	sky_path:        string, // owned
 	exposure:        f32, // of the panorama
 	former_backdrop: backdrops.Style, // to go back to without a panorama
+	panoramas:       Panoramas,
+	vantage:         f32, // height the panorama counts as taken from
+	surface:         ^materials.Loaded, // drawn in place of the model's own, or nil
+	surface_path:    string, // owned
+	failed_surface:  string, // the last that did not load, for the next one to follow; owned
 	image_path:      string, // the last picture that could be read either way; owned
 	screenshot:      bool,
 }
@@ -254,8 +305,45 @@ adopt :: proc(d: ^State) -> bool {
 		return adopt_model(d)
 	case .Image, .Picture, .Panorama:
 		return adopt_image(d)
+	case .Material:
+		return adopt_surface(d)
 	}
 	return false
+}
+
+@(private)
+remove_surface :: proc(d: ^State) {
+	if d.surface != nil {
+		materials.destroy(d.surface)
+		free(d.surface)
+	}
+
+	delete(d.surface_path)
+	d.surface, d.surface_path = nil, ""
+	d.dirty = true
+}
+
+@(private = "file")
+adopt_surface :: proc(d: ^State) -> bool {
+	path := d.loader.request.path
+	if d.loader.surface == nil {
+		delete(d.failed_surface)
+		d.failed_surface = strings.clone(path)
+		if d.loader.error == .FileNotFound {
+			toast(d, "%s needs its textures: run just fetch-showcase", model_name(path))
+		} else {
+			toast(d, "could not load %s: %s", model_name(path), error_text(d.loader.error))
+		}
+		return false
+	}
+
+	remove_surface(d)
+	d.surface, d.loader.surface = d.loader.surface, nil
+	d.surface_path = strings.clone(path)
+	add_tangents(d.model)
+	toast(d, "material: %s", model_name(path))
+	d.input_ns = sdl3.GetTicksNS()
+	return true
 }
 
 @(private = "file")
@@ -303,7 +391,6 @@ adopt_image :: proc(d: ^State) -> bool {
 
 		path := strings.clone(request.path)
 		delete(d.sky_path)
-
 		d.sky_path = path
 		environments.destroy_ibl(&d.sky.environment)
 		d.sky, d.loader.image.sky = d.loader.image.sky, {}
@@ -312,7 +399,13 @@ adopt_image :: proc(d: ^State) -> bool {
 		if request.dropped {
 			d.settings.backdrop = .Sky
 			d.model.sun_turn, d.model.sun_lift = 0, 0
-			toast(d, "panorama applied, - and = set exposure, Backspace to restore")
+			listed, _ := catalogue.find_panorama(&d.panoramas, name)
+			d.vantage = listed.height
+			if listed.note != "" {
+				toast(d, "%s", listed.note)
+			} else {
+				toast(d, "panorama applied, - and = set exposure, Backspace to restore")
+			}
 		} else {
 			toast(d, "exposure %.2f", d.exposure)
 		}
@@ -355,9 +448,12 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.index = index
 	set_flying(d, false)
 	remove_picture(d)
+	if d.surface != nil {
+		add_tangents(d.model)
+	}
+
 	d.model.sky_sun = sun_of_sky(&d.sky) if d.has_sky else nil
 	aim(d, 0, 0)
-
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground
 	view := catalogue.DEFAULT_VIEW
@@ -429,6 +525,8 @@ upload :: proc(
 		size^ = {width, height}
 	}
 
+	start := time.tick_now()
+	defer record_stage(d, .Upload, &start)
 	sdl3.UpdateTexture(texture^, nil, raw_data(frame.color), i32(width * 4))
 	return {}
 }
@@ -708,7 +806,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			antialias = !options.no_antialias,
 			supersample = true,
 			turntable = true,
-			overlay = true,
 		},
 	}
 	defer {
@@ -728,6 +825,9 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 		delete(d.models)
 		catalogue.destroy(&d.catalogue)
+		catalogue.destroy_panoramas(&d.panoramas)
+		remove_surface(d)
+		delete(d.failed_surface)
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
 		framebuffer.accumulator_destroy(&d.refine)
@@ -771,6 +871,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
 	defer sdl3.DestroyTexture(d.refined)
+	defer sdl3.DestroyTexture(d.hud.texture)
 
 	desktop.set_icon(d.window)
 	sdl3.SetWindowMinimumSize(d.window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
@@ -785,9 +886,12 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		fmt.eprintln("raster-odin: overlay font setup failed:", sdl3.GetError())
 		return false
 	}
+	// Paces the loop while nothing needs rendering. Where the display allows it, a late
+	// frame is shown at once: waiting for the next refresh would turn 50 fps into 30.
+	if !sdl3.SetRenderVSync(d.renderer, sdl3.RENDERER_VSYNC_ADAPTIVE) {
+		sdl3.SetRenderVSync(d.renderer, 1)
+	}
 
-	// Paces the loop while nothing needs rendering.
-	sdl3.SetRenderVSync(d.renderer, 1)
 	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
 	if fb_err != .None {
 		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
@@ -795,8 +899,10 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	d.fb = fb
-	d.scaler = resolution.init(MOVING_FPS, !options.fixed_size)
-	d.scaler.coarsest = resolution.SHARP_LEVEL
+	d.scaler = resolution.init(QUALITIES[0].fps, !options.fixed_size)
+	set_quality(d, 0)
+
+	d.panoramas, _ = catalogue.load_panoramas()
 	d.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {
 		return false

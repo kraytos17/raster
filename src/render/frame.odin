@@ -96,6 +96,10 @@ Frame :: struct {
 	clay:            bool, // plain white surfaces, to show lighting on its own
 	// Shown in place of every base colour, cut-out materials aside.
 	base_override:   ^texture.Texture,
+	// Drawn in place of every material, cut-outs aside, and what its tiling comes to in
+	// the texture coordinates of each submesh.
+	material:        ^materials.Loaded,
+	repeats:         []f32,
 	// Reach of the ambient occlusion in world units; 0 leaves it out. Needs an
 	// HDR frame.
 	ao_radius:       f32,
@@ -124,6 +128,16 @@ lap_ms :: proc(tick: ^time.Tick) -> f64 {
 	return elapsed
 }
 
+// What a submesh is drawn with. False hides it.
+@(private = "file")
+surface_material :: proc(frame: Frame, index: int) -> (^materials.Loaded, bool) {
+	own, shown := gltf.variant_material(&frame.submeshes[index], frame.variant_index)
+	if shown && frame.material != nil && own.factors.alpha_mode != .Mask {
+		return frame.material, true
+	}
+	return own, shown
+}
+
 @(private = "file")
 submesh_draw :: proc(
 	frame: Frame,
@@ -147,6 +161,24 @@ submesh_draw :: proc(
 	}
 
 	bind_submesh_textures(material, &draw.textures, frame.white, frame.lights)
+	if material == frame.material && material != nil {
+		own, _ := gltf.variant_material(&frame.submeshes[index], frame.variant_index)
+		draw.material.double_sided = own.factors.double_sided
+		if len(mesh.tangents) != len(mesh.positions) {
+			draw.textures.normal_map = nil
+		}
+		if material.tiling > 0 && index < len(frame.repeats) {
+			scale := material.tiling * frame.repeats[index]
+			tiled_uv := pbr.Uv_Transform {
+				scale = {scale, scale},
+			}
+
+			draw.material.base_transform = tiled_uv
+			draw.material.mr_transform = tiled_uv
+			draw.material.normal_transform = tiled_uv
+			draw.material.occlusion_transform = tiled_uv
+		}
+	}
 	// A cut-out keeps its own picture, whose alpha is its shape.
 	if frame.base_override != nil && material.factors.alpha_mode != .Mask {
 		draw.textures.base = frame.base_override
@@ -238,7 +270,7 @@ gltf_frame :: proc(
 	draws := make([dynamic]tiled.Draw, 0, len(frame.submeshes^), context.temp_allocator)
 	has_transmissive := false
 	for i in 0 ..< len(frame.submeshes^) {
-		active, active_ok := gltf.variant_material(&frame.submeshes^[i], frame.variant_index)
+		active, active_ok := surface_material(frame, i)
 		if active_ok && active.factors.transmission > 0 {
 			has_transmissive = true
 			break
@@ -250,8 +282,7 @@ gltf_frame :: proc(
 	occlude := frame.ao_radius > 0
 	blended := make([dynamic]tiled.Draw, context.temp_allocator)
 	for i in 0 ..< len(frame.submeshes^) {
-		sub := &frame.submeshes^[i]
-		active_material, active_ok := gltf.variant_material(sub, frame.variant_index)
+		active_material, active_ok := surface_material(frame, i)
 		if !active_ok {
 			continue
 		}
@@ -273,8 +304,7 @@ gltf_frame :: proc(
 		// Every surface, blended and transmissive ones included, as opaque.
 		clear(&draws)
 		for i in 0 ..< len(frame.submeshes^) {
-			sub := &frame.submeshes^[i]
-			if material, found := gltf.variant_material(sub, frame.variant_index); found {
+			if material, found := surface_material(frame, i); found {
 				append(&draws, submesh_draw(frame, i, material, cam, fb.height))
 			}
 		}
@@ -296,8 +326,7 @@ gltf_frame :: proc(
 		source, source_ok := tiled.capture_frame(frame.renderer, fb)
 		clear(&draws)
 		for i in 0 ..< len(frame.submeshes^) {
-			sub := &frame.submeshes^[i]
-			active_material, active_ok := gltf.variant_material(sub, frame.variant_index)
+			active_material, active_ok := surface_material(frame, i)
 			if !active_ok || active_material.factors.transmission <= 0 {
 				continue
 			}

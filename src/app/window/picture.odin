@@ -8,7 +8,7 @@ import "core:strings"
 import "src:asset"
 import colors "src:color"
 import environments "src:environment"
-import "src:gltf"
+import "src:images"
 import "src:targa"
 import "src:texture"
 
@@ -147,7 +147,7 @@ picture_pixels :: proc(
 	}
 
 	defer delete(data)
-	pixels, width, height, err = gltf.decode_image(data)
+	pixels, width, height, err = images.decode(data)
 	if err == .UnsupportedGltf {
 		err = .UnsupportedFormat
 	}

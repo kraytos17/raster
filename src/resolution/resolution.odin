@@ -43,6 +43,14 @@ init :: proc(target_fps: int, enabled: bool) -> Scaler {
 	return {enabled = enabled, budget_ms = budget, coarsest = len(SCALES) - 1}
 }
 
+// Aims for another frame rate, starting over at full size.
+retarget :: proc(s: ^Scaler, fps: int, coarsest: int) {
+	s.budget_ms = 0.9 * 1000 / f64(fps)
+	s.coarsest = coarsest
+	s.fixed = 0
+	reset(s)
+}
+
 // Records the cost of one frame drawn at the current level.
 record :: proc(s: ^Scaler, cost_ms: f64) {
 	if !s.enabled || s.fixed != 0 {

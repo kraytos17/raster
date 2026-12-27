@@ -32,6 +32,9 @@ MODEL_DIR :: "assets/models"
 PANORAMA_DIR :: "assets/panoramas"
 
 @(private = "file")
+MATERIAL_DIR :: "assets/materials"
+
+@(private = "file")
 SCREENSHOT_DIR :: "screenshots"
 
 @(private = "file")
@@ -91,13 +94,14 @@ Model :: struct {
 	sun_turn:  int, // how far the sun was moved by hand, in degrees
 	sun_lift:  int,
 	lods:      []lod.Chain, // simplified meshes, by submesh
+	repeats:   []f32, // texture coordinates across the model, by submesh
 	sky_sun:   Maybe(environments.Sun), // a panorama's, in place of its own
 }
 
-// Every panorama in the panorama directory, in name order. In the temporary
+// Every panorama in the panorama directory, in the order of their list. In the temporary
 // allocator.
 @(private)
-list_panoramas :: proc() -> []string {
+list_panoramas :: proc(list: ^catalogue.Panoramas) -> []string {
 	paths := make([dynamic]string, context.temp_allocator)
 	infos, err := os.read_all_directory_by_path(PANORAMA_DIR, context.temp_allocator)
 	if err != nil {
@@ -110,14 +114,19 @@ list_panoramas :: proc() -> []string {
 		}
 	}
 
-	slice.sort(paths[:])
+	context.user_ptr = list
+	slice.sort_by(paths[:], proc(a, b: string) -> bool {
+		listing := (^catalogue.Panoramas)(context.user_ptr)
+		_, first := catalogue.find_panorama(listing, model_name(a))
+		_, second := catalogue.find_panorama(listing, model_name(b))
+		return first < second if first != second else a < b
+	})
 	return paths[:]
 }
 
-// The panorama after `current`: the first one after none, and none after the
-// last.
+// The file after `current`: the first one after none, and none after the last.
 @(private)
-next_panorama :: proc(paths: []string, current: string) -> (path: string, found: bool) {
+next_path :: proc(paths: []string, current: string) -> (path: string, found: bool) {
 	at, listed := slice.linear_search(paths, current)
 	next := at + 1 if listed else 0
 	if next >= len(paths) {
@@ -184,6 +193,7 @@ model_destroy :: proc(model: ^Model) {
 	}
 
 	delete(model.lods)
+	delete(model.repeats)
 	model^ = {}
 }
 
@@ -216,7 +226,12 @@ model_load :: proc(
 	}
 
 	model.draws = len(model.assets.submeshes)
+	model.repeats = make([]f32, model.draws)
 	model.ground = backdrop.ground_init(model.assets.submeshes[:])
+	for sub, i in model.assets.submeshes {
+		model.repeats[i] = repeats_across(sub.mesh, 2 * model.ground.radius)
+	}
+
 	// Poses would move a mesh away from what its levels were made for.
 	still: meshes.Mesh
 	list := make([]^meshes.Mesh, model.draws)
@@ -228,6 +243,64 @@ model_load :: proc(
 	model.lods = lod.build(list, lod.cache_directory(context.temp_allocator))
 	append(&model.lights, ..model.assets.lights[:])
 	return true, .None
+}
+
+// How far texture coordinates get over `width`, on average, or 1 without any.
+@(private = "file")
+repeats_across :: proc(mesh: meshes.Mesh, width: f32) -> f32 {
+	if len(mesh.uvs) != len(mesh.positions) {
+		return 1
+	}
+
+	surface, covered: f64
+	for i := 0; i + 2 < len(mesh.indices); i += 3 {
+		a, b, c := mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]
+		origin, corner := mesh.positions[a], mesh.uvs[a]
+		across := vmath.cross(mesh.positions[b] - origin, mesh.positions[c] - origin)
+		surface += f64(vmath.length(across))
+		u, v := mesh.uvs[b] - corner, mesh.uvs[c] - corner
+		covered += f64(abs(u.x * v.y - u.y * v.x))
+	}
+	if covered <= 0 || surface <= 0 || width <= 0 {
+		return 1
+	}
+	return f32(math.sqrt(surface / covered)) / width
+}
+
+// Gives still meshes the tangents that the relief of a material needs.
+@(private)
+add_tangents :: proc(model: ^Model) {
+	for &sub in model.assets.submeshes {
+		mesh := &sub.mesh
+		count := len(mesh.positions)
+		if len(sub.parts) == 0 &&
+		   len(mesh.tangents) != count &&
+		   len(mesh.uvs) == count &&
+		   len(mesh.normals) == count {
+			mesh.tangents.allocator = mesh.positions.allocator
+			meshes.compute_tangent_frames(mesh)
+		}
+	}
+}
+
+// Every bundled material but the one for the tests, in name order. In the temporary
+// allocator.
+@(private)
+list_materials :: proc() -> []string {
+	paths := make([dynamic]string, context.temp_allocator)
+	infos, err := os.read_all_directory_by_path(MATERIAL_DIR, context.temp_allocator)
+	if err != nil {
+		return nil
+	}
+	for info in infos {
+		if strings.has_suffix(info.name, ".rmat") && info.name != "pbr_demo.rmat" {
+			path := strings.concatenate({MATERIAL_DIR, "/", info.name}, context.temp_allocator)
+			append(&paths, path)
+		}
+	}
+
+	slice.sort(paths[:])
+	return paths[:]
 }
 
 // Unit vector toward the sun.
@@ -321,6 +394,36 @@ move_sun :: proc(model: ^Model, turn, lift: int) -> bool {
 	return true
 }
 
+// Where the time of a frame goes.
+@(private)
+Stage :: enum {
+	Backdrop,
+	Shadows, // and animation
+	Surfaces,
+	Glass, // and what blends over it
+	Finish, // tone mapping, bloom and smooth edges
+	Upload,
+}
+
+// Each new frame moves the averages of the stages by this much.
+@(private = "file")
+STAGE_BLEND :: 0.15
+
+@(private)
+add_stage :: proc(d: ^State, stage: Stage, ms: f64) {
+	if !d.supersampled {
+		d.stages[stage] += (f32(ms) - d.stages[stage]) * STAGE_BLEND
+	}
+}
+
+// The time since `start`, which moves on to now.
+@(private)
+record_stage :: proc(d: ^State, stage: Stage, start: ^time.Tick) {
+	now := time.tick_now()
+	add_stage(d, stage, time.duration_milliseconds(time.tick_diff(start^, now)))
+	start^ = now
+}
+
 // Draws the model and its scenery into `target`, which is display ready only for
 // the debug views; the shaded views leave it in HDR for present_view.
 @(private)
@@ -353,6 +456,7 @@ draw_scene :: proc(
 		contrast /= d.scaler.fixed
 	}
 
+	start := time.tick_now()
 	environment: ^environments.Ibl
 	if model.assets.has_environment {
 		outdoors := settings.backdrop == .Sky
@@ -378,6 +482,7 @@ draw_scene :: proc(
 				ground = &model.ground if settings.floor else nil,
 				sun_toward = sun(model),
 				shade = shade,
+				vantage = d.vantage,
 			},
 		)
 	} else {
@@ -385,6 +490,8 @@ draw_scene :: proc(
 		slice.fill(target.depth, 0)
 	}
 
+	record_stage(d, .Backdrop, &start)
+	timings: render.Frame_Timings
 	anim_count, ok := render.gltf_frame(
 		target,
 		{
@@ -400,6 +507,8 @@ draw_scene :: proc(
 			keep_backdrop = true,
 			clay = settings.view == .Clay,
 			base_override = &d.picture if d.has_picture else nil,
+			material = d.surface,
+			repeats = model.repeats,
 			ao_radius = 0.06 * model.ground.radius if settings.occlusion else 0,
 			debug_view = debug,
 			lods = model.lods,
@@ -407,8 +516,12 @@ draw_scene :: proc(
 			coarse_contrast = contrast if moving else 0,
 		},
 		camera,
+		&timings,
 	)
 
+	add_stage(d, .Shadows, timings.anim_ms + timings.shadow_ms)
+	add_stage(d, .Surfaces, timings.draw_ms)
+	add_stage(d, .Glass, timings.transmissive_ms)
 	d.anim_count = anim_count
 	if !ok {
 		return {what = "render failed"}
@@ -445,6 +558,8 @@ render_frame :: proc(
 	if failure.what != "" {
 		return frame, failure
 	}
+
+	start := time.tick_now()
 	if d.settings.view == .Final || d.settings.view == .Clay {
 		bloom := d.settings.bloom
 		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias, bloom)
@@ -456,6 +571,8 @@ render_frame :: proc(
 		}
 		frame.color = pixels
 	}
+
+	record_stage(d, .Finish, &start)
 	return frame, failure
 }
 

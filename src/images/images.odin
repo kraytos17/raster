@@ -1,0 +1,218 @@
+package images
+
+// Picture files as pixels: PNG, JPEG, WebP and KTX2.
+
+import "base:intrinsics"
+import "core:image"
+import "core:image/jpeg"
+import "core:image/png"
+import "core:simd"
+import "src:asset"
+import "src:gltf/ktx2"
+import webps "src:gltf/webp"
+
+// Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
+// top.
+decode :: proc(
+	data: []byte,
+	allocator := context.allocator,
+) -> (
+	pixels: []u32,
+	width, height: int,
+	err: asset.Error,
+) {
+	if webps.is_webp(data) {
+		bytes, wide, high, webp_err := webps.decode_webp(data, allocator)
+		if webp_err != .None {
+			return nil, 0, 0, webp_err
+		}
+
+		defer delete(bytes, allocator)
+		pixels, err = pixels_to_u32(bytes, wide, high, 4, 8, allocator)
+		return pixels, wide, high, err
+	}
+	if ktx2.is_ktx2(data) {
+		bytes, wide, high, ktx_err := ktx2.decode(data, allocator)
+		if ktx_err != .None {
+			return nil, 0, 0, ktx_err
+		}
+
+		defer delete(bytes, allocator)
+		pixels, err = pixels_to_u32(bytes, wide, high, 4, 8, allocator)
+		return pixels, wide, high, err
+	}
+
+	is_png :=
+		len(data) >= 4 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
+	is_jpeg := len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8
+	if is_png {
+		if len(data) < 24 {
+			return nil, 0, 0, .MalformedImage
+		}
+
+		png_width := u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
+		png_height :=
+			u32(data[20]) << 24 | u32(data[21]) << 16 | u32(data[22]) << 8 | u32(data[23])
+		if png_width == 0 ||
+		   png_height == 0 ||
+		   png_width > 16384 ||
+		   png_height > 16384 ||
+		   u64(png_width) * u64(png_height) > 64_000_000 {
+			return nil, 0, 0, .UnsupportedGltf
+		}
+	}
+
+	// The decoder's working copy, as large as the file: freed with this call.
+	decode_storage := make([]byte, len(data) + 8192, allocator)
+	defer delete(decode_storage, allocator)
+	decode_data := decode_storage[:len(data)]
+	copy(decode_data, data)
+
+	img: ^image.Image
+	img_err: image.Error
+	if is_png {
+		img, img_err = png.load_from_bytes(decode_data, {.alpha_add_if_missing}, allocator)
+	} else if is_jpeg {
+		img, img_err = jpeg.load_from_bytes(decode_data, {.alpha_add_if_missing}, allocator)
+	} else {
+		return nil, 0, 0, .UnsupportedGltf
+	}
+	if img_err != nil || img == nil {
+		if img != nil {
+			if is_png {
+				png.destroy(img)
+			} else {
+				jpeg.destroy(img)
+			}
+		}
+		return nil, 0, 0, .MalformedImage
+	}
+	defer if is_png { png.destroy(img) } else { jpeg.destroy(img) }
+
+	// load_from_bytes can leave img.width unset; the PNG header in the
+	// metadata always carries the coded dimensions.
+	width, height = img.width, img.height
+	if is_png {
+		if info, ok := img.metadata.(^image.PNG_Info); ok && info != nil {
+			if width == 0 {
+				width = int(u32(info.header.width))
+			}
+			if height == 0 {
+				height = int(u32(info.header.height))
+			}
+		}
+	}
+
+	pixels, err = pixels_to_u32(img.pixels[:], width, height, img.channels, img.depth, allocator)
+	return pixels, width, height, err
+}
+
+// Decoded rows of 1 to 4 channels, 8 or 16 bits each, as 0xAARRGGBB.
+pixels_to_u32 :: proc(
+	pixels: []byte,
+	width, height, channels, depth: int,
+	allocator := context.allocator,
+) -> (
+	result: []u32,
+	err: asset.Error,
+) {
+	if width <= 0 || height <= 0 {
+		return nil, .UnsupportedGltf
+	}
+	if (channels < 1 || channels > 4) || (depth != 8 && depth != 16) {
+		return nil, .UnsupportedGltf
+	}
+
+	bytes_per_channel := depth / 8
+	if len(pixels) != width * height * channels * bytes_per_channel {
+		return nil, .UnsupportedGltf
+	}
+
+	result = make([]u32, width * height, allocator)
+	// Four pixels at a time for 8-bit RGB(A): shuffle decoded bytes into
+	// 0xAARRGGBB lanes. The scalar loop below finishes the remainder.
+	packed := 0
+	if depth == 8 && channels == 4 {
+		for ; packed + 4 <= width * height; packed += 4 {
+			src := raw_data(pixels[packed * 4:][:16])
+			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
+			shuffled := simd.shuffle(
+				bytes,
+				bytes,
+				2,
+				1,
+				0,
+				3,
+				6,
+				5,
+				4,
+				7,
+				10,
+				9,
+				8,
+				11,
+				14,
+				13,
+				12,
+				15,
+			)
+			intrinsics.unaligned_store(
+				(^#simd[4]u32)(raw_data(result[packed:][:4])),
+				transmute(#simd[4]u32)shuffled,
+			)
+		}
+	} else if depth == 8 && channels == 3 {
+		// The 16-byte load may read past this group of four pixels, so the
+		// last pixels stay on the scalar path.
+		for ; packed + 4 <= width * height && packed * 3 + 16 <= len(pixels); packed += 4 {
+			src := raw_data(pixels[packed * 3:][:16])
+			bytes := intrinsics.unaligned_load((^#simd[16]u8)(src))
+			ones := simd.from_array(
+				[16]u8{0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF},
+			)
+			shuffled := simd.shuffle(
+				bytes,
+				ones,
+				2,
+				1,
+				0,
+				19,
+				5,
+				4,
+				3,
+				23,
+				8,
+				7,
+				6,
+				27,
+				11,
+				10,
+				9,
+				31,
+			)
+			intrinsics.unaligned_store(
+				(^#simd[4]u32)(raw_data(result[packed:][:4])),
+				transmute(#simd[4]u32)shuffled,
+			)
+		}
+	}
+	for index in packed ..< width * height {
+		src := index * channels * bytes_per_channel
+		hi := bytes_per_channel - 1
+		gray := pixels[src + hi]
+		r, g, b := gray, gray, gray
+		a: byte = 255
+		if channels == 2 {
+			a = pixels[src + bytes_per_channel + hi]
+		} else if channels >= 3 {
+			r = pixels[src + hi]
+			g = pixels[src + bytes_per_channel + hi]
+			b = pixels[src + 2 * bytes_per_channel + hi]
+			if channels == 4 {
+				a = pixels[src + 3 * bytes_per_channel + hi]
+			}
+		}
+		result[index] = u32(a) << 24 | u32(r) << 16 | u32(g) << 8 | u32(b)
+	}
+	return result, .None
+}

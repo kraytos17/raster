@@ -1,0 +1,7 @@
+# Brown leather. Textures: brown_leather from Poly Haven, CC0.
+metallic 1.0
+roughness 1.0
+tiling 3
+base_color_texture ../textures/library/brown_leather_albedo_1k.jpg
+arm_texture ../textures/library/brown_leather_arm_1k.jpg
+normal_map_texture ../textures/library/brown_leather_nor_gl_1k.jpg

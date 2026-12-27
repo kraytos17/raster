@@ -172,11 +172,11 @@ test_next_panorama_cycles_through_all_and_none :: proc(t: ^testing.T) {
 		found:         bool,
 	}{{"", "a.hdr", true}, {"a.hdr", "b.hdr", true}, {"b.hdr", "", false}}
 	for step in steps {
-		path, found := next_panorama(paths, step.current)
+		path, found := next_path(paths, step.current)
 		testing.expect_value(t, path, step.want)
 		testing.expect_value(t, found, step.found)
 	}
 	// A panorama dropped from elsewhere is followed by the first of the folder.
-	path, _ := next_panorama(paths, "/tmp/dropped.hdr")
+	path, _ := next_path(paths, "/tmp/dropped.hdr")
 	testing.expect_value(t, path, "a.hdr")
 }

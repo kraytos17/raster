@@ -24,3 +24,4 @@ plan/
 /assets/models/*.glb
 /assets/models/*/
 /assets/panoramas/
+/assets/textures/library/

@@ -1,0 +1,21 @@
+# Panoramas, in the order the window shows them. Files are in assets/panoramas; those
+# not listed here come last.
+#
+#   name | exposure | height | what is there
+#
+# exposure is times what the window finds by itself. height is where the picture counts
+# as taken from, in radii of the model: lower shows more of the sky, higher makes the
+# surroundings larger and bends walls less. 0 says that it only shows a sky, which gets
+# a plain ground.
+
+noon_grass | 1 | 1.6 | Lawn under a high sun
+brown_photostudio_02 | 1 | 2 | Loft with soft window light
+forest_slope | 1 | 1.8 | Dappled green woodland
+venice_sunset | 1 | 1.6 | Low warm sun over water
+spruit_sunrise | 2.5 | 1.4 | Grassland at sunrise
+cannon | 1 | 1.6 | Overcast hilltop
+kloofendal_48d_partly_cloudy_puresky | 1 | 0 | Blue sky with scattered clouds
+studio_small_09 | 0.6 | 2 | White photo studio
+royal_esplanade | 1 | 1.8 | Bright interior hall
+shanghai_bund | 0.8 | 1.6 | City lights at dusk
+dikhololo_night | 0.2 | 1.4 | Night in the bush, lights on the horizon
