@@ -1241,4 +1241,6 @@ The rays of eight points are looked up together. Before, each went alone through
 sampler that works on eight at once. The photographed sky keeps every bit.
 
 Moving the sun takes 4-6 ms: two modelled skies of 32x32 directions at 1.4 ms each,
-and the lighting maps scaled by the change between them.
+and the lighting maps scaled by the change between them. The glow around the sun
+moves in those maps too. For that they are made a second time without it, which adds
+60 ms to the 260 a panorama takes to load, off the main thread.

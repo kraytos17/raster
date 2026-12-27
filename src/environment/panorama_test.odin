@@ -4,6 +4,7 @@ import "core:math"
 import "core:slice"
 import "core:testing"
 import "src:asset"
+import "src:pbr"
 import "src:vmath"
 
 @(private = "file")
@@ -232,6 +233,44 @@ test_the_sun_moves_in_the_picture :: proc(t: ^testing.T) {
 	testing.expectf(t, raised.x > 100 * seen(&env, side).x, "raised %v", raised)
 }
 
+// The glow around a small sun is in the reflections, at every roughness, and leaves
+// its old place with the sun.
+@(test)
+test_the_glow_in_reflections_moves_with_the_sun :: proc(t: ^testing.T) {
+	pixels := make([][3]f32, PANORAMA_WIDTH * PANORAMA_HEIGHT)
+	defer delete(pixels)
+	for &pixel, i in pixels {
+		x, y := i % PANORAMA_WIDTH - PANORAMA_WIDTH / 2, i / PANORAMA_WIDTH - 20
+		distance := math.sqrt(f32(x * x + y * y))
+		pixel = 0.35 + 3 * max(0, 1 - distance / 7)
+		if distance < 1 {
+			pixel = 5000
+		}
+	}
+
+	env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer destroy_ibl(&env)
+	testing.expect_value(t, err, asset.Error.None)
+	testing.expect(t, has_sun && !sun.reflected && !env.glow.open_sky, "a small lamp")
+
+	look :: proc(env: ^Ibl, direction: vmath.Vec3, lod: f32) -> f32 {
+		uv := pbr.octahedral_encode(direction)
+		return sample(&env.specular, uv.x, uv.y, lod).x
+	}
+	there := vmath.normalize(vmath.Vec3{0, 2, 1})
+	aside := vmath.normalize(vmath.Vec3{1, -0.5, 0})
+	for lod in ([]f32{0, 1, 2, 3}) {
+		testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+		glow, sky := look(&env, sun.toward, lod), look(&env, aside, lod)
+		testing.expectf(t, glow > 1.5 * sky, "level %v: glow %v, sky %v", lod, glow, sky)
+
+		testing.expect_value(t, set_daylight(&env, there), asset.Error.None)
+		left, moved := look(&env, sun.toward, lod), look(&env, there, lod)
+		testing.expectf(t, left < 1.15 * sky, "level %v: %v left over %v", lod, left, sky)
+		testing.expectf(t, abs(moved / glow - 1) < 0.2, "level %v: %v of %v", lod, moved, glow)
+	}
+}
+
 // Under a blue sky a sinking sun reddens and the light fades, and it all comes back
 // with the sun. A lamp in a grey room is not the sun, wherever it goes.
 @(test)
@@ -258,7 +297,7 @@ test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
 		low := vmath.normalize(vmath.Vec3{sun.toward.x, 0.07, sun.toward.z})
 		testing.expect_value(t, set_daylight(&env, low), asset.Error.None)
 		changed := !slice.equal(env.irradiance.texels, photographed)
-		testing.expectf(t, changed == outdoors, "outdoors %v: changed %v", outdoors, changed)
+		testing.expectf(t, changed, "outdoors %v: the glow moved", outdoors)
 		if outdoors {
 			light := env.daylight.sun
 			testing.expectf(t, light.r > 1.5 * light.g && light.g > 1.5 * light.b, "sun %v", light)

@@ -60,20 +60,38 @@ IRRADIANCE_LEVEL :: 2 // 8 x 8
 @(private = "file")
 ADAPTED :: 0.6
 
+// The glow around the sun in a lighting map: how bright it is at distances from the
+// sun, as in Glow but up to its opposite.
+@(private = "file")
+HALO_RINGS :: 32
+
+@(private = "file")
+HALO_REACH :: 2
+
+@(private = "file")
+Halo :: [HALO_RINGS + 1]f32
+
 // How the light of a panorama differs from what was photographed.
 Daylight :: struct {
-	height:     f32, // sine of the sun's height; 0 for as photographed
-	sun:        vmath.Vec3, // times the sun's own radiance
-	ground:     vmath.Vec3, // times the light on the ground
-	tint:       Map, // times the light from each direction, in mips
+	height:           f32, // sine of the sun's height; 0 for as photographed
+	sun:              vmath.Vec3, // times the sun's own radiance
+	ground:           vmath.Vec3, // times the light on the ground
+	tint:             Map, // times the light from each direction, in mips; if open_sky
 	// The lighting maps as photographed, kept once they are changed.
-	irradiance: [][4]f32,
-	specular:   [][4]f32,
+	irradiance:       [][4]f32,
+	specular:         [][4]f32,
+	// The same without the glow of the sun, and that glow. Only if it can be moved.
+	plain_irradiance: Map,
+	plain_specular:   Map,
+	halo_irradiance:  Halo,
+	halo_specular:    [8]Halo, // by level
 }
 
 @(private)
 daylight_destroy :: proc(env: ^Ibl) {
 	destroy(&env.daylight.tint)
+	destroy(&env.daylight.plain_irradiance)
+	destroy(&env.daylight.plain_specular)
 	delete(env.daylight.irradiance, env.irradiance.allocator)
 	delete(env.daylight.specular, env.specular.allocator)
 	env.daylight = {}
@@ -91,17 +109,41 @@ is_open_sky :: proc(env: ^Ibl) -> bool {
 	return env.glow.home.y > 0 && overhead.b > SKY_BLUE * overhead.r
 }
 
-// Shows the sun of a panorama toward `shown`, a unit direction in the maps above
-// the horizon, or zero for as photographed. An open sky and its light change colour
-// with it.
+// Finds the glow that the lighting maps have and the plain ones do not.
+@(private)
+measure_halo :: proc(env: ^Ibl) {
+	AROUND :: 32
+	day := &env.daylight
+	home := env.glow.home
+	up: vmath.Vec3 = {1, 0, 0} if abs(home.y) > 0.9 else {0, 1, 0}
+	right := vmath.normalize(vmath.cross(up, home))
+	top := vmath.cross(home, right)
+	for ring in 0 ..= HALO_RINGS {
+		share := f32(ring) / HALO_RINGS
+		sine, cosine := math.sincos(2 * math.asin(share * share * HALO_REACH / 2))
+		for step in 0 ..< AROUND {
+			s, c := math.sincos(f32(step) * math.TAU / AROUND)
+			uv := pbr.octahedral_encode(home * cosine + (right * c + top * s) * sine)
+			glow :: proc(whole, plain: ^Map, uv: vmath.Vec2, level: int) -> f32 {
+				lit := sample(whole, uv.x, uv.y, f32(level))
+				return brightness(lit - sample(plain, uv.x, uv.y, f32(level))) / AROUND
+			}
+
+			day.halo_irradiance[ring] += glow(&env.irradiance, &day.plain_irradiance, uv, 0)
+			for &halo, level in day.halo_specular {
+				halo[ring] += glow(&env.specular, &day.plain_specular, uv, level)
+			}
+		}
+	}
+}
+
+// Shows the sun or lamp of a panorama toward `shown`, a unit direction in the maps
+// above the horizon, or zero for as photographed. An open sky and its light change
+// colour with it. Nothing changes if the panorama has none that can be moved.
 set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 	day := &env.daylight
 	env.glow.shown = shown
-	if !env.glow.open_sky {
-		env.glow.strength = glow_strength(&env.glow, env.glow.color, 1)
-		return .None
-	}
-	if shown.y == day.height {
+	if env.glow.home == {} || shown.y == day.height {
 		return .None
 	}
 	if len(day.irradiance) == 0 {
@@ -115,6 +157,32 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 		return .None
 	}
 
+	tints: [2]^Map // of the irradiance and of the specular map
+	irradiance: Map
+	day.sun, day.ground = 1, 1
+	around: vmath.Vec3 = 1
+	if env.glow.open_sky {
+		irradiance = change_sky(env, shown) or_return
+		tints = {&irradiance, &day.tint}
+		around = tint_at(day, shown)
+	}
+
+	color := env.glow.color * day.sun
+	env.glow.strength = glow_strength(&env.glow, color, around)
+	color /= brightness(env.glow.color)
+	halos := day.halo_specular[:]
+	relight(&env.irradiance, &day.plain_irradiance, tints[0], {day.halo_irradiance}, shown, color)
+	relight(&env.specular, &day.plain_specular, tints[1], halos, shown, color)
+	day.height = shown.y
+	return .None
+}
+
+// Works out how the light changes from an open sky as photographed to one with the
+// sun toward `shown`. Also returns the change of the irradiance, in the temporary
+// allocator.
+@(private = "file")
+change_sky :: proc(env: ^Ibl, shown: vmath.Vec3) -> (irradiance: Map, err: asset.Error) {
+	day := &env.daylight
 	old, new: Modelled_Sky
 	model_sky(&old, env.glow.home)
 	model_sky(&new, shown)
@@ -148,14 +216,7 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 	destroy(&day.tint)
 	day.tint = tint
 	side := SKY_SIZE >> IRRADIANCE_LEVEL
-	irradiance := init_floats({{side, side, new.irradiance[:]}}, context.temp_allocator) or_return
-
-	tint_map(&env.irradiance, day.irradiance, &irradiance)
-	tint_map(&env.specular, day.specular, &day.tint)
-	color := env.glow.color * day.sun
-	env.glow.strength = glow_strength(&env.glow, color, tint_at(day, shown))
-	day.height = shown.y
-	return .None
+	return init_floats({{side, side, new.irradiance[:]}}, context.temp_allocator)
 }
 
 // How much less a sun is coloured by haze that the modelled air lacks once its light
@@ -187,21 +248,34 @@ clone_texels :: proc(environment: ^Map) -> (texels: [][4]f32, err: asset.Error) 
 	return copied, .None
 }
 
-// `target` from its texels as photographed, each times the tint of its direction,
-// averaged over about as much of the sky as the texel stands for.
+// `target` from the map without the glow, each texel times the tint of its
+// direction, averaged over about as much of the sky as the texel stands for. The
+// glow goes on top, around `shown`, in the colour of the sun. No tint for as it is.
 @(private = "file")
-tint_map :: proc(target: ^Map, photographed: [][4]f32, tint: ^Map) {
-	for level in target.levels {
-		lod := math.log2(tint.levels[0].width / level.width)
+relight :: proc(target, plain, tint: ^Map, halos: []Halo, shown, color: vmath.Vec3) {
+	for level, i in target.levels {
+		halo := &halos[i]
+		lod := math.log2(tint.levels[0].width / level.width) if tint != nil else 0
 		first := int(level.first)
 		stride := int(level.stride)
 		for row in 0 ..< int(level.height) + 2 {
 			for column in 0 ..< stride {
 				x, y := octahedral_fold(column - 1, row - 1, int(level.width), int(level.height))
 				u, v := (f32(x) + 0.5) / level.width, (f32(y) + 0.5) / level.height
-				times := sample(tint, u, v, max(lod, 0))
 				at := first + row * stride + column
-				target.texels[at] = photographed[at] * {times.x, times.y, times.z, 1}
+				texel := plain.texels[at]
+				if tint != nil {
+					times := sample(tint, u, v, max(lod, 0))
+					texel.rgb *= {times.x, times.y, times.z}
+				}
+
+				d := inverse_octahedral(f64(u), f64(v))
+				distance := vmath.length(vmath.Vec3{f32(d.x), f32(d.y), f32(d.z)} - shown)
+				along := math.sqrt(min(distance / HALO_REACH, 1)) * HALO_RINGS
+				ring := min(int(along), HALO_RINGS - 1)
+				glow := max(math.lerp(halo[ring], halo[ring + 1], along - f32(ring)), 0)
+				texel.rgb += {color.x, color.y, color.z} * glow
+				target.texels[at] = texel
 			}
 		}
 	}

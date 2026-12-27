@@ -379,8 +379,9 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
   lights from all around, without a cast shadow.
 - **Moving a panorama's sun.** Turning it turns the whole panorama: picture,
   reflections and light stay in step. Raising it moves the sun and its glow across
-  the sky, and fills in the sky where it was. A lamp or window that stays in the
-  reflections also stays in the picture: only its light rises.
+  the sky and the reflections, and fills in the sky where it was. A lamp or window
+  too large to be taken out of the reflections also stays in the picture: only its
+  light rises.
 - **Daylight.** Under an open sky, the colours of the sky, the sun and the light on
   the model follow the sun's height: golden near the horizon, white and blue high
   up. The photographed sky is scaled by how much a modelled one changes, after

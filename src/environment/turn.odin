@@ -136,10 +136,16 @@ ring_at :: proc(distance: f32) -> (ring: int, fraction: f32) {
 	return ring, at - f32(ring)
 }
 
+// Whether the sun as photographed lights up what is seen in a direction.
+@(private)
+in_glow :: proc(glow: ^Glow, direction: vmath.Vec3) -> bool {
+	return vmath.length(direction - glow.home) < GLOW_REACH
+}
+
 // The picture at a direction in the map with its own sun taken out. What the sun hid
 // is filled in with a mirror image of the sky around it, which has no edge, going
 // over to plain sky in the middle, where the mirror image would swirl.
-@(private = "file")
+@(private)
 without_glow :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
 	glow := &env.glow
 	direction := direction

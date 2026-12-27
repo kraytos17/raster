@@ -4,6 +4,7 @@ package environment
 // its middle column looks along -Z, its right half turns toward +X and its top
 // row is straight up.
 
+import "base:runtime"
 import "core:math"
 import "src:asset"
 import "src:vmath"
@@ -122,16 +123,59 @@ from_panorama :: proc(
 			}
 		}
 	}
+	defer if err != .None {
+		destroy_ibl(&env)
+	}
 
-	filtered := source_map(without) or_return
+	backdrop := octahedral_image(&panorama, BACKDROP_SIZE, 1) or_return
+	defer delete(backdrop.texels)
+
+	env.backdrop = init_floats({backdrop}, allocator) or_return
+	reflections := source if sun.reflected else without
+	env.irradiance, env.specular = light_maps(without, reflections, allocator) or_return
+	if !has_sun || sun.reflected {
+		return env, sun, has_sun, .None
+	}
+
+	env.glow = measure_glow(&env.backdrop, &sun)
+	env.glow.open_sky = is_open_sky(&env)
+	// Again without what the sun lights up around itself, for when it moves.
+	for &texel, i in without.texels {
+		d := texel_direction(i, SOURCE_SIZE)
+		direction := vmath.Vec3{f32(d.x), f32(d.y), f32(d.z)}
+		if in_glow(&env.glow, direction) {
+			sky := without_glow(&env, direction)
+			for c in 0 ..< 3 {
+				texel[c] = min(texel[c], sky[c])
+			}
+		}
+	}
+
+	day := &env.daylight
+	day.plain_irradiance, day.plain_specular = light_maps(without, without, allocator) or_return
+	measure_halo(&env)
+	return env, sun, has_sun, .None
+}
+
+// What lights a surface from all around: `diffuse` spread over a hemisphere, and
+// `reflected` over the lobes of rising roughness.
+@(private = "file")
+light_maps :: proc(
+	diffuse, reflected: Float_Image,
+	allocator: runtime.Allocator,
+) -> (
+	irradiance_map, specular_map: Map,
+	err: asset.Error,
+) {
+	filtered := source_map(diffuse) or_return
 	irradiance := alloc_image(IRRADIANCE_SIZE) or_return
 	defer delete(irradiance.texels)
 	for &texel, i in irradiance.texels {
 		direction := texel_direction(i, IRRADIANCE_SIZE)
 		texel = texel_from(diffuse_irradiance(direction, filtered_radiance, &filtered))
 	}
-	if sun.reflected {
-		filtered = source_map(source) or_return
+	if raw_data(reflected.texels) != raw_data(diffuse.texels) {
+		filtered = source_map(reflected) or_return
 	}
 
 	specular: [8]Float_Image // 128 down to 1
@@ -156,23 +200,12 @@ from_panorama :: proc(
 		}
 	}
 
-	backdrop := octahedral_image(&panorama, BACKDROP_SIZE, 1) or_return
-	defer delete(backdrop.texels)
-
-	env.irradiance = init_floats({irradiance}, allocator) or_return
-	env.specular, err = init_floats(specular[:], allocator)
-	if err == .None {
-		env.backdrop, err = init_floats({backdrop}, allocator)
-	}
+	irradiance_map = init_floats({irradiance}, allocator) or_return
+	specular_map, err = init_floats(specular[:], allocator)
 	if err != .None {
-		destroy_ibl(&env)
-		return
+		destroy(&irradiance_map)
 	}
-	if has_sun && !sun.reflected {
-		env.glow = measure_glow(&env.backdrop, &sun)
-		env.glow.open_sky = is_open_sky(&env)
-	}
-	return env, sun, has_sun, err
+	return irradiance_map, specular_map, err
 }
 
 // The mip chain of a source image, in the temporary allocator.
