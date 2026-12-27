@@ -64,7 +64,6 @@ screen_destroy :: proc(screen: ^Screen) {
 	delete(screen.cells)
 }
 
-
 parse :: proc(text: string, allocator := context.allocator) -> (screen: Screen) {
 	screen.cells = make(map[[2]int]Cell, allocator)
 	fg, bg: u32
@@ -185,7 +184,6 @@ screen_pixels :: proc(
 	}
 	return pixels, width, height
 }
-
 
 to_png :: proc(input, output: string, scale: int) -> bool {
 	data, read_err := os.read_entire_file(input, context.allocator)

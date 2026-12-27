@@ -24,12 +24,11 @@ Builder :: struct {
 generate :: proc(dir: string) -> bool {
 	context.allocator = context.temp_allocator
 	output.make_output_dir(dir) or_return
-
 	crate, pillar, pyramid: Builder
+
 	build_box(&crate, 0.5)
 	build_pillar(&pillar, 8, 0.5, 2.0)
 	build_pyramid(&pyramid, 0.5, 1.0)
-
 	write_obj(dir, "prop_crate.obj", crate) or_return
 	write_obj(dir, "prop_pillar.obj", pillar) or_return
 	return write_obj(dir, "prop_pyramid.obj", pyramid)
