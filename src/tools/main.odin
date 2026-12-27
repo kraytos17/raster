@@ -9,17 +9,17 @@ import "core:strconv"
 import "src:catalogue"
 import "src:tools/decode"
 import "src:tools/envmap"
+import "src:tools/inspect"
 import "src:tools/normalmap"
 import "src:tools/output"
-import "src:tools/props"
 import "src:tools/termcheck"
 
 USAGE :: `usage: tools COMMAND [ARGS]
 
   env-map [DIR]                    sky and studio lighting (default assets/textures)
   normal-map [DIR]                 PBR demo normal map (default assets/textures)
-  props [DIR]                      prop OBJ models (default assets/models)
   catalogue                        model tables of docs/sample-models.md
+  check-assets                     whether the sample assets are complete and load
   ansi-to-png INPUT OUTPUT [SCALE] draw captured terminal output (default scale 4)
   terminal-check [MODEL]           pty regression check of ./bin/raster --terminal`
 
@@ -69,13 +69,13 @@ run :: proc(args: []string) -> bool {
 		if len(rest) <= 1 {
 			return normalmap.generate(rest[0] if len(rest) == 1 else "assets/textures")
 		}
-	case "props":
-		if len(rest) <= 1 {
-			return props.generate(rest[0] if len(rest) == 1 else "assets/models")
-		}
 	case "catalogue":
 		if len(rest) == 0 {
 			return write_catalogue("docs/sample-models.md")
+		}
+	case "check-assets":
+		if len(rest) == 0 {
+			return inspect.run()
 		}
 	case "ansi-to-png":
 		if len(rest) == 2 {

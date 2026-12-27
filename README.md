@@ -63,7 +63,7 @@ just doctor     # check the toolchain and the shared libraries
 just run        # build, fetch the core sample models, open the window
 ```
 
-For much more to look at, about 640 MB of further models, lighting panoramas
+For much more to look at, about 655 MB of further models, lighting panoramas
 and materials (listed in [docs/sample-models.md](docs/sample-models.md)):
 
 ```sh
@@ -666,7 +666,8 @@ scripts/             native wrapper build, asset manifests and download, git hoo
 | `just doctor` | Check compiler and libraries |
 | `just fetch-models` | Download the core sample models |
 | `just fetch-showcase` | Download the showcase models and panoramas too |
-| `just gen-assets` | Regenerate committed textures and props |
+| `just check-assets` | Check that every sample asset is there, is the one listed, and loads |
+| `just gen-assets` | Regenerate committed textures |
 | `just catalogue` | Rewrite the tables of `docs/sample-models.md` from the catalogue |
 | `just hooks-install` | Enable the pre-commit hook |
 | `just clean` | Remove `bin/` |
@@ -780,7 +781,7 @@ things faster must leave the checksums identical; the expected values are in
 tools env-map [DIR]                     generate the environment maps
 tools catalogue                         rewrite the model tables of the documentation
 tools normal-map [DIR]                  generate the demo normal map
-tools props [DIR]                       generate the prop models
+tools check-assets                      whether the sample assets are complete and load
 tools ansi-to-png IN OUT [SCALE]        draw captured terminal output
 tools terminal-check [MODEL]            pty regression check
 ```

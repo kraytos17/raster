@@ -7,7 +7,8 @@ its SHA-256 and source in `scripts/assets-core.txt` and
 
 ```sh
 just fetch-models      # 8 core models, about 85 MB; `just run` does this too
-just fetch-showcase    # the rest: 50 models, 11 panoramas and 12 materials, about 640 MB more
+just fetch-showcase    # the rest: 60 models, 11 panoramas and 12 materials, about 655 MB more
+just check-assets      # whether all of it is there, undamaged, and loads
 ```
 
 A file that already matches its checksum is kept, so an interrupted run resumes.
@@ -112,6 +113,7 @@ Refraction and absorption follow each material's thickness.
 | GlassHurricaneCandleHolder | Glass holder with a printed label | 4,126 | CC BY 4.0, Eric Chadwick |
 | GlassBrokenWindow | Shattered pane | 987 | CC BY 4.0, Eric Chadwick |
 | LightsPunctualLamp | Lamp lit by its own lights | 6,000 | CC BY 4.0, DGG |
+| StainedGlassLamp | Stained glass, in KTX2 textures | 35,132 | CC BY 4.0, Eric Chadwick |
 | SunglassesKhronos | Tinted lenses | 13,396 | CC BY 4.0, Eric Chadwick |
 | WaterBottle | Metal and plastic bottle | 4,510 | CC0, Microsoft |
 
@@ -150,6 +152,18 @@ Each shows one feature as a grid that should read correctly.
 | AlphaBlendModeTest | Opaque, mask and blend | 61 | CC BY 4.0, Ed Mackey |
 | UnlitTest | Unlit materials | 88 | CC BY 4.0, Ed Mackey |
 | VertexColorTest | Colours per vertex | 36 | CC BY 4.0, Ed Mackey |
+| AnisotropyRotationTest | Direction of brushed highlights | 13,876 | CC BY 4.0, Ed Mackey |
+| AttenuationTest | Colour absorbed over thickness, at several scales | 292 | CC BY 4.0, Ed Mackey |
+| TextureSettingsTest | Repeated, mirrored and clamped textures; one and two sides | 72 | CC BY 4.0, Ed Mackey |
+| NegativeScaleTest | Mirrored nodes | 7,724 | CC BY 4.0, Ed Mackey |
+| PrimitiveModeNormalsTest | Points, lines and triangles, with and without normals | 1,051,130 | CC0 |
+| MeshPrimitiveModes | Points, lines, strips, loops and fans | 42 | CC0, Marco Hutter |
+| SimpleSparseAccessor | Vertices moved by sparse data | 12 | CC BY 4.0, Marco Hutter |
+| InterpolationTest | Step, linear and cubic animation | 110 | CC0, Khronos |
+| AnimatedMorphCube | Morph targets in quantized data | 12 | CC0, Microsoft |
+| MorphPrimitivesTest | Morph target over two parts, compressed with Draco | 32 | CC BY 4.0, ft-lab; CC BY 4.0, Frank Galligan |
+| RecursiveSkeletons | Skins that share meshes and joints | 6,384 | CC BY 4.0, Cesium |
+| BrainStemMeshopt | BrainStem compressed with meshopt | 61,666 | LicenseRef-Poser-EULA, Keith Hunter |
 
 <!-- End of the catalogue. -->
 

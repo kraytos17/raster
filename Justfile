@@ -97,11 +97,10 @@ build-tools microarch="x86-64-v3": native
 tools *args: build-tools
 	./bin/tools {{ args }}
 
-# Regenerate the committed prop models and PBR textures.
+# Regenerate the committed PBR textures.
 gen-assets: build-tools
 	./bin/tools env-map
 	./bin/tools normal-map
-	./bin/tools props
 
 # Rewrite the model tables of docs/sample-models.md from the catalogue.
 catalogue: build-tools
@@ -167,10 +166,14 @@ gltf *args: bench
 fetch-models:
 	sh scripts/fetch-assets.sh scripts/assets-core.txt
 
-# Download the showcase too: 50 more models, 11 panoramas and 12 materials, about
-# 640 MB.
+# Download the showcase too: 60 more models, 11 panoramas and 12 materials, about
+# 655 MB.
 fetch-showcase: fetch-models
 	sh scripts/fetch-assets.sh scripts/assets-showcase.txt
+
+# Check that every sample asset is there, is the one listed, and loads.
+check-assets: build-tools
+	./bin/tools check-assets
 
 # Remove build outputs.
 clean:

@@ -60,6 +60,7 @@ GlassVaseFlowers | 14,036 | CC0, Eric Chadwick; CC0, Rico Cilliers |  | Flowers 
 GlassHurricaneCandleHolder | 4,126 | CC BY 4.0, Eric Chadwick |  | Glass holder with a printed label
 GlassBrokenWindow | 987 | CC BY 4.0, Eric Chadwick | yaw=-20 | Shattered pane
 LightsPunctualLamp | 6,000 | CC BY 4.0, DGG |  | Lamp lit by its own lights
+StainedGlassLamp | 35,132 | CC BY 4.0, Eric Chadwick | | Stained glass, in KTX2 textures
 SunglassesKhronos | 13,396 | CC BY 4.0, Eric Chadwick | yaw=-25 zoom=1.15 | Tinted lenses
 WaterBottle | 4,510 | CC0, Microsoft |  | Metal and plastic bottle
 
@@ -87,3 +88,15 @@ TextureTransformMultiTest | 3,956 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1
 AlphaBlendModeTest | 61 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Opaque, mask and blend
 UnlitTest | 88 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.1 | Unlit materials
 VertexColorTest | 36 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Colours per vertex
+AnisotropyRotationTest | 13,876 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Direction of brushed highlights
+AttenuationTest | 292 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Colour absorbed over thickness, at several scales
+TextureSettingsTest | 72 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Repeated, mirrored and clamped textures; one and two sides
+NegativeScaleTest | 7,724 | CC BY 4.0, Ed Mackey | yaw=0 pitch=-4 zoom=1.2 | Mirrored nodes
+PrimitiveModeNormalsTest | 1,051,130 | CC0 | yaw=0 pitch=-4 zoom=1.2 | Points, lines and triangles, with and without normals
+MeshPrimitiveModes | 42 | CC0, Marco Hutter | yaw=0 pitch=-4 zoom=1.1 | Points, lines, strips, loops and fans
+SimpleSparseAccessor | 12 | CC BY 4.0, Marco Hutter | yaw=0 pitch=-4 zoom=1.1 | Vertices moved by sparse data
+InterpolationTest | 110 | CC0, Khronos | yaw=0 pitch=-4 zoom=1.1 | Step, linear and cubic animation
+AnimatedMorphCube | 12 | CC0, Microsoft |  | Morph targets in quantized data
+MorphPrimitivesTest | 32 | CC BY 4.0, ft-lab; CC BY 4.0, Frank Galligan |  | Morph target over two parts, compressed with Draco
+RecursiveSkeletons | 6,384 | CC BY 4.0, Cesium |  | Skins that share meshes and joints
+BrainStemMeshopt | 61,666 | LicenseRef-Poser-EULA, Keith Hunter |  | BrainStem compressed with meshopt
