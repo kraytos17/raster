@@ -17,6 +17,7 @@ import "src:framebuffer"
 import "src:resolution"
 import tx "src:texture"
 import "src:tiled"
+import "src:vmath"
 import "vendor:sdl3"
 import "vendor:sdl3/ttf"
 
@@ -194,7 +195,7 @@ remove_picture :: proc(d: ^State) {
 }
 
 // move_sun, and a panorama with it. Its picture turns as a whole, but only its sun
-// can rise: the horizon has to stay level.
+// can rise: the horizon has to stay level. The sky and the light change with it.
 @(private)
 aim :: proc(d: ^State, turn, lift: int) -> bool {
 	model := d.model
@@ -205,11 +206,16 @@ aim :: proc(d: ^State, turn, lift: int) -> bool {
 
 	environment := &d.sky.environment
 	environment.turn = environments.turn_by(math.to_radians(f32(model.sun_turn)))
-	environment.glow.shown = {}
+	shown: vmath.Vec3
 	if model.sun_lift != 0 {
-		shown := sun(model)
+		shown = sun(model)
 		shown.x, shown.z = environments.into_map(environment.turn, shown.x, shown.z)
-		environment.glow.shown = shown
+	}
+	if err := environments.set_daylight(environment, shown); err != .None {
+		fmt.eprintln("raster-odin: daylight failed:", err)
+	} else if environment.daylight.height != 0 {
+		// move_sun puts the sun first.
+		model.lights[0].color *= environment.daylight.sun
 	}
 	return true
 }

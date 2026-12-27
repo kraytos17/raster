@@ -218,6 +218,7 @@ Backdrop_Ctx :: struct {
 	eye:                vmath.Vec3,
 	forward, right, up: vmath.Vec3, // right and up span the view plane at depth 1
 	floor:              f32, // how much of the floor shows, 0 to 1
+	tint:               vmath.Vec3, // the floor's display colour
 	jitter:             [2]f32, // the camera's, in pixels
 }
 
@@ -283,45 +284,13 @@ mix :: proc(a, b: vmath.Vec3, t: f32) -> vmath.Vec3 {
 	return a + (b - a) * t
 }
 
-// The colour behind the scene along a unit direction, display encoded.
+// The night sky along a direction so high, display encoded.
 @(private = "file")
-sky_color :: proc(ctx: ^Backdrop_Ctx, direction: vmath.Vec3, screen: vmath.Vec2) -> vmath.Vec3 {
-	// Darkens toward the corners of the view.
-	vignette := 1 - 0.35 * clamp(vmath.dot(screen, screen) * 0.5, 0, 1)
-	switch ctx.backdrop.style {
-	case .Sky:
-		if environment := ctx.backdrop.environment; environment != nil {
-			light: vmath.Vec3
-			scale: f32 = 1
-			if len(environment.backdrop.levels) > 0 {
-				light = environments.seen(environment, direction)
-			} else {
-				// The lighting's own map, slightly blurred and dimmed.
-				uv := pbr.octahedral_encode(direction)
-				lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
-				light = environments.sample(&environment.specular, uv.x, uv.y, lod)
-				scale = 0.85
-			}
-
-			// The curve the frame goes through, then display encoding.
-			color: vmath.Vec3
-			for c in 0 ..< 3 {
-				x := light[c] * scale
-				mapped := clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
-				color[c] = f32(clr.encode_byte(mapped)) / 255
-			}
-			return color * (0.75 + 0.25 * vignette)
-		}
-	case .Night:
-		t := clamp(direction.y * 1.4 + 0.45, 0, 1)
-		base := mix({0.020, 0.022, 0.035}, {0.070, 0.085, 0.140}, t)
-		glow := math.pow(1 - clamp(abs(direction.y + 0.02), 0, 1), 8)
-		return (base + vmath.Vec3{0.10, 0.07, 0.14} * glow) * vignette
-	case .Studio:
-	}
-
-	t := clamp(direction.y * 1.1 + 0.55, 0, 1)
-	return mix(STUDIO_LOW, STUDIO_HIGH, t * t * (3 - 2 * t)) * vignette
+night_color :: proc(y: f32) -> vmath.Vec3 {
+	t := clamp(y * 1.4 + 0.45, 0, 1)
+	base := mix({0.020, 0.022, 0.035}, {0.070, 0.085, 0.140}, t)
+	glow := math.pow(1 - clamp(abs(y + 0.02), 0, 1), 8)
+	return base + vmath.Vec3{0.10, 0.07, 0.14} * glow
 }
 
 // The studio sweep, from the floor's side of the view to the top.
@@ -332,12 +301,18 @@ STUDIO_LOW := vmath.Vec3{0.085, 0.092, 0.108}
 STUDIO_HIGH := vmath.Vec3{0.235, 0.250, 0.285}
 
 @(private = "file")
-floor_tint :: proc(style: Style) -> vmath.Vec3 {
+floor_tint :: proc(style: Style, environment: ^environments.Ibl) -> vmath.Vec3 {
 	switch style {
 	case .Studio:
 		return {0.205, 0.215, 0.240}
 	case .Sky:
-		return {0.46, 0.44, 0.42}
+		tint := vmath.Vec3{0.46, 0.44, 0.42}
+		if environment != nil && environment.daylight.height != 0 {
+			for c in 0 ..< 3 {
+				tint[c] *= math.pow(environment.daylight.ground[c], 1 / 2.2)
+			}
+		}
+		return tint
 	case .Night:
 		return {0.075, 0.080, 0.125}
 	}
@@ -355,7 +330,8 @@ smooth :: #force_inline proc(edge0, edge1: f32, x: Lanes) -> Lanes {
 	return t * t * (3 - 2 * t)
 }
 
-// sky_color of the rays through one row of points.
+// The colour behind the scene along the rays through one row of points, display
+// encoded.
 @(private = "file")
 sky_lanes :: proc(
 	ctx: ^Backdrop_Ctx,
@@ -366,29 +342,46 @@ sky_lanes :: proc(
 	colors: [3]Lanes,
 ) {
 	dx, dy, dz := wide.normalize(ray.x, ray.y, ray.z)
-	if ctx.backdrop.style == .Studio {
-		vignette := 1 - 0.35 * simd.clamp((ndc_x * ndc_x + Lanes(ndc_y * ndc_y)) * 0.5, 0, 1)
-		t := simd.clamp(dy * 1.1 + 0.55, 0, 1)
-		s := t * t * (3 - 2 * t)
+	// Darkens toward the corners of the view.
+	vignette := 1 - 0.35 * simd.clamp((ndc_x * ndc_x + Lanes(ndc_y * ndc_y)) * 0.5, 0, 1)
+	environment := ctx.backdrop.environment
+	if ctx.backdrop.style == .Sky && environment != nil {
+		light: environments.Rgb8
+		scale: Lanes = 1
+		if len(environment.backdrop.levels) > 0 {
+			light = environments.seen8(environment, dx, dy, dz)
+		} else {
+			// The lighting's own map, slightly blurred and dimmed.
+			u, v := wide.octahedral_encode(dx, dy, dz)
+			lod := min(f32(1.5), f32(len(environment.specular.levels) - 1))
+			light = environments.sample8(&environment.specular, u, v, Lanes(lod))
+			scale = 0.85
+		}
 		for c in 0 ..< 3 {
-			low, high := STUDIO_LOW[c], STUDIO_HIGH[c]
-			colors[c] = (Lanes(low) + Lanes(high - low) * s) * vignette
+			// The curve the frame goes through, then display encoding.
+			x := light[c] * scale
+			mapped := x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)
+			colors[c] = clr.encode_lanes(mapped) / 255 * (0.75 + 0.25 * vignette)
+		}
+		return colors
+	}
+	if ctx.backdrop.style == .Night {
+		out: [3][POINTS]f32
+		for y, lane in simd.to_array(dy) {
+			color := night_color(y)
+			out.r[lane], out.g[lane], out.b[lane] = color.r, color.g, color.b
+		}
+		for c in 0 ..< 3 {
+			colors[c] = simd.from_array(out[c]) * vignette
 		}
 		return colors
 	}
 
-	// The other styles sample or raise to powers: one ray at a time.
-	x, y, z := simd.to_array(dx), simd.to_array(dy), simd.to_array(dz)
-	screen_x := simd.to_array(ndc_x)
-	out: [3][POINTS]f32
-	for lane in 0 ..< POINTS {
-		color := sky_color(ctx, {x[lane], y[lane], z[lane]}, {screen_x[lane], ndc_y})
-		for c in 0 ..< 3 {
-			out[c][lane] = color[c]
-		}
-	}
+	t := simd.clamp(dy * 1.1 + 0.55, 0, 1)
+	s := t * t * (3 - 2 * t)
 	for c in 0 ..< 3 {
-		colors[c] = simd.from_array(out[c])
+		low, high := STUDIO_LOW[c], STUDIO_HIGH[c]
+		colors[c] = (Lanes(low) + Lanes(high - low) * s) * vignette
 	}
 	return colors
 }
@@ -433,7 +426,7 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 
 	pool := 1 - smooth(0, 2.2, reach)
 	lit := (0.82 + 0.38 * pool) * (1 - 0.72 * simd.from_array(contact))
-	tint := floor_tint(ctx.backdrop.style)
+	tint := ctx.tint
 	for c in 0 ..< 3 {
 		surface := Lanes(tint[c]) * lit
 		colors[c] = simd.select(seen, colors[c] + (surface - colors[c]) * alpha, colors[c])
@@ -601,6 +594,7 @@ draw :: proc(
 	}
 	if backdrop.ground != nil {
 		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)
+		ctx.tint = floor_tint(backdrop.style, backdrop.environment)
 	}
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS

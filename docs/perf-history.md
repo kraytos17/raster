@@ -1227,3 +1227,18 @@ the cache in the last column:
 
 Shadows that sharpen near the caster cost 2-4% of the cycles of a frame: a point at
 the edge of a shadow reads its 64 depths twice.
+
+## Panorama backdrop
+
+Drawing a sky that fills 1920x1080, in milliseconds:
+
+| Sky | Before | After |
+|---|---|---|
+| As photographed | 11.2 | 4.1 |
+| Sun moved, sky recoloured | 19.8 | 9.7 |
+
+The rays of eight points are looked up together. Before, each went alone through a
+sampler that works on eight at once. The photographed sky keeps every bit.
+
+Moving the sun takes 4-6 ms: two modelled skies of 32x32 directions at 1.4 ms each,
+and the lighting maps scaled by the change between them.

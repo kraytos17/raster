@@ -129,7 +129,7 @@ destroy :: proc(environment: ^Map) {
 }
 
 // Texel holding (x, y), which may be one texel outside an octahedral map.
-@(private = "file")
+@(private)
 octahedral_fold :: proc(x, y, width, height: int) -> (folded_x, folded_y: int) {
 	folded_x, folded_y = x, y
 	if folded_x < 0 || folded_x >= width {

@@ -379,9 +379,15 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
   lights from all around, without a cast shadow.
 - **Moving a panorama's sun.** Turning it turns the whole panorama: picture,
   reflections and light stay in step. Raising it moves the sun and its glow across
-  the sky, and fills in the sky where it was; the rest of the picture and the light
-  of the sky stay as they are. A lamp or window that stays in the reflections also
-  stays in the picture: only its light rises.
+  the sky, and fills in the sky where it was. A lamp or window that stays in the
+  reflections also stays in the picture: only its light rises.
+- **Daylight.** Under an open sky, the colours of the sky, the sun and the light on
+  the model follow the sun's height: golden near the horizon, white and blue high
+  up. The photographed sky is scaled by how much a modelled one changes, after
+  [Hillaire 2020](https://sebh.github.io/publications/egsr2020.pdf), so its clouds
+  stay. The exposure makes up for part of the loss of light, so an evening is darker
+  than noon but not black. A panorama counts as an open sky if it has a small sun
+  under blue light from overhead; lamps in a studio change nothing.
 - **Exposure.** A panorama is exposed for its sky, or for what its sun lights if
   that would come out too bright. `-` and `=` change it from there.
 - **Punctual lights.** Up to eight further directional, point and spot lights

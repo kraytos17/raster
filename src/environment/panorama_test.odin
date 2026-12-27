@@ -226,11 +226,56 @@ test_the_sun_moves_in_the_picture :: proc(t: ^testing.T) {
 	testing.expectf(t, vmath.length(seen(&env, ahead) - sky) < 0.01, "%v", seen(&env, ahead))
 
 	env.turn = {}
-	env.glow.shown = up
+	testing.expect_value(t, set_daylight(&env, up), asset.Error.None)
 	left, raised := seen(&env, ahead), seen(&env, up)
-	testing.expectf(t, vmath.length(left - sky) < 0.1 * sky.x, "left behind %v of %v", left, sky)
-	testing.expectf(t, abs(raised.x / bright.x - 1) < 0.1, "raised %v of %v", raised, bright)
-	testing.expectf(t, vmath.length(seen(&env, side) - sky) < 0.01, "the rest stays")
+	testing.expectf(t, left.x < 2 * seen(&env, side).x, "left behind %v", left)
+	testing.expectf(t, raised.x > 100 * seen(&env, side).x, "raised %v", raised)
+}
+
+// Under a blue sky a sinking sun reddens and the light fades, and it all comes back
+// with the sun. A lamp in a grey room is not the sun, wherever it goes.
+@(test)
+test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
+	for outdoors in ([]bool{true, false}) {
+		pixels := make([][3]f32, PANORAMA_WIDTH * PANORAMA_HEIGHT)
+		defer delete(pixels)
+		slice.fill(pixels, [3]f32{0.2, 0.3, 0.6} if outdoors else {0.35, 0.35, 0.35})
+		for y in 14 ..< 16 {
+			for x in 63 ..< 65 {
+				pixels[y * PANORAMA_WIDTH + x] = 2000
+			}
+		}
+
+		env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+		defer destroy_ibl(&env)
+		testing.expect_value(t, err, asset.Error.None)
+		testing.expect(t, has_sun && !sun.reflected, "a small sun")
+		photographed := slice.clone(env.irradiance.texels)
+		defer delete(photographed)
+
+		aside := vmath.Vec3{1, 0, 0}
+		sky := seen(&env, aside)
+		low := vmath.normalize(vmath.Vec3{sun.toward.x, 0.07, sun.toward.z})
+		testing.expect_value(t, set_daylight(&env, low), asset.Error.None)
+		changed := !slice.equal(env.irradiance.texels, photographed)
+		testing.expectf(t, changed == outdoors, "outdoors %v: changed %v", outdoors, changed)
+		if outdoors {
+			light := env.daylight.sun
+			testing.expectf(t, light.r > 1.5 * light.g && light.g > 1.5 * light.b, "sun %v", light)
+			ground := env.daylight.ground
+			testing.expectf(t, max(ground.r, ground.g, ground.b) < 0.8, "ground %v", ground)
+			for texel, i in env.irradiance.texels {
+				dimmer := texel.b > 0 && texel.b < photographed[i].b
+				testing.expectf(t, dimmer, "%v of %v", texel, photographed[i])
+			}
+		} else {
+			testing.expect_value(t, seen(&env, aside), sky)
+		}
+
+		testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+		testing.expect(t, slice.equal(env.irradiance.texels, photographed), "light restored")
+		testing.expect_value(t, seen(&env, aside), sky)
+	}
 }
 
 // A small sun becomes a light as strong as its patch, in its colour. A large lamp

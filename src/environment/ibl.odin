@@ -17,9 +17,11 @@ Ibl :: struct {
 	// How far all of it is turned about the vertical. Zero for not at all.
 	turn:       Turn,
 	glow:       Glow, // of the sun in `backdrop`
+	daylight:   Daylight,
 }
 
 destroy_ibl :: proc(env: ^Ibl) {
+	daylight_destroy(env)
 	destroy(&env.irradiance)
 	destroy(&env.specular)
 	destroy(&env.backdrop)

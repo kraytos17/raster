@@ -169,7 +169,8 @@ from_panorama :: proc(
 		return
 	}
 	if has_sun && !sun.reflected {
-		env.glow = measure_glow(&env.backdrop, sun.toward)
+		env.glow = measure_glow(&env.backdrop, &sun)
+		env.glow.open_sky = is_open_sky(&env)
 	}
 	return env, sun, has_sun, err
 }
@@ -207,7 +208,7 @@ log_average :: proc(pixels: [][3]f32, width: int) -> f32 {
 	return f32(math.exp(sum / weight))
 }
 
-@(private = "file")
+@(private)
 luminance :: proc(c: [3]f32) -> f32 {
 	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 }

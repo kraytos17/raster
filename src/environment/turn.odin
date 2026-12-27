@@ -1,9 +1,11 @@
 package environment
 
 import "core:math"
+import "core:simd"
 import "core:slice"
 import "src:pbr"
 import "src:vmath"
+import "src:wide"
 
 // A turn about the vertical, as the sine of the angle and its cosine less one, so
 // that the zero value leaves a direction exactly as it is.
@@ -38,11 +40,15 @@ GLOW_BURNT_OUT :: 5
 // the sun out of the picture, and multiplying puts it elsewhere, behind the clouds
 // that are there.
 Glow :: struct {
-	home:  vmath.Vec3, // where the sun is in the map; zero if it cannot be moved
-	shown: vmath.Vec3, // where to show it instead, in the map; zero for at home
-	sky:   vmath.Vec3, // the light at the edge of the glow
-	burnt: f32, // the distance within which the picture shows only the sun
-	gain:  [GLOW_RINGS + 1]vmath.Vec3, // over `sky`, from the middle out
+	home:     vmath.Vec3, // where the sun is in the map; zero if it cannot be moved
+	shown:    vmath.Vec3, // where to show it instead, in the map; zero for at home
+	color:    vmath.Vec3, // of the sun as photographed, at any strength
+	strength: vmath.Vec3, // times `excess`: over the light around `shown`
+	open_sky: bool, // it is the sun, not a lamp
+	sky:      vmath.Vec3, // the light at the edge of the glow
+	burnt:    f32, // the distance within which the picture shows only the sun
+	gain:     [GLOW_RINGS + 1]vmath.Vec3, // over `sky`, from the middle out
+	excess:   [GLOW_RINGS + 1]f32, // by brightness, 0 at the edge
 }
 
 // Rings are packed towards the middle, where a sun is much smaller than its glow.
@@ -53,19 +59,24 @@ ring_distance :: proc(ring: int) -> f32 {
 }
 
 @(private)
-measure_glow :: proc(backdrop: ^Map, home: vmath.Vec3) -> (glow: Glow) {
+measure_glow :: proc(backdrop: ^Map, sun: ^Sun) -> (glow: Glow) {
+	home := sun.toward
 	AROUND :: 64
+
 	around: [3][AROUND]f32
 	up: vmath.Vec3 = {1, 0, 0} if abs(home.y) > 0.9 else {0, 1, 0}
 	right := vmath.normalize(vmath.cross(up, home))
 	top := vmath.cross(home, right)
-	glow.home = home
+	glow.home, glow.color = home, sun.radiance
+	outer: vmath.Vec3 = 1
 	#reverse for &gain, ring in glow.gain {
 		// The angle whose chord is the ring's distance.
 		sine, cosine := math.sincos(2 * math.asin(ring_distance(ring) / 2))
 		for step in 0 ..< AROUND {
 			s, c := math.sincos(f32(step) * math.TAU / AROUND)
-			uv := pbr.octahedral_encode(home * cosine + (right * c + top * s) * sine)
+			direction := home * cosine + (right * c + top * s) * sine
+			direction.y = same_side(direction.y, home.y)
+			uv := pbr.octahedral_encode(direction)
 			light := sample(backdrop, uv.x, uv.y, 0)
 			for c in 0 ..< 3 {
 				around[c][step] = light[c]
@@ -81,27 +92,48 @@ measure_glow :: proc(backdrop: ^Map, home: vmath.Vec3) -> (glow: Glow) {
 				glow.sky[c] = max(gain[c], 1e-4)
 			}
 		}
-		// The sky is not everywhere darker than at the edge, but a glow only adds.
+		// The sky varies too, but a glow only grows towards the sun.
 		for c in 0 ..< 3 {
-			gain[c] = max(gain[c] / glow.sky[c], 1)
+			gain[c] = max(gain[c] / glow.sky[c], outer[c])
 		}
+
+		outer = gain
+		glow.excess[ring] = brightness(gain * glow.sky) / brightness(glow.sky) - 1
 		if glow.burnt == 0 && max(gain.x, gain.y, gain.z) > GLOW_BURNT_OUT {
 			glow.burnt = ring_distance(min(ring + 1, GLOW_RINGS))
 		}
 	}
+
+	// Behind haze the disc itself may be no brighter than that.
+	glow.burnt = max(glow.burnt, 1.5 * sun.size)
 	return glow
 }
 
-@(private = "file")
-gain_at :: proc(glow: ^Glow, direction, sun: vmath.Vec3) -> vmath.Vec3 {
-	distance := vmath.length(direction - sun)
-	if distance >= GLOW_REACH {
-		return 1
-	}
+// How strong the glow is to be shown around `shown`: `light` is the sun's own
+// colour there, on the scale of `color`, and `tint` what the sky became.
+@(private)
+glow_strength :: proc(glow: ^Glow, light, tint: vmath.Vec3) -> vmath.Vec3 {
+	return light / brightness(glow.color) * brightness(glow.sky) / (glow.sky * tint)
+}
 
-	at := math.sqrt(distance / GLOW_REACH) * GLOW_RINGS
-	ring := min(int(at), GLOW_RINGS - 1)
-	return math.lerp(glow.gain[ring], glow.gain[ring + 1], at - f32(ring))
+@(private)
+brightness :: proc(light: vmath.Vec3) -> f32 {
+	return luminance({light.x, light.y, light.z})
+}
+
+// `y` mirrored in the horizon if need be, to look at the sky and not at the ground
+// for what surrounds a direction in the sky, and the other way round.
+@(private = "file")
+same_side :: proc(y, of: f32) -> f32 {
+	return math.copy_sign(y, of)
+}
+
+// Where between the rings a distance from the sun is; the edge if beyond them.
+@(private = "file")
+ring_at :: proc(distance: f32) -> (ring: int, fraction: f32) {
+	at := math.sqrt(min(distance, GLOW_REACH) / GLOW_REACH) * GLOW_RINGS
+	ring = min(int(at), GLOW_RINGS - 1)
+	return ring, at - f32(ring)
 }
 
 // The picture at a direction in the map with its own sun taken out. What the sun hid
@@ -121,23 +153,68 @@ without_glow :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
 		}
 
 		sine, cosine := math.sincos(2 * math.asin((2 * glow.burnt - distance) / 2))
+		side := direction.y
 		direction = glow.home * cosine + aside * (sine / width)
+		direction.y = same_side(direction.y, side)
 	}
 
 	uv := pbr.octahedral_encode(direction)
-	light := sample(&env.backdrop, uv.x, uv.y, 0) / gain_at(glow, direction, glow.home)
+	ring, fraction := ring_at(vmath.length(direction - glow.home))
+	gain := math.lerp(glow.gain[ring], glow.gain[ring + 1], fraction)
+	light := sample(&env.backdrop, uv.x, uv.y, 0) / gain
 	return light + (glow.sky - light) * plain
 }
 
-// The surroundings as seen along a unit direction of the scene. Only with a
+// The surroundings as seen along unit directions of the scene. Only with a
 // backdrop map.
-seen :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
-	direction := direction
-	direction.x, direction.z = into_map(env.turn, direction.x, direction.z)
+seen8 :: proc(env: ^Ibl, dx, dy, dz: #simd[8]f32) -> (light: Rgb8) {
+	distances :: #force_inline proc(x, y, z: #simd[8]f32, from: vmath.Vec3) -> #simd[8]f32 {
+		dx, dy, dz := x - from.x, y - from.y, z - from.z
+		return simd.sqrt(dx * dx + dy * dy + dz * dz)
+	}
+
+	x, z := into_map(env.turn, dx, dz)
+	y := dy
+	u, v := wide.octahedral_encode(x, y, z)
+	light = sample_base8(&env.backdrop, u, v)
 	glow := &env.glow
 	if glow.shown == {} || glow.home == {} {
-		uv := pbr.octahedral_encode(direction)
-		return sample(&env.backdrop, uv.x, uv.y, 0)
+		return light
 	}
-	return without_glow(env, direction) * gain_at(glow, direction, glow.shown)
+	if glow.open_sky {
+		light *= sample_base8(&env.daylight.tint, u, v)
+	}
+
+	old, new := distances(x, y, z, glow.home), distances(x, y, z, glow.shown)
+	if simd.reduce_min(simd.min(old, new)) >= GLOW_REACH {
+		return light
+	}
+
+	// Close to either sun: one direction at a time.
+	from, to := simd.to_array(old), simd.to_array(new)
+	xs, ys, zs := simd.to_array(x), simd.to_array(y), simd.to_array(z)
+	colors := [3][8]f32{simd.to_array(light.r), simd.to_array(light.g), simd.to_array(light.b)}
+	for lane in 0 ..< 8 {
+		color := vmath.Vec3{colors.r[lane], colors.g[lane], colors.b[lane]}
+		if from[lane] < GLOW_REACH {
+			direction := vmath.Vec3{xs[lane], ys[lane], zs[lane]}
+			color = without_glow(env, direction)
+			if glow.open_sky {
+				color *= tint_at(&env.daylight, direction)
+			}
+		}
+		if to[lane] < GLOW_REACH {
+			ring, fraction := ring_at(to[lane])
+			excess := math.lerp(glow.excess[ring], glow.excess[ring + 1], fraction)
+			color *= 1 + glow.strength * excess
+		}
+		colors.r[lane], colors.g[lane], colors.b[lane] = color.r, color.g, color.b
+	}
+	return {simd.from_array(colors.r), simd.from_array(colors.g), simd.from_array(colors.b)}
+}
+
+// One direction of seen8.
+seen :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
+	light := seen8(env, direction.x, direction.y, direction.z)
+	return {simd.extract(light.r, 0), simd.extract(light.g, 0), simd.extract(light.b, 0)}
 }
