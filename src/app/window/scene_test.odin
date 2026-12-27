@@ -1,10 +1,13 @@
 package window
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import "core:testing"
 import "src:app/scene"
+import environments "src:environment"
 import "src:gltf"
+import "src:tiled"
 import "src:vmath"
 
 @(test)
@@ -62,15 +65,15 @@ test_turning_the_sun_goes_round_and_keeps_other_lights :: proc(t: ^testing.T) {
 	home := sun(&model)
 
 	// A quarter turn about the vertical.
-	turn_sun(&model, 6)
+	testing.expect(t, move_sun(&model, 90, 0), "turned")
 	quarter := sun(&model)
 	testing.expect(t, abs(quarter.y - home.y) < 1e-5, "height kept")
 	testing.expectf(t, abs(vmath.dot(quarter, home) - home.y * home.y) < 1e-5, "%v", quarter)
 	testing.expect_value(t, len(model.lights), 2)
 	testing.expect_value(t, model.lights[1], model.assets.lights[1])
 
-	turn_sun(&model, -7)
-	turn_sun(&model, 1)
+	move_sun(&model, -105, 0)
+	move_sun(&model, 15, 0)
 	testing.expect_value(t, len(model.lights), 2)
 	testing.expect_value(t, model.lights[0], model.assets.lights[0])
 }
@@ -81,9 +84,39 @@ test_sky_sun_replaces_the_models :: proc(t: ^testing.T) {
 	model: Model
 	defer delete(model.lights)
 	sky := vmath.normalize(vmath.Vec3{1, 1, 0})
-	model.sky_sun = sky
-	turn_sun(&model, 0)
+	model.sky_sun = environments.Sun {
+		toward   = sky,
+		radiance = {3, 2, 1},
+	}
+	move_sun(&model, 0, 0)
 	testing.expectf(t, vmath.length(sun(&model) - sky) < 1e-5, "got %v", sun(&model))
+	light, _ := tiled.authored_sun(model.lights[:])
+	testing.expect_value(t, light.color * light.intensity, vmath.Vec3{3, 2, 1})
+}
+
+@(test)
+test_the_sun_rises_and_stays_above_the_horizon :: proc(t: ^testing.T) {
+	model: Model
+	defer delete(model.lights)
+	height :: proc(model: ^Model) -> f32 {
+		return math.to_degrees(math.asin(sun(model).y))
+	}
+	move_sun(&model, 90, 0)
+	start, turned := height(&model), sun(&model)
+	testing.expect(t, move_sun(&model, 0, 20), "raised")
+	testing.expectf(t, abs(height(&model) - start - 20) < 0.01, "%v", height(&model))
+	testing.expect(t, sun(&model).x > 0 && abs(sun(&model).z) < 1e-5, "still where it was turned")
+	testing.expect(t, move_sun(&model, 0, -20), "lowered")
+	testing.expectf(t, vmath.length(sun(&model) - turned) < 1e-5, "%v", sun(&model))
+
+	steps := 0
+	for move_sun(&model, 0, -SUN_STEP) {
+		steps += 1
+	}
+	testing.expect(t, steps > 0 && height(&model) > 0, "stops above the horizon")
+	for move_sun(&model, 0, SUN_STEP) {
+	}
+	testing.expect(t, height(&model) > 80 && height(&model) < 90, "stops below the zenith")
 }
 
 // N goes from the studio through every panorama and back to the studio.

@@ -141,6 +141,7 @@ shade_pbr :: proc(
 		visibility,
 		tangent,
 		diffuse_weight,
+		shader.sun_gloss,
 	)
 	for li in 0 ..< shader.punctual_count {
 		pl := shader.punctual[li]

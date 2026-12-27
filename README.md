@@ -172,7 +172,8 @@ those letters only move.
 | `7` | Depth |
 | `B` | Backdrop: studio, sky, night |
 | `G` | Floor on / off |
-| `[ ]` | Turn the sun, 15 degrees a step |
+| `[ ]` | Turn the sun; hold to keep turning |
+| `,` / `.` | Lower / raise the sun |
 | `K` | Soft / hard shadows |
 | `E` | Environment lighting on / off |
 | `M` | Render size while moving: automatic, 100, 70, 50 or 35 percent of each side. Lower is faster; a resting view is always full size |
@@ -201,7 +202,9 @@ resolution only as far as needed to hold 30 frames per second, and never below 7
 percent of each side, so that it stays sharp. `M` picks a size by hand instead,
 down to 35 percent, for more frames per second. Very dense meshes are simplified
 while they move, by no more than half a pixel, and smooth surfaces are shaded at
-one pixel in four. Once the picture rests, full-resolution frames of the full
+one pixel in four. The simplified meshes are kept in `raster-odin/lod` in your
+cache directory (`~/.cache` by default, at most 512 MB), which can be deleted at
+any time. Once the picture rests, full-resolution frames of the full
 meshes, with every pixel shaded, are offset within a pixel and averaged one at a time,
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
@@ -369,6 +372,13 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
 
 - **Sun.** The first directional light in the file, or a default from above and
   in front. It casts the shadows.
+- **A panorama's sun.** The strongest light of a panorama takes the place of the
+  model's sun, with its direction, colour, strength and size, and is taken out of
+  the surroundings so that it does not light twice. A lamp or window too large for
+  a highlight stays in the reflections. A panorama without a light that stands out
+  lights from all around, without a cast shadow.
+- **Exposure.** A panorama is exposed for its sky, or for what its sun lights if
+  that would come out too bright. `-` and `=` change it from there.
 - **Punctual lights.** Up to eight further directional, point and spot lights
   from `KHR_lights_punctual`, shaded alongside the sun.
 - **Image-based lighting.** An octahedral environment map with a
@@ -381,7 +391,10 @@ The default **soft shadows** render a 512×512 depth map of a cube fitted around
 every caster. A block summary of the map lets fully lit and fully shadowed areas
 skip the filter; elsewhere texels are compared against the receiver's plane and
 averaged with a tent filter. The cube changes size in coarse steps and moves in
-whole texels, so shadow edges do not crawl during animation.
+whole texels, so shadow edges do not crawl during animation. Edges are sharp where
+an object touches what it shadows and soften with the distance, faster under a
+large lamp than under the sun. On the floor, a panorama's shadow is as dark, and
+takes the tint, that its sky leaves in it.
 
 `--hard-shadows` uses one sample from a 1024×1024 map with a fixed extent.
 

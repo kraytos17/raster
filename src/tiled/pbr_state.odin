@@ -14,19 +14,14 @@ import "src:vmath"
 
 SCENE_CLEAR_COLOR :: 0xFF101018
 
-authored_sun :: proc(
-	lights: []gltf.Light,
-) -> (
-	toward: vmath.Vec3,
-	radiance: vmath.Vec3,
-	found: bool,
-) {
+// The first directional light, which is the one that casts shadows.
+authored_sun :: proc(lights: []gltf.Light) -> (sun: gltf.Light, found: bool) {
 	for light in lights {
 		if light.kind == .Directional {
-			return -light.direction, light.color * light.intensity, true
+			return light, true
 		}
 	}
-	return {}, {}, false
+	return {}, false
 }
 
 Pbr_Scene_Textures :: struct {
@@ -202,12 +197,15 @@ pbr_draw_state :: proc(
 	sun_toward := vmath.normalize(vmath.Vec3{0, 3, 4})
 	sun_radiance := vmath.Vec3{shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE}
 	sun_scale: f32 = shade.SCENE_SUN_SCALE
+	sun_gloss: f32 = 1
 	punctual: [shade.MAX_PUNCTUAL_LIGHTS]shade.Punctual_Light
 	punctual_count := 0
 	if len(textures.lights) > 0 {
-		if toward, radiance, found := authored_sun(textures.lights); found {
-			sun_toward = toward
+		if light, found := authored_sun(textures.lights); found {
+			radiance := light.color * light.intensity
+			sun_toward = -light.direction
 			sun_radiance = radiance
+			sun_gloss = 0 if light.reflected else 1
 			sun_scale =
 				radiance.x + radiance.y + radiance.z > 0 ? (radiance.x + radiance.y + radiance.z) / 3 : 0
 		} else {
@@ -249,6 +247,7 @@ pbr_draw_state :: proc(
 		ambient                       = shade.SCENE_AMBIENT,
 		sun_scale                     = sun_scale,
 		sun_radiance                  = sun_radiance,
+		sun_gloss                     = sun_gloss,
 		punctual                      = punctual,
 		punctual_count                = punctual_count,
 		shadow_bias                   = shadow.BIAS,

@@ -14,6 +14,7 @@ import "src:app/scene"
 import "src:asset"
 import "src:backdrop"
 import cameras "src:camera"
+import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
 import "src:lod"
@@ -45,8 +46,16 @@ MOVING_LOD_PIXELS :: 0.5
 @(private = "file")
 MOVING_CONTRAST :: 0.1
 
+// Degrees the sun moves at a time.
+@(private)
+SUN_STEP :: 5
+
+// How close to the horizon and the zenith the sun can be brought, in degrees.
 @(private = "file")
-SUN_STEP :: math.TAU / 24
+SUN_LOWEST :: 2
+
+@(private = "file")
+SUN_HIGHEST :: 88
 
 @(private)
 View_Mode :: enum {
@@ -78,9 +87,10 @@ Model :: struct {
 	triangles: int,
 	draws:     int,
 	clips:     int, // animation clips
-	sun_steps: int,
+	sun_turn:  int, // how far the sun was moved by hand, in degrees
+	sun_lift:  int,
 	lods:      []lod.Chain, // simplified meshes, by submesh
-	sky_sun:   Maybe(vmath.Vec3), // toward a panorama's sun, in place of its own
+	sky_sun:   Maybe(environments.Sun), // a panorama's, in place of its own
 }
 
 // Every panorama in the panorama directory, in name order. In the temporary
@@ -227,10 +237,17 @@ model_load :: proc(
 // Unit vector toward the sun.
 @(private)
 sun :: proc(model: ^Model) -> vmath.Vec3 {
-	if toward, _, found := tiled.authored_sun(model.lights[:]); found {
-		return vmath.normalize(toward)
+	if light, found := tiled.authored_sun(model.lights[:]); found {
+		return vmath.normalize(-light.direction)
 	}
 	return vmath.normalize(vmath.Vec3{0, 3, 4})
+}
+
+// The light a panorama gives, or one without strength if nothing stands out in it:
+// all its light then comes from the surroundings.
+@(private)
+sun_of_sky :: proc(sky: ^Sky) -> environments.Sun {
+	return sky.sun if sky.has_sun else {toward = vmath.normalize(vmath.Vec3{0, 3, 4})}
 }
 
 @(private)
@@ -246,39 +263,66 @@ update_shadows :: proc(model: ^Model, renderer: ^tiled.Renderer, soft: bool) {
 	}
 }
 
-// Turns the sun about the vertical by `steps` fifteen degree steps.
+// Moves the sun by degrees about the vertical and up. False, with the sun where it
+// was, if that would take it past the horizon or the zenith.
 @(private)
-turn_sun :: proc(model: ^Model, steps: int) {
-	model.sun_steps = (model.sun_steps + steps) %% 24
-	clear(&model.lights)
-	sky_sun, has_sky_sun := model.sky_sun.?
-	if model.sun_steps == 0 && !has_sky_sun {
-		append(&model.lights, ..model.assets.lights[:])
-		return
-	}
-
-	toward, radiance, found := tiled.authored_sun(model.assets.lights[:])
-	if found {
-		toward = vmath.normalize(toward)
-	} else {
-		toward = vmath.normalize(vmath.Vec3{0, 3, 4})
-		radiance = vmath.Vec3(shade.SCENE_SUN_SCALE)
-	}
-	if has_sky_sun {
-		toward = sky_sun
-	}
-
-	s, c := math.sincos(f32(model.sun_steps) * SUN_STEP)
-	turned := vmath.Vec3{toward.x * c + toward.z * s, toward.y, toward.z * c - toward.x * s}
-	append(
-		&model.lights,
-		gltf.Light{kind = .Directional, direction = -turned, color = radiance, intensity = 1},
-	)
-	for light in model.assets.lights {
-		if light.kind != .Directional {
-			append(&model.lights, light)
+move_sun :: proc(model: ^Model, turn, lift: int) -> bool {
+	light, found := tiled.authored_sun(model.assets.lights[:])
+	if !found {
+		light = {
+			direction = {0, -3, -4},
+			color     = shade.SCENE_SUN_SCALE,
+			intensity = 1,
 		}
 	}
+
+	sky_sun, has_sky_sun := model.sky_sun.?
+	if has_sky_sun {
+		light = {
+			direction = -sky_sun.toward,
+			color     = sky_sun.radiance,
+			intensity = 1,
+			size      = sky_sun.size,
+			reflected = sky_sun.reflected,
+		}
+	}
+
+	light.kind = .Directional
+	total_turn, total_lift := (model.sun_turn + turn) %% 360, model.sun_lift + lift
+	toward := vmath.normalize(-light.direction)
+	if total_lift != 0 {
+		height := math.to_degrees(math.asin(clamp(toward.y, -1, 1))) + f32(total_lift)
+		if lift != 0 && (height < SUN_LOWEST || height > SUN_HIGHEST) {
+			return false
+		}
+
+		around := math.atan2(toward.x, toward.z)
+		s, c := math.sincos(around)
+		up, out := math.sincos(math.to_radians(height))
+		toward = {out * s, up, out * c}
+	}
+
+	model.sun_turn, model.sun_lift = total_turn, total_lift
+	clear(&model.lights)
+	if total_turn == 0 && total_lift == 0 && !has_sky_sun {
+		append(&model.lights, ..model.assets.lights[:])
+		return true
+	}
+
+	s, c := math.sincos(math.to_radians(f32(total_turn)))
+	light.direction = -vmath.Vec3 {
+		toward.x * c + toward.z * s,
+		toward.y,
+		toward.z * c - toward.x * s,
+	}
+
+	append(&model.lights, light)
+	for other in model.assets.lights {
+		if other.kind != .Directional {
+			append(&model.lights, other)
+		}
+	}
+	return true
 }
 
 // Draws the model and its scenery into `target`, which is display ready only for
@@ -312,6 +356,12 @@ draw_scene :: proc(
 		environment = &d.sky.environment
 	}
 	if debug == .None {
+		shade := backdrop.STUDIO_SHADE
+		if light, found := tiled.authored_sun(model.lights[:]);
+		   found && d.has_sky && settings.environment {
+			radiance := light.color * light.intensity
+			shade = backdrop.sun_shade(radiance, sun(model), environment)
+		}
 		backdrop.draw(
 			target,
 			camera,
@@ -321,6 +371,7 @@ draw_scene :: proc(
 				environment = environment,
 				ground = &model.ground if settings.floor else nil,
 				sun_toward = sun(model),
+				shade = shade,
 			},
 		)
 	} else {

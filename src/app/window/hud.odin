@@ -97,7 +97,7 @@ HELP := [][2]string {
 	{"1 – 7", "views: final, clay, albedo, normals,"},
 	{"", "roughness+metal, wireframe, depth"},
 	{"B / G", "backdrop / floor"},
-	{"[ ]", "turn the sun"},
+	{"[ ] / , .", "turn / lower and raise the sun"},
 	{"K / E", "soft shadows / environment light"},
 	{"M", "render size while moving: lower is faster"},
 	{"A / X", "anti-aliasing / supersampling"},

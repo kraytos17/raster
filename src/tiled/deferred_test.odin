@@ -100,6 +100,7 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 		eye_position  = {0, 0, 4},
 		sun_direction = vmath.normalize(vmath.Vec3{1, 2, 3}),
 		sun_radiance  = {2, 2, 2},
+		sun_gloss     = 1,
 		sun_scale     = 0.6,
 		ambient       = 0.4,
 		material      = pbr.material_default(),

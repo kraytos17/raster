@@ -411,12 +411,13 @@ apply_clearcoat_layer :: proc(
 	vo_h: f32,
 	clearcoat_alpha: f32,
 	clearcoat: f32,
+	gloss: f32 = 1,
 ) -> vmath.Vec3 {
 	coat_fresnel := fresnel_schlick(0.04, vo_h)
 	base_attenuation := 1 - coat_fresnel * clearcoat
 	coat_distribution := ggx_distribution(no_h, clearcoat_alpha)
 	coat_visibility := smith_ggx_correlated_visibility(no_v, no_l, clearcoat_alpha)
-	coat_scale := clearcoat * coat_distribution * coat_visibility * coat_fresnel
+	coat_scale := clearcoat * coat_distribution * coat_visibility * coat_fresnel * gloss
 	return {
 		base_brdf.x * base_attenuation + coat_scale,
 		base_brdf.y * base_attenuation + coat_scale,
@@ -517,6 +518,7 @@ evaluate_brdf :: proc(
 	normal, view, light: vmath.Vec3,
 	tangent: vmath.Vec4 = {},
 	diffuse_weight: f32 = 1, // below 1 where light passes through instead
+	gloss: f32 = 1, // scales the highlights
 ) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	no_v := vmath.saturate(vmath.dot(normal, view))
@@ -589,7 +591,7 @@ evaluate_brdf :: proc(
 	}
 
 	fresnel := fresnel_schlick_vec(parameters.f0, vo_h)
-	specular_scale := distribution * visibility
+	specular_scale := distribution * visibility * gloss
 	diffuse_scale := 1 / f32(math.PI)
 	coat := vmath.saturate(material.clearcoat)
 	base_brdf := vmath.Vec3 {
@@ -651,7 +653,16 @@ evaluate_brdf :: proc(
 	if coat == 0 {
 		return result
 	}
-	return apply_clearcoat_layer(result, no_h, no_v, no_l, vo_h, parameters.clearcoat_alpha, coat)
+	return apply_clearcoat_layer(
+		result,
+		no_h,
+		no_v,
+		no_l,
+		vo_h,
+		parameters.clearcoat_alpha,
+		coat,
+		gloss,
+	)
 }
 
 // One directional-light contribution. Shadow visibility scales incident
@@ -663,13 +674,14 @@ evaluate_direct :: proc(
 	visibility: f32 = 1,
 	tangent: vmath.Vec4 = {},
 	diffuse_weight: f32 = 1,
+	gloss: f32 = 1,
 ) -> vmath.Vec3 {
 	no_l := vmath.saturate(vmath.dot(normal, light))
 	if no_l <= 0 || vmath.saturate(visibility) <= 0 {
 		return {}
 	}
 
-	brdf := evaluate_brdf(material, normal, view, light, tangent, diffuse_weight)
+	brdf := evaluate_brdf(material, normal, view, light, tangent, diffuse_weight, gloss)
 	scale := no_l * vmath.saturate(visibility)
 	return {
 		brdf.x * sun_radiance.x * scale,

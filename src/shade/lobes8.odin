@@ -89,7 +89,14 @@ smith8 :: #force_inline proc(no_v, no_l, alpha2: F32x8) -> F32x8 {
 
 // evaluate_direct for one directional light.
 @(private)
-direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (out: Vec8x3) {
+direct8 :: proc(
+	lobe: ^Lobe8,
+	light, radiance: Vec8x3,
+	visibility: F32x8,
+	gloss: f32 = 1,
+) -> (
+	out: Vec8x3,
+) {
 	zero, one := F32x8(0), F32x8(1)
 	no_l := sat8(dot8(lobe.normal, light))
 	half_sum := Vec8x3{lobe.view.x + light.x, lobe.view.y + light.y, lobe.view.z + light.z}
@@ -108,6 +115,7 @@ direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (ou
 		specular_scale = simd.select(lobe.brushed.on, brushed, specular_scale)
 	}
 
+	specular_scale *= F32x8(gloss)
 	diffuse_scale := F32x8(1 / f32(math.PI))
 	valid :=
 		simd.lanes_gt(no_l, zero) &
@@ -151,7 +159,8 @@ direct8 :: proc(lobe: ^Lobe8, light, radiance: Vec8x3, visibility: F32x8) -> (ou
 			lobe.coat *
 			ggx8(no_h, lobe.coat_alpha2) *
 			smith8(lobe.no_v, no_l, lobe.coat_alpha2) *
-			coat_fresnel
+			coat_fresnel *
+			F32x8(gloss)
 	}
 
 	reflected: Vec8x3

@@ -15,6 +15,7 @@ test_shadow :: proc(depth: []f32) -> Soft {
 		depth = depth,
 		view = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0.5, 0}, {0, 0, 0.5, 1}},
 		texel = 2.0 / SOFT_SIZE,
+		size = DEFAULT_SUN_SIZE,
 	}
 }
 
@@ -104,21 +105,61 @@ reference_visibility :: proc(shadow: ^Soft, clip: vmath.Vec4, normal: vmath.Vec3
 		clamp(-normal.x / normal.z, -4, 4) / size,
 		clamp(normal.y / normal.z, -4, 4) / size,
 	}
-	sum: f32
-	for row in int(y) - 5 ..= int(y) + 5 {
-		for column in int(x) - 5 ..= int(x) + 5 {
-			offset := vmath.Vec2{f32(column) + 0.5 - x, f32(row) + 0.5 - y}
-			weight := max(4 - abs(offset.x), 0) * max(4 - abs(offset.y), 0)
-			if weight == 0 {
-				continue
-			}
-			receiver := z + 1.5 / size + slope.x * offset.x + slope.y * offset.y
-			if receiver >= shadow.depth[row * SOFT_SIZE + column] {
-				sum += weight / 256
+	first := [2]int{int(cm.floor(x + 0.5)) - 4, int(cm.floor(y + 0.5)) - 4}
+	front :: proc(shadow: ^Soft, column, row: int, x, y, z: f32, slope: vmath.Vec2) -> f32 {
+		offset := vmath.Vec2{f32(column) + 0.5 - x, f32(row) + 0.5 - y}
+		receiver := z + 1.5 / SOFT_SIZE + slope.x * offset.x + slope.y * offset.y
+		return shadow.depth[row * SOFT_SIZE + column] - receiver
+	}
+
+	casters, distance: f32
+	for row in first.y ..< first.y + 8 {
+		for column in first.x ..< first.x + 8 {
+			if away := front(shadow, column, row, x, y, z, slope); away > 0 {
+				casters += 1
+				distance += away
 			}
 		}
 	}
-	return sum
+	if casters == 0 {
+		return 1
+	}
+
+	radius := clamp(distance / casters * size * shadow.size, 1.25, 4)
+	sum, total: f32
+	for row in first.y ..< first.y + 8 {
+		for column in first.x ..< first.x + 8 {
+			offset := vmath.Vec2{f32(column) + 0.5 - x, f32(row) + 0.5 - y}
+			weight := max(radius - abs(offset.x), 0) * max(radius - abs(offset.y), 0)
+			total += weight
+			if front(shadow, column, row, x, y, z, slope) <= 0 {
+				sum += weight
+			}
+		}
+	}
+	return sum / total
+}
+
+// The closer the caster, the sharper the edge of its shadow.
+@(test)
+test_soft_shadow_edges_widen_with_the_distance :: proc(t: ^testing.T) {
+	depth := make([]f32, SOFT_SIZE * SOFT_SIZE)
+	defer delete(depth)
+	shadow := test_shadow(depth)
+	widths: [3]f32
+	distances := [3]f32{5, 60, 200}
+	for &width, i in widths {
+		away := distances[i] / SOFT_SIZE
+		for &value, k in depth {
+			value = 0.3 + away if k % SOFT_SIZE < 256 else 0
+		}
+		for step in 0 ..< 200 {
+			x := 250 + f32(step) * 0.06
+			lit := soft_visibility(&shadow, {x / 256 - 1, 0, 0.3, 1}, TOWARD, TOWARD)
+			width += 0.06 if lit > 0 && lit < 1 else 0
+		}
+	}
+	testing.expectf(t, widths[0] < 2 && widths[1] > 3 && widths[2] > 6, "widths %v", widths)
 }
 
 // Where nothing is above the point, however it sits between the texels.

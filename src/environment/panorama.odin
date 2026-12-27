@@ -31,9 +31,40 @@ LIGHT_MAX :: 16
 @(private = "file")
 EXPOSED_MEAN :: 0.35
 
+// The brightest a white surface facing the sun may get, sky included. A sunny
+// picture is exposed for what the sun lights, not for its sky.
+@(private = "file")
+WHITE_MAX :: 1.4
+
 // How far above the mean the brightest spot has to be to count as a sun.
 @(private = "file")
 SUN_CONTRAST :: 10
+
+// What is brighter than this at exposure 1, within SUN_REACH radians of the middle
+// of the sun, is its light. The rest is sky.
+@(private = "file")
+SUN_FLOOR :: 4
+
+@(private = "file")
+SUN_REACH :: 0.45
+
+// The largest a light may be, in radians from its middle to its edge, to be taken
+// out of the reflections as well.
+@(private = "file")
+SUN_COMPACT :: 0.1
+
+// A sun that gives less than this share of the sky's light is left in the sky.
+@(private = "file")
+SUN_SHARE :: 0.05
+
+// The strongest light of a panorama, which is no longer part of its maps.
+Sun :: struct {
+	toward:    vmath.Vec3, // unit
+	radiance:  vmath.Vec3, // of a directional light
+	size:      f32, // radians from its middle to its edge
+	// A lamp or window too large for a highlight: the reflections still show it.
+	reflected: bool,
+}
 
 @(private = "file")
 Panorama :: struct {
@@ -43,7 +74,7 @@ Panorama :: struct {
 }
 
 // Builds the maps for `pixels`, linear R,G,B of a `width` x `height` panorama.
-// `sun` is the unit direction of its brightest spot, if that stands out.
+// Its brightest spot, if that stands out, becomes `sun`.
 from_panorama :: proc(
 	pixels: [][3]f32,
 	width, height: int,
@@ -51,43 +82,56 @@ from_panorama :: proc(
 	allocator := context.allocator,
 ) -> (
 	env: Ibl,
-	sun: vmath.Vec3,
+	sun: Sun,
 	has_sun: bool,
 	err: asset.Error,
 ) {
 	assert(len(pixels) == width * height && width > 0 && height > 0)
-	panorama := Panorama {
-		pixels,
-		width,
-		height,
-		exposure * EXPOSED_MEAN / log_average(pixels, width),
-	}
+	panorama := Panorama{pixels, width, height, EXPOSED_MEAN / log_average(pixels, width)}
 
-	// The source the convolutions read: unclamped first, to find the sun.
+	// The source the convolutions read: whole first, to find the sun.
 	source := octahedral_image(&panorama, SOURCE_SIZE, 4) or_return
 	defer delete(source.texels)
-	sun, has_sun = find_sun(source)
-	for &texel in source.texels {
-		for c in 0 ..< 3 {
-			texel[c] = min(texel[c], LIGHT_MAX)
+	if brightest, stands_out := find_sun(source); stands_out {
+		sun = measure_sun(&panorama, brightest)
+	}
+
+	sky: f32
+	without := alloc_image(SOURCE_SIZE) or_return
+	defer delete(without.texels)
+	for &texel, i in without.texels {
+		texel.rgb = without_sun(source.texels[i].rgb, i, &sun)
+		sky += min(luminance(texel.rgb), LIGHT_MAX)
+	}
+
+	sky /= f32(len(without.texels))
+	direct := luminance({sun.radiance.r, sun.radiance.g, sun.radiance.b}) / math.PI
+	has_sun = direct > SUN_SHARE * sky
+	if !has_sun {
+		sun = {}
+		copy(without.texels, source.texels)
+	}
+
+	scale := exposure * min(1, WHITE_MAX / (direct + sky))
+	panorama.scale *= scale
+	sun.radiance *= scale
+	for image in ([]Float_Image{source, without}) {
+		for &texel in image.texels {
+			for c in 0 ..< 3 {
+				texel[c] = min(texel[c] * scale, LIGHT_MAX)
+			}
 		}
 	}
 
-	mips: [9]Float_Image // 256 down to 1
-	mips[0] = source
-	defer for mip in mips[1:] {
-		delete(mip.texels)
-	}
-	for i in 1 ..< len(mips) {
-		mips[i] = halve_image(mips[i - 1]) or_return
-	}
-
-	filtered := init_floats(mips[:], context.temp_allocator) or_return
+	filtered := source_map(without) or_return
 	irradiance := alloc_image(IRRADIANCE_SIZE) or_return
 	defer delete(irradiance.texels)
 	for &texel, i in irradiance.texels {
 		direction := texel_direction(i, IRRADIANCE_SIZE)
 		texel = texel_from(diffuse_irradiance(direction, filtered_radiance, &filtered))
+	}
+	if sun.reflected {
+		filtered = source_map(source) or_return
 	}
 
 	specular: [8]Float_Image // 128 down to 1
@@ -124,6 +168,20 @@ from_panorama :: proc(
 		destroy_ibl(&env)
 	}
 	return env, sun, has_sun, err
+}
+
+// The mip chain of a source image, in the temporary allocator.
+@(private = "file")
+source_map :: proc(source: Float_Image) -> (result: Map, err: asset.Error) {
+	mips: [9]Float_Image // 256 down to 1
+	mips[0] = source
+	defer for mip in mips[1:] {
+		delete(mip.texels)
+	}
+	for i in 1 ..< len(mips) {
+		mips[i] = halve_image(mips[i - 1]) or_return
+	}
+	return init_floats(mips[:], context.temp_allocator)
 }
 
 // Geometric mean of the brightness over the sphere.
@@ -267,4 +325,74 @@ find_sun :: proc(source: Float_Image) -> (direction: vmath.Vec3, found: bool) {
 		(f64(best_y) + BLOCK / 2.0) / f64(size),
 	)
 	return {f32(d.x), f32(d.y), f32(d.z)}, true
+}
+
+// The light around the brightest spot of a panorama that has no exposure yet.
+@(private = "file")
+measure_sun :: proc(p: ^Panorama, brightest: vmath.Vec3) -> (sun: Sun) {
+	sun.toward = brightest
+	// Again around the middle found first: the brightest spot may be off it.
+	for _ in 0 ..< 2 {
+		axis := [3]f64{f64(sun.toward.x), f64(sun.toward.y), f64(sun.toward.z)}
+		middle, energy: [3]f64
+		spread, weight: f64
+		for y in 0 ..< p.height {
+			polar := (f64(y) + 0.5) / f64(p.height) * math.PI
+			if abs(polar - math.acos(clamp(axis.y, -1, 1))) > SUN_REACH {
+				continue
+			}
+
+			sine, cosine := math.sincos(polar)
+			area := sine * (math.PI / f64(p.height)) * (math.TAU / f64(p.width))
+			for x in 0 ..< p.width {
+				light := p.pixels[y * p.width + x] * p.scale
+				bright := luminance(light)
+				if bright <= SUN_FLOOR {
+					continue
+				}
+
+				around := ((f64(x) + 0.5) / f64(p.width) - 0.5) * math.TAU
+				s, c := math.sincos(around)
+				direction := [3]f64{sine * s, cosine, -sine * c}
+				facing := direction.x * axis.x + direction.y * axis.y + direction.z * axis.z
+				if facing < math.cos(f64(SUN_REACH)) {
+					continue
+				}
+
+				kept := f64(1 - SUN_FLOOR / bright) * area
+				for channel in 0 ..< 3 {
+					energy[channel] += f64(light[channel]) * kept * facing
+				}
+
+				share := f64(bright) * kept
+				middle += direction * share
+				spread += 2 * (1 - facing) * share // the square of a small angle
+				weight += share
+			}
+		}
+		if weight == 0 {
+			return {}
+		}
+
+		sun.toward = vmath.normalize({f32(middle.x), f32(middle.y), f32(middle.z)})
+		sun.radiance = {f32(energy.r), f32(energy.g), f32(energy.b)}
+		// An even disc has a mean square of half its radius squared.
+		sun.size = f32(math.sqrt(2 * spread / weight))
+	}
+
+	sun.reflected = sun.size > SUN_COMPACT
+	return sun
+}
+
+// The light of texel `index` of a source image that is not the sun's.
+@(private = "file")
+without_sun :: proc(light: [3]f32, index: int, sun: ^Sun) -> [3]f32 {
+	bright := luminance(light)
+	if bright <= SUN_FLOOR || sun.radiance == {} {
+		return light
+	}
+
+	d := texel_direction(index, SOURCE_SIZE)
+	facing := vmath.dot(sun.toward, {f32(d.x), f32(d.y), f32(d.z)})
+	return light * (SUN_FLOOR / bright) if facing > math.cos(f32(SUN_REACH)) else light
 }

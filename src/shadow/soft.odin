@@ -27,10 +27,19 @@ Block :: struct {
 	height, slope_x, slope_y: f32,
 }
 
-// Half width of the filter, in texels: shadow edges fade over twice this.
+// The largest half width of the filter, in texels: shadow edges fade over twice
+// this at most, and less where the caster is near.
 // The lookup loads one eight-lane row per step, so this is fixed at 4.
 @(private = "file")
 SOFT_SHADOW_RADIUS :: 4
+
+// Half width of the filter right at the caster: less would show the texels.
+@(private = "file")
+SOFT_SHADOW_CONTACT_RADIUS :: f32(1.25)
+
+// Radians from the middle to the edge of a sun whose size is not known. The real
+// one is ten times smaller, which few models look good under.
+DEFAULT_SUN_SIZE :: f32(0.04)
 
 // Depth tolerance and the steepest receiver followed, in texels of depth and
 // in texels of depth per texel across.
@@ -52,11 +61,13 @@ Soft :: struct {
 	blocks: []Block, // SOFT_SHADOW_BLOCKS squared, or none
 	view:   vmath.Mat4,
 	texel:  f32, // width of one texel in world units
+	size:   f32, // of the sun: radians from its middle to its edge
 }
 
 // Fraction of the sun reaching the point of each `wanted` lane, 0 to 1: the
 // light depth of the surrounding texels is compared with the plane of the
-// receiver and averaged with a tent filter. `normal` is the unit surface normal
+// receiver and averaged with a tent filter, the wider the further away the casters
+// are (percentage-closer soft shadows). `normal` is the unit surface normal
 // without normal mapping. Points outside the map are lit; surfaces facing away
 // and lanes not wanted are not. Takes four or eight lanes.
 soft_visibility_lanes :: proc(
@@ -154,37 +165,20 @@ soft_visibility_lanes :: proc(
 	offsets_y := simd.to_array(T(first_y) + half - y)
 	depths := simd.to_array(receiver)
 	slopes_x, slopes_y := simd.to_array(slope_x), simd.to_array(slope_y)
-	sums: [N]#simd[8]f32
+	shares: [N]f32
 	for lane in 0 ..< N {
 		if filtered[lane] == 0 {
 			continue
 		}
-
-		sums[lane] = filter_depths(
+		shares[lane] = filter_depths(
 			shadow.depth[int(rows[lane]) * SOFT_SIZE + int(columns[lane]):],
 			{offsets_x[lane], offsets_y[lane]},
 			{slopes_x[lane], slopes_y[lane]},
 			depths[lane],
+			shadow.size,
 		)
 	}
-
-	// Adds up each lane in the order of simd.reduce_add_pairs.
-	total: T
-	first := add_pairs(add_pairs(sums[0], sums[1]), add_pairs(sums[2], sums[3]))
-	when N == 8 {
-		second := add_pairs(add_pairs(sums[4], sums[5]), add_pairs(sums[6], sums[7]))
-		total =
-			simd.shuffle(first, second, 0, 1, 2, 3, 8, 9, 10, 11) +
-			simd.shuffle(first, second, 4, 5, 6, 7, 12, 13, 14, 15)
-	} else {
-		total = simd.shuffle(first, first, 0, 1, 2, 3) + simd.shuffle(first, first, 4, 5, 6, 7)
-	}
-
-	// The tent weights add up to RADIUS squared along each axis.
-	share := total / T(RADIUS * RADIUS * RADIUS * RADIUS)
-	// The rounded weights of a fully lit point rarely add up to exactly 1.
-	share = simd.select(simd.lanes_gt(share, T(1 - 1.0 / (1 << 16))), T(1), share)
-	return simd.to_array(share + shown)
+	return simd.to_array(simd.from_array(shares) + shown)
 }
 
 // Summarizes row `row` of the blocks from the depth map. Call it for every row
@@ -270,41 +264,57 @@ update_blocks :: proc(shadow: ^Soft, row: int) {
 	}
 }
 
-// Sums of neighbouring lanes of `a` and `b`, in the order of vhaddps.
-@(private = "file")
-add_pairs :: #force_inline proc(a, b: #simd[8]f32) -> #simd[8]f32 {
-	return(
-		simd.shuffle(a, b, 0, 2, 8, 10, 4, 6, 12, 14) +
-		simd.shuffle(a, b, 1, 3, 9, 11, 5, 7, 13, 15) \
-	)
-}
-
 // Tent-weighted share of the 8x8 texels at the start of `depth` that do not
 // block the receiver. `offset` leads from the receiver to the first texel.
 @(private = "file")
 filter_depths :: #force_inline proc(
 	depth: []f32,
 	offset, slope: vmath.Vec2,
-	receiver: f32,
-) -> #simd[8]f32 {
+	receiver, sun_size: f32,
+) -> f32 {
 	Lanes :: #simd[8]f32
 	RADIUS :: f32(SOFT_SHADOW_RADIUS)
 	WIDTH :: 2 * SOFT_SHADOW_RADIUS
 
 	steps := Lanes{0, 1, 2, 3, 4, 5, 6, 7}
 	offset_x, offset_y := steps + Lanes(offset.x), steps + Lanes(offset.y)
-	weight_x := simd.max(Lanes(RADIUS) - simd.abs(offset_x), Lanes(0))
-	weight_y := simd.to_array(simd.max(Lanes(RADIUS) - simd.abs(offset_y), Lanes(0)))
 	plane := Lanes(receiver) + Lanes(slope.x) * offset_x
 	rise := simd.to_array(Lanes(slope.y) * offset_y)
 	texels := raw_data(depth[:(WIDTH - 1) * SOFT_SIZE + WIDTH])
-	sum: Lanes
+
+	// How far the casters are in front of the receiver, on average.
+	blocked: [WIDTH]#simd[8]u32 = ---
+	count, distance: Lanes
 	#unroll for row in 0 ..< WIDTH {
 		occluder := intrinsics.unaligned_load((^Lanes)(texels[row * SOFT_SIZE:]))
-		lit := simd.lanes_ge(plane + Lanes(rise[row]), occluder)
-		sum += simd.select(lit, weight_x * Lanes(weight_y[row]), Lanes(0))
+		front := occluder - (plane + Lanes(rise[row]))
+		blocked[row] = simd.lanes_gt(front, Lanes(0))
+		count += simd.select(blocked[row], Lanes(1), Lanes(0))
+		distance += simd.select(blocked[row], front, Lanes(0))
 	}
-	return sum
+
+	casters := simd.reduce_add_bisect(count)
+	if casters == 0 {
+		return 1
+	}
+	if casters == WIDTH * WIDTH {
+		return 0
+	}
+
+	texels_away := simd.reduce_add_bisect(distance) / casters * SOFT_SIZE
+	radius := clamp(texels_away * sun_size, SOFT_SHADOW_CONTACT_RADIUS, RADIUS)
+	weight_x := simd.max(Lanes(radius) - simd.abs(offset_x), Lanes(0))
+	weight_y := simd.max(Lanes(radius) - simd.abs(offset_y), Lanes(0))
+	down := simd.to_array(weight_y)
+	sum: Lanes
+	#unroll for row in 0 ..< WIDTH {
+		sum += simd.select(blocked[row], Lanes(0), weight_x * Lanes(down[row]))
+	}
+
+	total := simd.reduce_add_bisect(weight_x) * simd.reduce_add_bisect(weight_y)
+	share := simd.reduce_add_bisect(sum) / total
+	// The rounded weights of a fully lit point rarely add up to exactly 1.
+	return 1 if share > 1 - 1.0 / (1 << 16) else share
 }
 
 // One lookup of soft_shadow_visibility_lanes.

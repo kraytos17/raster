@@ -11,7 +11,6 @@ import environments "src:environment"
 import "src:gltf"
 import "src:targa"
 import "src:texture"
-import "src:vmath"
 
 // Larger pictures are scaled down: more detail than a model shows on screen.
 @(private = "file")
@@ -21,7 +20,7 @@ MAX_SIDE :: 4096
 @(private)
 Sky :: struct {
 	environment: environments.Ibl,
-	sun:         vmath.Vec3, // toward it, if has_sun
+	sun:         environments.Sun, // if has_sun
 	has_sun:     bool,
 }
 

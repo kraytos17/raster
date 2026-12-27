@@ -23,6 +23,7 @@ Shader :: struct {
 	ambient:                       f32,
 	sun_scale:                     f32,
 	sun_radiance:                  vmath.Vec3,
+	sun_gloss:                     f32, // 1, or 0 for a sun without highlights
 	punctual:                      [MAX_PUNCTUAL_LIGHTS]Punctual_Light,
 	punctual_count:                int,
 	shadow_bias:                   f32,

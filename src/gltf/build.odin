@@ -234,6 +234,10 @@ Light :: struct {
 	direction:  vmath.Vec3,
 	inner_cone: f32,
 	outer_cone: f32,
+	// Of a directional light: radians from its middle to its edge, 0 for the usual.
+	size:       f32,
+	// The surroundings already hold its reflection, so it only lights diffusely.
+	reflected:  bool,
 }
 
 @(private)

@@ -120,6 +120,7 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			eye_position                  = direction(r) * 3,
 			sun_direction                 = vmath.normalize(direction(r)),
 			sun_radiance                  = color(r) * 3,
+			sun_gloss                     = 0 if unit(r) < 0.3 else 1,
 			ambient                       = unit(r),
 			shadow_bias                   = shadow.BIAS,
 			shadow_slope                  = shadow.SLOPE,

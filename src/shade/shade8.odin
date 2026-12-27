@@ -455,6 +455,7 @@ store_pbr_quads :: proc(
 			splat3(shader.sun_direction),
 			splat3(shader.sun_radiance),
 			simd.from_array(visibility),
+			shader.sun_gloss,
 		)
 	}
 	for i in 0 ..< shader.punctual_count {

@@ -180,10 +180,11 @@ gltf_shadows :: proc(
 	soft: bool,
 	variant_index := -1,
 ) -> bool {
-	sun_toward, _, _ := tiled.authored_sun(lights)
+	sun, _ := tiled.authored_sun(lights)
+	sun_toward := -sun.direction
 	if soft {
 		casters := tiled.submesh_casters(submeshes, variant_index)
-		return tiled.soft_shadow_map(&renderer.state, sun_toward, casters)
+		return tiled.soft_shadow_map(&renderer.state, sun_toward, casters, sun.size)
 	}
 	return tiled.shadow_map_submeshes(
 		&renderer.state,

@@ -1190,3 +1190,40 @@ The edge filter alone, in milliseconds of a frame:
 Tried and dropped: one brightness plane for the whole picture (an extra sweep over
 memory, 2-4% slower for Duck), a second or no cache entry for mip levels (no gain).
 What is left of a lookup is mostly waiting for texels.
+
+## Memory and loading
+
+Resident memory of the window with a model loaded, 1280x720:
+
+| Model | Before, MB | After, MB |
+|---|---|---|
+| ABeautifulGame | 1501 | 904 |
+| CarConcept | 988 | 243 |
+| DamagedHelmet | 302 | 271 |
+| SheenWoodLeatherSofa | 287 | 223 |
+| ToyCar | 240 | 206 |
+
+Loading a model on eight threads, in milliseconds. The simplified meshes come from
+the cache in the last column:
+
+| Model | Before | First load | Later loads |
+|---|---|---|---|
+| ABeautifulGame | 1620 | 1500 | 920 |
+| CarConcept | 480 | 240 | 150 |
+| SheenWoodLeatherSofa | 140 | 140 | 145 |
+
+- **Decoding leaves holes.** The C library kept hundreds of megabytes that image
+  decoding had freed. `malloc_trim` hands them back after a load.
+- **Images are shared.** A texture used by several materials was decoded and stored
+  for each of them.
+- **The rest pose** of a model that does not move, 154 MB for the chess set, is
+  freed, and arrays are cut to size.
+- **Three bytes a texel** for opaque textures, once a model has more than 256 MB of
+  them. It costs up to 5% of the frame time, so smaller models keep four.
+- **Shadow triangles** are 52 bytes, not 144; their edges are set up per tile.
+- **Simplified meshes** are kept in `raster-odin/lod` in the user's cache directory,
+  named after a hash of the mesh, up to 512 MB. Checking the hash takes 6 ms for the
+  chess set, against 600 to simplify it.
+
+Shadows that sharpen near the caster cost 2-4% of the cycles of a frame: a point at
+the edge of a shadow reads its 64 depths twice.

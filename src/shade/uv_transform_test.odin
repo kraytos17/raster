@@ -59,6 +59,7 @@ shade_scaled :: proc(
 		eye_position  = {0, 0, 3},
 		sun_direction = {0, 0, 1},
 		sun_radiance  = {1, 1, 1},
+		sun_gloss     = 1,
 		ambient       = 1,
 	}
 	base := pbr_draw_material(&shader)

@@ -133,13 +133,28 @@ sample_bilinear4 :: #force_inline proc(
 ) -> (
 	blended: [CHANNELS]simd.f32x4,
 ) {
-	load :: #force_inline proc(texels: [^]u8, offsets: I32x8) -> U32x8 {
-		at :: #force_inline proc(texels: [^]u8, offset: i32) -> u32 {
-			return intrinsics.unaligned_load((^u32)(texels[offset:]))
-		}
-
+	load :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
 		o := simd.to_array(offsets)
 		return {
+			texels[o[0]],
+			texels[o[1]],
+			texels[o[2]],
+			texels[o[3]],
+			texels[o[4]],
+			texels[o[5]],
+			texels[o[6]],
+			texels[o[7]],
+		}
+	}
+
+	// From three bytes to a texel. What a load has too much is the next texel's blue.
+	load_packed :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
+		at :: #force_inline proc(texels: [^]u32, offset: i32) -> u32 {
+			return intrinsics.unaligned_load((^u32)(([^]u8)(texels)[offset:]))
+		}
+
+		o := simd.to_array(offsets + offsets + offsets)
+		loaded := U32x8 {
 			at(texels, o[0]),
 			at(texels, o[1]),
 			at(texels, o[2]),
@@ -149,10 +164,7 @@ sample_bilinear4 :: #force_inline proc(
 			at(texels, o[6]),
 			at(texels, o[7]),
 		}
-	}
-
-	scaled :: #force_inline proc(offsets, alpha: I32x8) -> I32x8 {
-		return offsets + offsets + offsets + (offsets & alpha)
+		return loaded | U32x8(0xFF00_0000)
 	}
 
 	decode_srgb :: #force_inline proc(bytes: U32x8) -> F32x8 {
@@ -176,14 +188,12 @@ sample_bilinear4 :: #force_inline proc(
 	}
 
 	// One bounds check for all corners.
-	// Three bytes to a texel, and one more when it has an alpha.
-	alpha := I32x8(3 - mip.stride) // all bits, or none
-	texels := ([^]u8)(raw_data(mip.texels[:(int(footprint.last) * int(mip.stride) + 7) / 4]))
-	left := load(texels, scaled(footprint.left, alpha))
-	right := load(texels, scaled(footprint.right, alpha))
-	when CHANNELS == 4 {
-		left |= U32x8(mip.fill)
-		right |= U32x8(mip.fill)
+	texels := raw_data(mip.texels[:(int(footprint.last) * int(mip.stride) + 7) / 4])
+	left, right: U32x8 = ---, ---
+	if mip.stride == 4 {
+		left, right = load(texels, footprint.left), load(texels, footprint.right)
+	} else {
+		left, right = load_packed(texels, footprint.left), load_packed(texels, footprint.right)
 	}
 
 	right_weight := simd.shuffle(footprint.fx, footprint.fx, 0, 1, 2, 3, 0, 1, 2, 3)

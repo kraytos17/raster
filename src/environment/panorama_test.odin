@@ -162,7 +162,13 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 		math.sin(elevation),
 		-math.cos(elevation) * math.cos(azimuth),
 	}
-	testing.expectf(t, vmath.dot(sun, expected) > 0.995, "sun %v, expected %v", sun, expected)
+	testing.expectf(
+		t,
+		vmath.dot(sun.toward, expected) > 0.995,
+		"sun %v, expected %v",
+		sun.toward,
+		expected,
+	)
 
 	look :: proc(environment: ^Map, direction: vmath.Vec3) -> vmath.Vec3 {
 		u, v := octahedral_uv({f64(direction.x), f64(direction.y), f64(direction.z)})
@@ -181,7 +187,62 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 		}
 	}
 
+	// Its light is in the sun now, not in what the surfaces reflect.
 	seen, lighting := look(&env.backdrop, expected).x, look(&env.specular, expected).x
 	testing.expectf(t, seen > 100, "seen %v", seen)
-	testing.expectf(t, lighting > 8 && lighting <= 16, "lighting %v", lighting)
+	testing.expectf(t, lighting < 3, "lighting %v", lighting)
+}
+
+// A light patch of `width` x `width` pixels on the equator of a dim surrounding.
+@(private = "file")
+patch_panorama :: proc(width: int, brightness: f32) -> [][3]f32 {
+	pixels := make([][3]f32, PANORAMA_WIDTH * PANORAMA_HEIGHT)
+	slice.fill(pixels, [3]f32{0.35, 0.35, 0.35})
+	for y in (PANORAMA_HEIGHT - width) / 2 ..< (PANORAMA_HEIGHT + width) / 2 {
+		for x in (PANORAMA_WIDTH - width) / 2 ..< (PANORAMA_WIDTH + width) / 2 {
+			pixels[y * PANORAMA_WIDTH + x] = {brightness, brightness / 2, brightness / 4}
+		}
+	}
+	return pixels
+}
+
+// A small sun becomes a light as strong as its patch, in its colour. A large lamp
+// does too, but stays visible in what surfaces reflect.
+@(test)
+test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
+	for c in ([]struct {
+			width:      int,
+			brightness: f32,
+			reflected:  bool,
+		}{{2, 2000, false}, {12, 40, true}}) {
+		pixels := patch_panorama(c.width, c.brightness)
+		defer delete(pixels)
+		env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+		defer destroy_ibl(&env)
+		testing.expect_value(t, err, asset.Error.None)
+		testing.expect(t, has_sun, "a sun")
+		testing.expectf(t, sun.reflected == c.reflected, "%d: size %v", c.width, sun.size)
+		testing.expectf(t, vmath.dot(sun.toward, {0, 0, -1}) > 0.9999, "toward %v", sun.toward)
+
+		// The picture's exposure shows in how bright the patch is seen.
+		u, v := octahedral_uv({0, 0, -1})
+		scale := sample(&env.backdrop, f32(u), f32(v), 0).x / c.brightness
+		side := math.TAU / f32(PANORAMA_WIDTH) * f32(c.width)
+		want := c.brightness * scale * side * side
+		testing.expectf(
+			t,
+			sun.radiance.r < want && sun.radiance.r > 0.7 * want,
+			"%d: radiance %v of %v",
+			c.width,
+			sun.radiance,
+			want,
+		)
+		testing.expectf(t, abs(sun.radiance.b / sun.radiance.r - 0.25) < 0.01, "%v", sun.radiance)
+
+		shown := sample(&env.specular, f32(u), f32(v), 0).x
+		testing.expectf(t, (shown > 5) == c.reflected, "%d: reflection %v", c.width, shown)
+		// Facing it, the sky alone must not light like the lamp did.
+		rest := sample(&env.irradiance, f32(u), f32(v), 0).x
+		testing.expectf(t, rest < sun.radiance.r / math.PI, "%d: %v left", c.width, rest)
+	}
 }

@@ -170,6 +170,29 @@ Scenery :: struct {
 	environment: ^environments.Ibl, // nil falls back to Studio
 	ground:      ^Ground, // nil = no floor
 	sun_toward:  vmath.Vec3,
+	shade:       vmath.Vec3, // the part of the floor's display value its shadow takes
+}
+
+// The shade that suits the studio.
+STUDIO_SHADE :: vmath.Vec3{0.45, 0.45, 0.45}
+
+// The shade on level ground that gets `radiance` from a directional light, and the
+// rest of its light from the surroundings.
+sun_shade :: proc(
+	radiance, toward: vmath.Vec3,
+	environment: ^environments.Ibl,
+) -> (
+	shade: vmath.Vec3,
+) {
+	up := pbr.octahedral_encode({0, 1, 0})
+	sky := environments.sample(&environment.irradiance, up.x, up.y, 0)
+	for c in 0 ..< 3 {
+		direct := radiance[c] * max(toward.y, 0) / math.PI
+		if direct > 0 {
+			shade[c] = 1 - math.pow(sky[c] / (sky[c] + direct), 1 / 2.2)
+		}
+	}
+	return shade
 }
 
 @(private = "file")
@@ -440,8 +463,10 @@ floor_lanes :: proc(ctx: ^Backdrop_Ctx, ray: [3]Lanes, colors: ^[3]Lanes) {
 		ctx.backdrop.sun_toward,
 		wanted,
 	)
-	shaded := 1 - 0.45 * alpha * (1 - simd.from_array(visible))
+
+	hidden := alpha * (1 - simd.from_array(visible))
 	for c in 0 ..< 3 {
+		shaded := 1 - Lanes(ctx.backdrop.shade[c]) * hidden
 		colors[c] = simd.select(seen, colors[c] * shaded, colors[c])
 	}
 }

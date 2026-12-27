@@ -228,9 +228,11 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 			)
 		}
 	case sdl3.K_LEFTBRACKET, sdl3.K_RIGHTBRACKET:
-		turn_sun(d.model, 1 if key == sdl3.K_RIGHTBRACKET else -1)
-		update_shadows(d.model, d.tiles, s.soft_shadows)
-		toast(d, "sun turned %d degrees", d.model.sun_steps * 15)
+		aim_sun(d, SUN_STEP if key == sdl3.K_RIGHTBRACKET else -SUN_STEP, 0)
+		return
+	case sdl3.K_COMMA, sdl3.K_PERIOD:
+		aim_sun(d, 0, SUN_STEP if key == sdl3.K_PERIOD else -SUN_STEP)
+		return
 	case sdl3.K_P:
 		d.screenshot = true
 	case sdl3.K_F, sdl3.K_F11:
@@ -240,6 +242,37 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		return
 	}
 	d.dirty = true
+}
+
+@(private = "file")
+aim_sun :: proc(d: ^State, turn, lift: int) {
+	if sky_sun, has_sky := d.model.sky_sun.?; has_sky && sky_sun.radiance == {} {
+		toast(d, "no sun stands out in this panorama")
+		return
+	}
+	if !move_sun(d.model, turn, lift) {
+		toast(d, "the sun is as %s as it goes", "high" if lift > 0 else "low")
+		return
+	}
+
+	update_shadows(d.model, d.tiles, d.settings.soft_shadows)
+	toast(d, "sun turned %d°, raised %d°", d.model.sun_turn, d.model.sun_lift)
+	d.dirty = true
+}
+
+// Keys that repeat while held.
+@(private = "file")
+repeats :: proc(key: sdl3.Keycode) -> bool {
+	switch key {
+	case sdl3.K_UP,
+	     sdl3.K_DOWN,
+	     sdl3.K_LEFTBRACKET,
+	     sdl3.K_RIGHTBRACKET,
+	     sdl3.K_COMMA,
+	     sdl3.K_PERIOD:
+		return true
+	}
+	return false
 }
 
 // Switches to `path`, adding it to the list unless it is there already.
@@ -274,7 +307,7 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		d.running = false
 		return
 	case .KEY_DOWN:
-		if !event.key.repeat || event.key.key == sdl3.K_UP || event.key.key == sdl3.K_DOWN {
+		if !event.key.repeat || repeats(event.key.key) {
 			d.input_ns = d.now_ns
 			handle_key(d, event.key.key)
 		}

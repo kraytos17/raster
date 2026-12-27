@@ -196,8 +196,8 @@ remove_picture :: proc(d: ^State) {
 // Puts the panorama's sun, or the model's own, over the model again.
 @(private = "file")
 relight :: proc(d: ^State) {
-	d.model.sky_sun = d.sky.sun if d.has_sky && d.sky.has_sun else nil
-	turn_sun(d.model, 0)
+	d.model.sky_sun = sun_of_sky(&d.sky) if d.has_sky else nil
+	move_sun(d.model, 0, 0)
 	if d.model.draws > 0 {
 		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
 	}
@@ -211,7 +211,7 @@ remove_sky :: proc(d: ^State) {
 	d.sky_path = ""
 	d.has_sky = false
 	d.settings.backdrop = d.former_backdrop
-	d.model.sun_steps = 0
+	d.model.sun_turn, d.model.sun_lift = 0, 0
 	relight(d)
 	d.dirty = true
 }
@@ -282,7 +282,7 @@ adopt_image :: proc(d: ^State) -> bool {
 		d.exposure = request.exposure
 		if request.dropped {
 			d.settings.backdrop = .Sky
-			d.model.sun_steps = 0
+			d.model.sun_turn, d.model.sun_lift = 0, 0
 			toast(d, "panorama applied, - and = set exposure, Backspace to restore")
 		} else {
 			toast(d, "exposure %.2f", d.exposure)
@@ -326,8 +326,8 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.index = index
 	set_flying(d, false)
 	remove_picture(d)
-	d.model.sky_sun = d.sky.sun if d.has_sky && d.sky.has_sun else nil
-	turn_sun(d.model, 0)
+	d.model.sky_sun = sun_of_sky(&d.sky) if d.has_sky else nil
+	move_sun(d.model, 0, 0)
 
 	aspect := f32(d.fb.width) / f32(d.fb.height)
 	ground := &d.model.ground
