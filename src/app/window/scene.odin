@@ -16,13 +16,16 @@ import "src:backdrop"
 import cameras "src:camera"
 import "src:catalogue"
 import environments "src:environment"
+import "src:executor"
 import "src:framebuffer"
 import "src:gltf"
 import "src:lod"
 import "src:logs"
+import materials "src:material"
 import meshes "src:mesh"
 import "src:render"
 import "src:shade"
+import tx "src:texture"
 import "src:tiled"
 import "src:vmath"
 
@@ -60,6 +63,10 @@ REUSE_CONTRAST :: 0.1
 // Degrees the sun moves at a time.
 @(private)
 SUN_STEP :: 5
+
+// Rows of a finished picture that one thread copies at a time.
+@(private = "file")
+COPY_ROWS :: 32
 
 // How close to the horizon and the zenith the sun can be brought, in degrees.
 @(private = "file")
@@ -417,39 +424,82 @@ Stage :: enum {
 	Upload,
 }
 
-// Each new frame moves the averages of the stages by this much.
-@(private = "file")
-STAGE_BLEND :: 0.15
-
 @(private)
-add_stage :: proc(d: ^State, stage: Stage, ms: f64) {
-	d.frame_stages[stage] += f32(ms)
-	if !d.supersampled {
-		d.stages[stage] += (f32(ms) - d.stages[stage]) * STAGE_BLEND
+Shot_Kind :: enum {
+	Moving, // may be drawn with simpler meshes and shading, at a lower size
+	Resting,
+	Sample, // one of the images averaged into a resting view
+}
+
+// All that drawing one frame reads. What it points to stays as it is until the frame is
+// done, see `still`.
+@(private)
+Shot :: struct {
+	kind:          Shot_Kind,
+	model:         ^Model,
+	settings:      Settings,
+	camera:        cameras.Camera,
+	width, height: int,
+	scale:         f32, // the size chosen by hand, 0 = none
+	picture:       ^tx.Texture, // nil = none
+	surface:       ^materials.Loaded, // nil = the model's own
+	sky:           ^environments.Ibl, // a panorama's light, nil = none
+	vantage:       f32,
+	anim_time:     f32,
+	anim_index:    int,
+	sample:        int, // which one, for .Sample
+	supersample:   bool,
+	antialias:     bool,
+	simpler:       bool, // with simpler meshes and shading
+	reuse:         bool, // may take pixels from the last frame, if that was drawn so too
+	changed:       bool, // more than the camera did since the last shot
+	fresh:         bool, // the first of a model
+	turning:       bool, // by the turntable
+	epoch:         int, // of the view a sample belongs to
+	names:         [3]string, // model, material and panorama, for the log
+}
+
+// A shot of the window as it is now, at full size and quality.
+@(private)
+shot_of :: proc(d: ^State, kind: Shot_Kind) -> Shot {
+	return {
+		kind = kind,
+		model = d.model,
+		settings = d.settings,
+		camera = view_camera(d),
+		width = d.fb.width,
+		height = d.fb.height,
+		scale = d.scaler.fixed,
+		picture = &d.picture if d.has_picture else nil,
+		surface = d.surface,
+		sky = &d.sky.environment if d.has_sky else nil,
+		vantage = d.vantage,
+		anim_time = d.anim_time,
+		anim_index = d.anim_index,
+		antialias = d.settings.antialias,
+		epoch = d.epoch,
+		names = {model_name(d.models[d.index]), d.surface_path, d.sky_path},
 	}
 }
 
-// The time since `start`, which moves on to now.
 @(private)
-record_stage :: proc(d: ^State, stage: Stage, start: ^time.Tick) {
-	now := time.tick_now()
-	add_stage(d, stage, time.duration_milliseconds(time.tick_diff(start^, now)))
-	start^ = now
+is_shaded :: proc(view: View_Mode) -> bool {
+	return view == .Final || view == .Clay
 }
 
 // Draws the model and its scenery into `target`, which is display ready only for
 // the debug views; the shaded views leave it in HDR for present_view.
-@(private)
+@(private = "file")
 draw_scene :: proc(
-	d: ^State,
+	canvas: ^Canvas,
+	drawn: ^Drawn,
 	target: ^framebuffer.Framebuffer,
 	camera: cameras.Camera,
-	moving := false,
-	reuse := false,
 ) -> scene.Failure {
 	start := time.tick_now()
-	model := d.model
-	settings := d.settings
+	shot := &drawn.shot
+	model := shot.model
+	settings := &shot.settings
 	debug: tiled.Debug_View
 	switch settings.view {
 	case .Final, .Clay:
@@ -467,8 +517,8 @@ draw_scene :: proc(
 
 	// Rougher at a size chosen for speed.
 	contrast: f32 = MOVING_CONTRAST
-	if d.scaler.fixed != 0 {
-		contrast /= d.scaler.fixed
+	if shot.scale != 0 {
+		contrast /= shot.scale
 	}
 
 	environment: ^environments.Ibl
@@ -476,15 +526,15 @@ draw_scene :: proc(
 		outdoors := settings.backdrop == .Sky
 		environment = &model.assets.sky if outdoors else &model.assets.environment
 	}
-	if d.has_sky {
-		environment = &d.sky.environment
+	if shot.sky != nil {
+		environment = shot.sky
 	}
 
 	scenery: backdrop.Scenery
 	if debug == .None {
 		shade := backdrop.STUDIO_SHADE
 		if light, found := tiled.authored_sun(model.lights[:]);
-		   found && d.has_sky && settings.environment {
+		   found && shot.sky != nil && settings.environment {
 			radiance := light.color * light.intensity
 			shade = backdrop.sun_shade(radiance, sun(model), environment)
 		}
@@ -494,7 +544,7 @@ draw_scene :: proc(
 			ground      = &model.ground if settings.floor else nil,
 			sun_toward  = sun(model),
 			shade       = shade,
-			vantage     = d.vantage,
+			vantage     = shot.vantage,
 		}
 	} else {
 		slice.fill(target.color, DEBUG_BACKGROUND)
@@ -508,41 +558,41 @@ draw_scene :: proc(
 			submeshes = &model.assets.submeshes,
 			white = &model.assets.white,
 			lights = model.lights[:],
-			renderer = d.tiles,
+			renderer = canvas.tiles,
 			environment = environment if settings.environment else nil,
 			openness = &model.assets.openness,
 			soft_shadows = settings.soft_shadows,
 			variant_index = model.assets.variant_index,
-			anim_time = d.anim_time,
-			anim_index = d.anim_index,
+			anim_time = shot.anim_time,
+			anim_index = shot.anim_index,
 			keep_backdrop = true,
 			scenery = &scenery if debug == .None else nil,
 			clay = settings.view == .Clay,
-			base_override = &d.picture if d.has_picture else nil,
-			material = d.surface,
+			base_override = shot.picture,
+			material = shot.surface,
 			repeats = model.repeats,
 			ao_radius = 0.06 * model.ground.radius if settings.occlusion else 0,
 			debug_view = debug,
 			lods = model.lods,
-			lod_pixels = MOVING_LOD_PIXELS if moving && debug == .None else 0,
-			coarse_contrast = contrast if moving else 0,
-			reuse_contrast = REUSE_CONTRAST if reuse else 0,
+			lod_pixels = MOVING_LOD_PIXELS if shot.simpler && debug == .None else 0,
+			coarse_contrast = contrast if shot.simpler else 0,
+			reuse_contrast = REUSE_CONTRAST if shot.reuse else 0,
 		},
 		camera,
 		&timings,
 	)
 
-	add_stage(d, .Backdrop, timings.backdrop_ms)
-	add_stage(d, .Shadows, timings.anim_ms + timings.shadow_ms)
-	add_stage(d, .Surfaces, timings.draw_ms)
-	add_stage(d, .Glass, timings.transmissive_ms)
-	d.anim_count = anim_count
+	drawn.stages[.Backdrop] = f32(timings.backdrop_ms)
+	drawn.stages[.Shadows] = f32(timings.anim_ms + timings.shadow_ms)
+	drawn.stages[.Surfaces] = f32(timings.draw_ms)
+	drawn.stages[.Glass] = f32(timings.transmissive_ms)
+	drawn.anim_count = anim_count
 	if !ok {
 		// Everything needed to see the same frame again.
 		logs.error(
 			.Render,
 			"%s could not be drawn at %dx%d: camera at %.4f %.4f %.4f, yaw %.4f, pitch %.4f, near %.4f, far %.4f, view %v, moving %v, animation %d at %.3f s, variant %d, material %q, panorama %q",
-			model_name(d.models[d.index]),
+			shot.names[0],
 			target.width,
 			target.height,
 			camera.position.x,
@@ -553,16 +603,15 @@ draw_scene :: proc(
 			camera.near_plane,
 			camera.far_plane,
 			settings.view,
-			moving,
-			d.anim_index,
-			d.anim_time,
+			shot.simpler,
+			shot.anim_index,
+			shot.anim_time,
 			model.assets.variant_index,
-			d.surface_path,
-			d.sky_path,
+			shot.names[1],
+			shot.names[2],
 		)
 		return {what = "render failed"}
 	}
-
 	logs.trace(
 		.Render,
 		"%dx%d drawn in %.2f ms: camera at %.3f %.3f %.3f, yaw %.3f, pitch %.3f",
@@ -578,67 +627,140 @@ draw_scene :: proc(
 	return {}
 }
 
-// Renders `width` x `height` into the window's framebuffer and returns the display
-// ready pixels in `frame.color`. `jitter` offsets the picture within its pixels.
-@(private)
+// Renders the shot of `drawn` into the canvas and returns the display ready pixels in
+// `frame.color`.
+@(private = "file")
 render_frame :: proc(
-	d: ^State,
-	width, height: int,
-	supersample: bool,
-	jitter: [2]f32,
-	antialias: bool,
-	moving := false, // may be drawn with simpler meshes and shading
-	reuse := false, // may take pixels from the last frame, if that was drawn so too
+	canvas: ^Canvas,
+	drawn: ^Drawn,
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,
 ) {
-	frame = framebuffer.view(&d.fb, width, height)
-	camera := view_camera(d)
-	camera.jitter = jitter
-	target := &frame
-	if supersample {
-		if fit_err := framebuffer.fit_samples(&d.samples, width, height); fit_err != .None {
-			return frame, {"supersampling failed", fit_err}
-		}
-		target = &d.samples
+	shot := &drawn.shot
+	settings := &shot.settings
+	frame = framebuffer.view(canvas.fb, shot.width, shot.height)
+	// The offsets smooth the edges.
+	camera := shot.camera
+	if shot.kind == .Sample && settings.supersample {
+		camera.jitter = framebuffer.sample_offset(shot.sample)
 	}
 
-	failure = draw_scene(d, target, camera, moving, reuse)
+	target := &frame
+	if shot.supersample {
+		fit_err := framebuffer.fit_samples(canvas.samples, shot.width, shot.height)
+		if fit_err != .None {
+			return frame, {"supersampling failed", fit_err}
+		}
+		target = canvas.samples
+	}
+
+	failure = draw_scene(canvas, drawn, target, camera)
 	if failure.what != "" {
 		return frame, failure
 	}
 
+	floor: Maybe(f32)
+	if settings.floor && is_shaded(settings.view) {
+		floor = shot.model.ground.height
+	}
+
+	relief := &drawn.relief
+	relief_read(
+		relief,
+		canvas.tiles,
+		target.depth,
+		target.width,
+		target.height,
+		shot.width,
+		camera,
+		floor,
+	)
+
 	start := time.tick_now()
-	if d.settings.view == .Final || d.settings.view == .Clay {
-		bloom := d.settings.bloom
-		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias, bloom)
-	} else if antialias {
+	tiles, samples := canvas.tiles, canvas.samples
+	if is_shaded(settings.view) {
+		bloom := settings.bloom
+		failure = scene.present(tiles, &frame, samples, shot.supersample, shot.antialias, bloom)
+	} else if shot.antialias {
 		// Already display pixels: only the edges need smoothing.
-		pixels, ok := tiled.antialias(&frame, d.tiles)
+		pixels, ok := tiled.antialias(&frame, tiles)
 		if !ok {
 			return frame, {what = "anti-aliasing failed: out of memory"}
 		}
 		frame.color = pixels
 	}
 
-	record_stage(d, .Finish, &start)
+	drawn.stages[.Finish] = f32(time.duration_milliseconds(time.tick_since(start)))
 	return frame, failure
+}
+
+// Draws the shot of `drawn` and fills in the rest of it.
+@(private)
+draw_shot :: proc(canvas: ^Canvas, drawn: ^Drawn) {
+	start := time.tick_now()
+	shot := &drawn.shot
+	drawn.failure, drawn.stages = {}, {}
+	if shot.changed {
+		tiled.forget_history(canvas.tiles)
+	}
+
+	remembered := tiled.has_history(canvas.tiles, shot.width, shot.height)
+	average := canvas.average
+	if shot.kind == .Sample {
+		if err := framebuffer.accumulator_fit(average, shot.width, shot.height); err != .None {
+			drawn.failure = {"refining failed", err}
+			return
+		}
+		if shot.sample == 0 {
+			average.count = 0
+		}
+	}
+
+	frame: framebuffer.Framebuffer
+	frame, drawn.failure = render_frame(canvas, drawn)
+	if drawn.failure.what != "" {
+		return
+	}
+	if shot.kind == .Sample {
+		tiled.accumulate(average, frame.color, canvas.tiles)
+	}
+	if resize(&drawn.pixels, len(frame.color)) != nil {
+		drawn.failure = {
+			what = "no memory for the finished picture",
+		}
+		return
+	}
+
+	Rows :: struct {
+		to, from: []u32,
+		width:    int,
+	}
+
+	rows := Rows{drawn.pixels[:], frame.color, shot.width * COPY_ROWS}
+	bands := (shot.height + COPY_ROWS - 1) / COPY_ROWS
+	executor.execute(Rows, &canvas.tiles.state.executor, bands, &rows, proc(r: ^Rows, band: int) {
+		copy(
+			r.to[band * r.width:],
+			r.from[band * r.width:][:min(r.width, len(r.from) - band * r.width)],
+		)
+	})
+
+	drawn.first = !remembered && tiled.has_history(canvas.tiles, shot.width, shot.height)
+	drawn.ms = f32(time.duration_milliseconds(time.tick_since(start)))
 }
 
 // Saves the current view at full size, supersampled, without the overlay.
 @(private)
 screenshot :: proc(d: ^State) {
-	shaded := d.settings.view == .Final || d.settings.view == .Clay
-	supersample := shaded && d.fb.width * d.fb.height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
-	frame, failure := render_frame(
-		d,
-		d.fb.width,
-		d.fb.height,
-		supersample,
-		{},
-		d.settings.antialias,
-	)
+	still(d)
+	drawn := &d.painter.spare
+	drawn.shot = shot_of(d, .Resting)
+	drawn.shot.supersample =
+		is_shaded(d.settings.view) &&
+		d.fb.width * d.fb.height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
+
+	frame, failure := render_frame(&d.painter.canvas, drawn)
 	if failure.what != "" {
 		scene.report(failure)
 		return

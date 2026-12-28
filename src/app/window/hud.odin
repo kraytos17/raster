@@ -335,7 +335,7 @@ draw_state_panel :: proc(hud: ^Hud, d: ^State) {
 	if hud.roomy {
 		switch {
 		case refined && s.supersample:
-			samples := fmt.tprintf("%d of %d a pixel", d.refine.count, REFINE_SAMPLES)
+			samples := fmt.tprintf("%d of %d a pixel", d.samples_shown, REFINE_SAMPLES)
 			append(&rows, [2]string{"samples", samples})
 		case d.supersampled:
 			append(&rows, [2]string{"samples", "4 a pixel"})

@@ -65,6 +65,7 @@ State :: struct {
 	reuse_contrast:         f32,
 	history:                History,
 	has_blend:              bool, // some draw of this pass is alpha blended
+	abandoned:              bool, // atomic, see `abandon`
 	allocator:              runtime.Allocator,
 }
 
@@ -212,6 +213,10 @@ composite_before :: proc(i, j: u64, user: rawptr) -> bool {
 @(private = "file")
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
+	if sync.atomic_load_explicit(&c.state.abandoned, .Relaxed) {
+		return
+	}
+
 	bins := &c.state.bins
 	bin := tile_bin_indices(bins, tile)
 	region := tile_region(bins.columns, tile, c.fb.width, c.fb.height)

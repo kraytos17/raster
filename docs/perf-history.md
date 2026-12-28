@@ -1330,3 +1330,24 @@ with its 1.5 million triangles, on eight threads, so it is not kept on disk.
   between the walls.
 - **Reflections below the surface** faded alone, without a grid, hardly changed the
   bright fringes.
+
+## Moving at the rate of the display
+
+Sponza from inside in a window of 3840x2035, "smooth", with a display of 60 Hz emulated.
+Pictures a second, means of four alternating runs of 8 seconds:
+
+| Motion | Shown before | New ones before | Shown | New ones |
+|---|---|---|---|---|
+| around | 28.5 | 28.5 | 59.8 | 28.4 |
+| forward | 23.3 | 23.3 | 59.7 | 21.9 |
+
+At rest the picture is the same bit for bit. What is shown while moving was compared to
+the same view drawn for that moment: 34-36 dB flying forward, 35-43 looking around, 12-42
+going around or aside, where something close is in the way.
+
+- **Cells at an edge** go with the nearer surface. Going by the corner alone tore the
+  outlines of near things into teeth.
+- **The picture under the shifted one** is only drawn where that leaves a border open.
+  With all of it there were 3% to 6% fewer new pictures.
+- **Drawing no surface at all** would still take 339 million cycles a frame of 930, more
+  than the 265 that 60 new pictures a second allow.

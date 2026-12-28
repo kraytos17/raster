@@ -78,6 +78,8 @@ focus_at :: proc(d: ^State, x, y: f32) {
 		return
 	}
 
+	// The painter poses the meshes of an animated model.
+	still(d)
 	at := pointer_pixels(d, x, y) / size
 	assets := &d.model.assets
 	point, depth, found := surface_at(
