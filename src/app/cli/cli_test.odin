@@ -1,6 +1,7 @@
 package cli
 
 import "core:testing"
+import "src:logs"
 import "src:term/cells"
 
 // Each switch turns on its own option and nothing else.
@@ -16,13 +17,10 @@ test_switches_set_only_their_own_option :: proc(t: ^testing.T) {
 		{"--hard-shadows", proc(o: ^Options) { o.hard_shadows = true }},
 		{"--supersample", proc(o: ^Options) { o.supersample = true }},
 		// The terminal has no window to size.
-		{
-			"--terminal",
-			proc(o: ^Options) {
+		{"--terminal", proc(o: ^Options) {
 				o.term_mode = true
 				o.width, o.height = WIDTH, HEIGHT
-			},
-		},
+			}},
 		{"--", proc(o: ^Options) {  }},
 	}
 	plain, plain_ok := parse({})
@@ -51,6 +49,12 @@ test_valued_options_take_the_next_argument :: proc(t: ^testing.T) {
 			"Beach",
 			"--term-protocol",
 			"sixel",
+			"--log",
+			"render=trace",
+			"--log-file",
+			"off",
+			"--log-path",
+			"run.log",
 		},
 	)
 	testing.expect(t, ok, "parses")
@@ -60,6 +64,9 @@ test_valued_options_take_the_next_argument :: proc(t: ^testing.T) {
 	testing.expect_value(t, options.gltf_path, "a.glb")
 	testing.expect_value(t, options.variant_arg, "Beach")
 	testing.expect_value(t, options.term_protocol, "sixel")
+	testing.expect_value(t, options.log_console, "render=trace")
+	testing.expect_value(t, options.log_file, "off")
+	testing.expect_value(t, options.log_path, "run.log")
 
 	// A value that looks like a flag is still a value.
 	options, ok = parse({"--", "--gltf", "--terminal"})
@@ -119,12 +126,64 @@ test_bad_command_lines_are_rejected :: proc(t: ^testing.T) {
 		{"--term-protocol"},
 		{"--term-protocol", "kity"},
 		{"--term-protocol", ""},
+		{"--log"},
+		{"--log", "loud"},
+		{"--log-file", ""},
+		{"--log-file", "info,debug"},
+		{"--log-path"},
+		{"--log-path", ""},
 		{"--demo"},
 	}
 	for args in rejected {
 		_, ok := parse(args)
 		testing.expectf(t, !ok, "%v is rejected", args)
 	}
+}
+
+@(test)
+test_logging_is_set_by_options_then_variables :: proc(t: ^testing.T) {
+	unset :: proc(name: string) -> (string, bool) { return "", false }
+	set :: proc(name: string) -> (string, bool) {
+		switch name {
+		case "RASTER_LOG":
+			return "error", true
+		case "RASTER_LOG_FILE":
+			return "info", true
+		}
+		return "from variable", true
+	}
+	typo :: proc(name: string) -> (string, bool) { return "loud", name == "RASTER_LOG_FILE" }
+
+	config, ok := log_config({}, unset)
+	testing.expect(t, ok && config.console == logs.everything(.Warning), "the terminal")
+	testing.expect(t, config.file == logs.everything(.Debug) && config.path == "", "the file")
+
+	config, ok = log_config({log_console = "render=trace"}, unset)
+	testing.expect(t, ok, "an area alone")
+	testing.expect_value(t, config.console[.Render], logs.Level.Trace)
+	testing.expect_value(t, config.console[.Gltf], logs.Level.Warning)
+	testing.expect_value(t, config.file[.Render], logs.Level.Trace)
+	testing.expect_value(t, config.file[.Gltf], logs.Level.Debug)
+
+	config, ok = log_config({}, set)
+	testing.expect(t, ok && config.console == logs.everything(.Error), "RASTER_LOG")
+	testing.expect(t, config.file == logs.everything(.Info), "RASTER_LOG_FILE")
+	testing.expect_value(t, config.path, "from variable")
+
+	options := Options {
+		log_console = "trace",
+		log_file    = "off",
+		log_path    = "from option",
+	}
+	config, ok = log_config(options, set)
+	testing.expect(t, ok && config.console == logs.everything(.Trace), "--log goes first")
+	testing.expect(t, config.file == logs.everything(.Off), "--log-file stays as given")
+	testing.expect_value(t, config.path, "from option")
+
+	_, ok = log_config({}, typo)
+	testing.expect(t, !ok, "a typo is rejected")
+	_, ok = log_config({log_file = "info"}, typo)
+	testing.expect(t, ok, "the option overrides it")
 }
 
 @(test)

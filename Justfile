@@ -81,6 +81,10 @@ run *args: build
 run-terminal *args: build
 	./bin/raster --terminal {{ args }}
 
+# Show the log of the last run.
+log:
+	@less "$(ls -t "${XDG_STATE_HOME:-$HOME/.local/state}"/raster-odin/logs/raster-*.log | head -n 1)"
+
 # Open a glTF model in the window: `just run-gltf assets/models/triangle.gltf`.
 run-gltf path *args: build
 	./bin/raster --gltf {{ path }} {{ args }}
@@ -109,12 +113,12 @@ catalogue: build-tools
 # Terminal presenter pty regression (wheel/arrow storms, resize, idle, ESC quit):
 # `just terminal-check`, `just terminal-check assets/models/Duck.glb`.
 terminal-check *args: build build-tools
-	./bin/tools terminal-check {{ args }}
+	RASTER_LOG_FILE=off ./bin/tools terminal-check {{ args }}
 
 # Quick headless smoke check: OBJ + glTF terminal frames and bench glTF.
 smoke: build bench
-	timeout 60 ./bin/raster --terminal --frames 1 </dev/null >/dev/null
-	timeout 60 ./bin/raster --terminal --gltf assets/models/triangle.gltf --frames 1 </dev/null >/dev/null
+	RASTER_LOG_FILE=off timeout 60 ./bin/raster --terminal --frames 1 </dev/null >/dev/null
+	RASTER_LOG_FILE=off timeout 60 ./bin/raster --terminal --gltf assets/models/triangle.gltf --frames 1 </dev/null >/dev/null
 	timeout 60 ./bin/bench gltf assets/models/triangle.gltf >/dev/null
 
 # Profile PBR variants (640x480 checksums by default):

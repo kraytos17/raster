@@ -6,6 +6,7 @@ import "core:strconv"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:gltf"
+import "src:logs"
 import meshes "src:mesh"
 import "src:pbr"
 import "src:render"
@@ -321,6 +322,7 @@ FETCH_GRID :: 2048
 FETCH_QUADS :: FETCH_GRID * FETCH_GRID
 
 main :: proc() {
+	logs.init({console = logs.everything(.Warning), file = logs.everything(.Off)})
 	args := os.args
 	if len(args) < 2 {
 		usage()

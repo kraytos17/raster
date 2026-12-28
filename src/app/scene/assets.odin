@@ -1,6 +1,5 @@
 package scene
 
-import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "src:app/cli"
@@ -9,6 +8,7 @@ import cameras "src:camera"
 import environments "src:environment"
 import "src:gltf"
 import "src:images"
+import "src:logs"
 import meshes "src:mesh"
 import "src:pbr"
 import "src:render"
@@ -63,7 +63,7 @@ Assets :: struct {
 }
 
 // Loads the glTF scene of `options`, or the default OBJ scene. On failure the
-// message is printed and `loaded` holds what app_assets_destroy frees.
+// message is logged and `loaded` holds what app_assets_destroy frees.
 //
 // A nil `renderer` leaves the shadow map to the caller, and touches nothing
 // shared, so a glTF scene may then be loaded on any thread. The OBJ scene needs
@@ -84,7 +84,7 @@ load :: proc(
 		}
 		if environment_err != .None {
 			environments.destroy_ibl(&environment)
-			fmt.eprintln("raster-odin: environment lighting off:", environment_err)
+			logs.warn(.Environment, "environment lighting is off: %v", environment_err)
 			return true
 		}
 
@@ -92,29 +92,31 @@ load :: proc(
 		return true
 	}
 
-	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+	MESH_PATH :: "assets/models/clipping_sphere.obj"
+	TEXTURE_PATH :: "assets/textures/pbr_base.tga"
+	mesh, mesh_err := meshes.load_obj(MESH_PATH)
 	if mesh_err != .None {
-		fmt.eprintln("raster-odin: could not load assets/models/clipping_sphere.obj:", mesh_err)
+		logs.error(.Load, "could not load %s: %v", MESH_PATH, mesh_err)
 		return false
 	}
 
 	loaded.mesh = mesh
-	image, tga_err := targa.load("assets/textures/pbr_base.tga")
+	image, tga_err := targa.load(TEXTURE_PATH)
 	if tga_err != .None {
-		fmt.eprintln("raster-odin: could not load assets/textures/pbr_base.tga:", tga_err)
+		logs.error(.Load, "could not load %s: %v", TEXTURE_PATH, tga_err)
 		return false
 	}
 
 	defer delete(image.pixels)
 	tex, tex_err := texture.init(image.width, image.height, image.pixels, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
-		fmt.eprintln("raster-odin: texture setup failed:", tex_err)
+		logs.error(.Load, "no texture for the built-in scene: %v", tex_err)
 		return false
 	}
 
 	loaded.tex = tex
 	if !render.obj_prepare(renderer, &loaded.mesh, !options.hard_shadows) {
-		fmt.eprintln("raster-odin: shadow map setup failed")
+		logs.error(.Shadow, "the shadow map could not be drawn")
 		return false
 	}
 	return true
@@ -199,9 +201,7 @@ load_gltf_scene :: proc(
 	}
 	if load_err != .None {
 		loaded.error = load_err
-		fmt.eprintln(
-			fmt.tprintf("raster-odin: could not load %s: %v", options.gltf_path, load_err),
-		)
+		logs.error(.Load, "could not load %s: %v", options.gltf_path, load_err)
 		return false
 	}
 
@@ -213,12 +213,20 @@ load_gltf_scene :: proc(
 		)
 		switch resolve_result {
 		case .Index_Out_Of_Range:
-			fmt.eprintln(
-				fmt.tprintf("raster-odin: variant index out of range: %s", options.variant_arg),
+			logs.error(
+				.Load,
+				"variant %s is out of range: the model has %d",
+				options.variant_arg,
+				len(loaded.variant_names),
 			)
 			return false
 		case .Unknown_Name:
-			fmt.eprintln(fmt.tprintf("raster-odin: unknown variant: %s", options.variant_arg))
+			logs.error(
+				.Load,
+				"unknown variant %q, the model has %v",
+				options.variant_arg,
+				loaded.variant_names[:],
+			)
 			return false
 		case .Ok:
 			loaded.variant_index = resolved_index
@@ -228,7 +236,7 @@ load_gltf_scene :: proc(
 	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	if white_err != .None {
 		loaded.error = .AllocationFailed
-		fmt.eprintln("raster-odin: texture setup failed:", white_err)
+		logs.error(.Load, "no texture for untextured surfaces: %v", white_err)
 		return false
 	}
 
@@ -242,7 +250,7 @@ load_gltf_scene :: proc(
 			   soft,
 			   loaded.variant_index,
 		   ) {
-		fmt.eprintln("raster-odin: shadow map setup failed")
+		logs.error(.Shadow, "the shadow map could not be drawn")
 		return false
 	}
 	if loaded.authored_cam.fov_y > 0 {

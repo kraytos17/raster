@@ -9,6 +9,7 @@ import "src:app/cli"
 import scenes "src:app/scene"
 import cameras "src:camera"
 import "src:framebuffer"
+import "src:logs"
 import "src:resolution"
 import "src:term/caps"
 import "src:term/cells"
@@ -35,6 +36,10 @@ run :: proc(
 	failure: scenes.Failure
 	summary: Summary
 	defer report_run(failure, summary, options.supersample)
+
+	// Not even a message may be printed over the picture.
+	logs.hold_console()
+	defer logs.release_console()
 	held_keys := false
 	defer raw_leave(&raw_mode, output.protocol, held_keys)
 

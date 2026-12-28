@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "src:catalogue"
+import "src:logs"
 import "src:tools/decode"
 import "src:tools/envmap"
 import "src:tools/inspect"
@@ -24,6 +25,7 @@ USAGE :: `usage: tools COMMAND [ARGS]
   terminal-check [MODEL]           pty regression check of ./bin/raster --terminal`
 
 main :: proc() {
+	logs.init({console = logs.everything(.Warning), file = logs.everything(.Off)})
 	if !run(os.args[1:]) {
 		os.exit(1)
 	}

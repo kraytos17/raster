@@ -1,10 +1,10 @@
 package scene
 
-import "core:fmt"
 import cameras "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
+import "src:logs"
 import meshes "src:mesh"
 import "src:render"
 import "src:texture"
@@ -58,9 +58,9 @@ Failure :: struct {
 
 report :: proc(failure: Failure) {
 	if failure.cause != .None {
-		fmt.eprintfln("raster-odin: %s: %v", failure.what, failure.cause)
+		logs.error(.Render, "%s: %v", failure.what, failure.cause)
 	} else if failure.what != "" {
-		fmt.eprintfln("raster-odin: %s", failure.what)
+		logs.error(.Render, "%s", failure.what)
 	}
 }
 

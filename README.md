@@ -23,6 +23,7 @@ window's overlay text.
   - [Terminal](#terminal)
 - [Command line reference](#command-line-reference)
 - [Environment variables](#environment-variables)
+- [Log](#log)
 - [Rendering features](#rendering-features)
 - [glTF support](#gltf-support)
 - [How a frame is drawn](#how-a-frame-is-drawn)
@@ -317,6 +318,9 @@ raster [--terminal] [options]
 | `--term-protocol kitty\|iterm2\|sixel\|unicode` | detected | Force a terminal protocol |
 | `--fps N` | 60 | Terminal frame cap; `0` removes it |
 | `--frames N` | 0 (no limit) | Exit after N frames |
+| `--log LEVELS` | `warning` | What to print of the [log](#log) |
+| `--log-file LEVELS` | `debug`, and what `--log` asks for | What to write to its file; `off` for no file |
+| `--log-path PATH` | a new file for each run | Where to write it |
 | `--` | | Ignored, so `just run -- --frames 2` works |
 
 Unknown options and invalid values are rejected with a message. The program
@@ -346,6 +350,7 @@ gradually, as described above.
 |---|---|
 | `RASTER_WORKERS` | Number of threads, at most 32. Defaults to the CPUs the process may use, as does `0` or an invalid value. |
 | `RASTER_TERM_PROTOCOL` | `kitty`, `iterm2`, `sixel` or `unicode` |
+| `RASTER_LOG`, `RASTER_LOG_FILE`, `RASTER_LOG_PATH` | As `--log`, `--log-file` and `--log-path`, which go first |
 | `ODIN_BIN` | Odin compiler used by the `just` recipes |
 | `TMUX`, `TERM`, `TERM_PROGRAM` | Read for terminal detection |
 
@@ -355,6 +360,38 @@ becomes `en_IN.UTF-8`), for this process only; see
 
 Benchmarks read their own switches; see
 [Benchmarks and profiling](#benchmarks-and-profiling).
+
+---
+
+## Log
+
+Every run writes what it does, and why something failed, to a file of its own in
+`raster-odin/logs` in your state directory (`~/.local/state` by default). The last ten
+stay, and `just log` shows the newest. Warnings and errors are printed as well; after a
+failure the program says where the file is. A crash leaves a last line in it.
+
+The levels are `trace` (every frame, pass and texture), `debug` (the reason behind an
+error, and numbers once a second or once a load), `info`, `warning`, `error`, `fatal` and
+`off`. One level counts for everything; `AREA=LEVEL` sets one area, and commas separate
+several:
+
+```sh
+./bin/raster --log debug
+./bin/raster --log render=trace
+./bin/raster --log info,gltf=debug,sdl=off
+```
+
+The areas are `app`, `window`, `input`, `load`, `gltf`, `image`, `material`,
+`environment`, `mesh`, `lod`, `render`, `shadow`, `scaler`, `terminal`, `machine` and
+`sdl`. A line has the seconds since the start, the level, the area, the thread, the frame,
+the message and the place in the source:
+
+```text
+    0.412903 DEBUG   gltf        loader              0  buffer 0: cannot read "models/a.bin": Not_Exist [doc.odin:142 resolve_buffers]
+```
+
+A file holds the names of your files and the program's arguments, is readable by you
+alone, stays on your machine and takes only `info` and above from 64 MB on.
 
 ---
 
@@ -616,6 +653,7 @@ src/
   resolution/        adaptive render size
   lod/               simplified versions of dense meshes
   executor/          persistent worker threads
+  logs/              what a run tells about itself, to the terminal and a file
 
   gltf/              glTF loader (webp/, draco/ and ktx2/ bind the decoders)
   mesh/              meshes, OBJ, grids, chunk bounds
@@ -861,6 +899,9 @@ These keep the output reproducible. Changes are expected to follow them.
 ---
 
 ## Troubleshooting
+
+**Something fails, looks wrong or is slow**
+Look into the [log](#log) of the run with `just log`.
 
 **`xkbcommon: ERROR: [XKB-679] No Compose file for locale "xx_YY.ISO8859-1"`**
 Your locale has no codeset, such as `LANG=en_IN`. The program repairs this for

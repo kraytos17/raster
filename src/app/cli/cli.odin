@@ -3,6 +3,7 @@ package cli
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
+import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
 
@@ -19,6 +20,9 @@ Options :: struct {
 	no_antialias:  bool, // leave edges jagged
 	hard_shadows:  bool, // single-sample shadows on a fixed-size map
 	supersample:   bool, // terminal: four samples per pixel while the view is still
+	log_console:   string, // levels as logs.parse_filter reads them, "" = not given
+	log_file:      string,
+	log_path:      string,
 }
 
 @(private = "file")
@@ -46,6 +50,55 @@ check_term_protocol_env :: proc(
 	return true
 }
 
+@(private = "file")
+LOG_LEVELS ::
+	"a level (trace, debug, info, warning, error, fatal, off) or AREA=LEVEL, " + "comma separated"
+
+// What to log where: as the options say, else RASTER_LOG, RASTER_LOG_FILE and
+// RASTER_LOG_PATH, where empty counts as unset. The terminal gets warnings unless told
+// otherwise, the file debug messages and whatever the terminal gets. False, with the
+// reason printed, if a variable cannot be read.
+log_config :: proc(
+	options: Options,
+	lookup: proc(name: string) -> (string, bool),
+) -> (
+	config: logs.Config,
+	ok: bool,
+) {
+	chosen :: proc(option, name: string, lookup: proc(name: string) -> (string, bool)) -> string {
+		if option != "" {
+			return option
+		}
+
+		value, found := lookup(name)
+		return value if found else ""
+	}
+
+	filter :: proc(text, name: string, fallback: logs.Level) -> (logs.Filter, bool) {
+		if text == "" {
+			return logs.everything(fallback), true
+		}
+
+		read, read_ok := logs.parse_filter(text, fallback)
+		if !read_ok {
+			fmt.eprintfln("raster-odin: %s requires %s", name, LOG_LEVELS)
+		}
+		return read, read_ok
+	}
+
+	file := chosen(options.log_file, "RASTER_LOG_FILE", lookup)
+	console := chosen(options.log_console, "RASTER_LOG", lookup)
+	config.console = filter(console, "RASTER_LOG", .Warning) or_return
+	config.file = filter(file, "RASTER_LOG_FILE", .Debug) or_return
+	config.path = chosen(options.log_path, "RASTER_LOG_PATH", lookup)
+	if file == "" {
+		for &level, area in config.file {
+			level = min(level, config.console[area])
+		}
+	}
+	return config, true
+}
+
 // Parses "WIDTHxHEIGHT" with both within MIN_EXTENT..=MAX_EXTENT.
 @(private)
 parse_size :: proc(arg: string) -> (width, height: int, ok: bool) {
@@ -71,6 +124,7 @@ parse :: proc(args: []string) -> (Options, bool) {
 
 	gltf_missing, variant_missing, glyphs_invalid: bool
 	term_protocol_invalid, fps_invalid, size_invalid, frames_invalid: bool
+	log_invalid, log_file_invalid, log_path_invalid: bool
 	size_given: bool
 	unknown: string
 	for index := 0; index < len(args); index += 1 {
@@ -141,6 +195,20 @@ parse :: proc(args: []string) -> (Options, bool) {
 			_, known := caps.from_override(value)
 			term_protocol_invalid |= !known
 			index += 1
+		case "--log":
+			options.log_console = value
+			_, readable := logs.parse_filter(value, .Off)
+			log_invalid |= !readable
+			index += 1
+		case "--log-file":
+			options.log_file = value
+			_, readable := logs.parse_filter(value, .Off)
+			log_file_invalid |= !readable
+			index += 1
+		case "--log-path":
+			options.log_path = value
+			log_path_invalid |= value == ""
+			index += 1
 		case:
 			if unknown == "" {
 				unknown = args[index]
@@ -179,6 +247,15 @@ parse :: proc(args: []string) -> (Options, bool) {
 			MIN_EXTENT,
 			MAX_EXTENT,
 		)
+		return {}, false
+	}
+	if log_invalid || log_file_invalid {
+		name := "--log" if log_invalid else "--log-file"
+		fmt.eprintfln("raster-odin: %s requires %s", name, LOG_LEVELS)
+		return {}, false
+	}
+	if log_path_invalid {
+		fmt.eprintln("raster-odin: --log-path requires a path")
 		return {}, false
 	}
 	if frames_invalid {

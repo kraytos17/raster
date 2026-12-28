@@ -19,6 +19,7 @@ import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
 import "src:lod"
+import "src:logs"
 import meshes "src:mesh"
 import "src:render"
 import "src:shade"
@@ -328,7 +329,7 @@ update_shadows :: proc(model: ^Model, renderer: ^tiled.Renderer, soft: bool) {
 		soft,
 		model.assets.variant_index,
 	) {
-		fmt.eprintln("raster-odin: shadow map setup failed")
+		logs.error(.Shadow, "the shadow map could not be drawn")
 	}
 }
 

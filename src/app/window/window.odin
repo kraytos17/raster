@@ -16,6 +16,7 @@ import cameras "src:camera"
 import "src:catalogue"
 import environments "src:environment"
 import "src:framebuffer"
+import "src:logs"
 import materials "src:material"
 import "src:resolution"
 import tx "src:texture"
@@ -265,7 +266,7 @@ aim :: proc(d: ^State, turn, lift: int) -> bool {
 		shown.x, shown.z = environments.into_map(environment.turn, shown.x, shown.z)
 	}
 	if err := environments.set_daylight(environment, shown); err != .None {
-		fmt.eprintln("raster-odin: daylight failed:", err)
+		logs.warn(.Environment, "the light could not follow the sun: %v", err)
 	} else if environment.daylight.height != 0 {
 		// move_sun puts the sun first.
 		model.lights[0].color *= environment.daylight.sun
@@ -750,7 +751,11 @@ set_flying :: proc(d: ^State, flying: bool) {
 		d.free_camera = orbit_camera(d.orbit)
 	}
 	if !sdl3.SetWindowRelativeMouseMode(d.window, flying) && flying {
-		fmt.eprintln("raster-odin: relative mouse mode unavailable:", sdl3.GetError())
+		logs.warn(
+			.Input,
+			"the mouse cannot be captured, looking around stops at the window's edge: %s",
+			sdl3.GetError(),
+		)
 	}
 	d.dirty = true
 }
@@ -851,7 +856,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 	desktop.prepare()
 	if !sdl3.Init({.VIDEO}) {
-		fmt.eprintln("sdl3.Init failed:", sdl3.GetError())
+		logs.error(.Sdl, "SDL did not start: %s", sdl3.GetError())
 		return false
 	}
 
@@ -864,7 +869,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		&d.window,
 		&d.renderer,
 	) {
-		fmt.eprintln("window/renderer creation failed:", sdl3.GetError())
+		logs.error(.Sdl, "no window: %s", sdl3.GetError())
 		return false
 	}
 	defer sdl3.DestroyWindow(d.window)
@@ -876,14 +881,14 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	desktop.set_icon(d.window)
 	sdl3.SetWindowMinimumSize(d.window, desktop.MIN_WIDTH, desktop.MIN_HEIGHT)
 	if !ttf.Init() {
-		fmt.eprintln("raster-odin: overlay font setup failed:", sdl3.GetError())
+		logs.error(.Sdl, "no fonts: %s", sdl3.GetError())
 		return false
 	}
 
 	defer ttf.Quit()
 	defer fonts_destroy(&d.fonts)
 	if !fonts_init(&d.fonts, d.renderer) {
-		fmt.eprintln("raster-odin: overlay font setup failed:", sdl3.GetError())
+		logs.error(.Sdl, "the overlay's fonts did not open: %s", sdl3.GetError())
 		return false
 	}
 	// Paces the loop while nothing needs rendering. Where the display allows it, a late
@@ -894,7 +899,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
 	if fb_err != .None {
-		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
+		logs.error(.App, "no framebuffer of %dx%d: %v", options.width, options.height, fb_err)
 		return false
 	}
 
@@ -929,7 +934,13 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		   (int(width) != d.fb.width || int(height) != d.fb.height) {
 			resize_err := framebuffer.set_size(&d.fb, int(width), int(height))
 			if resize_err != .None {
-				fmt.eprintln("raster-odin: framebuffer resize failed:", resize_err)
+				logs.error(
+					.Window,
+					"the window cannot be drawn at %dx%d: %v",
+					width,
+					height,
+					resize_err,
+				)
 				return false
 			}
 

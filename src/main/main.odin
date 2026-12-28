@@ -1,6 +1,5 @@
 package main
 
-import "core:fmt"
 import "core:os"
 import "src:app/cli"
 import scenes "src:app/scene"
@@ -8,27 +7,34 @@ import "src:app/tty"
 import "src:app/window"
 import cameras "src:camera"
 import "src:framebuffer"
+import "src:logs"
 import "src:tiled"
 
 main :: proc() {
-	if !run() {
+	options, args_ok := cli.parse(os.args[1:])
+	if !args_ok || !cli.check_term_protocol_env(options, tty.env_lookup_adapter) {
+		os.exit(1)
+	}
+
+	config, config_ok := cli.log_config(options, tty.env_lookup_adapter)
+	if !config_ok {
+		os.exit(1)
+	}
+
+	logs.init(config)
+	context.assertion_failure_proc = logs.failed_assertion
+	log_start()
+	ok := run(options)
+	logs.shutdown(ok)
+	if !ok {
 		os.exit(1)
 	}
 }
 
-// Parses the arguments, loads the scene and runs a loop. False, with the reason
-// printed, when any of those failed. A procedure of its own so that the
-// deferred teardown runs before the process exits.
+// Loads the scene and runs a loop. False, with the reason logged, when either failed.
+// A procedure of its own so that the deferred teardown runs before the process exits.
 @(private = "file")
-run :: proc() -> bool {
-	options, args_ok := cli.parse(os.args[1:])
-	if !args_ok {
-		return false
-	}
-	if !cli.check_term_protocol_env(options, tty.env_lookup_adapter) {
-		return false
-	}
-
+run :: proc(options: cli.Options) -> bool {
 	loaded: scenes.Assets
 	defer scenes.destroy(&loaded)
 
@@ -39,7 +45,7 @@ run :: proc() -> bool {
 		pitch    = 0.03,
 	}
 	if !tiled.renderer_init(&tile_renderer, 0) {
-		fmt.eprintln("raster-odin: tile renderer setup failed")
+		logs.error(.App, "the renderer could not start its threads")
 		return false
 	}
 
@@ -53,7 +59,7 @@ run :: proc() -> bool {
 
 	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
 	if fb_err != .None {
-		fmt.eprintln("raster-odin: framebuffer setup failed:", fb_err)
+		logs.error(.App, "no framebuffer of %dx%d: %v", options.width, options.height, fb_err)
 		return false
 	}
 
