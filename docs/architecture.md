@@ -5,11 +5,18 @@ kept between frames, where each part of the code lives, and the rules that keep 
 output reproducible. For what the pictures look like see [rendering.md](rendering.md),
 and for what costs time see [performance.md](performance.md).
 
-Contents: [One frame](#one-frame), [Stages](#stages),
-[Shading](#shading), [Drawing less on the move](#drawing-less-on-the-move),
-[Resting views](#resting-views), [Presentation](#presentation), [Threads](#threads),
-[Memory between frames](#memory-between-frames), [Source layout](#source-layout),
-[Engineering rules](#engineering-rules).
+## Contents
+
+- [One frame](#one-frame)
+- [Stages](#stages)
+- [Shading](#shading)
+- [Drawing less on the move](#drawing-less-on-the-move)
+- [Resting views](#resting-views)
+- [Presentation](#presentation)
+- [Threads](#threads)
+- [Memory between frames](#memory-between-frames)
+- [Source layout](#source-layout)
+- [Engineering rules](#engineering-rules)
 
 ## One frame
 

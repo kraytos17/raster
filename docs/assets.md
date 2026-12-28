@@ -5,10 +5,16 @@ downloaded and checked, how to add your own, and the text formats that describe
 materials, panoramas and models. What the samples show is in
 [sample models](sample-models.md).
 
-Contents: [layout](#layout), [downloading](#downloading), [checking](#checking),
-[your own files](#your-own-files), [materials](#rmat-materials),
-[panorama list](#the-panorama-list), [model catalogue](#the-model-catalogue),
-[licences](#licences).
+## Contents
+
+- [Layout](#layout)
+- [Downloading](#downloading)
+- [Checking](#checking)
+- [Your own files](#your-own-files)
+- [.rmat materials](#rmat-materials)
+- [The panorama list](#the-panorama-list)
+- [The model catalogue](#the-model-catalogue)
+- [Licences](#licences)
 
 ## Layout
 
