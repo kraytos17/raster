@@ -1269,8 +1269,13 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 				hidden_ns = d.now_ns
 				logs.debug(.Window, "not visible, drawing stops")
 			}
-			// Only the wait matters: the events are read by the next round.
+
 			_ = sdl3.WaitEventTimeout(nil, HIDDEN_WAIT_MS)
+			// A run for so many frames has to end wherever its window is.
+			if options.frame_limit == 0 {
+				free_all(context.temp_allocator)
+				continue
+			}
 		} else if hidden_ns != 0 {
 			away := f64(d.now_ns - hidden_ns) * 1e-9
 			logs.debug(.Window, "visible again after %.1f s", away)

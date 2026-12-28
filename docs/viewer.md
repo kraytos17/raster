@@ -288,8 +288,9 @@ supersampled four times when the window has at most 3840×2160 pixels.
 
 ## Hidden windows and heat
 
-A window that is minimized, hidden or fully covered checks for events only every
-100 ms, so it draws at most about ten pictures a second.
+A window that is minimized, hidden or fully covered draws nothing until it is back; it
+looks for that and for events every 100 ms. Animations wait meanwhile. With `--frames`
+it keeps drawing, so that the run ends.
 
 Rendering on the CPU keeps every core busy while the picture moves, and a laptop can
 slow itself down from the heat. On Linux, if that costs the window its target frame
