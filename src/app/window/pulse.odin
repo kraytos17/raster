@@ -181,6 +181,7 @@ pulse_report :: proc(d: ^State) {
 		stages[.Upload] / count,
 		describe(reading, hot_ms),
 	)
+
 	target := QUALITIES[d.quality].fps
 	behind := fps < SLOW_SHARE * f32(target)
 	report_slow(d, fps, stages, behind)

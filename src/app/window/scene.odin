@@ -167,6 +167,7 @@ list_models :: proc(models: ^[dynamic]string, list: ^catalogue.Catalogue) {
 		ranks := [2]int{catalogue.rank(listing, first), catalogue.rank(listing, second)}
 		return ranks[0] < ranks[1] if ranks[0] != ranks[1] else first < second
 	})
+
 	append(models, strings.clone(scene.TEST_SHAPE))
 	logs.debug(.Load, "%d models", len(models))
 }

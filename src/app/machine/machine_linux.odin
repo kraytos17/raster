@@ -58,11 +58,11 @@ find_sources :: proc() {
 	for os.exists(frequency_path(buffer[:], sources.cpus)) {
 		sources.cpus += 1
 	}
-
 	// Other zones are not the processor, and some take milliseconds to read.
 	if find_temperature("/sys/class/thermal/thermal_zone%d/type", {"x86_pkg_temp"}, "temp") {
 		return
 	}
+
 	sensors := []string{"coretemp", "k10temp", "zenpower"}
 	find_temperature("/sys/class/hwmon/hwmon%d/name", sensors, "temp1_input")
 }

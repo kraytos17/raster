@@ -319,6 +319,7 @@ aim :: proc(d: ^State, turn, lift: int) -> bool {
 		// move_sun puts the sun first.
 		model.lights[0].color *= environment.daylight.sun
 	}
+
 	logs.trace(.Input, "sun turned %d°, raised %d°", model.sun_turn, model.sun_lift)
 	return true
 }
@@ -557,6 +558,7 @@ adopt_model :: proc(d: ^State) -> bool {
 		len(d.model.assets.variant_names),
 		d.model.ground.radius,
 	)
+
 	d.input_ns = sdl3.GetTicksNS()
 	d.dirty = true
 	return true
@@ -1042,14 +1044,15 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		logs.error(.Sdl, "the overlay's fonts did not open: %s", sdl3.GetError())
 		return false
 	}
+
 	// Paces the loop while nothing needs rendering. Where the display allows it, a late
 	// frame is shown at once: waiting for the next refresh would turn 50 fps into 30.
 	adaptive := sdl3.SetRenderVSync(d.renderer, sdl3.RENDERER_VSYNC_ADAPTIVE)
 	if !adaptive {
 		sdl3.SetRenderVSync(d.renderer, 1)
 	}
-	log_window(d, adaptive)
 
+	log_window(d, adaptive)
 	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
 	if fb_err != .None {
 		logs.error(.App, "no framebuffer of %dx%d: %v", options.width, options.height, fb_err)
