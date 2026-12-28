@@ -442,7 +442,7 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
 | Transmission and volume | Screen-space refraction of what is behind, with attenuation |
 | Unlit | Base colour only |
 | Two UV sets, texture transforms | Per texture slot |
-| Double-sided | Back faces get flipped normals |
+| Double-sided | Back faces get flipped normals. A model that all faces one way, like a sheet, always shows them |
 | Variants | Switchable material sets |
 
 ### Lighting

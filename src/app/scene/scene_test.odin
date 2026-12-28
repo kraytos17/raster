@@ -71,6 +71,19 @@ test_load_gltf_without_a_renderer :: proc(t: ^testing.T) {
 	}
 }
 
+// Only a model that would vanish from behind gets back faces its file does not ask for.
+@(test)
+test_one_sided_models_get_back_faces :: proc(t: ^testing.T) {
+	for path in ([]string{TRIANGLE, TEST_SHAPE}) {
+		assets: Assets
+		defer destroy(&assets)
+		camera: cameras.Camera
+		testing.expectf(t, load(options_for(path), &assets, nil, &camera), "%s loads", path)
+		both := assets.submeshes[0].material.factors.double_sided
+		testing.expectf(t, both == (path == TRIANGLE), "%s: both sides %v", path, both)
+	}
+}
+
 // The caller frees what a failed load left behind, without leaks.
 @(test)
 test_load_failures_are_reported :: proc(t: ^testing.T) {

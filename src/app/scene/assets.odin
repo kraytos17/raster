@@ -221,6 +221,11 @@ load_gltf_scene :: proc(
 	}
 
 	loaded.submeshes = submeshes
+	// The file may ask for front faces alone, but from behind nothing would be left.
+	if gltf.is_one_sided(submeshes[:]) {
+		gltf.show_both_sides(submeshes[:])
+		logs.debug(.Load, "all of the model faces one way, back faces are drawn too")
+	}
 	if options.variant_arg != "" {
 		resolved_index, resolve_result := resolve_variant(
 			options.variant_arg,

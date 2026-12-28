@@ -6,6 +6,7 @@ import "src:asset"
 import "src:logs"
 import materials "src:material"
 import "src:mesh"
+import "src:vmath"
 
 @(private)
 extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> asset.Error {
@@ -79,6 +80,52 @@ variant_material :: proc(
 		return nil, false
 	}
 	return &sub.variant_materials[variant_index], true
+}
+
+// Whether all triangles face one way, like those of a sheet or a relief. Without back
+// faces nothing at all is seen of such a model from behind.
+is_one_sided :: proc(submeshes: []Submesh) -> bool {
+	mean: vmath.Vec3
+	for sub in submeshes {
+		if sub.mesh.topology == .Triangles {
+			for i := 0; i + 2 < len(sub.mesh.indices); i += 3 {
+				mean += facing(sub.mesh, i)
+			}
+		}
+	}
+	if mean == {} {
+		return false
+	}
+	for sub in submeshes {
+		if sub.mesh.topology == .Triangles {
+			for i := 0; i + 2 < len(sub.mesh.indices); i += 3 {
+				if vmath.dot(facing(sub.mesh, i), mean) < 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// The normal of the triangle at index `first`, twice its area long.
+@(private = "file")
+facing :: proc(shape: mesh.Mesh, first: int) -> vmath.Vec3 {
+	corner := shape.positions[shape.indices[first]]
+	return vmath.cross(
+		shape.positions[shape.indices[first + 1]] - corner,
+		shape.positions[shape.indices[first + 2]] - corner,
+	)
+}
+
+// Draws the back faces of every material too.
+show_both_sides :: proc(submeshes: []Submesh) {
+	for &sub in submeshes {
+		sub.material.factors.double_sided = true
+		for &variant in sub.variant_materials {
+			variant.factors.double_sided = true
+		}
+	}
 }
 
 // The meshes nothing is seen through, in the temporary allocator. None if any part of
