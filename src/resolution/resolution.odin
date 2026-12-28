@@ -46,6 +46,7 @@ Scaler :: struct {
 	samples:      [WINDOW]f64,
 	sample_count: int,
 	other:        Measurement, // at the level before this one
+	measured:     bool, // from movement, since the last reset
 }
 
 // What frames of one size cost. No area: nothing measured.
@@ -58,6 +59,17 @@ init :: proc(target_fps: int, enabled: bool) -> Scaler {
 	fps := min(target_fps, MAX_FPS) if target_fps > 0 else MAX_FPS
 	budget := 0.9 * 1000 / f64(fps)
 	return {enabled = enabled, budget_ms = budget, coarsest = HALF_LEVEL}
+}
+
+// Takes one full size frame of a resting view as a guess of what movement can keep, until
+// movement itself has been measured.
+estimate :: proc(s: ^Scaler, cost_ms: f64) {
+	if !s.enabled || s.fixed != 0 || s.measured {
+		return
+	}
+
+	s.level = finest_fitting(s, {1, cost_ms}, cost_ms)
+	s.sample_count = 0
 }
 
 // Aims for another frame rate, starting over at full size.
@@ -85,6 +97,7 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 	slice.sort(samples)
 	median := samples[len(samples) / 2]
 	s.sample_count = 0
+	s.measured = true
 	here := Measurement{level_area(s.level), median}
 	level := finest_fitting(s, here, cost_per_area(here, s.other))
 	if level == s.level {
@@ -135,7 +148,7 @@ finest_fitting :: proc(s: ^Scaler, here: Measurement, per_area: f64) -> int {
 
 // Back to full size, for something else to draw.
 reset :: proc(s: ^Scaler) {
-	s.level, s.sample_count, s.other = 0, 0, {}
+	s.level, s.sample_count, s.other, s.measured = 0, 0, {}, false
 }
 
 @(private = "file")

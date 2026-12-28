@@ -122,6 +122,24 @@ test_resolution_scaler_decides_once_per_window :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.level, HALF_LEVEL)
 }
 
+// The first movement starts at a size it can keep, and later rests leave alone what
+// movement turned out to keep.
+@(test)
+test_resolution_scaler_guesses_only_until_movement_is_measured :: proc(t: ^testing.T) {
+	s := init(60, true)
+	estimate(&s, 1000)
+	testing.expect_value(t, s.level, HALF_LEVEL)
+	for _ in 0 ..< 3 * WINDOW {
+		record(&s, 2)
+	}
+	testing.expect_value(t, s.level, 0)
+	estimate(&s, 1000)
+	testing.expect_value(t, s.level, 0)
+	reset(&s)
+	estimate(&s, 1000)
+	testing.expect_value(t, s.level, HALF_LEVEL)
+}
+
 // A few slow frames do not lower the resolution.
 @(test)
 test_resolution_scaler_ignores_spikes :: proc(t: ^testing.T) {

@@ -646,13 +646,6 @@ refine :: proc(d: ^State) -> scene.Failure {
 		return {"refining failed", err}
 	}
 
-	// These are full size frames, so enough of them tell what size the next
-	// movement can keep.
-	measured := target >= resolution.WINDOW && d.refine.count < resolution.WINDOW
-	if measured && d.refine.count == 0 {
-		d.scaler.level, d.scaler.sample_count = 0, 0
-	}
-
 	start := sdl3.GetTicksNS()
 	// The offsets smooth the edges; the filter is only for a lone image.
 	frame, failure := render_frame(
@@ -667,10 +660,8 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if failure.what != "" {
 		return failure
 	}
-	if measured {
-		resolution.record(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
-	}
 
+	resolution.estimate(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
 	tiled.accumulate(&d.refine, frame.color, d.tiles)
 	if d.refine.count < min(SHOW_SAMPLES, target) {
 		return {}
@@ -795,6 +786,9 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
 			pulse_frame(d, ms)
 		}
+	}
+	if resting && shaded && !supersample {
+		resolution.estimate(&d.scaler, f64(d.frame_ms))
 	}
 
 	d.drawn_ns = 0 if resting else now
@@ -1161,7 +1155,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			}
 
 			logs.debug(.Window, "now %dx%d pixels", width, height)
-			d.scaler.sample_count = 0
+			resolution.reset(&d.scaler)
 			d.dirty = true
 			d.resized_ns = d.now_ns
 		}
