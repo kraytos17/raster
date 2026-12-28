@@ -1,6 +1,7 @@
 package meshprep
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:math"
 import "src:logs"
 import meshes "src:mesh"
@@ -63,7 +64,9 @@ prepare_depth_range :: proc(
 					run.max_x[at],
 					run.max_y[at],
 				}
-				append(out, shade.Shadow_Triangle{corners, z, bounds})
+				if _, err := append(out, shade.Shadow_Triangle{corners, z, bounds}); err != nil {
+					return out_of_memory(.Shadow, err)
+				}
 			}
 			continue
 		}
@@ -95,7 +98,7 @@ prepare_depth_range :: proc(
 					return false
 				}
 
-				append_depth_triangle(p, width, height, out, double_sided)
+				append_depth_triangle(p, width, height, out, double_sided) or_return
 				continue
 			}
 		}
@@ -118,7 +121,13 @@ prepare_depth_range :: proc(
 		}
 		for i in 0 ..< fan.count {
 			t := &fan.triangles[i]
-			append_depth_triangle({t[0].pos, t[1].pos, t[2].pos}, width, height, out, double_sided)
+			append_depth_triangle(
+				{t[0].pos, t[1].pos, t[2].pos},
+				width,
+				height,
+				out,
+				double_sided,
+			) or_return
 		}
 	}
 	return true
@@ -130,7 +139,7 @@ append_depth_triangle :: proc(
 	width, height: int,
 	out: ^[dynamic]shade.Shadow_Triangle,
 	double_sided: bool,
-) {
+) -> bool {
 	reverse_z: [3]f32
 	screen: [3]raster.Screen_Point
 	for corner in 0 ..< 3 {
@@ -156,8 +165,20 @@ append_depth_triangle :: proc(
 	corners := raster.fixed_corners(screen)
 	setup, setup_err := raster.make_screen_triangle_fixed(corners, {1, 1, 1}, reverse_z)
 	if setup_err == .None {
-		append(out, shade.Shadow_Triangle{corners, reverse_z, shade.setup_bounds(&setup)})
+		triangle := shade.Shadow_Triangle{corners, reverse_z, shade.setup_bounds(&setup)}
+		if _, err := append(out, triangle); err != nil {
+			return out_of_memory(.Shadow, err)
+		}
 	}
+	return true
+}
+
+// Logs that a list of triangles could not grow, and fails: an entry left out would
+// leave others pointing past the end.
+@(private = "file")
+out_of_memory :: proc(area: logs.Area, err: runtime.Allocator_Error) -> bool {
+	logs.error(area, "no memory for another triangle: %v", err)
+	return false
 }
 
 // How a clipped triangle's winding is treated.
@@ -176,7 +197,7 @@ append_prepared :: proc(
 	winding: Winding,
 	prepared: ^[dynamic]shade.Prepared_Triangle,
 	local: ^shade.Stats_Local,
-) {
+) -> bool {
 	vertices := vertices
 	inverse_w: [3]f32
 	reverse_z: [3]f32
@@ -216,8 +237,15 @@ append_prepared :: proc(
 	if setup_err == .None {
 		local.prepared_triangles += 1
 		local.rasterized_triangle_submissions += 1
-		append(prepared, shade.Prepared_Triangle{setup = setup, vertices = vertices})
+		triangle := shade.Prepared_Triangle {
+			setup    = setup,
+			vertices = vertices,
+		}
+		if _, err := append(prepared, triangle); err != nil {
+			return out_of_memory(.Render, err)
+		}
 	}
+	return true
 }
 
 // The quad, one pixel wide, that draws a line segment or a point: a segment
@@ -290,7 +318,7 @@ prepare_thin_primitive :: proc(
 			return false
 		}
 		for i in 0 ..< fan.count {
-			append_prepared(fan.triangles[i], width, height, .Either, prepared, local)
+			append_prepared(fan.triangles[i], width, height, .Either, prepared, local) or_return
 		}
 	}
 	return true
@@ -382,7 +410,14 @@ prepare_mesh_range_tracked :: proc(
 
 		winding: Winding = .Double_Sided if double_sided else .Front_Only
 		for clipped_index in 0 ..< fan.count {
-			append_prepared(fan.triangles[clipped_index], width, height, winding, prepared, local)
+			append_prepared(
+				fan.triangles[clipped_index],
+				width,
+				height,
+				winding,
+				prepared,
+				local,
+			) or_return
 		}
 	}
 	return true
@@ -435,19 +470,19 @@ prepare_pending_range :: proc(
 			if raster.is_front_facing(corners) {
 				local.prepared_triangles += 1
 				local.rasterized_triangle_submissions += 1
-				append(
-					out,
-					shade.Pending_Triangle {
-						corners = corners,
-						inverse_w = inverse_w,
-						z = z,
-						bounds = {run.min_x[at], run.min_y[at], run.max_x[at], run.max_y[at]},
-						draw = draw,
-						source = u32(triangle_index),
-						list = -1,
-						turned = run.turned & bit != 0,
-					},
-				)
+				pending := shade.Pending_Triangle {
+					corners   = corners,
+					inverse_w = inverse_w,
+					z         = z,
+					bounds    = {run.min_x[at], run.min_y[at], run.max_x[at], run.max_y[at]},
+					draw      = draw,
+					source    = u32(triangle_index),
+					list      = -1,
+					turned    = run.turned & bit != 0,
+				}
+				if _, err := append(out, pending); err != nil {
+					return out_of_memory(.Render, err)
+				}
 			}
 			continue
 		}
@@ -469,17 +504,21 @@ prepare_pending_range :: proc(
 			return false
 		}
 		for &tri in scratch {
-			append(
-				out,
-				shade.Pending_Triangle {
-					z = tri.setup.z_ndc,
-					bounds = shade.setup_bounds(&tri.setup),
-					draw = draw,
-					source = u32(len(clipped)),
-					list = i16(list),
-				},
-			)
-			append(clipped, tri)
+			// The whole triangle first: the pending one must not point at nothing.
+			if _, err := append(clipped, tri); err != nil {
+				return out_of_memory(.Render, err)
+			}
+
+			pending := shade.Pending_Triangle {
+				z      = tri.setup.z_ndc,
+				bounds = shade.setup_bounds(&tri.setup),
+				draw   = draw,
+				source = u32(len(clipped) - 1),
+				list   = i16(list),
+			}
+			if _, err := append(out, pending); err != nil {
+				return out_of_memory(.Render, err)
+			}
 		}
 	}
 	return true

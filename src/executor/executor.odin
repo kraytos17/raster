@@ -13,6 +13,9 @@ MAX_WORKERS :: 32
 // is done, so the context may point at the caller's stack.
 Work_Fn :: #type proc(ctx: rawptr, tile: int)
 
+// Asked by the calling thread between the tiles of an interruptible dispatch.
+Stop_Fn :: #type proc(data: rawptr) -> bool
+
 // Persistent tile workers with an atomic work index. Worker count is total
 // concurrency including the calling thread, which participates in every
 // dispatch; storage is retained between frames, so steady-state rendering
@@ -31,6 +34,9 @@ Executor :: struct {
 	stopping:      bool,
 	user:          rawptr,
 	function:      Work_Fn,
+	stop:          Stop_Fn, // nil: nothing interrupts
+	stop_data:     rawptr,
+	stopped:       bool, // `stop` said so; only the calling thread uses it
 	allocator:     runtime.Allocator,
 }
 
@@ -148,6 +154,30 @@ execute :: proc(
 	ctx: ^Ctx,
 	work: proc(ctx: ^Ctx, tile_index: int),
 ) {
+	dispatch(e, tile_count, ctx, cast(Work_Fn)work, false)
+}
+
+// `execute` for work that may be left half done: once `stop` of `stop_when` says so,
+// no more tiles are taken, here and in every later call of this.
+execute_interruptible :: proc(
+	$Ctx: typeid,
+	e: ^Executor,
+	tile_count: int,
+	ctx: ^Ctx,
+	work: proc(ctx: ^Ctx, tile_index: int),
+) {
+	if !e.stopped {
+		dispatch(e, tile_count, ctx, cast(Work_Fn)work, e.stop != nil)
+	}
+}
+
+// Sets what may interrupt `execute_interruptible` from now on, nil for nothing.
+stop_when :: proc(e: ^Executor, stop: Stop_Fn, data: rawptr) {
+	e.stop, e.stop_data, e.stopped = stop, data, false
+}
+
+@(private = "file")
+dispatch :: proc(e: ^Executor, tile_count: int, ctx: rawptr, work: Work_Fn, interruptible: bool) {
 	sync.mutex_lock(&e.execute_mutex)
 	defer sync.mutex_unlock(&e.execute_mutex)
 	if tile_count <= 0 {
@@ -157,14 +187,19 @@ execute :: proc(
 	sync.mutex_lock(&e.state_mutex)
 	e.tile_count = tile_count
 	e.user = ctx
-	e.function = cast(Work_Fn)work
+	e.function = work
 	sync.atomic_store(&e.next_tile, 0)
 	e.remaining = len(e.workers)
 	e.generation += 1
 
 	sync.mutex_unlock(&e.state_mutex)
 	sync.cond_broadcast(&e.work_avail)
-	executor_run_tiles(e)
+	if interruptible {
+		run_until_stopped(e)
+	} else {
+		executor_run_tiles(e)
+	}
+
 	sync.mutex_lock(&e.state_mutex)
 	for e.remaining > 0 {
 		sync.cond_wait(&e.work_done, &e.state_mutex)
@@ -178,6 +213,24 @@ execute :: proc(
 @(private = "file")
 executor_run_tiles :: proc(e: ^Executor) {
 	for {
+		tile := sync.atomic_add(&e.next_tile, 1)
+		if tile >= e.tile_count {
+			return
+		}
+		e.function(e.user, tile)
+	}
+}
+
+// executor_run_tiles for the calling thread, which also asks whether to go on.
+@(private = "file")
+run_until_stopped :: proc(e: ^Executor) {
+	for {
+		if e.stop(e.stop_data) {
+			e.stopped = true
+			sync.atomic_store(&e.next_tile, e.tile_count)
+			return
+		}
+
 		tile := sync.atomic_add(&e.next_tile, 1)
 		if tile >= e.tile_count {
 			return

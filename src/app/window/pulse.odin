@@ -182,7 +182,7 @@ pulse_report :: proc(d: ^State) {
 		describe(reading, hot_ms),
 	)
 
-	target := QUALITIES[d.quality].fps
+	target := shown_fps(d)
 	behind := fps < SLOW_SHARE * f32(target)
 	report_slow(d, fps, stages, behind)
 	if behind && hot_ms >= HOT_MS && !pulse.told_hot {
@@ -245,7 +245,7 @@ report_slow :: proc(d: ^State, fps: f32, stages: [Stage]f32, behind: bool) {
 		.Render,
 		"%s cannot hold %d fps: %.0f fps at %dx%d, the smallest size this quality allows; %.0f%% of a frame goes to: %s",
 		model_name(d.models[d.index]),
-		QUALITIES[d.quality].fps,
+		shown_fps(d),
 		fps,
 		d.texture_size.x,
 		d.texture_size.y,

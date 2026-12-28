@@ -597,6 +597,11 @@ render_frame :: proc(
 	camera := view_camera(d)
 	camera.jitter = jitter
 	target := &frame
+	// Only the first picture of a model and screenshots need it: too large to keep.
+	defer if supersample {
+		framebuffer.destroy(&d.samples)
+		d.samples = {}
+	}
 	if supersample {
 		if fit_err := framebuffer.fit_samples(&d.samples, width, height); fit_err != .None {
 			return frame, {"supersampling failed", fit_err}
@@ -605,7 +610,7 @@ render_frame :: proc(
 	}
 
 	failure = draw_scene(d, target, camera, moving, reuse)
-	if failure.what != "" {
+	if failure.what != "" || tiled.interrupted(d.tiles) {
 		return frame, failure
 	}
 

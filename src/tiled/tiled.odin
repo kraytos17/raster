@@ -325,7 +325,8 @@ draw :: proc(
 		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
 		reuse      = &reuse if reusing else nil,
 	}
-	executors.execute(
+
+	executors.execute_interruptible(
 		Tiled_Raster_Ctx,
 		&state.executor,
 		tile_bin_count(&state.bins),
@@ -334,6 +335,8 @@ draw :: proc(
 	)
 	if reusing {
 		history_end(&state.history, &reuse)
+		// Tiles left out hold nothing to reuse.
+		state.history.valid &&= !state.executor.stopped
 	}
 	if raster_ctx.hiz_culled != nil {
 		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))

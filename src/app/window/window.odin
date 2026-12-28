@@ -114,6 +114,10 @@ FADE_IN_NS :: 200_000_000
 @(private = "file")
 REFRAME_DELAY_NS :: 150_000_000
 
+// How often a resting picture being drawn looks for input.
+@(private = "file")
+INPUT_POLL_NS :: 1_000_000
+
 // How often a hidden window looks for events.
 @(private = "file")
 HIDDEN_WAIT_MS :: 100
@@ -155,7 +159,9 @@ State :: struct {
 	refined_ns:      u64, // when the refined picture began to appear, 0 = not shown
 	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
-	drawn_ns:        u64, // when the last moving frame was drawn, 0 = none just was
+	drawn_ns:        u64, // when the last moving frame was due on screen, 0 = none just was
+	in_motion:       bool, // the last round drew a moving picture
+	polled_ns:       u64, // when a resting picture last looked for input
 	fonts:           Fonts,
 	tiles:           ^tiled.Renderer,
 	options:         cli.Options,
@@ -633,6 +639,97 @@ is_reduced :: proc(d: ^State) -> bool {
 	return d.scaler.fixed != 0 && d.scaler.fixed < 1
 }
 
+// Whether the user did something that the window should answer before going on with a
+// resting picture, which takes long for a large window. The events stay queued.
+@(private = "file")
+input_waiting :: proc(data: rawptr) -> bool {
+	d := (^State)(data)
+	now := sdl3.GetTicksNS()
+	if now - d.polled_ns < INPUT_POLL_NS {
+		return false
+	}
+
+	d.polled_ns = now
+	sdl3.PumpEvents()
+	for type in ([?]sdl3.EventType{.MOUSE_BUTTON_DOWN, .MOUSE_WHEEL, .KEY_DOWN, .DROP_FILE, .WINDOW_PIXEL_SIZE_CHANGED, .QUIT}) {
+		if sdl3.HasEvent(type) {
+			return true
+		}
+	}
+	// The free camera turns with the pointer alone.
+	return d.flying && sdl3.HasEvent(.MOUSE_MOTION)
+}
+
+// How long a moving picture stays up, for `fps` on a display of `refresh` Hz: a whole
+// number of refreshes, the same for every picture, and no shorter than `fps` asks.
+// 0 for no limit.
+@(private)
+pace_ns :: proc(refresh: f32, fps: int) -> u64 {
+	if fps <= 0 {
+		return 0
+	}
+	if refresh <= 0 {
+		return 1_000_000_000 / u64(fps)
+	}
+
+	// 59.94 Hz counts as 60.
+	refreshes := max(math.ceil(refresh / f32(fps) - 0.02), 1)
+	return u64(f64(refreshes) / f64(refresh) * 1e9)
+}
+
+// `pace_ns` for the quality and the display in use.
+@(private = "file")
+pace :: proc(d: ^State) -> u64 {
+	refresh: f32
+	if d.window != nil {
+		if mode := sdl3.GetCurrentDisplayMode(sdl3.GetDisplayForWindow(d.window)); mode != nil {
+			refresh = mode.refresh_rate
+		}
+	}
+	return pace_ns(refresh, QUALITIES[d.quality].fps)
+}
+
+// The frame rate moving pictures are held to, 0 for no limit.
+@(private)
+shown_fps :: proc(d: ^State) -> int {
+	interval := pace(d)
+	return 0 if interval == 0 else int(math.round(1e9 / f64(interval)))
+}
+
+// `present`, holding moving pictures back until they are due, and counting how long
+// each stayed up.
+@(private = "file")
+present_paced :: proc(d: ^State) {
+	if !d.in_motion {
+		d.drawn_ns = 0
+		present(d)
+		return
+	}
+
+	now := sdl3.GetTicksNS()
+	due := now
+	interval := pace(d)
+	if d.drawn_ns != 0 && interval > 0 {
+		due = d.drawn_ns + interval
+		if now < due {
+			sdl3.DelayPrecise(due - now)
+		}
+		// A late picture is shown at once, and the next is due counting from it.
+		due = max(due, now)
+	}
+
+	present(d)
+	// The graph shows the rate on screen, waiting for the display included, not just
+	// what drawing costs.
+	if d.drawn_ns != 0 {
+		ms := f32(f64(due - d.drawn_ns) * 1e-6)
+		d.history[d.history_next] = ms
+		d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+		pulse_frame(d, ms)
+	}
+	d.drawn_ns = due
+}
+
 // Adds one more image to the resting view's average, if it still wants any.
 @(private = "file")
 refine :: proc(d: ^State) -> scene.Failure {
@@ -647,6 +744,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 	}
 
 	start := sdl3.GetTicksNS()
+	tiled.interrupt_when(d.tiles, input_waiting, d)
 	// The offsets smooth the edges; the filter is only for a lone image.
 	frame, failure := render_frame(
 		d,
@@ -657,7 +755,11 @@ refine :: proc(d: ^State) -> scene.Failure {
 		target == 1 && d.settings.antialias,
 		is_reduced(d),
 	)
-	if failure.what != "" {
+
+	cut_short := tiled.interrupted(d.tiles)
+	tiled.interrupt_when(d.tiles, nil, nil)
+	// Half an image is left out of the average and drawn again.
+	if failure.what != "" || cut_short {
 		return failure
 	}
 
@@ -718,7 +820,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	// The first picture of a still model is made at once, not after a rest.
 	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
 	if !d.dirty && !moving && !animating && !d.fresh {
-		d.drawn_ns = 0
+		d.in_motion = false
 		return refine(d) if resting && shaded else {}
 	}
 
@@ -778,20 +880,12 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		if shaded && !first {
 			resolution.record(&d.scaler, f64(d.frame_ms))
 		}
-		// The graph shows the rate on screen, waiting for the display included,
-		// not just what drawing costs.
-		if d.drawn_ns != 0 {
-			ms := f32(f64(now - d.drawn_ns) * 1e-6)
-			d.history[d.history_next] = ms
-			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
-			pulse_frame(d, ms)
-		}
 	}
 	if resting && shaded && !supersample {
 		resolution.estimate(&d.scaler, f64(d.frame_ms))
 	}
 
-	d.drawn_ns = 0 if resting else now
+	d.in_motion = !resting
 	d.supersampled = supersample
 	d.moving = !resting
 	d.dirty = false
@@ -1217,7 +1311,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			return false
 		}
 
-		present(d)
+		present_paced(d)
 		presented += 1
 		pulse_report(d)
 		free_all(context.temp_allocator)

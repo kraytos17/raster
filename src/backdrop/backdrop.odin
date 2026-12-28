@@ -879,5 +879,5 @@ draw :: proc(
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS
 	draw_band := panorama_band if panorama else backdrop_band
-	executor.execute(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, draw_band)
+	executor.execute_interruptible(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, draw_band)
 }

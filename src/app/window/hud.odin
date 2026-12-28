@@ -331,7 +331,13 @@ draw_state_panel :: proc(hud: ^Hud, d: ^State) {
 
 	rows := make([dynamic][2]string, context.temp_allocator)
 	append(&rows, [2]string{"view", VIEW_NAMES[s.view]}, [2]string{"size", size})
-	append(&rows, [2]string{"quality", QUALITIES[d.quality].name})
+	quality := QUALITIES[d.quality].name
+	// A display that cannot show that rate evenly gets the next lower one that it can.
+	if held := shown_fps(d); held > 0 && held < QUALITIES[d.quality].fps {
+		quality = fmt.tprintf("%s, shown at %d", quality, held)
+	}
+
+	append(&rows, [2]string{"quality", quality})
 	if hud.roomy {
 		switch {
 		case refined && s.supersample:
@@ -478,7 +484,7 @@ draw_pace_panel :: proc(hud: ^Hud, d: ^State) {
 	left, right := x + pad, x + w - pad
 
 	// A view that has stopped has no frame rate, only what its last frame cost.
-	target := QUALITIES[d.quality].fps
+	target := shown_fps(d)
 	color := TEXT
 	if !d.moving || !found {
 		draw_text(hud.fonts, .Title, left, y + pad, "at rest", TEXT)

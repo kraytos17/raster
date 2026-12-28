@@ -130,3 +130,46 @@ test_worker_count_prefers_request_then_environment_then_hardware :: proc(t: ^tes
 		testing.expectf(t, got == c.want, "%v: got %d", c, got)
 	}
 }
+
+@(private = "file")
+Budget :: struct {
+	left: int, // tiles until the stop
+}
+
+@(private = "file")
+spent :: proc(data: rawptr) -> bool {
+	budget := (^Budget)(data)
+	budget.left -= 1
+	return budget.left < 0
+}
+
+// A stop leaves the remaining tiles and every later interruptible call, but not the
+// ordinary ones, and is over once lifted.
+@(test)
+test_a_stop_ends_interruptible_work_only :: proc(t: ^testing.T) {
+	executor: Executor
+	testing.expect(t, init(&executor, 1), "init")
+	defer destroy(&executor)
+	ran :: proc(counts: ^Count_Ctx) -> (total: int) {
+		for &count in counts.seen {
+			total += sync.atomic_load(&count)
+		}
+		return total
+	}
+
+	budget := Budget{5}
+	stop_when(&executor, spent, &budget)
+	first, later, ordinary, after: Count_Ctx
+	execute_interruptible(Count_Ctx, &executor, 64, &first, count_tile)
+	testing.expect(t, executor.stopped)
+	testing.expect_value(t, ran(&first), 5)
+	execute_interruptible(Count_Ctx, &executor, 64, &later, count_tile)
+	testing.expect_value(t, ran(&later), 0)
+	execute(Count_Ctx, &executor, 64, &ordinary, count_tile)
+	testing.expect_value(t, ran(&ordinary), 64)
+
+	stop_when(&executor, nil, nil)
+	testing.expect(t, !executor.stopped)
+	execute_interruptible(Count_Ctx, &executor, 64, &after, count_tile)
+	testing.expect_value(t, ran(&after), 64)
+}

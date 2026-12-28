@@ -1,5 +1,6 @@
 package meshprep
 
+import "base:runtime"
 import "core:testing"
 import meshes "src:mesh"
 import "src:raster"
@@ -353,4 +354,56 @@ test_pending_triangles_match_the_plain_pass :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+// An allocator with no memory left.
+@(private = "file")
+exhausted :: proc(
+	data: rawptr,
+	mode: runtime.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location := #caller_location,
+) -> (
+	[]byte,
+	runtime.Allocator_Error,
+) {
+	return nil, .Out_Of_Memory
+}
+
+// A triangle that cannot be kept whole must not leave a pointer to it behind.
+@(test)
+test_a_list_that_cannot_grow_fails_the_preparation :: proc(t: ^testing.T) {
+	context.logger = {}
+	mesh := assorted_mesh()
+	defer mesh_delete(&mesh)
+	// Lines are always listed whole.
+	mesh.topology = .Lines
+	shader := shade.Shader {
+		model_view_projection = vmath.perspective_reverse_z(1, 1.5, 0.5, 100),
+	}
+	scratch: [dynamic]shade.Prepared_Triangle
+	pending: [dynamic]shade.Pending_Triangle
+	clipped := make([dynamic]shade.Prepared_Triangle, runtime.Allocator{procedure = exhausted})
+	defer delete(scratch)
+	defer delete(pending)
+	local: shade.Stats_Local
+	ok := prepare_pending_range(
+		&shader,
+		&mesh,
+		0,
+		64,
+		48,
+		0,
+		99,
+		0,
+		&pending,
+		&clipped,
+		&scratch,
+		&local,
+		false,
+	)
+	testing.expect(t, !ok, "reported")
+	testing.expect_value(t, len(pending), 0)
 }
