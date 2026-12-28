@@ -10,6 +10,7 @@ import "src:gltf"
 import "src:images"
 import "src:logs"
 import meshes "src:mesh"
+import "src:openness"
 import "src:pbr"
 import "src:render"
 import "src:targa"
@@ -59,6 +60,7 @@ Assets :: struct {
 	environment:     environments.Ibl,
 	has_environment: bool,
 	sky:             environments.Ibl, // the light of an open sky, with has_environment
+	openness:        openness.Volume, // where the model blocks reflections, may be empty
 	error:           asset.Error, // why a glTF scene failed to load
 }
 
@@ -130,6 +132,7 @@ destroy :: proc(loaded: ^Assets) {
 	texture.destroy(&loaded.white)
 	environments.destroy_ibl(&loaded.environment)
 	environments.destroy_ibl(&loaded.sky)
+	openness.destroy(&loaded.openness)
 	for name in loaded.variant_names {
 		delete(name)
 	}
@@ -276,5 +279,7 @@ load_gltf_scene :: proc(
 	} else {
 		camera^ = render.frame_gltf(&loaded.submeshes, f32(options.width) / f32(options.height))
 	}
+
+	loaded.openness = openness.build(gltf.solid_meshes(loaded.submeshes[:]))
 	return true
 }

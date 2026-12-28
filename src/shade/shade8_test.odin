@@ -3,6 +3,7 @@ package shade
 import "core:slice"
 import "core:testing"
 import environments "src:environment"
+import "src:openness"
 import "src:pbr"
 import "src:shadow"
 import "src:texture"
@@ -96,6 +97,16 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 	testing.expect_value(t, errs, [2]texture.Error{})
 	defer environments.destroy(&environment.irradiance)
 	defer environments.destroy(&environment.specular)
+	volume := openness.Volume {
+		cells  = make([][4]f32, 4 * 5 * 6),
+		size   = {4, 5, 6},
+		origin = {-1, -1, -1},
+		cell   = 0.4,
+	}
+	defer openness.destroy(&volume)
+	for &cell in volume.cells {
+		cell = {unit(r), unit(r) - 0.5, unit(r) - 0.5, unit(r) - 0.5}
+	}
 	soft := shadow.Soft {
 		depth = make([]f32, shadow.SOFT_SIZE * shadow.SOFT_SIZE),
 		view  = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0.5, 0}, {0, 0, 0.5, 1}},
@@ -143,6 +154,7 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			thickness_texture             = pick(r, &bytes, 0.4),
 			transmission_texture          = pick(r, &bytes, 0.8),
 			environment                   = &environment if unit(r) < 0.8 else nil,
+			openness                      = &volume if unit(r) < 0.5 else nil,
 		}
 		for &column in shader.model_view_projection {
 			for &element in column {

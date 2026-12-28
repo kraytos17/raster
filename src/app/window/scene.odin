@@ -510,6 +510,7 @@ draw_scene :: proc(
 			lights = model.lights[:],
 			renderer = d.tiles,
 			environment = environment if settings.environment else nil,
+			openness = &model.assets.openness,
 			soft_shadows = settings.soft_shadows,
 			variant_index = model.assets.variant_index,
 			anim_time = d.anim_time,

@@ -3,6 +3,7 @@ package shade
 import "core:math"
 import "core:simd"
 import environments "src:environment"
+import "src:openness"
 import "src:pbr"
 import "src:raster"
 import "src:shadow"
@@ -49,6 +50,7 @@ Shader :: struct {
 	transmission_texture:          ^textures.Texture, // nil = opaque transmission
 	transmission_factor_texture:   ^textures.Texture, // nil = factor only (R channel)
 	environment:                   ^environments.Ibl, // nil disables IBL
+	openness:                      ^openness.Volume, // nil = nothing blocks reflections
 	eye_position:                  vmath.Vec3,
 }
 

@@ -483,9 +483,19 @@ store_pbr_quads :: proc(
 			scale := F32x8(factors.env_specular_scale)
 			top := F32x8(f32(len(ibl.specular.levels) - 1))
 			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
+			share: F32x8
+			if shader.openness != nil {
+				share = open_share8(shader.openness, position, geometric, {x, y, z})
+			}
+
 			x, z = environments.into_map(ibl.turn, x, z)
 			mirror_u, mirror_v := wide.octahedral_encode(x, y, z)
 			environment := environments.sample8(&ibl.specular, mirror_u, mirror_v, roughness * top)
+			if shader.openness != nil {
+				for c in 0 ..< 3 {
+					environment[c] = blocked(environment[c], irradiance[c], share)
+				}
+			}
 
 			dfg_x, dfg_y := wide.brdf_dfg(view_dot, roughness)
 			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
@@ -497,6 +507,11 @@ store_pbr_quads :: proc(
 					mirror_v,
 					coat_roughness * top,
 				)
+				if shader.openness != nil {
+					for c in 0 ..< 3 {
+						environment[c] = blocked(environment[c], irradiance[c], share)
+					}
+				}
 
 				dfg_x, dfg_y = wide.brdf_dfg(view_dot, coat_roughness)
 				coat_f0 := splat3({0.04, 0.04, 0.04})

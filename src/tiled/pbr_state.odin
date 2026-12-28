@@ -7,6 +7,7 @@ import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
 import "src:logs"
+import "src:openness"
 import "src:pbr"
 import "src:shade"
 import "src:shadow"
@@ -45,6 +46,7 @@ Pbr_Scene_Textures :: struct {
 	transmission_factor:   ^texture.Texture,
 	lights:                []gltf.Light,
 	environment:           ^environments.Ibl,
+	openness:              ^openness.Volume, // nil = nothing blocks reflections
 }
 
 // Validated draw state shared by the serial and tiled scene entries:
@@ -235,6 +237,7 @@ pbr_draw_state :: proc(
 		transmission_texture          = textures.transmission,
 		transmission_factor_texture   = textures.transmission_factor,
 		environment                   = textures.environment,
+		openness                      = textures.openness,
 		eye_position                  = cam.position,
 	}
 	return state, true

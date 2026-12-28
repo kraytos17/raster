@@ -6,6 +6,7 @@ import "src:framebuffer"
 import "src:gltf"
 import "src:logs"
 import meshes "src:mesh"
+import "src:openness"
 import "src:render"
 import "src:texture"
 import "src:tiled"
@@ -17,6 +18,7 @@ Scene :: struct {
 	white:         ^texture.Texture,
 	tile_renderer: ^tiled.Renderer,
 	environment:   ^environments.Ibl, // nil = flat ambient
+	openness:      ^openness.Volume, // where the model blocks reflections
 	soft_shadows:  bool,
 	use_gltf:      bool,
 	anim_time:     f32,
@@ -36,6 +38,7 @@ render_scene :: proc(scene: ^Scene, fb: ^framebuffer.Framebuffer, camera: camera
 				lights = scene.lights[:],
 				renderer = scene.tile_renderer,
 				environment = scene.environment,
+				openness = scene.openness,
 				soft_shadows = scene.soft_shadows,
 				variant_index = scene.variant_index,
 				anim_time = scene.anim_time,

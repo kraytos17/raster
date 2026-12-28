@@ -12,6 +12,7 @@ import executors "src:executor"
 import "src:framebuffer"
 import "src:gltf"
 import meshes "src:mesh"
+import "src:openness"
 import "src:render"
 import "src:targa"
 import "src:term/cells"
@@ -31,6 +32,7 @@ App_Bench_Scene :: struct {
 	white:        texture.Texture,
 	lights:       [dynamic]gltf.Light,
 	environment:  environments.Ibl,
+	openness:     openness.Volume, // empty unless asked for
 	soft_shadows: bool,
 	renderer:     tiled.Renderer,
 	camera:       cameras.Camera,
@@ -75,9 +77,14 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		bench_fail(fmt.tprintf("could not load %s: %v", path, load_err))
 	}
 
-	environment, environment_err := environments.load(render.ENVIRONMENT_PATH)
+	blocking := bench_openness_enabled()
+	environment_path := "assets/textures/studio.ibl" if blocking else render.ENVIRONMENT_PATH
+	environment, environment_err := environments.load(environment_path)
 	if environment_err != .None {
-		bench_fail(fmt.tprintf("could not load %s: %v", render.ENVIRONMENT_PATH, environment_err))
+		bench_fail(fmt.tprintf("could not load %s: %v", environment_path, environment_err))
+	}
+	if blocking {
+		scene.openness = openness.build(gltf.solid_meshes(submeshes[:]))
 	}
 
 	scene.environment = environment
@@ -109,6 +116,7 @@ app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 		gltf.destroy(&scene.submeshes)
 		texture.destroy(&scene.white)
 		environments.destroy_ibl(&scene.environment)
+		openness.destroy(&scene.openness)
 	} else {
 		meshes.destroy(&scene.mesh)
 		texture.destroy(&scene.tex)
@@ -136,6 +144,7 @@ app_scene_draw :: proc(
 				lights = scene.lights[:],
 				renderer = &scene.renderer,
 				environment = &scene.environment,
+				openness = &scene.openness,
 				soft_shadows = scene.soft_shadows,
 				variant_index = -1,
 				anim_time = anim_time,

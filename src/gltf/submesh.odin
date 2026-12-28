@@ -81,6 +81,25 @@ variant_material :: proc(
 	return &sub.variant_materials[variant_index], true
 }
 
+// The meshes nothing is seen through, in the temporary allocator. None if any part of
+// the model moves, as that changes what hides what.
+solid_meshes :: proc(submeshes: []Submesh) -> []^mesh.Mesh {
+	solid := make([dynamic]^mesh.Mesh, 0, len(submeshes), context.temp_allocator)
+	for &sub in submeshes {
+		if len(sub.parts) > 0 {
+			return nil
+		}
+
+		factors := &sub.material.factors
+		if sub.mesh.topology == .Triangles &&
+		   factors.alpha_mode == .Opaque &&
+		   factors.transmission == 0 {
+			append(&solid, &sub.mesh)
+		}
+	}
+	return solid[:]
+}
+
 // Frees what `load` or `parse` returned. `allocator` must be the one they
 // were given.
 destroy :: proc(submeshes: ^[dynamic]Submesh, allocator := context.allocator) {

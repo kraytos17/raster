@@ -57,6 +57,48 @@ gather_ibl_environment :: proc(
 			simd.from_array(view_dot),
 		)
 
+		share: [4]f32
+		if shader.openness != nil {
+			position, normal: [3][4]f32
+			for sample, lane in samples {
+				for c in 0 ..< 3 {
+					position[c][lane], normal[c][lane] = sample.position[c], sample.normal[c]
+				}
+			}
+
+			twice :: proc(quad: [3][4]f32) -> Vec8x3 {
+				lanes := transmute([3]simd.f32x4)quad
+				return join3(lanes, lanes)
+			}
+
+			reflection := [3]simd.f32x4{rnx, rny, rnz}
+			shares := open_share8(
+				shader.openness,
+				twice(position),
+				twice(normal),
+				join3(reflection, reflection),
+			)
+			for &value, lane in share {
+				value = simd.to_array(shares)[lane]
+			}
+		}
+
+		block :: proc(
+			shader: ^Shader,
+			light: ^[4]vmath.Vec3,
+			irradiance: [4]vmath.Vec3,
+			share: [4]f32,
+		) {
+			if shader.openness == nil {
+				return
+			}
+			for &color, lane in light {
+				for c in 0 ..< 3 {
+					color[c] = blocked(color[c], irradiance[lane][c], share[lane])
+				}
+			}
+		}
+
 		map_x, map_z := environment.into_map(ibl.turn, simd.from_array(snx), simd.from_array(snz))
 		eu, ev := wide.octahedral_encode(map_x, simd.from_array(sny), map_z)
 		rnx, rnz = environment.into_map(ibl.turn, rnx, rnz)
@@ -95,6 +137,7 @@ gather_ibl_environment :: proc(
 		}
 		if do_specular {
 			env_specular = environment.sample_quad4(&ibl.specular, spec_u1, spec_v1, spec_lods)
+			block(shader, &env_specular, irradiance, share)
 		}
 
 		coat_factor := vmath.saturate(shader.material.clearcoat)
@@ -118,6 +161,8 @@ gather_ibl_environment :: proc(
 					spec_v1,
 					coat_lods,
 				)
+
+				block(shader, &sampled_coat_env, irradiance, share)
 				coat_dfg_x, coat_dfg_y := wide.brdf_dfg(
 					simd.from_array(view_dot),
 					simd.from_array(coat_roughs),
@@ -146,6 +191,7 @@ gather_ibl_environment :: proc(
 					coat_lod,
 				)
 
+				block(shader, &sampled_coat1, irradiance, share)
 				coat_vdot := simd.from_array(view_dot)
 				coat_rough := simd.f32x4(coat_roughness)
 				coat_dfg_x, coat_dfg_y := wide.brdf_dfg(coat_vdot, coat_rough)

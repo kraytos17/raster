@@ -51,6 +51,13 @@ bench_soft_shadows_enabled :: proc() -> bool {
 	return enabled
 }
 
+// Whether models block reflections of the studio, which then lights them.
+@(private)
+bench_openness_enabled :: proc() -> bool {
+	_, enabled := os.lookup_env_alloc("RASTER_OPENNESS", context.temp_allocator)
+	return enabled
+}
+
 // The contrast up to which surfaces are shaded coarsely; 0 without the variable.
 @(private)
 bench_coarse_contrast :: proc() -> f32 {

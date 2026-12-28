@@ -10,6 +10,7 @@ import "src:lod"
 import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
+import "src:openness"
 import "src:pbr"
 import "src:shade"
 import "src:texture"
@@ -91,6 +92,8 @@ Frame :: struct {
 	lights:          []gltf.Light,
 	renderer:        ^tiled.Renderer,
 	environment:     ^environments.Ibl, // nil = flat ambient
+	// Where the model blocks reflections of the environment; nil or empty = nowhere.
+	openness:        ^openness.Volume,
 	soft_shadows:    bool, // filtered shadows fitted to the scene
 	variant_index:   int,
 	anim_time:       f32,
@@ -210,6 +213,9 @@ submesh_draw :: proc(
 	}
 	if frame.environment != nil {
 		draw.textures.environment = frame.environment
+		if frame.openness != nil && len(frame.openness.cells) > 0 {
+			draw.textures.openness = frame.openness
+		}
 		draw.material.env_specular_scale = 1
 	}
 	return draw

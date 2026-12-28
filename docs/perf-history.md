@@ -1309,3 +1309,24 @@ at 1280x720: helmet -21%, duck -16%, car -11%, chess set -11%.
   it saved.
 - **Smaller frames put together to a full one** were worse than stretching them while
   flying forward.
+
+## Reflections blocked by the model
+
+A grid of up to 100 cells a side holds how much of the surroundings each place sees, and
+where that lies, from 64 directions. Reflections of the environment are dimmed by it.
+
+`RASTER_OPENNESS=1 RASTER_SOFT_SHADOWS=1 bench moving` at 1280x720, medians of four
+alternating runs, against the same light with nothing blocked:
+
+| Scene | Every pixel shaded | Pixels reused |
+|---|---|---|
+| Sponza from inside, turn | +6% | +3% |
+| Helmet, orbit | +6% | 0% |
+
+The grid takes 177 ms to make for Sponza, 137 for the duck and 323 for the chess set
+with its 1.5 million triangles, on eight threads, so it is not kept on disk.
+
+- **Diffuse light** dimmed the same way left the hall almost black, as no light bounces
+  between the walls.
+- **Reflections below the surface** faded alone, without a grid, hardly changed the
+  bright fringes.

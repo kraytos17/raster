@@ -9,6 +9,7 @@ import "src:framebuffer"
 import "src:gltf"
 import materials "src:material"
 import meshes "src:mesh"
+import "src:openness"
 import "src:pbr"
 import "src:texture"
 import "src:tiled"
@@ -202,6 +203,58 @@ test_environment_lights_metal :: proc(t: ^testing.T) {
 		before,
 	)
 	testing.expect(t, slice.equal(without.depth, with.depth), "lighting moved depth")
+}
+
+// A mirror in a closed box shows none of the bright light outside.
+@(test)
+test_a_box_hides_the_environment_from_a_mirror :: proc(t: ^testing.T) {
+	scene: Scene
+	scene_init(t, &scene)
+	defer scene_destroy(&scene)
+	factors := &scene.submeshes[0].material.factors
+	factors.metallic = 1
+	factors.perceptual_roughness = 0
+
+	white, black := make_solid_texture(t, 0xFFFFFFFF), make_solid_texture(t, 0xFF000000)
+	defer texture.destroy(&white)
+	defer texture.destroy(&black)
+	environment: envmap.Ibl
+	errs: [2]texture.Error
+	environment.specular, errs[0] = envmap.init(&white)
+	environment.irradiance, errs[1] = envmap.init(&black)
+	testing.expect_value(t, errs, [2]texture.Error{})
+	defer envmap.destroy_ibl(&environment)
+
+	box: meshes.Mesh
+	defer meshes.destroy(&box)
+	for corner in 0 ..< 8 {
+		append(
+			&box.positions,
+			vmath.Vec3 {
+				4 if corner & 1 != 0 else -4,
+				4 if corner & 2 != 0 else -4,
+				4 if corner & 4 != 0 else -4,
+			},
+		)
+	}
+	for side in ([6][4]u32{{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}}) {
+		append(&box.indices, side[0], side[1], side[2], side[0], side[2], side[3])
+	}
+	volume := openness.build({&box})
+	defer openness.destroy(&volume)
+
+	frame := base_frame(&scene)
+	dark := draw_frame(t, frame)
+	defer framebuffer.destroy(&dark)
+	frame.environment = &environment
+	open := draw_frame(t, frame)
+	defer framebuffer.destroy(&open)
+	frame.openness = &volume
+	boxed := draw_frame(t, frame)
+	defer framebuffer.destroy(&boxed)
+	sunlit := hdr_at(dark).x
+	testing.expectf(t, hdr_at(open).x > 0.8, "in the open: %v", hdr_at(open))
+	testing.expectf(t, hdr_at(boxed).x < sunlit + 0.05, "in a box: %v", hdr_at(boxed))
 }
 
 // Directions either side of x = 0 or y = 0 behind the map (z < 0) encode to

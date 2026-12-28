@@ -71,6 +71,7 @@ run :: proc(options: cli.Options) -> bool {
 		white         = &loaded.white,
 		tile_renderer = &tile_renderer,
 		environment   = &loaded.environment if loaded.has_environment else nil,
+		openness      = &loaded.openness,
 		soft_shadows  = !options.hard_shadows,
 		use_gltf      = options.gltf_path != "",
 		lights        = loaded.lights,

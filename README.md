@@ -449,6 +449,10 @@ GGX distribution and height-correlated Smith visibility, over a diffuse term.
 
 - **Sun.** The first directional light in the file, or a default from above and
   in front. It casts the shadows.
+- **Reflections indoors.** A model hides the surroundings from its own reflections, so
+  glossy surfaces inside a building do not mirror the studio lights outside. This is
+  worked out for still models as they load; cut-outs, glass and animated models hide
+  nothing.
 - **A panorama's sun.** The strongest light of a panorama takes the place of the
   model's sun, with its direction, colour, strength and size, and is taken out of
   the surroundings so that it does not light twice. A lamp or window too large for
@@ -820,6 +824,7 @@ turns it on:
 | `RASTER_AA` | Apply anti-aliasing |
 | `RASTER_SSAA` | Render supersampled |
 | `RASTER_SOFT_SHADOWS` | Use soft shadows |
+| `RASTER_OPENNESS` | Light `frame` and `moving` with the studio, and let models block its reflections |
 | `RASTER_HIZ` | Enable hierarchical depth culling |
 | `RASTER_NO_DEFERRED` | Disable deferred shading |
 | `RASTER_NO_SHADOW` | Skip shadows in `pbr-profile` |
