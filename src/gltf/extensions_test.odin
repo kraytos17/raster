@@ -195,6 +195,33 @@ test_material_extensions :: proc(t: ^testing.T) {
 	}
 }
 
+// The reflectance stops at 1, not the colour that scales it.
+@(test)
+test_specular_colour_above_one_is_kept :: proc(t: ^testing.T) {
+	submeshes, ok := load_ok(
+		t,
+		extended_glb(
+			`"KHR_materials_specular","KHR_materials_retroreflection"`,
+			`"KHR_materials_specular":{"specularColorFactor":[4,0.5,-1]},` +
+			`"KHR_materials_retroreflection":{"retroreflectionFactor":0.75,` +
+			`"retroreflectionTexture":{"index":0}}`,
+		),
+	)
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	m := &submeshes[0].material
+	testing.expect_value(t, m.factors.specular_color_factor, vmath.Vec3{4, 0.5, 0})
+	testing.expect_value(t, m.factors.retroreflection, f32(0.75))
+	testing.expect(t, m.has_retroreflection_texture)
+	testing.expect_value(
+		t,
+		m.retroreflection_texture.color_space,
+		texture.Color_Space.Encoded_Bytes,
+	)
+}
+
 // Colours are authored in sRGB, strengths and roughness as they are, even where one image
 // serves both.
 @(test)

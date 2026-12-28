@@ -30,6 +30,7 @@ Loaded :: struct {
 	clearcoat_roughness_texture:       texture.Texture,
 	specular_texture:                  texture.Texture,
 	specular_color_texture:            texture.Texture,
+	retroreflection_texture:           texture.Texture,
 	sheen_color_texture:               texture.Texture,
 	sheen_roughness_texture:           texture.Texture,
 	anisotropy_texture:                texture.Texture,
@@ -50,6 +51,7 @@ Loaded :: struct {
 	has_clearcoat_roughness_texture:   bool,
 	has_specular_texture:              bool,
 	has_specular_color_texture:        bool,
+	has_retroreflection_texture:       bool,
 	has_sheen_color_texture:           bool,
 	has_sheen_roughness_texture:       bool,
 	has_anisotropy_texture:            bool,
@@ -90,6 +92,9 @@ destroy :: proc(material: ^Loaded) {
 	}
 	if material.has_specular_texture {
 		texture.destroy(&material.specular_texture)
+	}
+	if material.has_retroreflection_texture {
+		texture.destroy(&material.retroreflection_texture)
 	}
 	if material.has_specular_color_texture {
 		texture.destroy(&material.specular_color_texture)

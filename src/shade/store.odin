@@ -226,6 +226,13 @@ store_pbr_quad_scalar :: proc(
 		&shader.material.specular_color_transform,
 		{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
 	)
+	sampled_retro := sample_slot_quad(
+		&textures,
+		shader.retroreflection_texture,
+		shader.material.retroreflection_texcoord,
+		&shader.material.retroreflection_transform,
+		{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}},
+	)
 	sampled_sheen_color := sample_slot_quad(
 		&textures,
 		shader.sheen_color_texture,
@@ -299,6 +306,7 @@ store_pbr_quad_scalar :: proc(
 		sampled_coat_rough    = sampled_coat_rough,
 		sampled_specular      = sampled_specular,
 		sampled_spec_color    = sampled_spec_color,
+		sampled_retro         = sampled_retro,
 		sampled_sheen_color   = sampled_sheen_color,
 		sampled_sheen_rough_a = sampled_sheen_rough_a,
 		sampled_irid          = sampled_irid,

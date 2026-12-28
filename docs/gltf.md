@@ -72,7 +72,8 @@ Otherwise such a model would vanish when seen from behind.
 
 Core metallic-roughness with normal, occlusion, emissive and base colour textures, the
 `OPAQUE`, `MASK` and `BLEND` alpha modes, and the material extensions listed below.
-Factors outside their range are clamped. An occlusion map that is the same image and
+Factors outside their range are clamped; `specularColorFactor` may exceed 1, and the
+reflectance it gives stops at 1. An occlusion map that is the same image and
 sampler as the metallic-roughness map is loaded once.
 
 `KHR_materials_variants` sets can be switched in the window, or chosen by name or index
@@ -95,10 +96,11 @@ A file may list only these in `extensionsRequired`. Anything else fails the load
 
 | Kind | Extensions |
 |---|---|
-| Materials | `KHR_materials_anisotropy`, `KHR_materials_clearcoat`, `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_materials_iridescence`, `KHR_materials_sheen`, `KHR_materials_specular`, `KHR_materials_transmission`, `KHR_materials_unlit`, `KHR_materials_variants`, `KHR_materials_volume` |
+| Materials | `KHR_materials_anisotropy`, `KHR_materials_clearcoat`, `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_materials_iridescence`, `KHR_materials_retroreflection`, `KHR_materials_sheen`, `KHR_materials_specular`, `KHR_materials_transmission`, `KHR_materials_unlit`, `KHR_materials_variants`, `KHR_materials_volume` |
 | Textures | `EXT_texture_webp`, `KHR_texture_basisu`, `KHR_texture_transform` |
 | Geometry | `EXT_meshopt_compression`, `KHR_draco_mesh_compression`, `KHR_mesh_quantization` |
 | Lights | `KHR_lights_punctual` |
+| Metadata, ignored | `KHR_xmp`, `KHR_xmp_json_ld` |
 
 An extension that is only listed in `extensionsUsed` and is not supported gives a warning:
 the model loads but may look different.
@@ -133,7 +135,6 @@ material concerned; see [command-line.md](command-line.md) for the log.
 |---|---|
 | `normalTexture.scale` | Ignored; normal maps apply at full strength |
 | `JOINTS_1`, `TEXCOORD_2` and higher | Ignored |
-| `specularColorFactor` above 1 | Clamped to 1 |
 | Orthographic cameras | Ignored |
 | More than one directional or eight further lights | See [lighting](rendering.md#sun-and-punctual-lights) |
 | Morph `COLOR_0` on a primitive without vertex colours | Ignored |

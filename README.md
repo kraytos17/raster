@@ -14,7 +14,7 @@ the window's overlay text.
 ## Features
 
 - **Materials:** glTF metallic-roughness with clearcoat, sheen, specular, IOR,
-  anisotropy, iridescence, transmission, volume and unlit.
+  retroreflection, anisotropy, iridescence, transmission, volume and unlit.
 - **Lighting:** a sun with soft shadows, punctual lights, image-based lighting, and
   360-degree panoramas that light a model and give it a ground to stand on.
 - **Animation:** skinning, morph targets and node animation.

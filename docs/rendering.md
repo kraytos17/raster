@@ -32,6 +32,7 @@ extensions provide these values is in [gltf.md](gltf.md).
 | Specular, IOR | Control how much a non-metal reflects |
 | Anisotropy | Stretches highlights along a direction |
 | Iridescence | Thin-film colours, with a thickness map |
+| Retroreflection | Sends the highlight back toward where the light comes from, as on road signs |
 | Transmission, volume | Shows what is behind the surface, see [Transparency](#transparency) |
 | Unlit | The base colour alone, without lighting |
 | Double-sided | Back faces are drawn, with the normal turned round |

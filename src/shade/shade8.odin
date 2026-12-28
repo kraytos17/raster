@@ -230,6 +230,21 @@ store_pbr_quads :: proc(
 	lobe.view = normalize3({eye.x - position.x, eye.y - position.y, eye.z - position.z})
 	view_dot := dot8(lobe.normal, lobe.view)
 	lobe.no_v = sat8(view_dot)
+	lobe.has_retro = base.retroreflection != 0
+	if lobe.has_retro {
+		texel := sample_slot8(
+			textures,
+			shader.retroreflection_texture,
+			factors.retroreflection_texcoord,
+			&factors.retroreflection_transform,
+		)
+
+		lobe.retro = sat8(F32x8(base.retroreflection) * texel.x)
+		twice := F32x8(2) * view_dot
+		for c in 0 ..< 3 {
+			lobe.mirrored[c] = lobe.normal[c] * twice - lobe.view[c]
+		}
+	}
 	albedo := sample_slot8(
 		textures,
 		shader.texture,
@@ -291,11 +306,14 @@ store_pbr_quads :: proc(
 
 	// A zero specular factor or colour means unset.
 	strength := one_if_zero8(sat8(F32x8(base.specular_factor) * specular_factor.z))
+	// A colour above 1 raises the reflectance, which stops at all of the light.
+	limit := F32x8(1 / pbr.dielectric_f0(base^))
 	base_color: Vec8x3
 	for c in 0 ..< 3 {
 		base_color[c] = sat8(F32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
 		emissive[c] *= F32x8(base.emissive[c])
-		tint := strength * one_if_zero8(F32x8(base.specular_color_factor[c]) * specular_color[c])
+		colour := one_if_zero8(F32x8(base.specular_color_factor[c]) * specular_color[c])
+		tint := strength * simd.select(simd.lanes_lt(colour, limit), colour, limit)
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
 	}
@@ -494,6 +512,25 @@ store_pbr_quads :: proc(
 			if shader.openness != nil {
 				for c in 0 ..< 3 {
 					environment[c] = blocked(environment[c], irradiance[c], share)
+				}
+			}
+			if lobe.has_retro {
+				// Mirrored about the normal and reflected again, the view looks back
+				// at itself.
+				back_x, back_z := environments.into_map(ibl.turn, v.x, v.z)
+				back_u, back_v := wide.octahedral_encode(back_x, v.y, back_z)
+				back := environments.sample8(&ibl.specular, back_u, back_v, roughness * top)
+				if shader.openness != nil {
+					back_share := open_share8(shader.openness, position, geometric, v)
+					for c in 0 ..< 3 {
+						back[c] = blocked(back[c], irradiance[c], back_share)
+					}
+				}
+
+				retroreflects := simd.lanes_gt(lobe.retro, zero)
+				for c in 0 ..< 3 {
+					mixed := environment[c] + (back[c] - environment[c]) * lobe.retro
+					environment[c] = simd.select(retroreflects, mixed, environment[c])
 				}
 			}
 

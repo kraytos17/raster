@@ -132,10 +132,11 @@ decode_ext_specular :: proc(
 						kind_name(color_factor[index]),
 					)
 				}
-				if number < 0 || number > 1 {
-					logs.info(
+				// Above 1 is allowed: the reflectance it gives is what stops at 1.
+				if number < 0 {
+					logs.debug(
 						.Gltf,
-						"specularColorFactor entry %d is %v, clamped to 0 to 1, highlights may be too dim",
+						"specularColorFactor entry %d is %v, raised to 0",
 						index,
 						number,
 					)
@@ -143,9 +144,9 @@ decode_ext_specular :: proc(
 				channels[index] = number
 			}
 			material.factors.specular_color_factor = {
-				vmath.saturate(f32(channels[0])),
-				vmath.saturate(f32(channels[1])),
-				vmath.saturate(f32(channels[2])),
+				max(f32(channels[0]), 0),
+				max(f32(channels[1]), 0),
+				max(f32(channels[2]), 0),
 			}
 		}
 		if err := decode_texture_slot(
@@ -174,6 +175,53 @@ decode_ext_specular :: proc(
 				&material.has_specular_color_texture,
 				&material.factors.specular_color_texcoord,
 				&material.factors.specular_color_transform,
+			},
+		); err != .None {
+			return err
+		}
+	}
+	return .None
+}
+
+@(private)
+decode_ext_retroreflection :: proc(
+	doc: ^Doc,
+	extensions: json.Object,
+	material: ^materials.Loaded,
+) -> asset.Error {
+	if value, present := field(extensions, "KHR_materials_retroreflection"); present {
+		retro, retro_ok := as_object(value)
+		if !retro_ok {
+			materials.destroy(material)
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"KHR_materials_retroreflection is %s, it must be an object",
+				kind_name(value),
+			)
+		}
+
+		factor, factor_err := factor_number(retro, "retroreflectionFactor", 0)
+		if factor_err != .None {
+			materials.destroy(material)
+			return factor_err
+		}
+		if factor < 0 || factor > 1 {
+			logs.debug(.Gltf, "retroreflectionFactor is %v, clamped to 0 to 1", factor)
+		}
+
+		material.factors.retroreflection = vmath.saturate(f32(factor))
+		if err := decode_texture_slot(
+			doc,
+			material,
+			retro,
+			"retroreflectionTexture",
+			.Encoded_Bytes,
+			{
+				&material.retroreflection_texture,
+				&material.has_retroreflection_texture,
+				&material.factors.retroreflection_texcoord,
+				&material.factors.retroreflection_transform,
 			},
 		); err != .None {
 			return err

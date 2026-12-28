@@ -90,6 +90,66 @@ hdr_at :: proc(fb: framebuffer.Framebuffer, pixel := CENTER) -> vmath.Vec3 {
 	return {fb.hdr[pixel * 3], fb.hdr[pixel * 3 + 1], fb.hdr[pixel * 3 + 2]}
 }
 
+// A triangle with one image in every texture slot the loader reads.
+@(private = "file")
+ALL_SLOTS ::
+	`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],` +
+	`"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},` +
+	`"material":0}]}],"accessors":[` +
+	`{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",` +
+	`"min":[-1,-1,0],"max":[1,1,0]},` +
+	`{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
+	`{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}],"bufferViews":[` +
+	`{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},` +
+	`{"buffer":0,"byteOffset":72,"byteLength":24}],"buffers":[{"byteLength":96,"uri":` +
+	`"data:application/octet-stream;base64,` +
+	`AACAvwAAgL8AAAAAAACAPwAAgL8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/` +
+	`AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAD8AAIA/"}],` +
+	`"images":[{"uri":"data:image/png;base64,` +
+	`iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJ` +
+	`RU5ErkJggg=="}],"textures":[{"source":0}],"materials":[{` +
+	`"pbrMetallicRoughness":{"baseColorTexture":{"index":0},` +
+	`"metallicRoughnessTexture":{"index":0}},"normalTexture":{"index":0},` +
+	`"occlusionTexture":{"index":0},"emissiveTexture":{"index":0},"extensions":{` +
+	`"KHR_materials_clearcoat":{"clearcoatFactor":1,"clearcoatTexture":{"index":0},` +
+	`"clearcoatRoughnessTexture":{"index":0}},` +
+	`"KHR_materials_specular":{"specularTexture":{"index":0},` +
+	`"specularColorTexture":{"index":0}},` +
+	`"KHR_materials_retroreflection":{"retroreflectionFactor":1,` +
+	`"retroreflectionTexture":{"index":0}},` +
+	`"KHR_materials_sheen":{"sheenColorFactor":[1,1,1],"sheenColorTexture":{"index":0},` +
+	`"sheenRoughnessTexture":{"index":0}},` +
+	`"KHR_materials_anisotropy":{"anisotropyStrength":1,"anisotropyTexture":{"index":0}},` +
+	`"KHR_materials_iridescence":{"iridescenceFactor":1,"iridescenceTexture":{"index":0},` +
+	`"iridescenceThicknessTexture":{"index":0}},` +
+	`"KHR_materials_transmission":{"transmissionFactor":1,` +
+	`"transmissionTexture":{"index":0}},` +
+	`"KHR_materials_volume":{"thicknessFactor":1,"thicknessTexture":{"index":0}}}}]}`
+
+// The renderer refuses a texture read in another colour space than it expects, so
+// whatever the loader makes has to be drawn here.
+@(test)
+test_every_loaded_texture_slot_can_be_drawn :: proc(t: ^testing.T) {
+	text := string(ALL_SLOTS)
+	submeshes, err := gltf.parse(transmute([]byte)text, "")
+	if !testing.expect_value(t, err, asset.Error.None) {
+		return
+	}
+
+	scene: Scene
+	scene.submeshes = submeshes
+	scene.white = make_solid_texture(t, 0xFFFFFFFF)
+	testing.expect(t, tiled.renderer_init(&scene.renderer, 2), "renderer")
+	defer {
+		gltf.destroy(&scene.submeshes)
+		texture.destroy(&scene.white)
+		tiled.renderer_destroy(&scene.renderer)
+	}
+
+	fb := draw_frame(t, base_frame(&scene))
+	framebuffer.destroy(&fb)
+}
+
 @(test)
 test_keep_backdrop_preserves_uncovered_pixels :: proc(t: ^testing.T) {
 	scene: Scene

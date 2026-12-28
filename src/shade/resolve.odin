@@ -70,6 +70,7 @@ Pbr_Resolve_Ctx :: struct {
 	sampled_coat_rough:    [4]vmath.Vec3,
 	sampled_specular:      [4]vmath.Vec3,
 	sampled_spec_color:    [4]vmath.Vec3,
+	sampled_retro:         [4]vmath.Vec3,
 	sampled_sheen_color:   [4]vmath.Vec3,
 	sampled_sheen_rough_a: [4]f32,
 	sampled_irid:          [4]vmath.Vec3,
@@ -91,6 +92,7 @@ Surface :: struct {
 	metallic, roughness, alpha, clearcoat, clearcoat_roughness: f32,
 	specular_factor, sheen_roughness, iridescence:              f32,
 	transmission, iridescence_thickness, anisotropy, thickness: f32,
+	retroreflection:                                            f32,
 	anisotropy_direction:                                       vmath.Vec2,
 }
 
@@ -101,6 +103,7 @@ apply_surface :: proc(material: ^pbr.Material, surface: ^Surface) {
 	material.perceptual_roughness = surface.roughness
 	material.emissive = surface.emissive
 	material.specular_color_factor = surface.specular_color
+	material.retroreflection = surface.retroreflection
 	material.sheen_color_factor = surface.sheen_color
 	material.alpha = surface.alpha
 	material.clearcoat = surface.clearcoat
@@ -154,6 +157,9 @@ resolve_quad_materials :: proc(
 				base.specular_factor * ctx.sampled_specular[lane].z,
 			),
 			specular_color        = base.specular_color_factor * ctx.sampled_spec_color[lane],
+			retroreflection       = vmath.saturate(
+				base.retroreflection * ctx.sampled_retro[lane].x,
+			),
 			sheen_color           = base.sheen_color_factor * ctx.sampled_sheen_color[lane],
 			sheen_roughness       = vmath.saturate(
 				base.sheen_roughness_factor * ctx.sampled_sheen_rough_a[lane],

@@ -36,6 +36,7 @@ Pbr_Scene_Textures :: struct {
 	clearcoat_roughness:   ^texture.Texture,
 	specular:              ^texture.Texture,
 	specular_color:        ^texture.Texture,
+	retroreflection:       ^texture.Texture,
 	sheen_color:           ^texture.Texture,
 	sheen_roughness:       ^texture.Texture,
 	anisotropy:            ^texture.Texture,
@@ -118,8 +119,9 @@ pbr_draw_state :: proc(
 		   !usable(textures.clearcoat, .Encoded_Bytes, "clearcoat") ||
 		   !usable(textures.clearcoat_roughness, .Encoded_Bytes, "clearcoat roughness") ||
 		   !usable(textures.specular, .Encoded_Bytes, "specular") ||
-		   !usable(textures.specular_color, .Encoded_Bytes, "specular color") ||
-		   !usable(textures.sheen_color, .Encoded_Bytes, "sheen color") ||
+		   !usable(textures.specular_color, .Srgb, "specular color") ||
+		   !usable(textures.sheen_color, .Srgb, "sheen color") ||
+		   !usable(textures.retroreflection, .Encoded_Bytes, "retroreflection") ||
 		   !usable(textures.sheen_roughness, .Encoded_Bytes, "sheen roughness") ||
 		   !usable(textures.anisotropy, .Encoded_Bytes, "anisotropy") ||
 		   !usable(textures.iridescence, .Encoded_Bytes, "iridescence") ||
@@ -228,6 +230,7 @@ pbr_draw_state :: proc(
 		clearcoat_roughness_texture   = textures.clearcoat_roughness,
 		specular_texture              = textures.specular,
 		specular_color_texture        = textures.specular_color,
+		retroreflection_texture       = textures.retroreflection,
 		sheen_color_texture           = textures.sheen_color,
 		sheen_roughness_texture       = textures.sheen_roughness,
 		anisotropy_texture            = textures.anisotropy,

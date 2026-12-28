@@ -44,6 +44,7 @@ TEXTURE_SLOTS := [?]Texture_Slot {
 	{"KHR_materials_specular", "specularTexture", .Encoded_Bytes},
 	{"KHR_materials_specular", "specularColorTexture", .Srgb},
 	{"KHR_materials_sheen", "sheenColorTexture", .Srgb},
+	{"KHR_materials_retroreflection", "retroreflectionTexture", .Encoded_Bytes},
 	{"KHR_materials_sheen", "sheenRoughnessTexture", .Encoded_Bytes},
 	{"KHR_materials_anisotropy", "anisotropyTexture", .Encoded_Bytes},
 	{"KHR_materials_iridescence", "iridescenceTexture", .Encoded_Bytes},

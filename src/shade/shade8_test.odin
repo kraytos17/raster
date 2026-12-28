@@ -142,10 +142,11 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			emissive_texture              = pick(r, &colors, 0.3),
 			occlusion_texture             = pick(r, &bytes, 0.3),
 			specular_texture              = pick(r, &bytes, 0.2),
-			specular_color_texture        = pick(r, &bytes, 0.2),
+			specular_color_texture        = pick(r, &colors, 0.2),
+			retroreflection_texture       = pick(r, &bytes, 0.4),
 			clearcoat_texture             = pick(r, &bytes, 0.4),
 			clearcoat_roughness_texture   = pick(r, &bytes, 0.4),
-			sheen_color_texture           = pick(r, &bytes, 0.4),
+			sheen_color_texture           = pick(r, &colors, 0.4),
 			sheen_roughness_texture       = pick(r, &bytes, 0.4),
 			anisotropy_texture            = pick(r, &bytes, 0.4),
 			iridescence_texture           = pick(r, &bytes, 0.4),
@@ -175,7 +176,9 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 		material.emissive = color(r)
 		material.occlusion_strength = factor(r)
 		material.specular_factor = factor(r)
-		material.specular_color_factor = color(r)
+		// Above 1 too, up to where the reflectance stops.
+		material.specular_color_factor = color(r) * (30 if unit(r) < 0.2 else 1)
+		material.retroreflection = factor(r) if unit(r) < 0.5 else 0
 		material.env_specular_scale = factor(r)
 		material.ior = 1.5 if unit(r) < 0.5 else 0
 		material.alpha = factor(r)
@@ -215,6 +218,7 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			&material.occlusion_texcoord,
 			&material.specular_texcoord,
 			&material.specular_color_texcoord,
+			&material.retroreflection_texcoord,
 			&material.clearcoat_texcoord,
 			&material.coat_rough_texcoord,
 			&material.sheen_color_texcoord,
@@ -236,6 +240,7 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			&material.occlusion_transform,
 			&material.specular_transform,
 			&material.specular_color_transform,
+			&material.retroreflection_transform,
 			&material.clearcoat_transform,
 			&material.coat_rough_transform,
 			&material.sheen_color_transform,

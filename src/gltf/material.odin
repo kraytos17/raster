@@ -557,6 +557,9 @@ decode_material :: proc(
 		if ext_err := decode_ext_sheen(doc, extensions, &material); ext_err != .None {
 			return {}, ext_err
 		}
+		if ext_err := decode_ext_retroreflection(doc, extensions, &material); ext_err != .None {
+			return {}, ext_err
+		}
 		if ext_err := decode_ext_anisotropy(doc, extensions, &material); ext_err != .None {
 			return {}, ext_err
 		}

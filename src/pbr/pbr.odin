@@ -33,6 +33,10 @@ Material :: struct {
 	specular_color_texcoord:         int,
 	specular_transform:              Uv_Transform,
 	specular_color_transform:        Uv_Transform,
+	// How much of the highlight goes back toward the light, 0 to 1.
+	retroreflection:                 f32,
+	retroreflection_texcoord:        int,
+	retroreflection_transform:       Uv_Transform,
 	unlit:                           bool,
 	ior:                             f32,
 	sheen_color_factor:              vmath.Vec3,
@@ -99,6 +103,7 @@ uses_texcoord1 :: proc(material: Material) -> bool {
 		material.coat_rough_texcoord,
 		material.specular_texcoord,
 		material.specular_color_texcoord,
+		material.retroreflection_texcoord,
 		material.sheen_color_texcoord,
 		material.sheen_roughness_texcoord,
 		material.anisotropy_texcoord,
@@ -147,10 +152,12 @@ perceptual_roughness_to_alpha :: proc(perceptual_roughness: f32) -> f32 {
 specular_tint :: proc(material: Material) -> vmath.Vec3 {
 	factor := material.specular_factor if material.specular_factor != 0 else f32(1)
 	cf := material.specular_color_factor
+	// A colour above 1 raises the reflectance, which stops at all of the light.
+	limit := 1 / dielectric_f0(material)
 	return {
-		factor * (cf.x if cf.x != 0 else f32(1)),
-		factor * (cf.y if cf.y != 0 else f32(1)),
-		factor * (cf.z if cf.z != 0 else f32(1)),
+		factor * min(cf.x if cf.x != 0 else f32(1), limit),
+		factor * min(cf.y if cf.y != 0 else f32(1), limit),
+		factor * min(cf.z if cf.z != 0 else f32(1), limit),
 	}
 }
 
@@ -511,42 +518,18 @@ apply_sheen_layer :: proc(
 	}
 }
 
-// Direct Cook-Torrance BRDF. `light` points from the surface toward the
-// source. Not multiplied by radiance or NoL; evaluate_direct does that.
-evaluate_brdf :: proc(
+// The metal and dielectric part of the BRDF for one view direction, which a
+// retroreflective surface evaluates twice.
+@(private = "file")
+base_lobe :: proc(
 	material: Material,
-	normal, view, light: vmath.Vec3,
-	tangent: vmath.Vec4 = {},
-	diffuse_weight: f32 = 1, // below 1 where light passes through instead
-	gloss: f32 = 1, // scales the highlights
+	parameters: Parameters,
+	normal, view, light, half_vector: vmath.Vec3,
+	tangent: vmath.Vec4,
+	no_v, no_l, gloss: f32,
 ) -> vmath.Vec3 {
-	no_l := vmath.saturate(vmath.dot(normal, light))
-	no_v := vmath.saturate(vmath.dot(normal, view))
-	if no_l <= 0 || no_v <= 0 {
-		return {}
-	}
-
-	half_sum := view + light
-	half_length_squared := vmath.length_squared(half_sum)
-	if !(half_length_squared > 0) ||
-	   math.is_inf(half_length_squared) ||
-	   math.is_nan(half_length_squared) {
-		return {}
-	}
-
-	half_vector := vmath.normalize(half_sum)
 	no_h := vmath.saturate(vmath.dot(normal, half_vector))
 	vo_h := vmath.saturate(vmath.dot(view, half_vector))
-	parameters := make_metallic_roughness(
-		material.base_color,
-		material.metallic,
-		material.perceptual_roughness,
-		material.clearcoat_roughness,
-		specular_tint(material),
-		dielectric_f0(material),
-	)
-
-	parameters.diffuse_color *= diffuse_weight
 	distribution := ggx_distribution(no_h, parameters.alpha)
 	visibility := smith_ggx_correlated_visibility(no_v, no_l, parameters.alpha)
 	strength := vmath.saturate(material.anisotropy)
@@ -593,49 +576,133 @@ evaluate_brdf :: proc(
 	fresnel := fresnel_schlick_vec(parameters.f0, vo_h)
 	specular_scale := distribution * visibility * gloss
 	diffuse_scale := 1 / f32(math.PI)
-	coat := vmath.saturate(material.clearcoat)
-	base_brdf := vmath.Vec3 {
-		parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale + fresnel.x * specular_scale,
-		parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale + fresnel.y * specular_scale,
-		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale + fresnel.z * specular_scale,
-	}
-
 	irid_strength := vmath.saturate(material.iridescence)
-	if irid_strength > 0 {
-		irid_ior := material.iridescence_ior
-		if irid_ior < 1 {
-			irid_ior = 1.3
-		}
-
-		thickness := material.iridescence_thickness
-		if thickness == 0 {
-			thickness = material.iridescence_thickness_maximum
-			if thickness == 0 {
-				thickness = 400
-			}
-		}
-
-		irid_f := iridescent_fresnel(1, irid_ior, parameters.f0, thickness, vo_h)
-		alpha := vmath.Vec3 {
-			vmath.lerp(fresnel.x, irid_f.x, irid_strength),
-			vmath.lerp(fresnel.y, irid_f.y, irid_strength),
-			vmath.lerp(fresnel.z, irid_f.z, irid_strength),
-		}
-
-		alpha_max := max(alpha.x, max(alpha.y, alpha.z))
-		diffuse_term := vmath.Vec3 {
-			parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale,
-			parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale,
-			parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale,
-		}
-		base_brdf = {
-			(1 - alpha_max) * diffuse_term.x + alpha.x * specular_scale,
-			(1 - alpha_max) * diffuse_term.y + alpha.y * specular_scale,
-			(1 - alpha_max) * diffuse_term.z + alpha.z * specular_scale,
+	if irid_strength <= 0 {
+		return {
+			parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale +
+			fresnel.x * specular_scale,
+			parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale +
+			fresnel.y * specular_scale,
+			parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale +
+			fresnel.z * specular_scale,
 		}
 	}
 
-	result := base_brdf
+	irid_ior := material.iridescence_ior
+	if irid_ior < 1 {
+		irid_ior = 1.3
+	}
+
+	thickness := material.iridescence_thickness
+	if thickness == 0 {
+		thickness = material.iridescence_thickness_maximum
+		if thickness == 0 {
+			thickness = 400
+		}
+	}
+
+	irid_f := iridescent_fresnel(1, irid_ior, parameters.f0, thickness, vo_h)
+	alpha := vmath.Vec3 {
+		vmath.lerp(fresnel.x, irid_f.x, irid_strength),
+		vmath.lerp(fresnel.y, irid_f.y, irid_strength),
+		vmath.lerp(fresnel.z, irid_f.z, irid_strength),
+	}
+
+	alpha_max := max(alpha.x, max(alpha.y, alpha.z))
+	diffuse_term := vmath.Vec3 {
+		parameters.diffuse_color.x * (1 - fresnel.x) * diffuse_scale,
+		parameters.diffuse_color.y * (1 - fresnel.y) * diffuse_scale,
+		parameters.diffuse_color.z * (1 - fresnel.z) * diffuse_scale,
+	}
+	return {
+		(1 - alpha_max) * diffuse_term.x + alpha.x * specular_scale,
+		(1 - alpha_max) * diffuse_term.y + alpha.y * specular_scale,
+		(1 - alpha_max) * diffuse_term.z + alpha.z * specular_scale,
+	}
+}
+
+// Whether two directions have a half vector between them.
+@(private = "file")
+half_between :: proc(a, b: vmath.Vec3) -> (half_vector: vmath.Vec3, ok: bool) {
+	half_sum := a + b
+	half_length_squared := vmath.length_squared(half_sum)
+	if !(half_length_squared > 0) ||
+	   math.is_inf(half_length_squared) ||
+	   math.is_nan(half_length_squared) {
+		return {}, false
+	}
+	return vmath.normalize(half_sum), true
+}
+
+// Direct Cook-Torrance BRDF. `light` points from the surface toward the
+// source. Not multiplied by radiance or NoL; evaluate_direct does that.
+evaluate_brdf :: proc(
+	material: Material,
+	normal, view, light: vmath.Vec3,
+	tangent: vmath.Vec4 = {},
+	diffuse_weight: f32 = 1, // below 1 where light passes through instead
+	gloss: f32 = 1, // scales the highlights
+) -> vmath.Vec3 {
+	no_l := vmath.saturate(vmath.dot(normal, light))
+	no_v := vmath.saturate(vmath.dot(normal, view))
+	if no_l <= 0 || no_v <= 0 {
+		return {}
+	}
+
+	half_vector, has_half := half_between(view, light)
+	if !has_half {
+		return {}
+	}
+
+	no_h := vmath.saturate(vmath.dot(normal, half_vector))
+	vo_h := vmath.saturate(vmath.dot(view, half_vector))
+	parameters := make_metallic_roughness(
+		material.base_color,
+		material.metallic,
+		material.perceptual_roughness,
+		material.clearcoat_roughness,
+		specular_tint(material),
+		dielectric_f0(material),
+	)
+
+	parameters.diffuse_color *= diffuse_weight
+	result := base_lobe(
+		material,
+		parameters,
+		normal,
+		view,
+		light,
+		half_vector,
+		tangent,
+		no_v,
+		no_l,
+		gloss,
+	)
+
+	// Retroreflection is the same lobe seen from the view mirrored about the normal.
+	// The layers above it stay as they are.
+	retro := vmath.saturate(material.retroreflection)
+	if retro > 0 {
+		mirrored := normal * (2 * vmath.dot(normal, view)) - view
+		back: vmath.Vec3
+		if back_half, ok := half_between(mirrored, light); ok {
+			back = base_lobe(
+				material,
+				parameters,
+				normal,
+				mirrored,
+				light,
+				back_half,
+				tangent,
+				no_v,
+				no_l,
+				gloss,
+			)
+		}
+		result += (back - result) * retro
+	}
+
+	coat := vmath.saturate(material.clearcoat)
 	if max(
 		   material.sheen_color_factor.x,
 		   max(material.sheen_color_factor.y, material.sheen_color_factor.z),
@@ -762,11 +829,14 @@ resolve_textured_material :: proc(
 		specular_factor = vmath.saturate(factors.specular_factor),
 		specular_texcoord = factors.specular_texcoord,
 		specular_color_factor = {
-			vmath.saturate(factors.specular_color_factor.x),
-			vmath.saturate(factors.specular_color_factor.y),
-			vmath.saturate(factors.specular_color_factor.z),
+			max(factors.specular_color_factor.x, 0),
+			max(factors.specular_color_factor.y, 0),
+			max(factors.specular_color_factor.z, 0),
 		},
 		specular_color_texcoord = factors.specular_color_texcoord,
+		retroreflection = vmath.saturate(factors.retroreflection),
+		retroreflection_texcoord = factors.retroreflection_texcoord,
+		retroreflection_transform = resolve_uv_transform(factors.retroreflection_transform),
 		emissive = factors.emissive,
 		occlusion_strength = vmath.saturate(factors.occlusion_strength),
 		double_sided = factors.double_sided,

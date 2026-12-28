@@ -34,6 +34,9 @@ normalize3 :: #force_inline proc(v: Vec8x3) -> Vec8x3 {
 Lobe8 :: struct {
 	normal, view, diffuse, f0: Vec8x3,
 	no_v, alpha2:              F32x8,
+	has_retro:                 bool, // retroreflection
+	retro:                     F32x8, // its weight
+	mirrored:                  Vec8x3, // the view about the normal
 	has_brushed:               bool, // anisotropy
 	brushed:                   Brushed8,
 	has_film:                  bool, // iridescence
@@ -87,6 +90,79 @@ smith8 :: #force_inline proc(no_v, no_l, alpha2: F32x8) -> F32x8 {
 	return simd.select(simd.lanes_gt(denominator, zero), F32x8(0.5) / denominator, zero)
 }
 
+// What a view and a light direction make between them.
+@(private = "file")
+Half8 :: struct {
+	vector:         Vec8x3,
+	no_h, vo_h, x5: F32x8,
+	length_squared: F32x8, // of the sum, before it was normalized
+}
+
+@(private = "file")
+half8 :: #force_inline proc(normal, view, light: Vec8x3) -> (half: Half8) {
+	sum := Vec8x3{view.x + light.x, view.y + light.y, view.z + light.z}
+	half.length_squared = dot8(sum, sum)
+	half.vector = normalize3(sum)
+	half.no_h = sat8(dot8(normal, half.vector))
+	half.vo_h = sat8(dot8(view, half.vector))
+	one_minus_cosine := F32x8(1) - half.vo_h
+	x2 := one_minus_cosine * one_minus_cosine
+	x4 := x2 * x2
+	half.x5 = x4 * one_minus_cosine
+	return half
+}
+
+@(private = "file")
+has_half8 :: #force_inline proc(half: ^Half8) -> Mask8 {
+	return(
+		simd.lanes_gt(half.length_squared, F32x8(0)) &
+		simd.lanes_le(half.length_squared, F32x8(max(f32))) \
+	)
+}
+
+// pbr.base_lobe.
+@(private = "file")
+base_lobe8 :: #force_inline proc(
+	lobe: ^Lobe8,
+	half: ^Half8,
+	brushed: ^Brushed8,
+	light: Vec8x3,
+	no_l: F32x8,
+	gloss: f32,
+) -> (
+	brdf: Vec8x3,
+) {
+	zero, one := F32x8(0), F32x8(1)
+	specular_scale := ggx8(half.no_h, lobe.alpha2) * smith8(lobe.no_v, no_l, lobe.alpha2)
+	if lobe.has_brushed {
+		stretched := brushed_specular8(brushed, half.vector, light, half.no_h, lobe.no_v, no_l)
+		specular_scale = simd.select(brushed.on, stretched, specular_scale)
+	}
+
+	specular_scale *= F32x8(gloss)
+	diffuse_scale := F32x8(1 / f32(math.PI))
+	reflected: Vec8x3
+	strongest: F32x8
+	if lobe.has_film {
+		reflected = film_fresnel8(&lobe.film, lobe.f0, half.vo_h)
+		for c in 0 ..< 3 {
+			fresnel := lobe.f0[c] + (one - lobe.f0[c]) * half.x5
+			reflected[c] = fresnel + (reflected[c] - fresnel) * lobe.film.strength
+		}
+		strongest = max3(reflected)
+	}
+	for c in 0 ..< 3 {
+		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * half.x5
+		diffuse := lobe.diffuse[c] * (one - fresnel) * diffuse_scale
+		brdf[c] = diffuse + fresnel * specular_scale
+		if lobe.has_film {
+			filmed := (one - strongest) * diffuse + reflected[c] * specular_scale
+			brdf[c] = simd.select(simd.lanes_gt(lobe.film.strength, zero), filmed, brdf[c])
+		}
+	}
+	return brdf
+}
+
 // evaluate_direct for one directional light.
 @(private)
 direct8 :: proc(
@@ -99,30 +175,28 @@ direct8 :: proc(
 ) {
 	zero, one := F32x8(0), F32x8(1)
 	no_l := sat8(dot8(lobe.normal, light))
-	half_sum := Vec8x3{lobe.view.x + light.x, lobe.view.y + light.y, lobe.view.z + light.z}
-	half_length_squared := dot8(half_sum, half_sum)
-	half := normalize3(half_sum)
-	no_h := sat8(dot8(lobe.normal, half))
-	vo_h := sat8(dot8(lobe.view, half))
+	front := half8(lobe.normal, lobe.view, light)
+	no_h := front.no_h
+	base := base_lobe8(lobe, &front, &lobe.brushed, light, no_l, gloss)
+	if lobe.has_retro {
+		back := half8(lobe.normal, lobe.mirrored, light)
+		brushed: Brushed8 = ---
+		if lobe.has_brushed {
+			brushed = lobe.brushed
+			brushed.view_along = dot8(brushed.along, lobe.mirrored)
+			brushed.view_across = dot8(brushed.across, lobe.mirrored)
+		}
 
-	one_minus_cosine := one - vo_h
-	x2 := one_minus_cosine * one_minus_cosine
-	x4 := x2 * x2
-	x5 := x4 * one_minus_cosine
-	specular_scale := ggx8(no_h, lobe.alpha2) * smith8(lobe.no_v, no_l, lobe.alpha2)
-	if lobe.has_brushed {
-		brushed := brushed_specular8(&lobe.brushed, half, light, no_h, lobe.no_v, no_l)
-		specular_scale = simd.select(lobe.brushed.on, brushed, specular_scale)
+		returned := base_lobe8(lobe, &back, &brushed, light, no_l, gloss)
+		exists := has_half8(&back)
+		retroreflects := simd.lanes_gt(lobe.retro, zero)
+		for c in 0 ..< 3 {
+			seen := simd.select(exists, returned[c], zero)
+			base[c] = simd.select(retroreflects, base[c] + (seen - base[c]) * lobe.retro, base[c])
+		}
 	}
 
-	specular_scale *= F32x8(gloss)
-	diffuse_scale := F32x8(1 / f32(math.PI))
-	valid :=
-		simd.lanes_gt(no_l, zero) &
-		simd.lanes_gt(lobe.no_v, zero) &
-		simd.lanes_gt(half_length_squared, zero) &
-		simd.lanes_le(half_length_squared, F32x8(max(f32)))
-
+	valid := simd.lanes_gt(no_l, zero) & simd.lanes_gt(lobe.no_v, zero) & has_half8(&front)
 	lit := simd.lanes_gt(no_l, zero) & simd.lanes_gt(visibility, zero)
 	sheen_scaling, sheen_lobe: F32x8
 	if lobe.has_sheen {
@@ -153,7 +227,7 @@ direct8 :: proc(
 	coat_attenuation, coat_scale: F32x8
 	if lobe.has_coat {
 		coated = simd.lanes_ne(lobe.coat, zero)
-		coat_fresnel := F32x8(0.04) + (one - F32x8(0.04)) * x5
+		coat_fresnel := F32x8(0.04) + (one - F32x8(0.04)) * front.x5
 		coat_attenuation = one - coat_fresnel * lobe.coat
 		coat_scale =
 			lobe.coat *
@@ -163,26 +237,9 @@ direct8 :: proc(
 			F32x8(gloss)
 	}
 
-	reflected: Vec8x3
-	strongest: F32x8
-	if lobe.has_film {
-		reflected = film_fresnel8(&lobe.film, lobe.f0, vo_h)
-		for c in 0 ..< 3 {
-			fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
-			reflected[c] = fresnel + (reflected[c] - fresnel) * lobe.film.strength
-		}
-		strongest = max3(reflected)
-	}
-
 	scale := no_l * visibility
 	for c in 0 ..< 3 {
-		fresnel := lobe.f0[c] + (one - lobe.f0[c]) * x5
-		diffuse := lobe.diffuse[c] * (one - fresnel) * diffuse_scale
-		brdf := diffuse + fresnel * specular_scale
-		if lobe.has_film {
-			filmed := (one - strongest) * diffuse + reflected[c] * specular_scale
-			brdf = simd.select(simd.lanes_gt(lobe.film.strength, zero), filmed, brdf)
-		}
+		brdf := base[c]
 		if lobe.has_sheen {
 			brdf = simd.select(
 				lobe.sheened,

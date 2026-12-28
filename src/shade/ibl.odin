@@ -138,6 +138,63 @@ gather_ibl_environment :: proc(
 		if do_specular {
 			env_specular = environment.sample_quad4(&ibl.specular, spec_u1, spec_v1, spec_lods)
 			block(shader, &env_specular, irradiance, share)
+			// Mirrored about the normal and reflected again, the view looks back at
+			// itself.
+			retro := false
+			for surface, lane in surfaces {
+				retro ||= visible & (1 << uint(lane)) != 0 && surface.retroreflection > 0
+			}
+			if retro {
+				back_x, back_z := environment.into_map(
+					ibl.turn,
+					simd.from_array(vdx),
+					simd.from_array(vdz),
+				)
+
+				back_u, back_v := wide.octahedral_encode(back_x, simd.from_array(vdy), back_z)
+				back := environment.sample_quad4(
+					&ibl.specular,
+					simd.to_array(back_u),
+					simd.to_array(back_v),
+					spec_lods,
+				)
+				if shader.openness != nil {
+					position, normal, view: [3][4]f32
+					for sample, lane in samples {
+						for c in 0 ..< 3 {
+							position[c][lane] = sample.position[c]
+							normal[c][lane] = sample.normal[c]
+						}
+					}
+
+					view = {vdx, vdy, vdz}
+					wide_of :: proc(quad: [3][4]f32) -> Vec8x3 {
+						lanes := transmute([3]simd.f32x4)quad
+						return join3(lanes, lanes)
+					}
+
+					shares := simd.to_array(
+						open_share8(
+							shader.openness,
+							wide_of(position),
+							wide_of(normal),
+							wide_of(view),
+						),
+					)
+
+					back_share: [4]f32
+					for &value, lane in back_share {
+						value = shares[lane]
+					}
+					block(shader, &back, irradiance, back_share)
+				}
+				for &color, lane in env_specular {
+					weight := surfaces[lane].retroreflection
+					if weight > 0 {
+						color += (back[lane] - color) * weight
+					}
+				}
+			}
 		}
 
 		coat_factor := vmath.saturate(shader.material.clearcoat)

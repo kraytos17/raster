@@ -41,6 +41,7 @@ Shader :: struct {
 	clearcoat_roughness_texture:   ^textures.Texture, // nil = factor only (G channel)
 	specular_texture:              ^textures.Texture, // nil = factor only (B channel)
 	specular_color_texture:        ^textures.Texture, // nil = factor only (RGB)
+	retroreflection_texture:       ^textures.Texture, // nil = factor only (R channel)
 	sheen_color_texture:           ^textures.Texture, // nil = factor only (RGB)
 	sheen_roughness_texture:       ^textures.Texture, // nil = factor only (A channel)
 	anisotropy_texture:            ^textures.Texture, // nil = factor only (RG axis, B strength)

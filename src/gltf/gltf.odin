@@ -120,6 +120,7 @@ SUPPORTED_EXTENSIONS := [?]string {
 	"KHR_materials_clearcoat",
 	"KHR_texture_transform",
 	"KHR_materials_specular",
+	"KHR_materials_retroreflection",
 	"KHR_materials_unlit",
 	"KHR_materials_sheen",
 	"KHR_materials_anisotropy",
@@ -135,6 +136,9 @@ SUPPORTED_EXTENSIONS := [?]string {
 	"EXT_texture_webp",
 	"KHR_draco_mesh_compression",
 	"KHR_texture_basisu",
+	// Who made the file and under what licence: nothing to draw.
+	"KHR_xmp",
+	"KHR_xmp_json_ld",
 }
 
 @(private = "file")

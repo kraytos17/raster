@@ -26,6 +26,33 @@ test_octahedral_encode_axes_and_center :: proc(t: ^testing.T) {
 	testing.expect_value(t, unfolded.y, f32(0.5))
 }
 
+// A retroreflective surface lit from where it is seen from shines back there, and
+// gives up the usual mirror highlight.
+@(test)
+test_retroreflection_sends_light_back_where_it_came_from :: proc(t: ^testing.T) {
+	normal := vmath.Vec3{0, 0, 1}
+	view := vmath.Vec3{0.6, 0, 0.8}
+	mirror := vmath.Vec3{-0.6, 0, 0.8}
+	plain := material_default()
+	plain.perceptual_roughness = 0.3
+	retro := plain
+	retro.retroreflection = 1
+
+	back := evaluate_brdf(plain, normal, view, view)
+	testing.expect(t, evaluate_brdf(retro, normal, view, view).x > 2 * back.x)
+	glint := evaluate_brdf(plain, normal, view, mirror)
+	testing.expect(t, evaluate_brdf(retro, normal, view, mirror).x < 0.5 * glint.x)
+}
+
+// A specular colour above 1 is kept until the reflectance it gives reaches 1.
+@(test)
+test_specular_colour_raises_reflectance_up_to_one :: proc(t: ^testing.T) {
+	material := material_default()
+	material.specular_color_factor = {4, 100, 0.5}
+	tint := specular_tint(material)
+	testing.expect_value(t, tint, vmath.Vec3{4, 25, 0.5})
+}
+
 @(test)
 test_env_specular_lod_selects_by_roughness :: proc(t: ^testing.T) {
 	testing.expect_value(t, env_specular_lod(0, 7), f32(0))

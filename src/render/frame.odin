@@ -55,6 +55,9 @@ bind_submesh_textures :: proc(
 	if material.has_specular_color_texture {
 		textures.specular_color = &material.specular_color_texture
 	}
+	if material.has_retroreflection_texture {
+		textures.retroreflection = &material.retroreflection_texture
+	}
 	if material.has_sheen_color_texture {
 		textures.sheen_color = &material.sheen_color_texture
 	}
