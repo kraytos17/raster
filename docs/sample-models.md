@@ -1,30 +1,25 @@
 # Sample models and panoramas
 
-Third-party assets that exercise the loader and the renderer, and give the window
-something to show. They are downloaded, not committed: every file is listed with
-its SHA-256 and source in `scripts/assets-core.txt` and
-`scripts/assets-showcase.txt`.
+This page lists the third-party models, panoramas and materials that exercise the loader
+and the renderer, and what to look for in them. [Assets](assets.md) covers downloading,
+checking and adding files.
 
 ```sh
 just fetch-models      # 8 core models, about 85 MB; `just run` does this too
-just fetch-showcase    # the rest: 60 models, 11 panoramas and 12 materials, about 655 MB more
-just check-assets      # whether all of it is there, undamaged, and loads
+just fetch-showcase    # the rest: 60 models, 11 panoramas and textures for 12 materials, about 655 MB more
 ```
 
-A file that already matches its checksum is kept, so an interrupted run resumes.
 Nothing is redistributed by this repository. Keep the attribution below if you
 redistribute a file or publish renders that require it.
 
-In the window, `←` and `→` step through every `.glb` in `assets/models`, and
-every folder there holding a `.gltf` of the same name. `N` steps through the
-panoramas in `assets/panoramas`, and `Y` puts the materials of `assets/materials` on
-the model. Your own files can be added to any of these folders, and models and
-panoramas also dropped onto the window.
+In the window, `←` and `→` step through the models, `N` through the panoramas and `Y`
+through the materials; [the viewer](viewer.md) has the other controls.
 
-## Core models
+## Core model measurements
 
-Measured with `just gltf FILE` (diffuse shading, 640×480, framed on its bounds);
-the checksums are of that diffuse frame, not of the window's image.
+Measured with `just gltf FILE` (diffuse shading, 640×480, framed on its bounds).
+The checksums are of that diffuse frame, not of the window's image. The core download
+also holds FlightHelmet, which is not in this table.
 
 | Model | File | Size | SHA-256 (short) | Verts | Tris | Bench checksum | App `--gltf` | Notes |
 |---|---|---|---|---|---|---|---|---|
@@ -32,18 +27,19 @@ the checksums are of that diffuse frame, not of the window's image.
 | BoomBox | `BoomBox.glb` | 10,945,640 | `84c32a396684` | 3,575 | 6,036 | `d4ad5ffa493e6376` | ✓ presented | Textured boombox (single material, base texture). Large download, small triangle count. |
 | Duck | `Duck.glb` | 120,484 | `65bf938f54d6` | 2,399 | 4,212 | `7d9ce404c9bdbb71` | ✓ presented | Classic rubber duck; metallicFactor 0. Fastest load/render smoke test. |
 | Lantern | `Lantern.glb` | 9,872,848 | `2d7ea69e1f4b` | 4,145 | 5,394 | `3ca87b9806d993ec` | ✓ presented | Lantern with emissive glass, which glows. Good HDR range check. |
-| Avocado | `Avocado.glb` | 8,328,156 | `85ae91e60ed5` | 406 | 682 | `e10c089a09e7621b` | ✓ presented | Low-poly avocado; factors default (metallic/roughness 1.0 printed by bench). Framing regression case: whole fruit must sit inside the frame with margin (previously cropped). |
+| Avocado | `Avocado.glb` | 8,328,156 | `85ae91e60ed5` | 406 | 682 | `e10c089a09e7621b` | ✓ presented | Low-poly avocado; factors default (metallic/roughness 1.0 printed by bench). Framing regression case: the whole fruit must sit inside the frame with margin. |
 | BrainStem | `BrainStem.glb` | 3,194,848 | `ddda3a53b5c9` | 34,159 | 61,666 | `57d7fcb9dd239b5e` | ✓ presented (59 submeshes) | 59 primitives × 59 plain-factor materials, no textures. Skinned and animated; per-part colors distinct, parts shadow each other (one shadow map over all submeshes). |
-| VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | ✓ presented | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color (checksum differs from pre-COLOR_0 baseline `dbc246227936ca32`). |
+| VertexColorTest | `VertexColorTest.glb` | 26,220 | `58006bdcff80` | 72 | 36 | `5da62b2aefbf7366` | ✓ presented | COLOR_0 fixture (Khronos sample): second mesh carries per-vertex colors multiplied into diffuse/PBR base color. |
 
 ## Catalogue
 
 The window shows the models in this order, your own files before the test charts,
 and starts each from a view that suits it. Order, views and these tables come from
-`assets/models/catalogue.txt`; after editing it, run `just catalogue`. All but the
-core models are from the
-[Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), at a
-pinned commit.
+[`assets/models/catalogue.txt`](assets.md#the-model-catalogue). FlightHelmet and the
+models outside the core set come from the
+[Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) at a
+pinned commit; the other core models come from the older
+[glTF Sample Models](https://github.com/KhronosGroup/glTF-Sample-Models) repository.
 
 <!-- Made from assets/models/catalogue.txt by `just catalogue`. -->
 
@@ -189,15 +185,16 @@ the model, which stands in it; `-` and `=` set the exposure.
 | `shanghai_bund` | City lights at dusk |
 | `dikhololo_night` | Night in the bush, lights on the horizon |
 
-`assets/panoramas.txt` sets their order, exposure, and how high above the floor each
-counts as taken from. `kloofendal_48d_partly_cloudy_puresky` shows only a sky, so the
-model stands on a plain ground lit by it.
+[`assets/panoramas.txt`](assets.md#the-panorama-list) sets their order and how each is
+shown. `kloofendal_48d_partly_cloudy_puresky` shows only a sky, so the model stands on a
+plain ground lit by it.
 
 ## Materials
 
-`Y` in the window steps through these, on any model. The descriptions are in
-`assets/materials`. The 1K textures are from [Poly Haven](https://polyhaven.com), all
-CC0, and are downloaded to `assets/textures/library`.
+`Y` in the window steps through these, on any model. They are described by
+[`.rmat` files](assets.md#rmat-materials) in `assets/materials`. The 1K textures are from
+[Poly Haven](https://polyhaven.com), all CC0, and are downloaded to
+`assets/textures/library`.
 
 | Material | Textures |
 |---|---|
@@ -218,115 +215,19 @@ CC0, and are downloaded to `assets/textures/library`.
 | `tiles` | `floor_tiles_06` |
 | `wood` | `wood_floor` |
 
-## Loader support
+## Checking the renderer by eye
 
-The formats and extensions that load are listed under
-[glTF support](../README.md#gltf-support). A file that *requires* anything else
-fails with `UnsupportedGltf` before anything is drawn.
+Open one model with `just run-gltf assets/models/NAME.glb`. Drag to orbit, wheel to zoom.
 
-## Run them
+| Model | What a correct picture shows |
+|---|---|
+| DamagedHelmet | Dark shell with a bright specular streak on the visor and highlights on the chin guard; scratch and normal detail when zoomed in |
+| BoomBox | Black and silver body, cyan PLAY button, speaker grille and handle; zoomed in, the grille resolves instead of smearing into blocks |
+| Duck | Yellow body, orange beak, black eye dot; the quickest sanity check |
+| Lantern | Wooden post, metal frame and glowing glass |
+| Avocado | The whole fruit inside the frame with margin, a green gradient on the skin and a brown pit; a pit filling the screen means the framing is wrong |
+| BrainStem | Animated robot with distinct teal, gold and grey parts |
+| VertexColorTest | Red, green and blue check marks in two rows above a "Sample pass" label |
 
-```sh
-just build && just bench
-
-# Window: every model in assets/models (H lists the controls)
-just run
-
-# The window, starting on one model
-just run-gltf assets/models/DamagedHelmet.glb
-./bin/raster --gltf assets/models/BoomBox.glb
-
-# Terminal presenter (interactive; WASD/arrows, E/Q, ESC/Ctrl-C quits)
-just run-terminal-gltf assets/models/Duck.glb
-
-# Terminal still frame to a file (deterministic; byte-compare across runs)
-./bin/raster --terminal --gltf assets/models/DamagedHelmet.glb --frames 1 > /tmp/helmet.ansi
-
-# Bench diagnostic (stats + diffuse checksum, fast)
-just gltf assets/models/Lantern.glb
-```
-
-Captured terminal frames can be decoded back to PNG for inspection
-(80×24 fallback grid when stdout is piped; quadrant, half-block and
-braille glyphs, cursor moves, and clears are understood):
-
-```sh
-just tools ansi-to-png /tmp/helmet.ansi /tmp/helmet.png 4
-```
-
-## Manual testing checklist (interactive)
-
-Prereqs: `just build && just bench` (or any `just run*` recipe, which
-builds made-to-order). Controls — window: drag to orbit, wheel to
-zoom, `C` for the free camera, `H` for the rest. Terminal: WASD/arrows + E/Q,
-**mouse wheel dollies forward/back**, ESC or Ctrl-C quits and must restore the cursor and shell echo (type something afterwards; the
-presenter uses the alternate screen, so your shell content reappears
-underneath on exit — if the shell is left raw/hidden-cursor after a
-hard kill, run `reset`).
-
-Per model — window first, then terminal spot-check:
-
-- **DamagedHelmet** (`just run-gltf assets/models/DamagedHelmet.glb`):
-  dark shell with a bright specular streak on the visor, chin-guard
-  highlights, scratch/normal detail visible when zoomed (wheel in). Terminal: centred
-  silhouette, highlights not crushed to pure black.
-- **BoomBox** (`just run-gltf assets/models/BoomBox.glb`): black and
-  silver body, cyan PLAY button, speaker grille, handle on top. Zoom
-  in — grille texture should resolve instead of smearing into
-  blocks.
-- **Duck** (`just run-terminal-gltf assets/models/Duck.glb`): yellow
-  body, orange beak, black eye dot. Fastest sanity check; use it first
-  after any presenter change.
-- **Lantern** (`just run-gltf assets/models/Lantern.glb`): wooden post,
-  metal frame, and lantern glass that glows (emissive).
-- **Avocado** (`just run-gltf assets/models/Avocado.glb`): whole fruit
-  inside the frame with margin (framing regression case), green skin
-  gradient, brown pit. If the pit fills the screen, the framing fix
-  has regressed.
-- **BrainStem** (`./bin/raster --gltf assets/models/BrainStem.glb`):
-  animated humanoid robot with distinct per-part colors (teal/gold/grey).
-  It has one animation clip.
-- **VertexColorTest** (`just run-gltf assets/models/VertexColorTest.glb`):
-  red, green and blue check marks in two rows above a "Sample pass"
-  label.
-
-Glyph modes: `--glyphs quad` (default), `--glyphs braille` or
-`--glyphs half`
-(`./bin/raster --terminal --glyphs half`, `just run-terminal --glyphs half`).
-Press **`g`** while running to cycle quad → braille → half — useful for
-A/B-ing terminals whose font rendering of block glyphs leaves thin
-seams or slivers (half mode only uses space and ▀, which every terminal
-aligns exactly).
-
-Terminal notes for the `unicode` protocol (kitty, iTerm2 and Sixel send images
-instead): output uses 2×2 quadrant-block glyphs
-(▘▝▀▖▌▞▛ plus space) with the best two-color split per cell, i.e. twice
-the horizontal detail of plain half-blocks; the render resolution tracks
-the terminal size and its measured cell aspect (from the window's pixel
-size), so the image fills the window without stretching and re-frames
-itself on resize until you move the camera. Scrolling in the alternate
-screen must never quit: wheel input arrives as SGR mouse events or
-arrow keys (`ESC [ A` / `ESC O A`) and all are handled; only a lone
-ESC, Ctrl-C quits. Automated regression: `just terminal-check` (pty
-wheel/arrow storm, split sequences, resize, idle or running animation,
-ESC quit) or `just terminal-check assets/models/DamagedHelmet.glb`.
-
-Terminal resize exercise (any model, interactive terminal):
-
-1. Launch `just run-terminal-gltf assets/models/DamagedHelmet.glb`.
-2. Drag the window narrower, then wider, then shorter: the image must
-   refit preserving aspect (letterbox bars, no stretching), recenter,
-   and leave no stale glyphs from the previous size.
-3. Shrink to a tiny size (e.g. 24×8): still a coarse-but-coherent
-   image; grow back — full redraw, movement still responsive.
-4. Stop moving for a few seconds: output should go quiet (idle frames
-   are skipped, not re-emitted), then resume instantly on the next key.
-
-Headless equivalents (no interactive terminal needed):
-
-```sh
-./bin/raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/a.out 2>/tmp/a.err
-./bin/raster --terminal --gltf assets/models/Duck.glb --frames 1 > /tmp/b.out 2>/dev/null
-cmp /tmp/a.out /tmp/b.out && echo deterministic
-SDL_VIDEO_DRIVER=dummy ./bin/raster --gltf assets/models/DamagedHelmet.glb --frames 2
-```
+The models load only if their [glTF features](gltf.md) are supported. Checks in a
+terminal, including the resize exercise, are in [terminal mode](terminal.md).
