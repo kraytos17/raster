@@ -1,5 +1,6 @@
 package shade
 
+import "src:logs"
 import meshes "src:mesh"
 import "src:raster"
 import "src:vmath"
@@ -189,6 +190,17 @@ clip_source_triangle :: proc(
 	shared_reject := false
 	err := raster.clip_triangle_into(a, b, c, guard_band, fan, &shared_reject)
 	if err != .None {
+		logs.error(
+			.Render,
+			"triangle %d of %d cannot be clipped: %v, corners %v %v %v (x y z w), guard band %v",
+			triangle_index,
+			len(mesh.indices) / 3,
+			err,
+			a.pos,
+			b.pos,
+			c.pos,
+			guard_band,
+		)
 		return false
 	}
 	if stats != nil {

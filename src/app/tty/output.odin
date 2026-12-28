@@ -5,6 +5,7 @@ import "core:math"
 import "core:strings"
 import executors "src:executor"
 import "src:framebuffer"
+import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
 import "src:term/iterm2"
@@ -148,6 +149,12 @@ encode_frame :: proc(
 
 				out.image_sent |= encoded_image
 				out.use_shm = encoded_image
+				if !encoded_image {
+					logs.warn(
+						.Terminal,
+						"shared memory stopped working, images are sent as PNG from here on, slower",
+					)
+				}
 			}
 			if encoded_image {
 				break
@@ -196,6 +203,13 @@ encode_frame :: proc(
 		case .Unicode:
 		}
 		if !encoded_image {
+			logs.warn(
+				.Terminal,
+				"a %dx%d image cannot be encoded for %v, drawn as characters",
+				frame.width,
+				frame.height,
+				out.protocol,
+			)
 			cells.encode(
 				&out.pres,
 				frame,

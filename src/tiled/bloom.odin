@@ -7,6 +7,7 @@ package tiled
 import "core:simd"
 import "src:executor"
 import "src:framebuffer"
+import "src:logs"
 
 // R, G, B and an unused lane.
 @(private = "file")
@@ -80,12 +81,14 @@ bloom :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 
 	size := [2]int{fb.width, fb.height}
 	if size.x > 2 * MAX_LINE {
+		logs.info(.Render, "bloom is left out: %d pixels wide, at most %d", size.x, 2 * MAX_LINE)
 		return
 	}
 	for i in 0 ..< LEVELS {
 		size = {(size.x + 1) / 2, (size.y + 1) / 2}
 		ctx.sizes[i] = size
 		if resize(&ctx.buffers.levels[i], size.x * size.y) != nil {
+			logs.warn(.Render, "bloom is left out: no memory at %dx%d", fb.width, fb.height)
 			return
 		}
 	}

@@ -6,6 +6,7 @@ import "core:sync"
 import "src:camera"
 import executors "src:executor"
 import "src:framebuffer"
+import "src:logs"
 import meshes "src:mesh"
 import pbrs "src:pbr"
 import "src:raster"
@@ -334,14 +335,15 @@ prepare_draws :: proc(
 	clear(&state.draw_shaders)
 	clear(&state.draw_meshes)
 	state.has_blend = false
-	for &draw in draws {
+	for &draw, i in draws {
 		state.has_blend |= draw.material.alpha_mode == .Blend
-		if !meshes.valid_chunks(draw.chunks, len(draw.mesh.indices) / 3) {
+		if !usable_chunks(i, draw.chunks, len(draw.mesh.indices) / 3) {
 			return false
 		}
 
 		draw_state, ok := pbr_draw_state(fb, &draw.textures, draw.material, cam, shading, false)
 		if !ok {
+			logs.error(.Render, "in draw %d of %d", i, len(draws))
 			return false
 		}
 		if shadows_enabled {
@@ -416,6 +418,21 @@ prepare_draws :: proc(
 	return true
 }
 
+@(private = "file")
+usable_chunks :: proc(draw: int, chunks: []meshes.Chunk, triangles: int) -> bool {
+	if !meshes.valid_chunks(chunks, triangles) {
+		logs.error(
+			.Render,
+			"draw %d: its %d chunks do not cover its %d triangles",
+			draw,
+			len(chunks),
+			triangles,
+		)
+		return false
+	}
+	return true
+}
+
 // One-mesh scene render that also renders the mesh's shadow map unless the
 // caller already did.
 draw_mesh :: proc(
@@ -433,7 +450,7 @@ draw_mesh :: proc(
 	shadows_pre_rendered := false,
 ) -> bool {
 	if shadows_enabled && !shadows_pre_rendered {
-		if !meshes.valid_chunks(chunks, len(mesh.indices) / 3) {
+		if !usable_chunks(0, chunks, len(mesh.indices) / 3) {
 			return false
 		}
 
@@ -470,7 +487,9 @@ renderer_init :: proc(
 	concurrency: int,
 	allocator := context.allocator,
 ) -> bool {
-	workers := executors.resolve_workers(executors.hardware_concurrency(), concurrency)
+	hardware := executors.hardware_concurrency()
+	workers := executors.resolve_workers(hardware, concurrency)
+	logs.info(.Render, "drawing on %d threads (%d CPUs visible)", workers, hardware)
 	renderer.antialiased = make([dynamic]u32, allocator)
 	renderer.lumas = make([dynamic]u8, allocator)
 	return state_init(&renderer.state, workers, allocator)

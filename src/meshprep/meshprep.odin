@@ -2,6 +2,7 @@ package meshprep
 
 import "base:intrinsics"
 import "core:math"
+import "src:logs"
 import meshes "src:mesh"
 import "src:raster"
 import "src:shade"
@@ -83,6 +84,14 @@ prepare_depth_range :: proc(
 			}
 			if code_a | code_b | code_c == 0 {
 				if p[0].w <= 0 || p[1].w <= 0 || p[2].w <= 0 {
+					logs.error(
+						.Shadow,
+						"shadow triangle %d has a corner behind the light: w %v %v %v",
+						triangle_index,
+						p[0].w,
+						p[1].w,
+						p[2].w,
+					)
 					return false
 				}
 
@@ -93,7 +102,18 @@ prepare_depth_range :: proc(
 
 		// Partially clipped or non-finite: the clipper decides.
 		fan: raster.Clip_Fan = ---
-		if raster.clip_triangle_into({pos = p[0]}, {pos = p[1]}, {pos = p[2]}, 1, &fan) != .None {
+		err := raster.clip_triangle_into({pos = p[0]}, {pos = p[1]}, {pos = p[2]}, 1, &fan)
+		if err != .None {
+			logs.error(
+				.Shadow,
+				"shadow triangle %d of %d cannot be clipped: %v, corners %v %v %v (x y z w)",
+				triangle_index,
+				len(mesh.indices) / 3,
+				err,
+				p[0],
+				p[1],
+				p[2],
+			)
 			return false
 		}
 		for i in 0 ..< fan.count {
@@ -257,6 +277,16 @@ prepare_thin_primitive :: proc(
 			&fan,
 		)
 		if err != .None {
+			logs.error(
+				.Render,
+				"line or point %d of %d cannot be clipped: %v, ends %v %v (x y z w), guard band %v",
+				index,
+				len(mesh.indices) / 3,
+				err,
+				a.pos,
+				b.pos,
+				guard_band,
+			)
 			return false
 		}
 		for i in 0 ..< fan.count {

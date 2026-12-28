@@ -6,6 +6,7 @@ import "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
+import "src:logs"
 import "src:pbr"
 import "src:shade"
 import "src:shadow"
@@ -77,6 +78,24 @@ scene_light_view_projection :: proc(sun_toward: vmath.Vec3 = {}) -> vmath.Mat4 {
 	return vmath.mul(light_projection, light_view)
 }
 
+// Whether `tex` can be sampled as a texture of `space`; none always can.
+@(private = "file")
+usable :: proc(tex: ^texture.Texture, space: texture.Color_Space, name: string) -> bool {
+	if tex == nil || len(tex.levels) > 0 && tex.color_space == space {
+		return true
+	}
+
+	logs.error(
+		.Render,
+		"%s texture cannot be drawn with: %d levels, stored as %v, needs %v",
+		name,
+		len(tex.levels),
+		tex.color_space,
+		space,
+	)
+	return false
+}
+
 pbr_draw_state :: proc(
 	fb: ^framebuffer.Framebuffer,
 	textures: ^Pbr_Scene_Textures,
@@ -89,92 +108,37 @@ pbr_draw_state :: proc(
 	ok: bool,
 ) {
 	if shading == .Pbr {
-		if len(textures.base.levels) == 0 || textures.base.color_space != .Srgb {
+		if !usable(textures.base, .Srgb, "base color") ||
+		   !usable(textures.metallic_roughness, .Encoded_Bytes, "metallic-roughness") ||
+		   !usable(textures.normal_map, .Encoded_Bytes, "normal map") ||
+		   !usable(textures.emissive, .Srgb, "emissive") ||
+		   !usable(textures.occlusion, .Encoded_Bytes, "occlusion") ||
+		   !usable(textures.clearcoat, .Encoded_Bytes, "clearcoat") ||
+		   !usable(textures.clearcoat_roughness, .Encoded_Bytes, "clearcoat roughness") ||
+		   !usable(textures.specular, .Encoded_Bytes, "specular") ||
+		   !usable(textures.specular_color, .Encoded_Bytes, "specular color") ||
+		   !usable(textures.sheen_color, .Encoded_Bytes, "sheen color") ||
+		   !usable(textures.sheen_roughness, .Encoded_Bytes, "sheen roughness") ||
+		   !usable(textures.anisotropy, .Encoded_Bytes, "anisotropy") ||
+		   !usable(textures.iridescence, .Encoded_Bytes, "iridescence") ||
+		   !usable(textures.iridescence_thickness, .Encoded_Bytes, "iridescence thickness") ||
+		   !usable(textures.thickness, .Encoded_Bytes, "thickness") ||
+		   !usable(textures.transmission, .Encoded_Bytes, "background") ||
+		   !usable(textures.transmission_factor, .Encoded_Bytes, "transmission") {
 			return {}, false
 		}
-		if textures.metallic_roughness != nil &&
-		   (len(textures.metallic_roughness.levels) == 0 ||
-				   textures.metallic_roughness.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.normal_map != nil &&
-		   (len(textures.normal_map.levels) == 0 ||
-				   textures.normal_map.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.emissive != nil &&
-		   (len(textures.emissive.levels) == 0 || textures.emissive.color_space != .Srgb) {
-			return {}, false
-		}
-		if textures.occlusion != nil &&
-		   (len(textures.occlusion.levels) == 0 ||
-				   textures.occlusion.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.clearcoat != nil &&
-		   (len(textures.clearcoat.levels) == 0 ||
-				   textures.clearcoat.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.clearcoat_roughness != nil &&
-		   (len(textures.clearcoat_roughness.levels) == 0 ||
-				   textures.clearcoat_roughness.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.specular != nil &&
-		   (len(textures.specular.levels) == 0 ||
-				   textures.specular.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.specular_color != nil &&
-		   (len(textures.specular_color.levels) == 0 ||
-				   textures.specular_color.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.sheen_color != nil &&
-		   (len(textures.sheen_color.levels) == 0 ||
-				   textures.sheen_color.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.sheen_roughness != nil &&
-		   (len(textures.sheen_roughness.levels) == 0 ||
-				   textures.sheen_roughness.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.anisotropy != nil &&
-		   (len(textures.anisotropy.levels) == 0 ||
-				   textures.anisotropy.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.iridescence != nil &&
-		   (len(textures.iridescence.levels) == 0 ||
-				   textures.iridescence.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.iridescence_thickness != nil &&
-		   (len(textures.iridescence_thickness.levels) == 0 ||
-				   textures.iridescence_thickness.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.thickness != nil &&
-		   (len(textures.thickness.levels) == 0 ||
-				   textures.thickness.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.transmission != nil &&
-		   (len(textures.transmission.levels) == 0 ||
-				   textures.transmission.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.transmission_factor != nil &&
-		   (len(textures.transmission_factor.levels) == 0 ||
-				   textures.transmission_factor.color_space != .Encoded_Bytes) {
-			return {}, false
-		}
-		if textures.environment != nil &&
-		   (len(textures.environment.irradiance.levels) == 0 ||
-				   len(textures.environment.specular.levels) == 0) {
-			return {}, false
+		if environment := textures.environment; environment != nil {
+			irradiance := len(environment.irradiance.levels)
+			reflections := len(environment.specular.levels)
+			if irradiance == 0 || reflections == 0 {
+				logs.error(
+					.Render,
+					"environment has %d levels of irradiance and %d of reflections, both need at least 1",
+					irradiance,
+					reflections,
+				)
+				return {}, false
+			}
 		}
 	}
 	if clear_framebuffer {

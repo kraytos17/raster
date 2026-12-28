@@ -85,6 +85,7 @@ tile_workers_env :: proc() -> int {
 
 	value, ok := strconv.parse_int(text)
 	if !ok || value < 0 {
+		logs.warn(.App, "RASTER_WORKERS=%q is not a number of 0 or more, ignored", text)
 		return 0
 	}
 	return value

@@ -8,6 +8,7 @@ import cterm "core:terminal"
 import "core:time"
 import scenes "src:app/scene"
 import cameras "src:camera"
+import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
 import inputs "src:term/input"
@@ -33,6 +34,7 @@ write_all_stdout :: proc(input: []byte) {
 	for len(bytes) > 0 {
 		n, write_err := os.write(os.stdout, bytes)
 		if write_err != nil || n == 0 {
+			logs.error(.Terminal, "the terminal takes no more output: %v", write_err)
 			break
 		}
 		bytes = bytes[n:]
@@ -57,7 +59,9 @@ env_lookup_adapter :: proc(name: string) -> (string, bool) {
 // Response bytes are consumed here and never reach the input parser.
 kitty_query_supported :: proc() -> bool {
 	write_all_string("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c")
-	return kitty_reply_ok("i=31")
+	supported := kitty_reply_ok("i=31")
+	logs.debug(.Terminal, "kitty graphics: %v", supported)
+	return supported
 }
 
 // Asks the terminal to load a one-pixel shared-memory image; only a terminal
@@ -77,7 +81,9 @@ kitty_shm_supported :: proc() -> bool {
 
 	strings.write_string(&query, "\x1b[c")
 	write_all_string(strings.to_string(query))
-	return kitty_reply_ok("i=32")
+	supported := kitty_reply_ok("i=32")
+	logs.debug(.Terminal, "images through shared memory: %v", supported)
+	return supported
 }
 
 // Reads the reply to a graphics query followed by a device-attributes request.
@@ -132,6 +138,9 @@ raw_enter :: proc() -> Raw_Mode {
 			if posix.tcsetattr(mode.fd, .TCSANOW, &raw) == .OK {
 				mode.active = true
 			}
+		}
+		if !mode.active {
+			logs.warn(.Terminal, "keys cannot be read one by one: %v", posix.errno())
 		}
 	}
 	return mode

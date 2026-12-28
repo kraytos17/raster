@@ -2,6 +2,7 @@ package tiled
 
 import "core:sync"
 import "src:executor"
+import "src:logs"
 import "src:mesh"
 import "src:meshprep"
 import "src:raster"
@@ -70,6 +71,13 @@ append_work_ranges :: proc(
 	return total
 }
 
+// Where a triangle was that could not be prepared: its number alone does not say in
+// which draw.
+@(private = "file")
+log_failed_range :: proc(area: logs.Area, draw: u32, first, count: int) {
+	logs.error(area, "in draw %d, triangles %d to %d", draw, first, first + count)
+}
+
 @(private)
 Pending_Prepare_Ctx :: struct {
 	state:         ^State, // its ranges, and lists for each share
@@ -110,6 +118,7 @@ pending_prepare_worker :: proc(c: ^Pending_Prepare_Ctx, share: int) {
 				&state.thread_diagnostics[share],
 				range.double_sided,
 			) {
+				log_failed_range(.Render, range.draw, first, high - low)
 				sync.atomic_store(c.failed, 1)
 				return
 			}
@@ -174,6 +183,7 @@ tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, share: int) {
 				&c.out[share],
 				range.double_sided,
 			) {
+				log_failed_range(.Shadow, range.draw, first, high - low)
 				sync.atomic_store(c.failed, 1)
 				return
 			}
@@ -225,6 +235,7 @@ tiled_prepare_worker_impl :: proc(
 				false,
 				range.double_sided,
 			) {
+				log_failed_range(.Render, range.draw, first, high - low)
 				sync.atomic_store(c.failed, 1)
 				return
 			}

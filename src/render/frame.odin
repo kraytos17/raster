@@ -7,11 +7,14 @@ import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
 import "src:lod"
+import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:pbr"
+import "src:shade"
 import "src:texture"
 import "src:tiled"
+import "src:vmath"
 
 bind_submesh_textures :: proc(
 	material: ^materials.Loaded,
@@ -217,18 +220,81 @@ gltf_shadows :: proc(
 	soft: bool,
 	variant_index := -1,
 ) -> bool {
+	start := time.tick_now()
 	sun, _ := tiled.authored_sun(lights)
 	sun_toward := -sun.direction
+	ok: bool
 	if soft {
 		casters := tiled.submesh_casters(submeshes, variant_index)
-		return tiled.soft_shadow_map(&renderer.state, sun_toward, casters, sun.size)
+		ok = tiled.soft_shadow_map(&renderer.state, sun_toward, casters, sun.size)
+	} else {
+		ok = tiled.shadow_map_submeshes(
+			&renderer.state,
+			tiled.scene_light_view_projection(sun_toward),
+			submeshes,
+			variant_index,
+		)
 	}
-	return tiled.shadow_map_submeshes(
-		&renderer.state,
-		tiled.scene_light_view_projection(sun_toward),
-		submeshes,
-		variant_index,
+	if ok {
+		log_shadows(submeshes[:], soft, sun_toward, start)
+	}
+	return ok
+}
+
+// At Trace if anything is animated, as it is then drawn for every frame.
+@(private = "file")
+log_shadows :: proc(submeshes: []gltf.Submesh, soft: bool, sun: vmath.Vec3, start: time.Tick) {
+	level := logs.Level.Debug
+	search: for sub in submeshes {
+		for part in sub.parts {
+			if part.rig.has_anim {
+				level = .Trace
+				break search
+			}
+		}
+	}
+
+	FORMAT :: "shadow map drawn for %d meshes, %s, sun toward %.2f %.2f %.2f, %.1f ms"
+	kind := "soft" if soft else "hard"
+	ms := time.duration_milliseconds(time.tick_since(start))
+	if level == .Trace {
+		logs.trace(.Shadow, FORMAT, len(submeshes), kind, sun.x, sun.y, sun.z, ms)
+	} else {
+		logs.debug(.Shadow, FORMAT, len(submeshes), kind, sun.x, sun.y, sun.z, ms)
+	}
+}
+
+// Draws one pass of a frame. Its triangles are only counted if that is logged.
+@(private = "file")
+draw_pass :: proc(
+	name: string,
+	fb: ^framebuffer.Framebuffer,
+	draws: []tiled.Draw,
+	cam: camera.Camera,
+	state: ^tiled.State,
+	shadows, clear_frame: bool,
+) -> bool {
+	if !logs.wanted(.Trace, .Render) {
+		return tiled.draw(fb, draws, cam, state, shadows, .Pbr, clear_frame)
+	}
+
+	start := time.tick_now()
+	stats: shade.Stats
+	ok := tiled.draw(fb, draws, cam, state, shadows, .Pbr, clear_frame, &stats)
+	source, outside := int(stats.source_triangles), int(stats.frustum_rejected_triangles)
+	drawn := int(stats.prepared_triangles)
+	logs.trace(
+		.Render,
+		"%s pass: %d draws, %d triangles, %d outside the view, %d hidden or facing away, %d drawn in %.2f ms",
+		name,
+		len(draws),
+		source,
+		outside,
+		max(source - outside - drawn, 0),
+		drawn,
+		time.duration_milliseconds(time.tick_since(start)),
 	)
+	return ok
 }
 
 // Animates, shadows (only when animated; the static map is rendered at load)
@@ -326,7 +392,7 @@ gltf_frame :: proc(
 	if frame.scenery != nil {
 		tiled.clear_depth(fb, frame.renderer)
 	}
-	if !tiled.draw(fb, draws[:], cam, state, true, .Pbr, clear_frame) {
+	if !draw_pass("opaque", fb, draws[:], cam, state, true, clear_frame) {
 		return anim_count, false
 	}
 	if timings != nil {
@@ -347,6 +413,14 @@ gltf_frame :: proc(
 	}
 	if has_transmissive {
 		source, source_ok := tiled.capture_frame(frame.renderer, fb)
+		if !source_ok {
+			logs.warn(
+				.Render,
+				"glass shows no background: no memory for a copy of %dx%d",
+				fb.width,
+				fb.height,
+			)
+		}
 		clear(&draws)
 		for i in 0 ..< len(frame.submeshes^) {
 			active_material, active_ok := surface_material(frame, i)
@@ -361,11 +435,11 @@ gltf_frame :: proc(
 			append(&draws, draw)
 		}
 		// Without shadows.
-		if !tiled.draw(fb, draws[:], cam, state, false, .Pbr, false) {
+		if !draw_pass("glass", fb, draws[:], cam, state, false, false) {
 			return anim_count, false
 		}
 	}
-	if len(blended) > 0 && !tiled.draw(fb, blended[:], cam, state, true, .Pbr, false) {
+	if len(blended) > 0 && !draw_pass("blended", fb, blended[:], cam, state, true, false) {
 		return anim_count, false
 	}
 	if timings != nil {

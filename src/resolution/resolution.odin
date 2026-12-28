@@ -3,6 +3,7 @@ package resolution
 import "core:math"
 import "core:slice"
 import "core:time"
+import "src:logs"
 
 // Per-axis scale of each level.
 @(rodata)
@@ -86,9 +87,29 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 	s.sample_count = 0
 	here := Measurement{level_area(s.level), median}
 	level := finest_fitting(s, here, cost_per_area(here, s.other))
-	if level != s.level {
-		s.level, s.other = level, here
+	if level == s.level {
+		logs.trace(
+			.Scaler,
+			"render size stays at %.0f%%: median frame %.1f ms of %d, budget %.1f ms",
+			100 * SCALES[level],
+			median,
+			len(samples),
+			s.budget_ms,
+		)
+		return
 	}
+
+	logs.debug(
+		.Scaler,
+		"render size %.0f%% -> %.0f%% of each side: median frame %.1f ms of %d, budget %.1f ms, coarsest allowed %.0f%%",
+		100 * SCALES[s.level],
+		100 * SCALES[level],
+		median,
+		len(samples),
+		s.budget_ms,
+		100 * SCALES[s.coarsest],
+	)
+	s.level, s.other = level, here
 }
 
 // The finest level within the budget, or beyond the coarsest allowed one the finest

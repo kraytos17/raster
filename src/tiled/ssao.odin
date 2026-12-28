@@ -9,6 +9,7 @@ import "core:math"
 import "src:camera"
 import "src:executor"
 import "src:framebuffer"
+import "src:logs"
 import "src:vmath"
 
 @(private = "file")
@@ -77,6 +78,12 @@ ambient_occlusion :: proc(
 	if resize(&buffers.depth, width * height) != nil ||
 	   resize(&buffers.raw, width * height) != nil ||
 	   resize(&buffers.soft, width * height) != nil {
+		logs.warn(
+			.Render,
+			"ambient occlusion is left out: no memory at %dx%d",
+			fb.width,
+			fb.height,
+		)
 		return
 	}
 

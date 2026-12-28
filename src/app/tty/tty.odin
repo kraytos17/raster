@@ -82,6 +82,17 @@ run :: proc(
 		scaler.coarsest = resolution.SHARP_LEVEL
 	}
 
+	logs.info(
+		.Terminal,
+		"protocol %v (forced %v), shared memory %v, synchronized output %v, tmux %v, raw input %v",
+		protocol,
+		proto_forced,
+		output.use_shm,
+		sync_output,
+		wrap_tmux,
+		raw_mode.active,
+	)
+
 	drawn_size: [2]int
 	lowest: [2]int
 	samples_fb: framebuffer.Framebuffer
@@ -106,6 +117,7 @@ run :: proc(
 			break
 		}
 
+		logs.set_frame(presented + 1)
 		frame_start := time.now()
 		poll_dt := f32(min(time.duration_seconds(time.tick_lap_time(&polled_at)), 0.1))
 		if poll_input(&input_state, scene, &output.pres, &parser, &keys, poll_dt) {
@@ -130,6 +142,14 @@ run :: proc(
 				)
 			}
 
+			logs.debug(
+				.Terminal,
+				"terminal is %dx%d cells, drawing %dx%d pixels",
+				grid.cols,
+				grid.rows,
+				fb.width,
+				fb.height,
+			)
 			input_state.dirty = true
 			scaler.sample_count = 0
 			if grid_changed {
@@ -216,6 +236,14 @@ run :: proc(
 			write_all_string(strings.to_string(output.builder))
 		}
 
+		logs.trace(
+			.Terminal,
+			"%dx%d drawn and encoded in %.2f ms, %d KB",
+			width,
+			height,
+			time.duration_milliseconds(time.tick_since(now)),
+			strings.builder_len(output.builder) / 1024,
+		)
 		presented += 1
 		input_state.dirty = false
 		elapsed := time.since(frame_start)
@@ -243,10 +271,21 @@ Summary :: struct {
 @(private = "file")
 report_run :: proc(failure: scenes.Failure, summary: Summary, supersample: bool) {
 	scenes.report(failure)
+	fps := f64(summary.presented) / max(summary.seconds, 1e-9)
+	logs.info(
+		.Terminal,
+		"%d frames in %.1f s (%.1f fps), %d supersampled, smallest %dx%d",
+		summary.presented,
+		summary.seconds,
+		fps,
+		summary.supersampled,
+		summary.lowest.x,
+		summary.lowest.y,
+	)
 	fmt.eprintfln(
 		"raster-odin: presented %d frames (%.1f fps), lowest render size %dx%d",
 		summary.presented,
-		f64(summary.presented) / max(summary.seconds, 1e-9),
+		fps,
 		summary.lowest.x,
 		summary.lowest.y,
 	)
