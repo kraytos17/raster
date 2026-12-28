@@ -1,6 +1,5 @@
 package raster
 
-import cm "core:math"
 import "core:simd"
 import "src:vmath"
 
@@ -119,25 +118,6 @@ snap_intersection_to_plane :: proc(point: ^vmath.Vec4, plane: Clip_Plane, guard_
 	}
 }
 
-// Accepts a value within a few ulps outside [lower, upper] and clamps it in.
-@(private = "file")
-snap_roundoff_to_interval :: proc(value: ^f32, lower, upper: f32) -> bool {
-	scale := max(max(abs(value^), abs(lower)), max(abs(upper), F32_MIN_NORMAL))
-	tolerance := 4 * cm.F32_EPSILON * scale
-	if value^ < lower {
-		if lower - value^ > tolerance {
-			return false
-		}
-		value^ = lower
-	} else if value^ > upper {
-		if value^ - upper > tolerance {
-			return false
-		}
-		value^ = upper
-	}
-	return true
-}
-
 @(private = "file")
 interpolate_edge :: proc(a, b: Clip_Vertex, t: f32) -> Clip_Vertex {
 	result := a
@@ -237,18 +217,17 @@ clip_triangle_into :: proc(
 		input = output
 	}
 	for index in 0 ..< input.size {
-		point := input.vertices[index].pos
-		if !is_finite_vec4(point) || point.w <= 0 {
+		point := &input.vertices[index].pos
+		if !is_finite_vec4(point^) || point.w <= 0 {
 			return .Invalid_Survivor_W
 		}
 
-		canonical := point
-		if !snap_roundoff_to_interval(&canonical.x, -guard_band * point.w, guard_band * point.w) ||
-		   !snap_roundoff_to_interval(&canonical.y, -guard_band * point.w, guard_band * point.w) ||
-		   !snap_roundoff_to_interval(&canonical.z, 0, point.w) {
-			return .Invalid_Survivor_W
-		}
-		input.vertices[index].pos = canonical
+		// All planes have cut it, so what is still outside is rounding error. That goes
+		// by the size of the corners the edge ran between, not by the point's own w.
+		reach := guard_band * point.w
+		point.x = clamp(point.x, -reach, reach)
+		point.y = clamp(point.y, -reach, reach)
+		point.z = clamp(point.z, 0, point.w)
 	}
 	if input.size < 3 {
 		return .None

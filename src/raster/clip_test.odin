@@ -165,6 +165,45 @@ test_clipper_reports_errors :: proc(t: ^testing.T) {
 	testing.expect_value(t, origin_err, Clip_Error.Invalid_Survivor_W)
 }
 
+// Walls that run past the eye: the crossings near it carry the rounding errors of
+// corners far away, which are large next to their own w.
+@(test)
+test_clipper_accepts_large_triangles_past_the_eye :: proc(t: ^testing.T) {
+	walls := [4][3]vmath.Vec4 {
+		{
+			{26.45856, 0.011854649, 0.37782216, -3.9162493},
+			{-6.3269796, 6.635304, 0.3759901, -2.7720118},
+			{-6.3269815, -6.368318, 0.35993147, 7.257596},
+		},
+		{
+			{52.65519, 4.695856, 0.3603665, 7.064093},
+			{-3.051052, 11.852684, 0.36577725, 3.644784},
+			{-3.051056, -12.302121, 0.3764373, -3.0917778},
+		},
+		{
+			{17.168968, -14.274136, 0.37811857, -4.039653},
+			{5.782914, -26.146423, 0.38549182, -8.581163},
+			{-8.621344, 10.636451, 0.36264795, 5.4894047},
+		},
+		{
+			{-5.093158, -1.6881874, 0.36904517, 1.5665237},
+			{-2.3486328, 9.75568, 0.38276798, -7.0112305},
+			{9.632531, -4.361892, 0.36583903, 3.5705972},
+		},
+	}
+	for wall, i in walls {
+		fan, err := clip_triangle(make_vertex(wall[0]), make_vertex(wall[1]), make_vertex(wall[2]))
+		testing.expectf(t, err == .None, "wall %d: %v", i, err)
+		testing.expectf(t, fan.count > 0, "wall %d is in view", i)
+		for triangle in fan.triangles[:fan.count] {
+			for corner in triangle {
+				testing.expectf(t, inside_all_planes(corner.pos), "wall %d: %v", i, corner.pos)
+				testing.expect(t, corner.pos.w > 0, "in front of the eye")
+			}
+		}
+	}
+}
+
 @(test)
 test_finite_check_rejects_nan_and_infinity_in_any_component :: proc(t: ^testing.T) {
 	for good in ([]f32{0, -1, max(f32), min(f32), 1e-45}) {
