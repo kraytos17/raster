@@ -41,6 +41,10 @@ trilinear filtering as defaults. A sampler may also carry an `anisotropy` number
 16, default 1), which is not part of glTF 2.0; it applies with linear magnification and
 trilinear minification.
 
+Base colour, emissive, sheen colour and specular colour textures are read as sRGB; all
+others, including the roughness and strength values that may share an image with a
+colour, are read as they are.
+
 ## Scene
 
 - One scene is shown: the file's `scene`, or the first.

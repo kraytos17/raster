@@ -168,7 +168,7 @@ decode_ext_specular :: proc(
 			material,
 			spec,
 			"specularColorTexture",
-			.Encoded_Bytes,
+			.Srgb,
 			{
 				&material.specular_color_texture,
 				&material.has_specular_color_texture,
@@ -257,7 +257,7 @@ decode_ext_sheen :: proc(
 			material,
 			sheen,
 			"sheenColorTexture",
-			.Encoded_Bytes,
+			.Srgb,
 			{
 				&material.sheen_color_texture,
 				&material.has_sheen_color_texture,

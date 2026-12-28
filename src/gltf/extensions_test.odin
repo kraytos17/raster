@@ -195,6 +195,34 @@ test_material_extensions :: proc(t: ^testing.T) {
 	}
 }
 
+// Colours are authored in sRGB, strengths and roughness as they are, even where one image
+// serves both.
+@(test)
+test_extension_colour_textures_are_srgb :: proc(t: ^testing.T) {
+	submeshes, ok := load_ok(
+		t,
+		extended_glb(
+			`"KHR_materials_specular","KHR_materials_sheen"`,
+			`"KHR_materials_specular":{"specularTexture":{"index":0},` +
+			`"specularColorTexture":{"index":0}},"KHR_materials_sheen":` +
+			`{"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}`,
+		),
+	)
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	m := &submeshes[0].material
+	testing.expect_value(t, m.specular_color_texture.color_space, texture.Color_Space.Srgb)
+	testing.expect_value(t, m.sheen_color_texture.color_space, texture.Color_Space.Srgb)
+	testing.expect_value(t, m.specular_texture.color_space, texture.Color_Space.Encoded_Bytes)
+	testing.expect_value(
+		t,
+		m.sheen_roughness_texture.color_space,
+		texture.Color_Space.Encoded_Bytes,
+	)
+}
+
 @(test)
 test_rejects_out_of_range_extension_values :: proc(t: ^testing.T) {
 	cases := []string {
