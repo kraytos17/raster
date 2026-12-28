@@ -9,6 +9,7 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import "src:app/scene"
+import "src:executor"
 import "src:framebuffer"
 import "src:logs"
 import "src:tiled"
@@ -58,6 +59,8 @@ Painter :: struct {
 // frames hold up the window.
 @(private)
 painter_start :: proc(p: ^Painter) {
+	// They would fill every CPU, and the window with its display wait in line.
+	executor.workers_give_way(&p.canvas.tiles.state.executor)
 	p.thread = thread.create_and_start_with_data(p, painter_run)
 	if p.thread == nil {
 		logs.warn(.Render, "no thread to draw on, slow frames will hold up the window")
@@ -88,6 +91,7 @@ painter_destroy :: proc(p: ^Painter) {
 painter_run :: proc(data: rawptr) {
 	context.assertion_failure_proc = logs.failed_assertion
 	logs.name_thread("painter")
+	executor.give_way()
 	p := (^Painter)(data)
 	sync.mutex_lock(&p.mutex)
 	defer sync.mutex_unlock(&p.mutex)

@@ -1341,9 +1341,18 @@ Pictures a second, means of four alternating runs of 8 seconds:
 | around | 28.5 | 28.5 | 59.8 | 28.4 |
 | forward | 23.3 | 23.3 | 59.7 | 21.9 |
 
-At rest the picture is the same bit for bit. What is shown while moving was compared to
-the same view drawn for that moment: 34-36 dB flying forward, 35-43 looking around, 12-42
-going around or aside, where something close is in the way.
+At rest the picture is the same bit for bit. While a mouse dragged back and forth, 200
+pixels either way in 3 seconds, what was shown was compared to the same view drawn for
+that moment: 33-38 dB in Sponza, 33-36 for the chess set, 24-32 for the car.
+
+- **Drawing ahead,** for where the camera will be halfway through the time a picture is
+  shown, gained about 10 dB in Sponza and for the chess set, and 4 to 9 for the car. It
+  leaves little to stretch.
+- **Stopping short** where a shift would open gaps was the worst of all: the picture held
+  still and then jumped, by 270 pixels in the middle of a fast drag. Stretched gaps are
+  hardly seen, jumps are.
+- **Drawing threads give way** to the window's. At equal priority, eight of them on eight
+  CPUs made it wait in line.
 
 - **Cells at an edge** go with the nearer surface. Going by the corner alone tore the
   outlines of near things into teeth.

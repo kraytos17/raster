@@ -168,6 +168,8 @@ State :: struct {
 	epoch:           int, // counts the pictures asked for, for the samples of each
 	unseen:          bool, // the camera moved and no picture was asked for since
 	forget:          bool, // the painter's last picture is no use for the next one
+	asked:           cameras.Camera, // of the last picture asked for
+	motion:          Motion,
 	refined_ns:      u64, // when the refined picture began to appear, 0 = not shown
 	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
@@ -664,6 +666,66 @@ samples_wanted :: proc(settings: Settings) -> int {
 	return REFINE_SAMPLES if settings.supersample else 1
 }
 
+// How the camera has been moving lately.
+@(private)
+Motion :: struct {
+	camera:   cameras.Camera, // at the last look
+	ns:       u64, // when that was, 0 = not since something else changed
+	velocity: vmath.Vec3, // a second
+	turn:     [2]f32, // yaw and pitch, in radians a second
+}
+
+// How fast the motion counts as what it was lately, in seconds: a mouse moves unevenly.
+@(private = "file")
+MOTION_MEMORY :: 0.04
+
+// The most a picture is drawn ahead, in seconds, and in radians of turn.
+@(private = "file")
+MAX_AHEAD :: 0.15
+
+@(private = "file")
+MAX_AHEAD_TURN :: 0.4
+
+@(private)
+motion_follow :: proc(motion: ^Motion, camera: cameras.Camera, now_ns: u64) {
+	dt := f32(f64(now_ns - min(motion.ns, now_ns)) * 1e-9)
+	if motion.ns == 0 || dt > 0.25 {
+		motion^ = {
+			camera = camera,
+			ns     = now_ns,
+		}
+		return
+	}
+	if dt < 1e-3 {
+		return
+	}
+
+	share := 1 - math.exp(-dt / MOTION_MEMORY)
+	velocity := (camera.position - motion.camera.position) / dt
+	turn := [2]f32{camera.yaw - motion.camera.yaw, camera.pitch - motion.camera.pitch} / dt
+	motion.velocity += (velocity - motion.velocity) * share
+	motion.turn += (turn - motion.turn) * share
+	motion.camera, motion.ns = camera, now_ns
+}
+
+// Where the camera will be in `wanted` seconds if it goes on like this.
+@(private)
+motion_ahead :: proc(motion: ^Motion, camera: cameras.Camera, wanted: f32) -> cameras.Camera {
+	ahead := camera
+	seconds := min(wanted, MAX_AHEAD)
+	turn := motion.turn * seconds
+	most := max(abs(turn.x), abs(turn.y))
+	if most > MAX_AHEAD_TURN {
+		seconds *= MAX_AHEAD_TURN / most
+		turn *= MAX_AHEAD_TURN / most
+	}
+
+	ahead.position += motion.velocity * seconds
+	ahead.yaw += turn.x
+	ahead.pitch += turn.y
+	return ahead
+}
+
 // Asks for one more image of the resting view's average, if it still wants any.
 @(private = "file")
 refine :: proc(d: ^State) {
@@ -809,6 +871,17 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	}
 
 	d.unseen ||= moving
+	camera := view_camera(d)
+	if d.dirty || d.fresh {
+		d.motion = {}
+	}
+
+	motion_follow(&d.motion, camera, d.now_ns)
+	// The last picture of a movement was drawn for a place the camera did not get to.
+	if !moving && !same_view(d.asked, camera) {
+		d.unseen = true
+	}
+
 	shaded := is_shaded(d.settings.view)
 	if d.fresh && animating && shaded && d.scaler.fixed == 0 {
 		if failure := settle(d); failure.what != "" {
@@ -849,9 +922,14 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	shot.changed = d.dirty || d.fresh || d.forget
 	shot.fresh = d.fresh
 	shot.turning = d.turning_ns != 0 && !animating
+	if moving && d.painter.thread != nil && d.frame_ms >= WORTH_WAITING_MS {
+		// It is on screen from when it is done until the next one is.
+		shot.camera = motion_ahead(&d.motion, camera, 1.5 * d.frame_ms / 1000)
+	}
+
+	d.asked = shot.camera
 	d.dirty, d.fresh, d.unseen, d.forget = false, false, false, false
 	painter_ask(&d.painter, shot)
-
 	// A picture that takes less than a round is worth waiting for: it is exact.
 	if !resting && d.frame_ms < WORTH_WAITING_MS {
 		patience := time.Duration(WORTH_WAITING_MS * f32(time.Millisecond))

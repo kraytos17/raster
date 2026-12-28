@@ -156,7 +156,7 @@ pixel density.
 | Input | Effect |
 |---|---|
 | Double-click | Turn around that point of the model, or around all of it again beside the model |
-| Left drag | Orbit, all the way round in any direction, over the top and underneath |
+| Left drag | Orbit, all the way round in any direction, over the top and underneath. Within a building, look around |
 | Right or middle drag | Pan |
 | Wheel | Zoom |
 
@@ -233,7 +233,8 @@ by hand, also while the view rests. A frame that is late for the display is show
 once where the display allows it, not a whole refresh later. Very dense meshes are simplified
 while they move, by no more than half a pixel. The window draws in the background: until
 a new picture is done, the last one is shifted to where the camera is by now, so that
-moving stays smooth where drawing cannot keep up. The frame rate shown counts the new
+moving stays smooth where drawing cannot keep up. Each is drawn for where the camera is
+about to be. The frame rate shown counts the new
 pictures. While only the camera moves, about half
 of the solid surfaces keep their colours from the frame before; where there is none to
 keep, smooth surfaces are shaded at one pixel in four. "Always full" shades solid
