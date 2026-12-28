@@ -6,7 +6,9 @@ import vmem "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import "src:asset"
+import "src:logs"
 import "src:manifest"
 import "src:vmath"
 
@@ -96,13 +98,13 @@ parse_obj_integer :: proc(token: string) -> (value: i32, ok: bool) {
 parse_face_index :: proc(token: string) -> (raw: Raw_Face_Index, err: asset.Error) {
 	first := strings.index_byte(token, '/')
 	if first < 0 {
-		return {}, .UnsupportedFaceIndex
+		return {}, asset.fail(.Mesh, .UnsupportedFaceIndex, "face corner %q has no slash, only position/uv/normal is supported", token)
 	}
 
 	rest := token[first + 1:]
 	second_rel := strings.index_byte(rest, '/')
 	if second_rel < 0 {
-		return {}, .UnsupportedFaceIndex
+		return {}, asset.fail(.Mesh, .UnsupportedFaceIndex, "face corner %q has one slash, only position/uv/normal is supported", token)
 	}
 
 	second := first + 1 + second_rel
@@ -110,14 +112,14 @@ parse_face_index :: proc(token: string) -> (raw: Raw_Face_Index, err: asset.Erro
 	if second == first + 1 ||
 	   second + 1 >= len(token) ||
 	   strings.index_byte(token[second + 1:], '/') >= 0 {
-		return {}, .UnsupportedFaceIndex
+		return {}, asset.fail(.Mesh, .UnsupportedFaceIndex, "face corner %q has an empty uv or normal or a third slash, only position/uv/normal is supported", token)
 	}
 
 	position, p_ok := parse_obj_integer(token[:first])
 	uv, u_ok := parse_obj_integer(token[first + 1:second])
 	normal, n_ok := parse_obj_integer(token[second + 1:])
 	if !p_ok || !u_ok || !n_ok {
-		return {}, .MalformedFace
+		return {}, asset.fail(.Mesh, .MalformedFace, "face corner %q: valid position: %v, uv: %v, normal: %v, each must be a non-zero 32-bit whole number", token, p_ok, u_ok, n_ok)
 	}
 	return Raw_Face_Index{position, uv, normal}, .None
 }
@@ -247,7 +249,7 @@ parse_obj :: proc(
 	built.arena = new(vmem.Arena)
 	if arena_err := vmem.arena_init_growing(built.arena); arena_err != nil {
 		free(built.arena)
-		return {}, .AllocationFailed
+		return {}, asset.fail(.Mesh, .AllocationFailed, "no memory arena for the mesh: %v", arena_err)
 	}
 
 	built.arena_owned = true
@@ -287,7 +289,17 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		uv, u_err := resolve_obj_index(raw.uv, len(source_uvs))
 		normal, n_err := resolve_obj_index(raw.normal, len(source_normals))
 		if p_err != .None || u_err != .None || n_err != .None {
-			return 0, .IndexOutOfBounds
+			return 0, asset.fail(
+				.Mesh,
+				.IndexOutOfBounds,
+				"face corner %d/%d/%d is out of range, the file has %d positions, %d uvs and %d normals so far",
+				raw.position,
+				raw.uv,
+				raw.normal,
+				len(source_positions),
+				len(source_uvs),
+				len(source_normals),
+			)
 		}
 
 		key := Obj_Vertex_Key{position, uv, normal}
@@ -295,7 +307,13 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 			return found, .None
 		}
 		if len(mesh.positions) >= int(max(u32)) {
-			return 0, .AllocationFailed
+			return 0, asset.fail(
+				.Mesh,
+				.AllocationFailed,
+				"mesh has %d different vertices, at most %d fit 32-bit indices",
+				len(mesh.positions),
+				max(u32),
+			)
 		}
 
 		index := u32(len(mesh.positions))
@@ -307,6 +325,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 	}
 
 	rest := content
+	ignored: string
 	for line, ok := manifest.next_line(&rest); ok; line, ok = manifest.next_line(&rest) {
 		tokens := strings.fields_proc(line, is_obj_space, context.temp_allocator)
 		keyword := tokens[0]
@@ -314,37 +333,70 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		switch keyword {
 		case "v":
 			if len(args) < 3 {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"position has %d numbers, 3 are needed: %q",
+					len(args),
+					line,
+				)
 			}
 
 			x, x_ok := parse_obj_float(args[0])
 			y, y_ok := parse_obj_float(args[1])
 			z, z_ok := parse_obj_float(args[2])
 			if !x_ok || !y_ok || !z_ok {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"position needs 3 finite numbers: %q",
+					line,
+				)
 			}
 			append(&source_positions, vmath.Vec3{x, y, z})
 		case "vt":
 			if len(args) < 2 {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"texture coordinate has %d numbers, 2 are needed: %q",
+					len(args),
+					line,
+				)
 			}
 
 			u, u_ok := parse_obj_float(args[0])
 			v, v_ok := parse_obj_float(args[1])
 			if !u_ok || !v_ok {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"texture coordinate needs 2 finite numbers: %q",
+					line,
+				)
 			}
 			append(&source_uvs, vmath.Vec2{u, v})
 		case "vn":
 			if len(args) < 3 {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"normal has %d numbers, 3 are needed: %q",
+					len(args),
+					line,
+				)
 			}
 
 			x, x_ok := parse_obj_float(args[0])
 			y, y_ok := parse_obj_float(args[1])
 			z, z_ok := parse_obj_float(args[2])
 			if !x_ok || !y_ok || !z_ok {
-				return .MalformedVertex
+				return asset.fail(
+					.Mesh,
+					.MalformedVertex,
+					"normal needs 3 finite numbers: %q",
+					line,
+				)
 			}
 			append(&source_normals, vmath.Vec3{x, y, z})
 		case "f":
@@ -353,6 +405,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 			for token in args {
 				raw, raw_err := parse_face_index(token)
 				if raw_err != .None {
+					logs.debug(.Mesh, "in line %q", line)
 					return raw_err
 				}
 
@@ -365,22 +418,43 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 					source_uvs[:],
 				)
 				if unified_err != .None {
+					logs.debug(.Mesh, "in line %q", line)
 					return unified_err
 				}
 				append(&face, unified_index)
 			}
 			if len(face) < 3 {
-				return .MalformedFace
+				return asset.fail(
+					.Mesh,
+					.MalformedFace,
+					"face has %d corners, at least 3 are needed: %q",
+					len(face),
+					line,
+				)
 			}
 			for index in 1 ..< len(face) - 1 {
 				append(&mesh.indices, face[0], face[index], face[index + 1])
 			}
+		case:
+			if ignored == "" {
+				ignored = keyword
+			}
 		}
 	}
 	if len(mesh.indices) == 0 {
-		return .EmptyMesh
+		return asset.fail(
+			.Mesh,
+			.EmptyMesh,
+			"no faces among %d positions, %d uvs and %d normals",
+			len(source_positions),
+			len(source_uvs),
+			len(source_normals),
+		)
 	}
 
+	if ignored != "" {
+		logs.debug(.Mesh, "some statements are not supported and were ignored, first %q", ignored)
+	}
 	compute_tangent_frames(mesh)
 	return .None
 }
@@ -388,9 +462,25 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 load_obj :: proc(path: string, allocator := context.allocator) -> (mesh: Mesh, err: asset.Error) {
 	data, read_err := os.read_entire_file(path, allocator)
 	if read_err != nil {
-		return {}, .FileNotFound
+		return {}, asset.fail(.Mesh, .FileNotFound, "cannot read %q: %v", path, read_err)
 	}
 
 	defer delete(data, allocator)
-	return parse_obj(string(data), allocator)
+	start := time.tick_now()
+	mesh, err = parse_obj(string(data), allocator)
+	if err != .None {
+		logs.debug(.Mesh, "in %q", path)
+		return mesh, err
+	}
+
+	logs.debug(
+		.Mesh,
+		"%q: %d KB, %d vertices, %d triangles in %.1f ms",
+		path,
+		len(data) / 1024,
+		len(mesh.positions),
+		len(mesh.indices) / 3,
+		time.duration_milliseconds(time.tick_since(start)),
+	)
+	return mesh, .None
 }

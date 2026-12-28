@@ -6,9 +6,11 @@ import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import "src:asset"
 import environments "src:environment"
 import "src:images"
+import "src:logs"
 import "src:manifest"
 import "src:pbr"
 import "src:targa"
@@ -144,14 +146,14 @@ load_buffer :: proc(
 	if arena_err := vmem.arena_init_growing(material.arena); arena_err != nil {
 		free(material.arena)
 		material.arena = nil
-		return {}, .AllocationFailed
+		return {}, asset.fail(.Material, .AllocationFailed, "no memory arena for the material: %v", arena_err)
 	}
 
 	material.arena_owned = true
 	material.factors = pbr.material_default()
 	if len(source) == 0 {
 		destroy(&material)
-		return {}, .MalformedMaterial
+		return {}, asset.fail(.Material, .MalformedMaterial, "material description is empty")
 	}
 
 	rest := source
@@ -159,7 +161,7 @@ load_buffer :: proc(
 		separator := strings.index_any(line, " \t")
 		if separator < 0 {
 			destroy(&material)
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Material, .MalformedMaterial, "line %q has no value after its key", line)
 		}
 
 		key := line[:separator]
@@ -171,7 +173,7 @@ load_buffer :: proc(
 			for index in 0 ..< 3 {
 				if len(remaining) == 0 {
 					destroy(&material)
-					return {}, .MalformedMaterial
+					return {}, asset.fail(.Material, .MalformedMaterial, "base_color %q has %d numbers, 3 are needed", payload, index)
 				}
 
 				token_end := strings.index_any(remaining, " \t")
@@ -179,27 +181,42 @@ load_buffer :: proc(
 				value, value_ok := parse_float(token)
 				if !value_ok {
 					destroy(&material)
-					return {}, .MalformedMaterial
+					return {}, asset.fail(.Material, .MalformedMaterial, "base_color: %q is not a finite number", token)
 				}
 
+				if value < 0 || value > 1 {
+					logs.info(
+						.Material,
+						"base_color: %.3f is outside 0 to 1 and was clamped",
+						value,
+					)
+				}
 				channels[index] = vmath.saturate(value)
 				remaining = "" if token_end < 0 else manifest.trim_line(remaining[token_end + 1:])
 			}
 			if len(remaining) != 0 {
 				destroy(&material)
-				return {}, .MalformedMaterial
+				return {}, asset.fail(.Material, .MalformedMaterial, "base_color has %q after its 3 numbers", remaining)
 			}
 			material.factors.base_color = {channels[0], channels[1], channels[2]}
 		case "metallic", "roughness", "env_specular", "clearcoat", "clearcoat_roughness", "tiling":
 			if len(payload) == 0 || manifest.has_material_separator(payload) {
 				destroy(&material)
-				return {}, .MalformedMaterial
+				return {}, asset.fail(.Material, .MalformedMaterial, "%s takes exactly one number, found %q", key, payload)
 			}
 
 			value, value_ok := parse_float(payload)
 			if !value_ok {
 				destroy(&material)
-				return {}, .MalformedMaterial
+				return {}, asset.fail(.Material, .MalformedMaterial, "%s: %q is not a finite number", key, payload)
+			}
+			if value < 0 || value > 1 && key != "tiling" {
+				logs.info(
+					.Material,
+					"%s: %.3f is outside the allowed range and was clamped",
+					key,
+					value,
+				)
 			}
 			switch key {
 			case "metallic":
@@ -222,7 +239,7 @@ load_buffer :: proc(
 		     "ibl_manifest":
 			if len(payload) == 0 || manifest.has_material_separator(payload) {
 				destroy(&material)
-				return {}, .MalformedMaterial
+				return {}, asset.fail(.Material, .MalformedMaterial, "%s takes exactly one path without spaces, found %q", key, payload)
 			}
 
 			path, path_err := manifest.resolve_texture_path(base_directory, payload)
@@ -235,7 +252,7 @@ load_buffer :: proc(
 			if key == "ibl_manifest" {
 				if material.has_environment {
 					destroy(&material)
-					return {}, .MalformedMaterial
+					return {}, asset.fail(.Material, .MalformedMaterial, "a second ibl_manifest, %q, only one is allowed", payload)
 				}
 
 				env, env_err := environments.load(path)
@@ -267,6 +284,14 @@ load_buffer :: proc(
 			)
 			if tex_err != .None {
 				destroy(&material)
+				logs.debug(
+					.Material,
+					"in %s %q, %dx%d pixels",
+					key,
+					path,
+					image.width,
+					image.height,
+				)
 				return {}, manifest.map_authored_error(tex_err)
 			}
 			if !strings.has_suffix(path, ".tga") {
@@ -274,9 +299,15 @@ load_buffer :: proc(
 			}
 			switch key {
 			case "base_color_texture":
+				if material.has_base_color_texture {
+					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
+				}
 				material.base_color_texture = tex
 				material.has_base_color_texture = true
 			case "metallic_roughness_texture", "arm_texture":
+				if material.has_metallic_roughness_texture {
+					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
+				}
 				material.metallic_roughness_texture = tex
 				material.has_metallic_roughness_texture = true
 				if key == "arm_texture" {
@@ -284,12 +315,15 @@ load_buffer :: proc(
 					material.factors.occlusion_strength = 1
 				}
 			case:
+				if material.has_normal_map_texture {
+					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
+				}
 				material.normal_map_texture = tex
 				material.has_normal_map_texture = true
 			}
 		case:
 			destroy(&material)
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Material, .MalformedMaterial, "unknown key %q in line %q", key, line)
 		}
 	}
 	return material, .None
@@ -303,11 +337,15 @@ load_image :: proc(path: string) -> (image: targa.Image, err: asset.Error) {
 
 	data, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
-		return {}, .FileNotFound
+		return {}, asset.fail(.Material, .FileNotFound, "cannot read image %q: %v", path, read_err)
 	}
 
 	defer delete(data)
-	image.pixels, image.width, image.height = images.decode(data) or_return
+	image.pixels, image.width, image.height, err = images.decode(data)
+	if err != .None {
+		logs.debug(.Material, "in image %q", path)
+		return {}, err
+	}
 	return image, .None
 }
 
@@ -315,7 +353,7 @@ load_image :: proc(path: string) -> (image: targa.Image, err: asset.Error) {
 load :: proc(descriptor_path: string) -> (material: Loaded, err: asset.Error) {
 	data, read_err := os.read_entire_file(descriptor_path, context.allocator)
 	if read_err != nil {
-		return {}, .FileReadFailed
+		return {}, asset.fail(.Material, .FileReadFailed, "cannot read material %q: %v", descriptor_path, read_err)
 	}
 
 	defer delete(data)
@@ -323,5 +361,22 @@ load :: proc(descriptor_path: string) -> (material: Loaded, err: asset.Error) {
 	if len(directory) == 0 {
 		directory = "."
 	}
-	return load_buffer(string(data), directory)
+	start := time.tick_now()
+	material, err = load_buffer(string(data), directory)
+	if err != .None {
+		logs.debug(.Material, "in material %q", descriptor_path)
+		return material, err
+	}
+
+	logs.debug(
+		.Material,
+		"%q: base color map %v, roughness map %v, normal map %v, environment %v in %.1f ms",
+		descriptor_path,
+		material.has_base_color_texture,
+		material.has_metallic_roughness_texture,
+		material.has_normal_map_texture,
+		material.has_environment,
+		time.duration_milliseconds(time.tick_since(start)),
+	)
+	return material, .None
 }

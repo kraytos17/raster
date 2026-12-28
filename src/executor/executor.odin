@@ -5,6 +5,7 @@ import "core:os"
 import "core:strconv"
 import "core:sync"
 import "core:thread"
+import "src:logs"
 
 MAX_WORKERS :: 32
 
@@ -187,6 +188,7 @@ executor_run_tiles :: proc(e: ^Executor) {
 @(private = "file")
 executor_worker :: proc(data: rawptr) {
 	arg := (^Executor_Worker_Arg)(data)
+	logs.name_thread("worker", arg.index)
 	e := arg.executor
 	observed: uint
 	for {

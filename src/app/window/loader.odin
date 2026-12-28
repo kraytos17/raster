@@ -10,6 +10,7 @@ import "core:thread"
 import "src:app/cli"
 import "src:asset"
 import environments "src:environment"
+import "src:logs"
 import materials "src:material"
 import "src:texture"
 
@@ -68,6 +69,8 @@ loader_start :: proc(loader: ^Loader, request: Request, options: cli.Options) {
 
 @(private = "file")
 load_worker :: proc(data: rawptr) {
+	context.assertion_failure_proc = logs.failed_assertion
+	logs.name_thread("loader")
 	loader := (^Loader)(data)
 	switch loader.request.kind {
 	case .Model:
@@ -89,6 +92,10 @@ load_worker :: proc(data: rawptr) {
 		} else {
 			free(surface)
 		}
+	}
+	// `scene.load` says so itself for a model.
+	if loader.error != .None && loader.request.kind != .Model {
+		logs.error(.Load, "could not load %q: %v", loader.request.path, loader.error)
 	}
 	// Decoding leaves behind hundreds of megabytes that the C library would keep.
 	when ODIN_OS == .Linux {

@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:simd"
 import "src:asset"
+import "src:logs"
 import "src:texture"
 import "src:vmath"
 
@@ -70,7 +71,7 @@ init_floats :: proc(
 	ok: bool
 	environment, ok = map_make(sizes, allocator)
 	if !ok {
-		return {}, .AllocationFailed
+		return {}, asset.fail(.Environment, .AllocationFailed, "no memory for a light map of %d levels, the finest %dx%d", len(images), images[0].width, images[0].height)
 	}
 
 	at := 0
@@ -102,6 +103,13 @@ init :: proc(
 	ok: bool
 	environment, ok = map_make(sizes, allocator)
 	if !ok {
+		logs.debug(
+			.Environment,
+			"no memory for a light map of %d levels, the finest %dx%d",
+			len(tex.levels),
+			tex.levels[0].width,
+			tex.levels[0].height,
+		)
 		return {}, .Out_Of_Memory
 	}
 

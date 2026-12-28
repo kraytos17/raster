@@ -3,6 +3,7 @@ package catalogue
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "src:logs"
 
 PANORAMAS_PATH :: "assets/panoramas.txt"
 
@@ -28,11 +29,15 @@ Panoramas :: struct {
 load_panoramas :: proc(path := PANORAMAS_PATH) -> (list: Panoramas, ok: bool) {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
+		logs.warn(.Load, "cannot read the panorama list %q: %v", path, err)
 		return {}, false
 	}
 
 	list, ok = parse_panoramas(string(data))
-	if !ok {
+	if ok {
+		logs.debug(.Load, "panorama list %q: %d panoramas", path, len(list.entries))
+	} else {
+		logs.warn(.Load, "panorama list %q is ignored, a line is malformed", path)
 		destroy_panoramas(&list)
 	}
 	return list, ok
@@ -58,6 +63,12 @@ parse_panoramas :: proc(source: string) -> (list: Panoramas, ok: bool) {
 		for &field in fields {
 			part, found := strings.split_iterator(&text, "|")
 			if !found {
+				logs.debug(
+					.Load,
+					"panorama line %q has too few fields, %d are needed",
+					line,
+					len(fields),
+				)
 				return list, false
 			}
 			field = strings.trim_space(part)
@@ -72,6 +83,13 @@ parse_panoramas :: proc(source: string) -> (list: Panoramas, ok: bool) {
 		entry.exposure, exposure_ok = strconv.parse_f32(fields[1])
 		entry.height, height_ok = strconv.parse_f32(fields[2])
 		if text != "" || !exposure_ok || !height_ok || entry.exposure <= 0 || entry.height < 0 {
+			logs.debug(
+				.Load,
+				"panorama line %q: exposure %q must be above 0, height %q at least 0, with nothing after the note",
+				line,
+				fields[1],
+				fields[2],
+			)
 			return list, false
 		}
 		append(&list.entries, entry)

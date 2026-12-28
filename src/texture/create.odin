@@ -3,6 +3,7 @@ package texture
 import "base:intrinsics"
 import "core:mem"
 import "src:color"
+import "src:logs"
 
 @(private)
 make_level :: proc(
@@ -16,6 +17,14 @@ make_level :: proc(
 	span := layout_span(layout, width, height)
 	texels, alloc_err := make([]u32, span, allocator)
 	if alloc_err != nil {
+		logs.debug(
+			.Render,
+			"no memory for a %dx%d texture level, %d KB: %v",
+			width,
+			height,
+			span * 4 / 1024,
+			alloc_err,
+		)
 		return {}, .Out_Of_Memory
 	}
 	return Level {
@@ -43,9 +52,18 @@ init :: proc(
 	err: Error,
 ) {
 	if width <= 0 || height <= 0 {
+		logs.debug(.Render, "texture of %dx%d pixels, both sides must be above 0", width, height)
 		return {}, .Invalid_Dimensions
 	}
 	if len(pixels) != width * height {
+		logs.debug(
+			.Render,
+			"texture of %dx%d needs %d pixels, %d were given",
+			width,
+			height,
+			width * height,
+			len(pixels),
+		)
 		return {}, .Pixel_Count_Mismatch
 	}
 
@@ -92,6 +110,15 @@ init :: proc(
 		destroy(&tex)
 		return {}, mip_err
 	}
+	logs.trace(
+		.Render,
+		"texture %dx%d, %d levels, %v, %v",
+		width,
+		height,
+		len(tex.levels),
+		layout,
+		color_space,
+	)
 	return tex, .None
 }
 
@@ -159,6 +186,13 @@ pack_opaque :: proc(tex: ^Texture) -> Error {
 		// Loads and stores move four bytes, so the last texel needs one to spare.
 		packed, err := make([]u32, (len(level.texels) * 3 + 4) / 4, tex.allocator)
 		if err != nil {
+			logs.debug(
+				.Render,
+				"no memory to pack a %dx%d texture level, it keeps 4 bytes per texel: %v",
+				level.width,
+				level.height,
+				err,
+			)
 			return .Out_Of_Memory
 		}
 

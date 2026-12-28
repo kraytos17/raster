@@ -3,6 +3,7 @@ package webp
 // WebP images (EXT_texture_webp), decoded by the system libwebp.
 
 import "src:asset"
+import "src:logs"
 
 foreign import libwebp "system:webp"
 
@@ -27,7 +28,12 @@ decode_webp :: proc(
 ) {
 	w, h: i32
 	if WebPGetInfo(raw_data(data), uint(len(data)), &w, &h) == 0 {
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"WebP of %d bytes: libwebp cannot read its header",
+			len(data),
+		)
 	}
 
 	width, height = int(w), int(h)
@@ -37,7 +43,13 @@ decode_webp :: proc(
 	   width > 16384 ||
 	   height > 16384 ||
 	   u64(width) * u64(height) > 64_000_000 {
-		return nil, 0, 0, .UnsupportedGltf
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"WebP is %dx%d pixels, allowed is 1 to 16384 per side and 64000000 in total",
+			width,
+			height,
+		)
 	}
 
 	pixels = make([]byte, width * height * 4, allocator)
@@ -50,7 +62,15 @@ decode_webp :: proc(
 	)
 	if decoded == nil {
 		delete(pixels, allocator)
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"WebP of %dx%d pixels, %d bytes: libwebp cannot decode its data",
+			width,
+			height,
+			len(data),
+		)
 	}
+	logs.debug(.Image, "WebP %dx%d decoded from %d KB", width, height, len(data) / 1024)
 	return pixels, width, height, .None
 }

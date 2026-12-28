@@ -3,6 +3,7 @@ package gltf
 import "core:encoding/json"
 import "core:math"
 import "src:asset"
+import "src:logs"
 import "src:mesh"
 import "src:vmath"
 
@@ -32,11 +33,29 @@ build_skin_data :: proc(
 		return nil, nil, nil, nil, weights_err
 	}
 	if (joints_index >= 0) != (weights_index >= 0) {
-		return nil, nil, nil, nil, .MalformedGltf
+		return nil, nil, nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"JOINTS_0 is accessor %d and WEIGHTS_0 is accessor %d (-1 is missing), a primitive needs both or neither",
+			joints_index,
+			weights_index,
+		)
+	}
+	if _, has_more_joints := field(attributes, "JOINTS_1"); has_more_joints {
+		logs.warn(
+			.Gltf,
+			"primitive has JOINTS_1, but only the 4 joints per vertex of JOINTS_0 are used",
+		)
 	}
 	if joints_index >= 0 {
 		if skin_index < 0 {
-			return nil, nil, nil, nil, .MalformedGltf
+			return nil, nil, nil, nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"primitive has JOINTS_0 (accessor %d) but the skin of its node is %d, must be 0 or more (-1 is missing)",
+				joints_index,
+				skin_index,
+			)
 		}
 
 		skins, skins_err := array_field(doc.root, "skins")
@@ -51,19 +70,39 @@ build_skin_data :: proc(
 
 		joints_field, has_joints_field := field(skin, "joints")
 		if !has_joints_field {
-			return nil, nil, nil, nil, .MalformedGltf
+			return nil, nil, nil, nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"skin %d: \"joints\" is missing, must be an array of node indices",
+				skin_index,
+			)
 		}
 
 		joint_nodes, joints_ok := as_array(joints_field)
 		if !joints_ok || len(joint_nodes) == 0 {
-			return nil, nil, nil, nil, .MalformedGltf
+			return nil, nil, nil, nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"skin %d: \"joints\" must be an array of at least 1 node (is an array: %v, entries: %d)",
+				skin_index,
+				joints_ok,
+				len(joint_nodes),
+			)
 		}
 
 		joint_node_indices := make([dynamic]int, 0, len(joint_nodes), context.temp_allocator)
 		for entry in joint_nodes {
 			jn, jn_ok := gltf_int(entry)
 			if !jn_ok || jn < 0 || jn >= len(state.node_worlds) {
-				return nil, nil, nil, nil, .MalformedGltf
+				return nil, nil, nil, nil, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"skin %d: joint %d is node %v, must be a whole number of 0 or more and below %d",
+					skin_index,
+					len(joint_node_indices),
+					entry,
+					len(state.node_worlds),
+				)
 			}
 			append(&joint_node_indices, jn)
 		}
@@ -75,11 +114,25 @@ build_skin_data :: proc(
 		if ibm_index >= 0 {
 			ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
 			if ibm_read_err != .None {
+				logs.debug(
+					.Gltf,
+					"in the inverseBindMatrices of skin %d, accessor %d",
+					skin_index,
+					ibm_index,
+				)
 				return nil, nil, nil, nil, ibm_read_err
 			}
 			if ibm_count != len(joint_node_indices) {
 				delete(ibm_values, doc.allocator)
-				return nil, nil, nil, nil, .MalformedGltf
+				return nil, nil, nil, nil, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"skin %d: inverseBindMatrices (accessor %d) has %d matrices, must have one for each of the %d joints",
+					skin_index,
+					ibm_index,
+					ibm_count,
+					len(joint_node_indices),
+				)
 			}
 			ibms = ibm_values
 		}
@@ -100,9 +153,17 @@ build_skin_data :: proc(
 				delete(jv, doc.allocator)
 			}
 			if j_read_err != .None {
+				logs.debug(.Gltf, "in attribute JOINTS_0, accessor %d", joints_index)
 				return nil, nil, nil, nil, j_read_err
 			}
-			return nil, nil, nil, nil, .MalformedGltf
+			return nil, nil, nil, nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"attribute JOINTS_0: accessor %d has %d elements, must match the %d of POSITION",
+				joints_index,
+				jc,
+				vertex_count,
+			)
 		}
 
 		joint_values = jv
@@ -118,11 +179,26 @@ build_skin_data :: proc(
 				delete(wv, doc.allocator)
 			}
 			if w_read_err != .None {
+				logs.debug(.Gltf, "in attribute WEIGHTS_0, accessor %d", weights_index)
 				return nil, nil, nil, nil, w_read_err
 			}
-			return nil, nil, nil, nil, .MalformedGltf
+			return nil, nil, nil, nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"attribute WEIGHTS_0: accessor %d has %d elements of %d components, must be %d elements of 4",
+				weights_index,
+				wc,
+				w_comps,
+				vertex_count,
+			)
 		}
 		weight_values = wv
+	} else if skin_index >= 0 {
+		logs.info(
+			.Gltf,
+			"node has skin %d but its primitive has no JOINTS_0, drawing it without the skin",
+			skin_index,
+		)
 	}
 	return skin_mats, ibms, joint_values, weight_values, .None
 }
@@ -170,14 +246,14 @@ skin_blend_transform :: proc(
 		sum += ctx.weight_values[vertex * 4 + c]
 	}
 	if !(sum > 0) || sum > 1e30 {
-		return {}, {}, .MalformedGltf
+		return {}, {}, asset.fail(.Gltf, .MalformedGltf, "vertex %d: its joint weights add up to %v, must be above 0 and at most 1e30", vertex, sum)
 	}
 
 	blended: vmath.Mat4
 	for c in 0 ..< 4 {
 		joint := ctx.joint_values[vertex * 4 + c]
 		if int(joint) >= len(ctx.skin_mats) {
-			return {}, {}, .MalformedGltf
+			return {}, {}, asset.fail(.Gltf, .MalformedGltf, "vertex %d: JOINTS_0 component %d is joint %d, must be below the %d joints of the skin", vertex, c, joint, len(ctx.skin_mats))
 		}
 
 		w := ctx.weight_values[vertex * 4 + c] / sum
@@ -381,23 +457,43 @@ primitive_variant_materials :: proc(
 		if prim_ext_value, has_prim_ext := field(primitive, "extensions"); has_prim_ext {
 			prim_ext_obj, prim_ext_ok := as_object(prim_ext_value)
 			if !prim_ext_ok {
-				return nil, .MalformedGltf
+				return nil, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"primitive \"extensions\" is not an object (file declares %d material variants)",
+					variant_count,
+				)
 			}
 			if prim_pl_value, has_prim_pl := field(prim_ext_obj, "KHR_materials_variants");
 			   has_prim_pl {
 				prim_pl_obj, prim_pl_ok := as_object(prim_pl_value)
 				if !prim_pl_ok {
-					return nil, .MalformedGltf
+					return nil, asset.fail(
+						.Gltf,
+						.MalformedGltf,
+						"primitive KHR_materials_variants is not an object (file declares %d material variants)",
+						variant_count,
+					)
 				}
 				if mappings_value, has_mappings := field(prim_pl_obj, "mappings"); has_mappings {
 					mappings, mappings_ok := as_array(mappings_value)
 					if !mappings_ok {
-						return nil, .MalformedGltf
+						return nil, asset.fail(
+							.Gltf,
+							.MalformedGltf,
+							"primitive KHR_materials_variants: \"mappings\" is not an array (file declares %d material variants)",
+							variant_count,
+						)
 					}
 					for mapping_value in mappings {
 						mapping, mapping_ok := as_object(mapping_value)
 						if !mapping_ok {
-							return nil, .MalformedGltf
+							return nil, asset.fail(
+								.Gltf,
+								.MalformedGltf,
+								"primitive KHR_materials_variants: one of its %d mappings is not an object",
+								len(mappings),
+							)
 						}
 
 						mat_idx, mat_idx_err := int_field(mapping, "material", -1)
@@ -407,7 +503,14 @@ primitive_variant_materials :: proc(
 
 						indices := array_field(mapping, "variants") or_return
 						if mat_idx < 0 || mat_idx >= materials_count || len(indices) == 0 {
-							return nil, .MalformedGltf
+							return nil, asset.fail(
+								.Gltf,
+								.MalformedGltf,
+								"variant mapping: material %d must be 0 or more and below %d, and its %d variants must be at least 1",
+								mat_idx,
+								materials_count,
+								len(indices),
+							)
 						}
 						// One material may stand for several variants, but each
 						// variant has at most one.
@@ -417,7 +520,14 @@ primitive_variant_materials :: proc(
 							   var_idx < 0 ||
 							   var_idx >= variant_count ||
 							   variant_materials[var_idx] >= 0 {
-								return nil, .MalformedGltf
+								return nil, asset.fail(
+									.Gltf,
+									.MalformedGltf,
+									"variant mapping of material %d: variant %v must be a whole number of 0 or more, below %d and mapped only once",
+									mat_idx,
+									value,
+									variant_count,
+								)
 							}
 							variant_materials[var_idx] = mat_idx
 						}
@@ -482,6 +592,9 @@ fetch_optional_attributes :: proc(
 		if has_tangents { delete(tangents, doc.allocator) }
 		return {}, tangents_err
 	}
+	if _, has_uv2s := field(attributes, "TEXCOORD_2"); has_uv2s {
+		logs.info(.Gltf, "primitive has TEXCOORD_2, but only TEXCOORD_0 and TEXCOORD_1 are read")
+	}
 
 	colors: []f32
 	color_components := 0
@@ -497,6 +610,7 @@ fetch_optional_attributes :: proc(
 		if color_index >= 0 {
 			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index)
 			if acc_err != .None {
+				logs.debug(.Gltf, "in attribute COLOR_0, accessor %d", color_index)
 				if has_normals { delete(normals, doc.allocator) }
 				if has_uvs { delete(uvs, doc.allocator) }
 				if has_uv1s { delete(uv1s, doc.allocator) }
@@ -509,7 +623,7 @@ fetch_optional_attributes :: proc(
 				if has_uvs { delete(uvs, doc.allocator) }
 				if has_uv1s { delete(uv1s, doc.allocator) }
 				if has_tangents { delete(tangents, doc.allocator) }
-				return {}, .MalformedGltf
+				return {}, asset.fail(.Gltf, .MalformedGltf, "attribute COLOR_0: accessor %d has %d elements of %d components, must be %d elements of 3 or 4", color_index, color_count, comps, vertex_count)
 			}
 
 			colors = color_vals
@@ -544,37 +658,73 @@ append_primitive :: proc(
 	if mode_value, present := field(primitive, "mode"); present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
-			return .MalformedGltf
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"node %d: primitive mode is %v, must be a whole number from 0 to 6",
+				node_index,
+				mode_value,
+			)
 		}
 		if mode < 0 || mode > 6 {
-			return .UnsupportedGltf
+			return asset.fail(
+				.Gltf,
+				.UnsupportedGltf,
+				"node %d: primitive mode %d is not one of 0 to 6",
+				node_index,
+				mode,
+			)
 		}
 		prim_mode = mode
 	}
 
 	attributes_value, has_attributes := field(primitive, "attributes")
 	if !has_attributes {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d: primitive has no \"attributes\", needs at least POSITION",
+			node_index,
+		)
 	}
 
 	attributes, attrs_ok := as_object(attributes_value)
 	if !attrs_ok {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d: primitive \"attributes\" is not an object",
+			node_index,
+		)
 	}
 
 	pos_index, pos_ok := int_field(attributes, "POSITION", -1)
 	if pos_ok != .None || pos_index < 0 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d: POSITION must name an accessor of 0 or more, found %d (-1 is missing), read result %v",
+			node_index,
+			pos_index,
+			pos_ok,
+		)
 	}
 
 	positions, vertex_count, pos_components, pos_err := accessor_f32(doc, pos_index, true)
 	if pos_err != .None {
+		logs.debug(.Gltf, "in attribute POSITION, accessor %d", pos_index)
 		return pos_err
 	}
 
 	defer delete(positions, doc.allocator)
 	if pos_components != 3 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute POSITION: accessor %d has %d components per element, must be 3",
+			pos_index,
+			pos_components,
+		)
 	}
 
 	attrs, attrs_err := fetch_optional_attributes(state, attributes, vertex_count)
@@ -601,13 +751,34 @@ append_primitive :: proc(
 	defer if joint_values != nil { delete(joint_values, doc.allocator) }
 	defer if weight_values != nil { delete(weight_values, doc.allocator) }
 	if attrs.has_normals && len(attrs.normals) != vertex_count * 3 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute NORMAL has %d elements, must match the %d of POSITION (accessor %d)",
+			len(attrs.normals) / 3,
+			vertex_count,
+			pos_index,
+		)
 	}
 	if attrs.has_uvs && len(attrs.uvs) != vertex_count * 2 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute TEXCOORD_0 has %d elements, must match the %d of POSITION (accessor %d)",
+			len(attrs.uvs) / 2,
+			vertex_count,
+			pos_index,
+		)
 	}
 	if attrs.has_tangents && len(attrs.tangents) != vertex_count * 4 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute TANGENT has %d elements, must match the %d of POSITION (accessor %d)",
+			len(attrs.tangents) / 4,
+			vertex_count,
+			pos_index,
+		)
 	}
 
 	// Morph targets: static application into the raw attributes, plus
@@ -643,7 +814,13 @@ append_primitive :: proc(
 	// An animation may grow a node from zero scale, hiding it until then.
 	moves := node_index >= 0 && node_index < len(state.node_moves) && state.node_moves[node_index]
 	if skin_mats == nil && determinant == 0 && !moves {
-		return .UnsupportedGltf
+		return asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"node %d: world transform has determinant %v (a scale of 0), allowed only if an animation moves the node",
+			node_index,
+			determinant,
+		)
 	}
 
 	base := len(state.mesh.positions)
@@ -675,6 +852,7 @@ append_primitive :: proc(
 		bind_color_src   = bind_color_src,
 	}
 	if vert_err := append_primitive_vertices(&vert_ctx); vert_err != .None {
+		logs.debug(.Gltf, "in the vertices of a primitive with skin %d", skin_index)
 		return vert_err
 	}
 
@@ -686,9 +864,19 @@ append_primitive :: proc(
 	}
 	// Lines and points without normals are drawn unlit and keep the default.
 	if !attrs.has_normals && topology == .Triangles {
+		logs.debug(
+			.Gltf,
+			"node %d: primitive has no normals, computing them from its triangles",
+			node_index,
+		)
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
 	}
 	if !attrs.has_tangents {
+		logs.debug(
+			.Gltf,
+			"node %d: primitive has no tangents, so the tangents of the whole file are computed",
+			node_index,
+		)
 		state.any_tangent_missing = true
 	}
 
@@ -744,6 +932,17 @@ append_primitive :: proc(
 			morph_colors_complete = prim_morph_colors_complete,
 			variant_materials = variant_materials,
 		},
+	)
+	logs.trace(
+		.Gltf,
+		"node %d: primitive mode %d, %d vertices, %d indices, material %d, skin %d, %d morph targets",
+		node_index,
+		prim_mode,
+		vertex_count,
+		len(state.mesh.indices) - index_start,
+		material_index,
+		skin_index,
+		prim_morph_count,
 	)
 	return .None
 }

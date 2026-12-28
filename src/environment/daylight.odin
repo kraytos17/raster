@@ -8,6 +8,7 @@ package environment
 import "core:math"
 import "core:sync"
 import "src:asset"
+import "src:logs"
 import "src:pbr"
 import "src:vmath"
 
@@ -173,6 +174,12 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 	relight(&env.irradiance, &day.plain_irradiance, tints[0], {day.halo_irradiance}, shown, color)
 	relight(&env.specular, &day.plain_specular, tints[1], halos, shown, color)
 	day.height = shown.y
+	logs.trace(
+		.Environment,
+		"sun shown %.1f degrees high, open sky %v",
+		math.to_degrees(math.asin(clamp(shown.y, -1, 1))),
+		env.glow.open_sky,
+	)
 	return .None
 }
 
@@ -239,7 +246,14 @@ tint_at :: proc(day: ^Daylight, direction: vmath.Vec3) -> vmath.Vec3 {
 clone_texels :: proc(environment: ^Map) -> (texels: [][4]f32, err: asset.Error) {
 	copied, alloc_err := make([][4]f32, len(environment.texels), environment.allocator)
 	if alloc_err != nil {
-		return nil, .AllocationFailed
+		return nil, asset.fail(
+			.Environment,
+			.AllocationFailed,
+			"no memory to keep %d texels of the photographed light, %d KB: %v",
+			len(environment.texels),
+			len(environment.texels) * size_of([4]f32) / 1024,
+			alloc_err,
+		)
 	}
 
 	copy(copied, environment.texels)

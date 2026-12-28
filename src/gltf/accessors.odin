@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:mem"
 import "core:strings"
 import "src:asset"
+import "src:logs"
 import "src:vmath"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
@@ -39,9 +40,19 @@ component_count :: proc(type_name: string) -> (int, asset.Error) {
 		return 4, .None
 	}
 	if strings.has_prefix(type_name, "MAT") {
-		return 0, .UnsupportedGltf
+		return 0, asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"accessor type %q is a matrix, which is supported only for inverse bind matrices",
+			type_name,
+		)
 	}
-	return 0, .MalformedGltf
+	return 0, asset.fail(
+		.Gltf,
+		.MalformedGltf,
+		"accessor type %q is not one of SCALAR, VEC2, VEC3, VEC4",
+		type_name,
+	)
 }
 
 @(private = "file")
@@ -51,26 +62,26 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	component_type := int_field(accessor, "componentType", -1) or_return
 	component_size, size_ok := component_size(component_type)
 	if !size_ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: componentType %d is not one of 5120 to 5126 (-1 is missing)", index, component_type)
 	}
 
 	info.component_type = component_type
 	info.component_size = component_size
 	type_value, has_type := field(accessor, "type")
 	if !has_type {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: \"type\" is missing, must be SCALAR, VEC2, VEC3 or VEC4", index)
 	}
 
 	type_name, is_string := type_value.(json.String)
 	if !is_string {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: \"type\" is not a string, must be SCALAR, VEC2, VEC3 or VEC4", index)
 	}
 
 	components := component_count(string(type_name)) or_return
 	info.components = components
 	count := int_field(accessor, "count", -1) or_return
 	if count < 1 {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: count %d must be at least 1 (-1 is missing)", index, count)
 	}
 
 	info.count = count
@@ -80,7 +91,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 		if normalized_value, present := field(accessor, "normalized"); present {
 			normalized, is_bool := normalized_value.(json.Boolean)
 			if !is_bool {
-				return {}, .MalformedGltf
+				return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d (Draco decoded): \"normalized\" is %v, must be true or false", index, normalized_value)
 			}
 			info.normalized = bool(normalized)
 		}
@@ -91,10 +102,10 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	if view_index < 0 {
 		// No bytes back these elements, so nothing else bounds their number.
 		if count > MAX_UNBACKED_COUNT {
-			return {}, .UnsupportedGltf
+			return {}, asset.fail(.Gltf, .UnsupportedGltf, "accessor %d: count %d without a bufferView is above the limit of %d", index, count, MAX_UNBACKED_COUNT)
 		}
 		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
-			return {}, .MalformedGltf
+			return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: has neither a bufferView nor sparse data for its %d elements", index, count)
 		}
 
 		info.buffer_index = -1
@@ -103,7 +114,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 		if normalized_value, present := field(accessor, "normalized"); present {
 			normalized, is_bool := normalized_value.(json.Boolean)
 			if !is_bool {
-				return {}, .MalformedGltf
+				return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d (no bufferView): \"normalized\" is %v, must be true or false", index, normalized_value)
 			}
 			info.normalized = bool(normalized)
 		}
@@ -114,13 +125,20 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	view := object_at(views, view_index) or_return
 	buffer_index, view_offset := view_source(doc, view_index, view) or_return
 	info.buffer_index = buffer_index
-	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
+	accessor_offset, offset_err := int_field(accessor, "byteOffset", 0)
+	if offset_err != .None {
+		logs.warn(
+			.Gltf,
+			"accessor %d: byteOffset is not a whole number, reading from 0 instead",
+			index,
+		)
+	}
 	info.offset = view_offset + accessor_offset
 	stride_value, has_stride := field(view, "byteStride")
 	if has_stride {
 		stride, stride_ok := gltf_int(stride_value)
 		if !stride_ok || stride <= 0 {
-			return {}, .MalformedGltf
+			return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: byteStride of bufferView %d is %v, must be a whole number of bytes above 0", index, view_index, stride_value)
 		}
 		info.stride = stride
 	} else {
@@ -129,7 +147,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	if normalized_value, present := field(accessor, "normalized"); present {
 		normalized, is_bool := normalized_value.(json.Boolean)
 		if !is_bool {
-			return {}, .MalformedGltf
+			return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: \"normalized\" is %v, must be true or false", index, normalized_value)
 		}
 		info.normalized = bool(normalized)
 	}
@@ -198,7 +216,14 @@ accessor_f32 :: proc(
 	info := accessor_info(doc, index) or_return
 	raw_ok := raw_integers && info.component_type >= 5120 && info.component_type <= 5123
 	if info.component_type != 5126 && !info.normalized && !raw_ok {
-		return nil, 0, 0, .UnsupportedGltf
+		return nil, 0, 0, asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"accessor %d: componentType %d must be 5126 (float) or normalized (plain 8 and 16 bit integers allowed here: %v)",
+			index,
+			info.component_type,
+			raw_integers,
+		)
 	}
 
 	packed := info.component_size * info.components
@@ -211,7 +236,17 @@ accessor_f32 :: proc(
 			   info.stride,
 			   packed,
 		   ) {
-		return nil, 0, 0, .MalformedGltf
+		return nil, 0, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: %d elements of %d bytes, stride %d, from offset %d do not fit in a buffer of %d bytes",
+			index,
+			info.count,
+			packed,
+			info.stride,
+			info.offset,
+			len(doc.buffers[info.buffer_index].data),
+		)
 	}
 
 	values = make([]f32, info.count * info.components, doc.allocator)
@@ -221,7 +256,16 @@ accessor_f32 :: proc(
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
 				delete(values, doc.allocator)
-				return nil, 0, 0, .MalformedGltf
+				return nil, 0, 0, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"accessor %d: element %d at byte %d, %d bytes long, is outside the buffer of %d bytes",
+					index,
+					element,
+					base,
+					packed,
+					len(buffer),
+				)
 			}
 			for component in 0 ..< info.components {
 				values[element * info.components + component] = read_component_f32(
@@ -243,7 +287,15 @@ accessor_f32 :: proc(
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
-				return nil, 0, 0, .MalformedGltf
+				return nil, 0, 0, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"accessor %d: sparse index %d (entry %d) must be below the accessor count %d",
+					index,
+					sidx[i],
+					i,
+					info.count,
+				)
 			}
 
 			dst := int(sidx[i]) * info.components
@@ -263,15 +315,33 @@ accessor_f32 :: proc(
 accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Error) {
 	info := accessor_info(doc, index) or_return
 	if info.components != 1 {
-		return nil, .UnsupportedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"index accessor %d: has %d components per element, must be 1 (SCALAR)",
+			index,
+			info.components,
+		)
 	}
 	switch info.component_type {
 	case 5121, 5123, 5125:
 	case:
-		return nil, .UnsupportedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"index accessor %d: componentType %d is not one of 5121, 5123, 5125",
+			index,
+			info.component_type,
+		)
 	}
 	if info.normalized {
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"index accessor %d: normalized is %v, must be false for indices",
+			index,
+			info.normalized,
+		)
 	}
 	if info.buffer_index >= 0 &&
 	   !accessor_in_bounds(
@@ -281,7 +351,17 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 			   info.stride,
 			   info.component_size,
 		   ) {
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"index accessor %d: %d indices of %d bytes, stride %d, from offset %d do not fit in a buffer of %d bytes",
+			index,
+			info.count,
+			info.component_size,
+			info.stride,
+			info.offset,
+			len(doc.buffers[info.buffer_index].data),
+		)
 	}
 
 	values = make([]u32, info.count, doc.allocator)
@@ -291,7 +371,16 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 			base := info.offset + element * info.stride
 			if base < 0 || base + info.component_size > len(buffer) {
 				delete(values, doc.allocator)
-				return nil, .MalformedGltf
+				return nil, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"index accessor %d: element %d at byte %d, %d bytes long, is outside the buffer of %d bytes",
+					index,
+					element,
+					base,
+					info.component_size,
+					len(buffer),
+				)
 			}
 			switch info.component_type {
 			case 5121:
@@ -314,7 +403,15 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
-				return nil, .MalformedGltf
+				return nil, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"index accessor %d: sparse index %d (entry %d) must be below the accessor count %d",
+					index,
+					sidx[i],
+					i,
+					info.count,
+				)
 			}
 
 			at := i * info.component_size
@@ -336,15 +433,33 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, err: asset.Error) {
 	info := accessor_info(doc, index) or_return
 	if info.components != 4 {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"joint accessor %d: has %d components per element, must be 4 (VEC4)",
+			index,
+			info.components,
+		)
 	}
 	switch info.component_type {
 	case 5121, 5123:
 	case:
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"joint accessor %d: componentType %d is not one of 5121, 5123",
+			index,
+			info.component_type,
+		)
 	}
 	if info.normalized {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"joint accessor %d: normalized is %v, must be false for joints",
+			index,
+			info.normalized,
+		)
 	}
 
 	packed := info.component_size * info.components
@@ -356,7 +471,17 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 			   info.stride,
 			   packed,
 		   ) {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"joint accessor %d: %d elements of %d bytes, stride %d, from offset %d do not fit in a buffer of %d bytes",
+			index,
+			info.count,
+			packed,
+			info.stride,
+			info.offset,
+			len(doc.buffers[info.buffer_index].data),
+		)
 	}
 
 	values = make([]u32, info.count * info.components, doc.allocator)
@@ -366,7 +491,16 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
 				delete(values, doc.allocator)
-				return nil, 0, .MalformedGltf
+				return nil, 0, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"joint accessor %d: element %d at byte %d, %d bytes long, is outside the buffer of %d bytes",
+					index,
+					element,
+					base,
+					packed,
+					len(buffer),
+				)
 			}
 			for component in 0 ..< info.components {
 				at := base + component * info.component_size
@@ -389,7 +523,15 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
 				delete(values, doc.allocator)
-				return nil, 0, .MalformedGltf
+				return nil, 0, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"joint accessor %d: sparse index %d (entry %d) must be below the accessor count %d",
+					index,
+					sidx[i],
+					i,
+					info.count,
+				)
 			}
 
 			dst := int(sidx[i]) * info.components
@@ -420,21 +562,47 @@ accessor_mat4s :: proc(
 	type_value, has_type := field(accessor, "type")
 	type_name, type_ok := type_value.(json.String)
 	if component_type != 5126 || !has_type || !type_ok || type_name != "MAT4" {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"matrix accessor %d: componentType %d and type %q must be 5126 (float) and MAT4",
+			index,
+			component_type,
+			type_name,
+		)
 	}
 
 	count_value := int_field(accessor, "count", -1) or_return
 	if count_value < 1 {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"matrix accessor %d: count %d must be at least 1 (-1 is missing)",
+			index,
+			count_value,
+		)
 	}
 
 	view_index := int_field(accessor, "bufferView", -1) or_return
 	if view_index < 0 {
 		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
-			return nil, 0, .MalformedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"matrix accessor %d: has neither a bufferView nor sparse data for its %d matrices",
+				index,
+				count_value,
+			)
 		}
 		if count_value > MAX_UNBACKED_COUNT {
-			return nil, 0, .UnsupportedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.UnsupportedGltf,
+				"matrix accessor %d: count %d without a bufferView is above the limit of %d",
+				index,
+				count_value,
+				MAX_UNBACKED_COUNT,
+			)
 		}
 
 		values = make([]vmath.Mat4, count_value, doc.allocator)
@@ -452,7 +620,15 @@ accessor_mat4s :: proc(
 			for i in 0 ..< len(sidx) {
 				if int(sidx[i]) >= count_value {
 					delete(values, doc.allocator)
-					return nil, 0, .MalformedGltf
+					return nil, 0, asset.fail(
+						.Gltf,
+						.MalformedGltf,
+						"matrix accessor %d (no bufferView): sparse index %d (entry %d) must be below the accessor count %d",
+						index,
+						sidx[i],
+						i,
+						count_value,
+					)
 				}
 				mem.copy(raw_data(values[sidx[i]:][:1]), raw_data(svals[i * 64:][:64]), 64)
 			}
@@ -463,25 +639,57 @@ accessor_mat4s :: proc(
 	views := array_field(doc.root, "bufferViews") or_return
 	view := object_at(views, view_index) or_return
 	buffer_index, view_offset := view_source(doc, view_index, view) or_return
-	accessor_offset, _ := int_field(accessor, "byteOffset", 0)
+	accessor_offset, offset_err := int_field(accessor, "byteOffset", 0)
+	if offset_err != .None {
+		logs.warn(
+			.Gltf,
+			"matrix accessor %d: byteOffset is not a whole number, reading from 0 instead",
+			index,
+		)
+	}
 	offset := view_offset + accessor_offset
 	stride := 64
 	if stride_value, has_stride := field(view, "byteStride"); has_stride {
 		stride_ok_value, stride_ok := gltf_int(stride_value)
 		if !stride_ok || stride_ok_value <= 0 {
-			return nil, 0, .MalformedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"matrix accessor %d: byteStride of bufferView %d is %v, must be a whole number of bytes above 0",
+				index,
+				view_index,
+				stride_value,
+			)
 		}
 		stride = stride_ok_value
 	}
 
 	buffer := doc.buffers[buffer_index].data
 	if offset < 0 {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"matrix accessor %d: byte offset %d (view %d + accessor %d) must not be negative",
+			index,
+			offset,
+			view_offset,
+			accessor_offset,
+		)
 	}
 
 	end := u64(offset) + u64(count_value - 1) * u64(stride) + 64
 	if end > u64(len(buffer)) {
-		return nil, 0, .MalformedGltf
+		return nil, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"matrix accessor %d: %d matrices, stride %d, from offset %d end at byte %d of a buffer of %d bytes",
+			index,
+			count_value,
+			stride,
+			offset,
+			end,
+			len(buffer),
+		)
 	}
 
 	values = make([]vmath.Mat4, count_value, doc.allocator)
@@ -489,7 +697,15 @@ accessor_mat4s :: proc(
 		base := offset + element * stride
 		if base < 0 || base + 64 > len(buffer) {
 			delete(values, doc.allocator)
-			return nil, 0, .MalformedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"matrix accessor %d: matrix %d at byte %d, 64 bytes long, is outside the buffer of %d bytes",
+				index,
+				element,
+				base,
+				len(buffer),
+			)
 		}
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
@@ -511,7 +727,15 @@ accessor_mat4s :: proc(
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= count_value {
 				delete(values, doc.allocator)
-				return nil, 0, .MalformedGltf
+				return nil, 0, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"matrix accessor %d: sparse index %d (entry %d) must be below the accessor count %d",
+					index,
+					sidx[i],
+					i,
+					count_value,
+				)
 			}
 			mem.copy(raw_data(values[sidx[i]:][:1]), raw_data(svals[i * 64:][:64]), 64)
 		}
@@ -541,11 +765,20 @@ accessor_optional :: proc(
 
 	vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers)
 	if acc_err != .None {
+		logs.debug(.Gltf, "in attribute %s, accessor %d", name, index)
 		return nil, false, acc_err
 	}
 	if comps != components {
 		delete(vals, state.doc.allocator)
-		return nil, false, .MalformedGltf
+		return nil, false, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute %s: accessor %d has %d components per element, must be %d",
+			name,
+			index,
+			comps,
+			components,
+		)
 	}
 	return vals, true, .None
 }

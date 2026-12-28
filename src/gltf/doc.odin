@@ -11,6 +11,7 @@ import vmem "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "src:asset"
+import "src:logs"
 
 @(private)
 Buffer_Data :: struct {
@@ -64,10 +65,25 @@ view_source :: proc(
 
 	buffer_index = int_field(view, "buffer", -1) or_return
 	if buffer_index < 0 || buffer_index >= len(doc.buffers) {
-		return 0, 0, .MalformedGltf
+		return 0, 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"bufferView %d: buffer %d does not exist, the file has %d buffers",
+			view_index,
+			buffer_index,
+			len(doc.buffers),
+		)
 	}
 
-	byte_offset, _ = int_field(view, "byteOffset", 0)
+	offset_err: asset.Error
+	byte_offset, offset_err = int_field(view, "byteOffset", 0)
+	if offset_err != .None {
+		logs.warn(
+			.Gltf,
+			"bufferView %d: byteOffset is not a whole number, 0 is used, its data may be wrong",
+			view_index,
+		)
+	}
 	return buffer_index, byte_offset, .None
 }
 
@@ -97,6 +113,7 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 	for index in 0 ..< len(arr) {
 		entry, obj_err := object_at(arr, index)
 		if obj_err != .None {
+			logs.debug(.Gltf, "in buffer %d of %d", index, len(arr))
 			return obj_err
 		}
 
@@ -107,8 +124,19 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 				// A meshopt fallback buffer: no bytes, only views whose
 				// data lives compressed elsewhere point into it.
 				if !declares_extension(doc.root, "EXT_meshopt_compression") {
-					return .MalformedGltf
+					return asset.fail(
+						.Gltf,
+						.MalformedGltf,
+						"buffer %d has no uri; only buffer 0 of a GLB may omit it (is GLB: %v) without EXT_meshopt_compression",
+						index,
+						doc.is_glb,
+					)
 				}
+				logs.debug(
+					.Gltf,
+					"buffer %d has no data, taken as a meshopt fallback buffer",
+					index,
+				)
 				append(&doc.buffers, Buffer_Data{})
 				continue
 			}
@@ -119,11 +147,18 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 		} else {
 			uri, is_string := uri_value.(json.String)
 			if !is_string {
-				return .MalformedGltf
+				return asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"buffer %d: uri is %s, it must be a string",
+					index,
+					kind_name(uri_value),
+				)
 			}
 			if strings.has_prefix(string(uri), "data:") {
 				decoded, dec_err := decode_data_uri(string(uri), doc_scratch_allocator(doc))
 				if dec_err != .None {
+					logs.debug(.Gltf, "in the data uri of buffer %d", index)
 					return dec_err
 				}
 				buffer_data = {
@@ -133,13 +168,21 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 			} else {
 				path, path_err := join_relative(doc, string(uri))
 				if path_err != .None {
+					logs.debug(.Gltf, "in the uri of buffer %d", index)
 					return path_err
 				}
 
 				defer delete(path, doc.allocator)
 				contents, read_err := os.read_entire_file(path, doc_scratch_allocator(doc))
 				if read_err != nil {
-					return .FileNotFound
+					return asset.fail(
+						.Gltf,
+						.FileNotFound,
+						"buffer %d: cannot read %q: %v",
+						index,
+						path,
+						read_err,
+					)
 				}
 				buffer_data = {
 					data  = contents,
@@ -150,12 +193,34 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 
 		byte_length, length_err := int_field(entry, "byteLength", -1)
 		if length_err != .None {
+			logs.debug(.Gltf, "in buffer %d", index)
 			return length_err
 		}
+		if byte_length < 0 {
+			logs.debug(
+				.Gltf,
+				"buffer %d: byteLength is missing or negative (%d), using all %d bytes",
+				index,
+				byte_length,
+				len(buffer_data.data),
+			)
+		}
 		if byte_length > len(buffer_data.data) {
-			return .MalformedGltf
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"buffer %d: byteLength is %d bytes, but only %d bytes are there",
+				index,
+				byte_length,
+				len(buffer_data.data),
+			)
 		}
 		append(&doc.buffers, buffer_data)
 	}
+	total := 0
+	for buffer in doc.buffers {
+		total += len(buffer.data)
+	}
+	logs.debug(.Gltf, "%d buffers, %.2f MB", len(doc.buffers), f64(total) / (1 << 20))
 	return .None
 }

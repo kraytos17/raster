@@ -20,12 +20,25 @@ resolve_texture_path :: proc(
 	err: asset.Error,
 ) {
 	if len(relative) == 0 || filepath.is_abs(relative) {
-		return "", .InvalidMaterialPath
+		return "", asset.fail(
+			.Material,
+			.InvalidMaterialPath,
+			"path %q must be relative to %q and not empty",
+			relative,
+			base_directory,
+		)
 	}
 
 	joined, join_err := filepath.join({base_directory, relative}, allocator)
 	if join_err != nil {
-		return "", .AllocationFailed
+		return "", asset.fail(
+			.Material,
+			.AllocationFailed,
+			"cannot join %q and %q: %v",
+			base_directory,
+			relative,
+			join_err,
+		)
 	}
 	return joined, .None
 }
@@ -35,7 +48,7 @@ map_authored_error :: proc(err: texture.Error) -> asset.Error {
 	case .None:
 		return .None
 	case .Out_Of_Memory:
-		return .AllocationFailed
+		return asset.fail(.Material, .AllocationFailed, "texture setup failed: %v", err)
 	case .Authored_Chain_Empty,
 	     .Authored_Trailing_Levels,
 	     .Authored_Dimensions,
@@ -43,9 +56,14 @@ map_authored_error :: proc(err: texture.Error) -> asset.Error {
 	     .Invalid_Dimensions,
 	     .Pixel_Count_Mismatch,
 	     .Empty_Mip_Chain:
-		return .MalformedMaterial
+		return asset.fail(.Material, .MalformedMaterial, "texture setup failed: %v", err)
 	}
-	return .MalformedMaterial
+	return asset.fail(
+		.Material,
+		.MalformedMaterial,
+		"texture setup failed with an unknown error: %v",
+		err,
+	)
 }
 
 release_images :: proc(images: ^[dynamic]targa.Image) {

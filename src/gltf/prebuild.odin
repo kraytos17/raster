@@ -8,7 +8,9 @@ package gltf
 import "core:encoding/json"
 import "core:sync"
 import "core:thread"
+import "core:time"
 import "src:asset"
+import "src:logs"
 import "src:texture"
 
 @(private = "file")
@@ -164,13 +166,22 @@ run_jobs :: proc(queue: ^Build_Queue) {
 		}
 		if job.err == .None && sync.atomic_load(&queue.bytes) > queue.pack_above {
 			// On failure the texture stays as it is, or partly packed: both work.
-			texture.pack_opaque(&job.tex)
+			if pack_err := texture.pack_opaque(&job.tex); pack_err != .None {
+				logs.info(
+					.Gltf,
+					"image %d stays partly unpacked, using more memory: %v",
+					job.source,
+					pack_err,
+				)
+			}
 		}
 	}
 }
 
 @(private = "file")
 build_worker :: proc(data: rawptr) {
+	context.assertion_failure_proc = logs.failed_assertion
+	logs.name_thread("texture")
 	queue := (^Build_Queue)(data)
 	context.allocator = queue.doc.allocator
 	run_jobs(queue)
@@ -180,6 +191,7 @@ build_worker :: proc(data: rawptr) {
 // threads only read `doc`; its allocator must be safe to share between them.
 @(private)
 prebuild_textures :: proc(doc: ^Doc, material_indices: []int, pack_above := PACK_ABOVE) {
+	start := time.tick_now()
 	doc.prebuilt = collect_jobs(doc, material_indices)
 	queue := Build_Queue {
 		doc        = doc,
@@ -191,15 +203,37 @@ prebuild_textures :: proc(doc: ^Doc, material_indices: []int, pack_above := PACK
 	if sync.atomic_load(&queue.bytes) > pack_above {
 		run_queue(&queue)
 	}
+	bytes := sync.atomic_load(&queue.bytes)
+	logs.debug(
+		.Gltf,
+		"%d textures built, %.1f MB before packing (packed: %v), %.1f ms",
+		len(doc.prebuilt),
+		f64(bytes) / (1 << 20),
+		bytes > pack_above,
+		time.duration_milliseconds(time.tick_since(start)),
+	)
 }
 
 @(private = "file")
 run_queue :: proc(queue: ^Build_Queue) {
 	sync.atomic_store(&queue.next, 0)
 	workers: [MAX_BUILD_THREADS - 1]^thread.Thread
-	for &worker in workers[:clamp(len(queue.doc.prebuilt), 1, MAX_BUILD_THREADS) - 1] {
+	wanted := clamp(len(queue.doc.prebuilt), 1, MAX_BUILD_THREADS) - 1
+	missing := 0
+	for &worker in workers[:wanted] {
 		// A thread that fails to start leaves its share to the others.
 		worker = thread.create_and_start_with_data(queue, build_worker)
+		if worker == nil {
+			missing += 1
+		}
+	}
+	if missing > 0 {
+		logs.info(
+			.Gltf,
+			"%d of %d texture threads did not start, loading is slower",
+			missing,
+			wanted,
+		)
 	}
 
 	run_jobs(queue)

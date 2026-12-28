@@ -2,7 +2,9 @@ package gltf
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:time"
 import "src:asset"
+import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:vmath"
@@ -169,6 +171,10 @@ append_record :: proc(
 @(private = "file")
 has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
 	volume :: proc(materials: json.Array, index: int) -> bool {
+		// None is a normal answer.
+		if index < 0 || index >= len(materials) {
+			return false
+		}
 		entry, entry_err := object_at(materials, index)
 		if entry_err != .None {
 			return false
@@ -215,6 +221,11 @@ bucket_records :: proc(
 					   has_variants {
 						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
 							result.variant_count = len(variants_arr)
+						} else {
+							logs.warn(
+								.Gltf,
+								"KHR_materials_variants: \"variants\" is not an array, loading without material variants",
+							)
 						}
 					}
 				}
@@ -357,7 +368,13 @@ decode_submesh_materials :: proc(
 			continue
 		}
 
-		sub.variant_materials[v] = decode_material(doc, variant_sig[v]) or_return
+		loaded, variant_err := decode_material(doc, variant_sig[v])
+		if variant_err != .None {
+			logs.debug(.Gltf, "in material %d of material variant %d", variant_sig[v], v)
+			return variant_err
+		}
+
+		sub.variant_materials[v] = loaded
 		sub.variant_materials[v].factors.unlit ||= key.unlit
 		sub.variant_materials[v].factors.thickness *= key.scale
 		sub.variant_present[v] = true
@@ -374,6 +391,8 @@ build_submeshes :: proc(
 	[dynamic]Submesh,
 	asset.Error,
 ) {
+	start := time.tick_now()
+	primitive_count := len(state.records)
 	result := bucket_records(state, doc, allocator)
 	defer delete(result.variant_sigs)
 	defer delete(result.keys)
@@ -402,6 +421,7 @@ build_submeshes :: proc(
 		sub, key := &result.subs[bi], result.keys[bi]
 		err = decode_submesh_materials(doc, sub, key, result.variant_sigs[bi])
 		if err != .None {
+			logs.debug(.Gltf, "in submesh %d, base material %d", bi, key.material)
 			destroy(&result.subs)
 			break
 		}
@@ -410,5 +430,19 @@ build_submeshes :: proc(
 	if err != .None {
 		return nil, err
 	}
+	vertex_total, index_total := 0, 0
+	for &sub in result.subs {
+		vertex_total += len(sub.mesh.positions)
+		index_total += len(sub.mesh.indices)
+	}
+	logs.debug(
+		.Gltf,
+		"built %d submeshes from %d primitives: %d vertices, %d triangles, with materials in %.1f ms",
+		len(result.subs),
+		primitive_count,
+		vertex_total,
+		index_total / 3,
+		time.duration_milliseconds(time.tick_since(start)),
+	)
 	return result.subs, .None
 }

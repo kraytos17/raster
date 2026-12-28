@@ -5,6 +5,7 @@ package gltf
 
 import "core:encoding/json"
 import "src:asset"
+import "src:logs"
 import "src:vmath"
 
 @(private)
@@ -89,7 +90,7 @@ apply_morph_targets :: proc(
 		if targets_value, has_targets := field(primitive, "targets"); has_targets {
 			targets, targets_ok := as_array(targets_value)
 			if !targets_ok || len(targets) != len(morph_weights) {
-				return {}, .MalformedGltf
+				return {}, asset.fail(.Gltf, .MalformedGltf, "morph targets is an array: %v, with %d targets for %d weights, the counts must match", targets_ok, len(targets), len(morph_weights))
 			}
 
 			result.count = len(targets)
@@ -114,9 +115,12 @@ apply_morph_targets :: proc(
 			result.bind_uv1 = base_uv1_copy
 			result.bind_color = base_color_copy
 			for ti in 0 ..< len(targets) {
+				defer if err != .None {
+					logs.debug(.Gltf, "in morph target %d", ti)
+				}
 				target, target_ok := as_object(targets[ti])
 				if !target_ok {
-					return {}, .MalformedGltf
+					return {}, asset.fail(.Gltf, .MalformedGltf, "morph target %d is not a JSON object", ti)
 				}
 
 				weight := morph_weights[ti]
@@ -177,6 +181,13 @@ apply_morph_targets :: proc(
 				) or_return
 				// COLOR_0 deltas of a primitive without colors are not read.
 				if colors == nil {
+					if _, has_deltas := field(target, "COLOR_0"); has_deltas {
+						logs.warn(
+							.Gltf,
+							"morph target %d: COLOR_0 ignored, the primitive has no vertex colors",
+							ti,
+						)
+					}
 					result.colors_complete = false
 					for _ in 0 ..< vertex_count {
 						append(&state.morph_color_deltas, vmath.Vec4{})
@@ -196,6 +207,9 @@ apply_morph_targets :: proc(
 				) or_return
 			}
 		}
+	}
+	if result.count > 0 {
+		logs.debug(.Gltf, "%d morph targets over %d vertices", result.count, vertex_count)
 	}
 	return result, .None
 }

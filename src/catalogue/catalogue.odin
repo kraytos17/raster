@@ -7,6 +7,7 @@ import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "src:logs"
 
 PATH :: "assets/models/catalogue.txt"
 
@@ -46,6 +47,7 @@ Catalogue :: struct {
 load :: proc(path := PATH, allocator := context.allocator) -> (list: Catalogue, ok: bool) {
 	data, err := os.read_entire_file(path, allocator)
 	if err != nil {
+		logs.warn(.Load, "cannot read the model list %q: %v", path, err)
 		return {}, false
 	}
 
@@ -53,8 +55,16 @@ load :: proc(path := PATH, allocator := context.allocator) -> (list: Catalogue, 
 	list, bad_line = parse(string(data), allocator)
 	if bad_line != 0 {
 		destroy(&list, allocator)
+		logs.warn(.Load, "model list %q is ignored, line %d is malformed", path, bad_line)
 		return {}, false
 	}
+	logs.debug(
+		.Load,
+		"model list %q: %d models in %d sections",
+		path,
+		len(list.entries),
+		len(list.sections),
+	)
 	return list, true
 }
 
@@ -83,12 +93,14 @@ parse :: proc(source: string, allocator := context.allocator) -> (list: Catalogu
 		case text[0] == '[' && text[len(text) - 1] == ']':
 			append(&list.sections, Section{title = text[1:len(text) - 1]})
 		case len(list.sections) == 0:
+			logs.debug(.Load, "line %d comes before the first [section]: %q", number, text)
 			return list, number
 		case text[0] == '>':
 			list.sections[len(list.sections) - 1].text = strings.trim_space(text[1:])
 		case:
 			entry, ok := parse_entry(text)
 			if !ok {
+				logs.debug(.Load, "line %d is not a valid entry: %q", number, text)
 				return list, number
 			}
 
@@ -105,6 +117,7 @@ parse_entry :: proc(line: string) -> (entry: Entry, ok: bool) {
 	fields: [5]string
 	for field in strings.split_iterator(&rest, "|") {
 		if count == len(fields) {
+			logs.debug(.Load, "entry has more than %d fields", len(fields))
 			return {}, false
 		}
 
@@ -112,6 +125,13 @@ parse_entry :: proc(line: string) -> (entry: Entry, ok: bool) {
 		count += 1
 	}
 	if count != len(fields) || fields[0] == "" {
+		logs.debug(
+			.Load,
+			"entry has %d fields and the name %q, %d fields and a name are needed",
+			count,
+			fields[0],
+			len(fields),
+		)
 		return {}, false
 	}
 
@@ -133,22 +153,38 @@ parse_view :: proc(text: string) -> (view: View, ok: bool) {
 	for word in strings.fields_iterator(&rest) {
 		equals := strings.index_byte(word, '=')
 		if equals < 0 {
+			logs.debug(.Load, "view setting %q has no equals sign", word)
 			return {}, false
 		}
 
 		key, value := word[:equals], word[equals + 1:]
 		if key == "at" {
 			for &x in view.at {
-				part := strings.split_iterator(&value, ",") or_return
-				x = strconv.parse_f32(part) or_return
+				part, has_part := strings.split_iterator(&value, ",")
+				if !has_part {
+					logs.debug(.Load, "view setting %q needs 3 numbers", word)
+					return {}, false
+				}
+
+				number_ok: bool
+				x, number_ok = strconv.parse_f32(part)
+				if !number_ok {
+					logs.debug(.Load, "view setting %q: %q is not a number", word, part)
+					return {}, false
+				}
 			}
 			if value != "" {
+				logs.debug(.Load, "view setting %q has more than 3 numbers", word)
 				return {}, false
 			}
 			continue
 		}
 
-		number := strconv.parse_f32(value) or_return
+		number, number_ok := strconv.parse_f32(value)
+		if !number_ok {
+			logs.debug(.Load, "view setting %q: %q is not a number", word, value)
+			return {}, false
+		}
 		switch key {
 		case "yaw":
 			view.yaw = math.to_radians(number)
@@ -159,10 +195,24 @@ parse_view :: proc(text: string) -> (view: View, ok: bool) {
 		case "distance":
 			view.distance = number
 		case:
+			logs.debug(
+				.Load,
+				"unknown view setting %q, only yaw, pitch, zoom, distance and at exist",
+				key,
+			)
 			return {}, false
 		}
 	}
-	return view, view.zoom > 0 && view.distance >= 0
+	if !(view.zoom > 0 && view.distance >= 0) {
+		logs.debug(
+			.Load,
+			"view zoom %.2f must be above 0 and distance %.2f at least 0",
+			view.zoom,
+			view.distance,
+		)
+		return view, false
+	}
+	return view, true
 }
 
 find :: proc(list: ^Catalogue, name: string) -> (entry: ^Entry, found: bool) {
@@ -231,6 +281,12 @@ update_document :: proc(
 ) {
 	begin, end := strings.index(document, BEGIN), strings.index(document, END)
 	if begin < 0 || end < begin {
+		logs.debug(
+			.Load,
+			"the document lacks the marks of the catalogue, begin at %d, end at %d",
+			begin,
+			end,
+		)
 		return "", false
 	}
 

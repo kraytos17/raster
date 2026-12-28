@@ -3,6 +3,7 @@
 package ktx2
 
 import "src:asset"
+import "src:logs"
 
 foreign import lib {"../../../bin/native/libraster_native.a", "system:libbasisu_encoder.a", "system:zstd", "system:stdc++"}
 
@@ -29,23 +30,56 @@ decode :: proc(
 ) {
 	wide, high: u32
 	if len(data) == 0 || !rktx_info(raw_data(data), len(data), &wide, &high) {
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"KTX2 of %d bytes: its header cannot be read",
+			len(data),
+		)
 	}
 	// The limits of the other image formats.
 	if wide == 0 || high == 0 {
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"KTX2 is %dx%d pixels, both sides must be at least 1",
+			wide,
+			high,
+		)
 	}
 	if wide > 16384 || high > 16384 || u64(wide) * u64(high) > 64_000_000 {
-		return nil, 0, 0, .UnsupportedGltf
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"KTX2 is %dx%d pixels, allowed is up to 16384 per side and 64000000 in total",
+			wide,
+			high,
+		)
 	}
 
 	out, alloc_err := make([]byte, int(wide) * int(high) * 4, allocator)
 	if alloc_err != nil {
-		return nil, 0, 0, .AllocationFailed
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"KTX2 of %dx%d pixels: no memory for %d KB: %v",
+			wide,
+			high,
+			int(wide) * int(high) * 4 / 1024,
+			alloc_err,
+		)
 	}
 	if !rktx_decode(raw_data(data), len(data), raw_data(out), len(out)) {
 		delete(out, allocator)
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"KTX2 of %dx%d pixels, %d bytes: its data cannot be decoded",
+			wide,
+			high,
+			len(data),
+		)
 	}
+	logs.debug(.Image, "KTX2 %dx%d decoded from %d KB", wide, high, len(data) / 1024)
 	return out, int(wide), int(high), .None
 }

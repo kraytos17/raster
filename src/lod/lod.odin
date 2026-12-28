@@ -8,7 +8,9 @@ import "core:math"
 import "core:os"
 import "core:sync"
 import "core:thread"
+import "core:time"
 import "src:camera"
+import "src:logs"
 import meshes "src:mesh"
 import "src:vmath"
 
@@ -139,6 +141,13 @@ simplify :: proc(mesh: ^meshes.Mesh) -> (levels: [dynamic]Level) {
 			&strayed,
 		)
 		if kept == 0 || f32(kept) > MIN_REDUCTION * f32(len(from)) {
+			logs.debug(
+				.Lod,
+				"level %d stops at %d of %d indices, too little saved",
+				len(levels) + 1,
+				kept,
+				len(from),
+			)
 			delete(level.indices)
 			break
 		}
@@ -180,14 +189,28 @@ run :: proc(data: rawptr) {
 		sync.atomic_add(&queue.made, int(made))
 	}
 }
+@(private = "file")
+run_thread :: proc(data: rawptr) {
+	context.assertion_failure_proc = logs.failed_assertion
+	logs.name_thread("simplifier")
+	run(data)
+}
 
 // The levels of every mesh, made on several threads. Destroy each and delete the
 // slice, with this allocator, which must be safe to share between threads. Levels
 // are kept in the directory `cache` and taken from it when they are there; ""
 // always makes them.
 build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
+	start := time.tick_now()
 	if cache != "" {
 		os.make_directory_all(cache)
+		if !os.is_dir(cache) {
+			logs.info(
+				.Lod,
+				"cannot create the cache directory %q, levels are made again at every start",
+				cache,
+			)
+		}
 	}
 
 	chains := make([]Chain, len(list))
@@ -198,9 +221,12 @@ build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
 	}
 
 	workers: [MAX_THREADS - 1]^thread.Thread
-	for &worker in workers[:clamp(len(list), 1, MAX_THREADS) - 1] {
+	for &worker, i in workers[:clamp(len(list), 1, MAX_THREADS) - 1] {
 		// A thread that fails to start leaves its share to the others.
-		worker = thread.create_and_start_with_data(&queue, run, context)
+		worker = thread.create_and_start_with_data(&queue, run_thread, context)
+		if worker == nil {
+			logs.debug(.Lod, "simplifier thread %d did not start, the others do its share", i)
+		}
 	}
 
 	run(&queue)
@@ -213,6 +239,20 @@ build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
 	if cache != "" && sync.atomic_load(&queue.made) > 0 {
 		cache_trim(cache)
 	}
+	simplified, level_count := 0, 0
+	for chain in chains {
+		simplified += int(len(chain.levels) > 0)
+		level_count += len(chain.levels)
+	}
+	logs.debug(
+		.Lod,
+		"%d of %d meshes have simpler versions, %d levels, %d meshes simplified anew, in %.1f ms",
+		simplified,
+		len(list),
+		level_count,
+		sync.atomic_load(&queue.made),
+		time.duration_milliseconds(time.tick_since(start)),
+	)
 	return chains
 }
 

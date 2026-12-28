@@ -10,6 +10,7 @@ import "core:simd"
 import "src:asset"
 import "src:gltf/ktx2"
 import webps "src:gltf/webp"
+import "src:logs"
 
 // Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
 // top.
@@ -47,7 +48,12 @@ decode :: proc(
 	is_jpeg := len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8
 	if is_png {
 		if len(data) < 24 {
-			return nil, 0, 0, .MalformedImage
+			return nil, 0, 0, asset.fail(
+				.Image,
+				.MalformedImage,
+				"PNG is only %d bytes, its header needs 24",
+				len(data),
+			)
 		}
 
 		png_width := u32(data[16]) << 24 | u32(data[17]) << 16 | u32(data[18]) << 8 | u32(data[19])
@@ -58,7 +64,13 @@ decode :: proc(
 		   png_width > 16384 ||
 		   png_height > 16384 ||
 		   u64(png_width) * u64(png_height) > 64_000_000 {
-			return nil, 0, 0, .UnsupportedGltf
+			return nil, 0, 0, asset.fail(
+				.Image,
+				.UnsupportedGltf,
+				"PNG is %dx%d pixels, allowed is 1 to 16384 per side and 64000000 in total",
+				png_width,
+				png_height,
+			)
 		}
 	}
 
@@ -75,7 +87,13 @@ decode :: proc(
 	} else if is_jpeg {
 		img, img_err = jpeg.load_from_bytes(decode_data, {.alpha_add_if_missing}, allocator)
 	} else {
-		return nil, 0, 0, .UnsupportedGltf
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"picture of %d bytes starting %q is not PNG, JPEG, WebP or KTX2",
+			len(data),
+			string(data[:min(len(data), 4)]),
+		)
 	}
 	if img_err != nil || img == nil {
 		if img != nil {
@@ -85,7 +103,14 @@ decode :: proc(
 				jpeg.destroy(img)
 			}
 		}
-		return nil, 0, 0, .MalformedImage
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.MalformedImage,
+			"%s of %d bytes cannot be decoded: %v",
+			"PNG" if is_png else "JPEG",
+			len(data),
+			img_err,
+		)
 	}
 	defer if is_png { png.destroy(img) } else { jpeg.destroy(img) }
 
@@ -102,8 +127,28 @@ decode :: proc(
 			}
 		}
 	}
+	if width != img.width || height != img.height {
+		logs.debug(
+			.Image,
+			"PNG decoder left a size of %dx%d, the header gives %dx%d",
+			img.width,
+			img.height,
+			width,
+			height,
+		)
+	}
 
 	pixels, err = pixels_to_u32(img.pixels[:], width, height, img.channels, img.depth, allocator)
+	if err == .None {
+		logs.debug(
+			.Image,
+			"%s %dx%d decoded from %d KB",
+			"PNG" if is_png else "JPEG",
+			width,
+			height,
+			len(data) / 1024,
+		)
+	}
 	return pixels, width, height, err
 }
 
@@ -117,15 +162,37 @@ pixels_to_u32 :: proc(
 	err: asset.Error,
 ) {
 	if width <= 0 || height <= 0 {
-		return nil, .UnsupportedGltf
+		return nil, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"decoded picture is %dx%d pixels, both sides must be at least 1",
+			width,
+			height,
+		)
 	}
 	if (channels < 1 || channels > 4) || (depth != 8 && depth != 16) {
-		return nil, .UnsupportedGltf
+		return nil, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"decoded picture has %d channels of %d bits, allowed are 1 to 4 channels of 8 or 16 bits",
+			channels,
+			depth,
+		)
 	}
 
 	bytes_per_channel := depth / 8
 	if len(pixels) != width * height * channels * bytes_per_channel {
-		return nil, .UnsupportedGltf
+		return nil, asset.fail(
+			.Image,
+			.UnsupportedGltf,
+			"decoded picture has %d bytes, %dx%d pixels of %d channels at %d bits need %d",
+			len(pixels),
+			width,
+			height,
+			channels,
+			depth,
+			width * height * channels * bytes_per_channel,
+		)
 	}
 
 	result = make([]u32, width * height, allocator)

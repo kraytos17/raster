@@ -31,6 +31,25 @@ as_array :: proc(value: json.Value) -> (json.Array, bool) {
 	}
 	return {}, false
 }
+// What a JSON value is, for messages.
+@(private)
+kind_name :: proc(value: json.Value) -> string {
+	switch _ in value {
+	case json.Null:
+		return "null"
+	case json.Integer, json.Float:
+		return "a number"
+	case json.Boolean:
+		return "a boolean"
+	case json.String:
+		return "a string"
+	case json.Array:
+		return "an array"
+	case json.Object:
+		return "an object"
+	}
+	return "nothing"
+}
 
 @(private)
 float :: proc(value: json.Value) -> (f64, bool) {
@@ -66,7 +85,14 @@ int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, asset.E
 
 	parsed, ok := gltf_int(value)
 	if !ok {
-		return 0, .MalformedGltf
+		return 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"field %q is %s (numeric value %v), allowed is a whole number from -2147483648 to 4294967295",
+			key,
+			kind_name(value),
+			float(value) or_else 0,
+		)
 	}
 	return parsed, .None
 }
@@ -80,7 +106,7 @@ array_field :: proc(obj: json.Object, key: string) -> (json.Array, asset.Error) 
 
 	arr, ok := as_array(value)
 	if !ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "field %q is %s, it must be an array", key, kind_name(value))
 	}
 	return arr, .None
 }
@@ -88,12 +114,12 @@ array_field :: proc(obj: json.Object, key: string) -> (json.Array, asset.Error) 
 @(private)
 object_at :: proc(arr: json.Array, index: int) -> (json.Object, asset.Error) {
 	if index < 0 || index >= len(arr) {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "index %d is outside its array of %d entries", index, len(arr))
 	}
 
 	obj, ok := as_object(arr[index])
 	if !ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "array entry %d of %d is %s, it must be an object", index, len(arr), kind_name(arr[index]))
 	}
 	return obj, .None
 }
@@ -123,15 +149,34 @@ decode_data_uri :: proc(
 ) {
 	comma := strings.index_byte(uri, ',')
 	if comma < 0 {
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"data uri of %d characters starting %q has no comma before its data",
+			len(uri),
+			uri[:min(len(uri), 32)],
+		)
 	}
 
 	decoded, err := base64.decode(uri[comma + 1:], allocator = allocator)
 	if err != nil {
 		if _, is_alloc := err.(runtime.Allocator_Error); is_alloc {
-			return nil, .AllocationFailed
+			return nil, asset.fail(
+				.Gltf,
+				.AllocationFailed,
+				"no memory to decode a data uri of %d characters: %v",
+				len(uri),
+				err,
+			)
 		}
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"data uri starting %q: %d characters of base64 do not decode: %v",
+			uri[:min(comma, 32)],
+			len(uri) - comma - 1,
+			err,
+		)
 	}
 	return decoded, .None
 }
@@ -139,12 +184,24 @@ decode_data_uri :: proc(
 @(private)
 join_relative :: proc(doc: ^Doc, relative: string) -> (path: string, err: asset.Error) {
 	if strings.contains(relative, "://") || strings.has_prefix(relative, "/") {
-		return "", .UnsupportedGltf
+		return "", asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"uri %q is absolute or has a scheme, only paths relative to the model are allowed",
+			relative,
+		)
 	}
 
 	joined, join_err := filepath.join({doc.base_directory, relative}, doc.allocator)
 	if join_err != nil {
-		return "", .AllocationFailed
+		return "", asset.fail(
+			.Gltf,
+			.AllocationFailed,
+			"cannot join folder %q and uri %q: %v",
+			doc.base_directory,
+			relative,
+			join_err,
+		)
 	}
 	return joined, .None
 }

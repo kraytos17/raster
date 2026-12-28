@@ -9,6 +9,7 @@ import "src:asset"
 import colors "src:color"
 import environments "src:environment"
 import "src:images"
+import "src:logs"
 import "src:targa"
 import "src:texture"
 
@@ -51,7 +52,13 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 	if strings.has_suffix(lower, ".hdr") {
 		data, read_err := os.read_entire_file(request.path, context.allocator)
 		if read_err != nil {
-			return {}, .FileNotFound
+			return {}, asset.fail(
+				.Load,
+				.FileNotFound,
+				"cannot read %q: %v",
+				request.path,
+				read_err,
+			)
 		}
 
 		defer delete(data)
@@ -113,14 +120,24 @@ picture_texture :: proc(
 	err: asset.Error,
 ) {
 	pixels, width, height := pixels, width, height
-	for max(width, height) > MAX_SIDE {
-		pixels, width, height = halve(pixels, width, height)
+	if max(width, height) > MAX_SIDE {
+		for max(width, height) > MAX_SIDE {
+			pixels, width, height = halve(pixels, width, height)
+		}
+		logs.debug(.Image, "picture reduced to %dx%d, at most %d a side", width, height, MAX_SIDE)
 	}
 
 	defer delete(pixels)
 	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
-		return {}, .AllocationFailed
+		return {}, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"no texture for a picture of %dx%d pixels: %v",
+			width,
+			height,
+			tex_err,
+		)
 	}
 
 	tex.mag_filter, tex.min_filter = .Linear, .Linear_Mipmap_Linear
@@ -143,12 +160,13 @@ picture_pixels :: proc(
 
 	data, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
-		return nil, 0, 0, .FileNotFound
+		return nil, 0, 0, asset.fail(.Load, .FileNotFound, "cannot read %q: %v", path, read_err)
 	}
 
 	defer delete(data)
 	pixels, width, height, err = images.decode(data)
 	if err == .UnsupportedGltf {
+		logs.debug(.Image, "%q is not a picture that can be read", path)
 		err = .UnsupportedFormat
 	}
 	return pixels, width, height, err

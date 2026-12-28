@@ -5,6 +5,7 @@ import "core:mem"
 import "core:simd"
 import "core:slice"
 import colors "src:color"
+import "src:logs"
 
 CACHE_LINE_SIZE :: 64
 
@@ -69,19 +70,34 @@ init_ex :: proc(
 	err: Error,
 ) {
 	if width <= 0 || height <= 0 {
+		logs.debug(
+			.Render,
+			"framebuffer of %dx%d pixels, both sides must be above 0",
+			width,
+			height,
+		)
 		return {}, .Invalid_Dimensions
 	}
 	if height > max(int) / width {
+		logs.debug(.Render, "framebuffer of %dx%d has too many pixels to count", width, height)
 		return {}, .Invalid_Dimensions
 	}
 
 	pixel_count := width * height
 	if use_hdr && pixel_count > max(int) / 3 {
+		logs.debug(.Render, "framebuffer of %dx%d is too large for hdr", width, height)
 		return {}, .Out_Of_Memory
 	}
 
 	color, depth, ok := alloc_filled_planes(pixel_count, allocator)
 	if !ok {
+		logs.debug(
+			.Render,
+			"no memory for color and depth of %dx%d, %d MB",
+			width,
+			height,
+			pixel_count >> 17,
+		)
 		return {}, .Out_Of_Memory
 	}
 
@@ -98,11 +114,26 @@ init_ex :: proc(
 		hdr_ok: bool
 		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, allocator)
 		if !hdr_ok {
+			logs.debug(
+				.Render,
+				"no memory for the hdr plane of %dx%d, %d MB",
+				width,
+				height,
+				pixel_count * 12 >> 20,
+			)
 			return {}, .Out_Of_Memory
 		}
 		slice.fill(hdr, f32(0))
 	}
 
+	logs.debug(
+		.Render,
+		"framebuffer %dx%d, hdr %v, %d MB",
+		width,
+		height,
+		use_hdr,
+		pixel_count * (20 if use_hdr else 8) >> 20,
+	)
 	success = true
 	return Framebuffer {
 			width = width,
@@ -135,15 +166,33 @@ destroy :: proc(fb: ^Framebuffer) {
 
 set_size :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Error {
 	if new_width <= 0 || new_height <= 0 {
+		logs.debug(
+			.Render,
+			"resize to %dx%d ignored, the size stays %dx%d",
+			new_width,
+			new_height,
+			fb.width,
+			fb.height,
+		)
 		return .None
 	}
 	if new_height > max(int) / new_width {
+		logs.debug(.Render, "resize to %dx%d has too many pixels to count", new_width, new_height)
 		return .Invalid_Dimensions
 	}
 
 	pixel_count := new_width * new_height
 	color, depth, ok := alloc_filled_planes(pixel_count, fb.allocator)
 	if !ok {
+		logs.debug(
+			.Render,
+			"no memory for color and depth at %dx%d, %d MB, the size stays %dx%d",
+			new_width,
+			new_height,
+			pixel_count >> 17,
+			fb.width,
+			fb.height,
+		)
 		return .Out_Of_Memory
 	}
 
@@ -158,17 +207,42 @@ set_size :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Error {
 	}
 	if fb.hdr != nil {
 		if pixel_count > max(int) / 3 {
+			logs.debug(
+				.Render,
+				"%dx%d is too large for hdr, the size stays %dx%d",
+				new_width,
+				new_height,
+				fb.width,
+				fb.height,
+			)
 			return .Out_Of_Memory
 		}
 
 		hdr_ok: bool
 		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, fb.allocator)
 		if !hdr_ok {
+			logs.debug(
+				.Render,
+				"no memory for the hdr plane at %dx%d, %d MB, the size stays %dx%d",
+				new_width,
+				new_height,
+				pixel_count * 12 >> 20,
+				fb.width,
+				fb.height,
+			)
 			return .Out_Of_Memory
 		}
 		slice.fill(hdr, f32(0))
 	}
 
+	logs.debug(
+		.Render,
+		"framebuffer resized from %dx%d to %dx%d",
+		fb.width,
+		fb.height,
+		new_width,
+		new_height,
+	)
 	destroy(fb)
 	fb.width = new_width
 	fb.height = new_height

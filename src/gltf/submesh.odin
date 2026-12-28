@@ -3,6 +3,7 @@ package gltf
 import "core:encoding/json"
 import "core:strings"
 import "src:asset"
+import "src:logs"
 import materials "src:material"
 import "src:mesh"
 
@@ -11,31 +12,53 @@ extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> ass
 	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
 		ext_obj, ext_ok := as_object(ext_value)
 		if !ext_ok {
-			return .MalformedGltf
+			return asset.fail(.Gltf, .MalformedGltf, "top level \"extensions\" is not an object")
 		}
 		if pl_value, has_pl := field(ext_obj, "KHR_materials_variants"); has_pl {
 			pl_obj, pl_ok := as_object(pl_value)
 			if !pl_ok {
-				return .MalformedGltf
+				return asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"top level KHR_materials_variants is not an object",
+				)
 			}
 			if variants_value, has_variants := field(pl_obj, "variants"); has_variants {
 				variants_arr, variants_ok := as_array(variants_value)
 				if !variants_ok {
-					return .MalformedGltf
+					return asset.fail(
+						.Gltf,
+						.MalformedGltf,
+						"top level KHR_materials_variants: \"variants\" is not an array",
+					)
 				}
 				for entry_value in variants_arr {
 					entry, entry_ok := as_object(entry_value)
 					if !entry_ok {
-						return .MalformedGltf
+						return asset.fail(
+							.Gltf,
+							.MalformedGltf,
+							"material variant %d of %d is not an object",
+							len(out),
+							len(variants_arr),
+						)
 					}
 
 					name_value, has_name := field(entry, "name")
 					name_str, name_ok := name_value.(json.String)
 					if !has_name || !name_ok {
-						return .MalformedGltf
+						return asset.fail(
+							.Gltf,
+							.MalformedGltf,
+							"material variant %d of %d: \"name\" must be a string (present: %v)",
+							len(out),
+							len(variants_arr),
+							has_name,
+						)
 					}
 					append(out, strings.clone(string(name_str), state.doc.allocator))
 				}
+				logs.debug(.Gltf, "read the names of %d material variants", len(variants_arr))
 			}
 		}
 	}

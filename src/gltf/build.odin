@@ -3,6 +3,7 @@ package gltf
 import "core:encoding/json"
 import cm "core:math"
 import "src:asset"
+import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:vmath"
@@ -16,14 +17,25 @@ weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: a
 
 	arr, ok := as_array(value)
 	if !ok {
-		return nil, true, .MalformedGltf
+		return nil, true, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"morph \"weights\" of a node or mesh is not an array of numbers",
+		)
 	}
 
 	values = make([]f32, len(arr), context.temp_allocator)
 	for i in 0 ..< len(arr) {
 		number, num_ok := float(arr[i])
 		if !num_ok {
-			return nil, true, .MalformedGltf
+			return nil, true, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"morph weight %d of %d is %v, must be a number",
+				i,
+				len(arr),
+				arr[i],
+			)
 		}
 		values[i] = f32(number)
 	}
@@ -49,14 +61,29 @@ number_array :: proc(
 
 	arr, ok := as_array(value)
 	if !ok || len(arr) != expected {
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"%q must be an array of %d numbers (is an array: %v, entries: %d)",
+			key,
+			expected,
+			ok,
+			len(arr),
+		)
 	}
 
 	values = make([]f64, expected, context.temp_allocator)
 	for index in 0 ..< expected {
 		number, num_ok := float(arr[index])
 		if !num_ok {
-			return nil, .MalformedGltf
+			return nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"%q: entry %d is %v, must be a number",
+				key,
+				index,
+				arr[index],
+			)
 		}
 		values[index] = number
 	}
@@ -89,7 +116,7 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 	if matrix_value, present := field(node, "matrix"); present {
 		arr, ok := as_array(matrix_value)
 		if !ok || len(arr) != 16 {
-			return {}, .MalformedGltf
+			return {}, asset.fail(.Gltf, .MalformedGltf, "node \"matrix\" must be an array of 16 numbers (is an array: %v, entries: %d)", ok, len(arr))
 		}
 
 		result: vmath.Mat4
@@ -97,7 +124,7 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 			for row in 0 ..< 4 {
 				number, num_ok := float(arr[column * 4 + row])
 				if !num_ok {
-					return {}, .MalformedGltf
+					return {}, asset.fail(.Gltf, .MalformedGltf, "node \"matrix\": entry %d is %v, must be a number", column * 4 + row, arr[column * 4 + row])
 				}
 				result[column][row] = f32(number)
 			}
@@ -113,6 +140,9 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 	rotation, r_err := number_array(node, "rotation", 4, {0, 0, 0, 1})
 	if r_err != .None {
 		return {}, r_err
+	}
+	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 && rotation[3] == 0 {
+		logs.debug(.Gltf, "node \"rotation\" is all zeros, using no rotation")
 	}
 
 	scale, s_err := number_array(node, "scale", 3, {1, 1, 1})
@@ -353,11 +383,22 @@ read_morph_delta_vals :: proc(
 
 	v, count, comps, read_err := accessor_f32(state.doc, index, true)
 	if read_err != .None {
+		logs.debug(.Gltf, "in morph target attribute %s, accessor %d", key, index)
 		return nil, false, read_err
 	}
 	if comps != expected_components || count != vertex_count {
 		delete(v, state.doc.allocator)
-		return nil, false, .MalformedGltf
+		return nil, false, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"morph target %s: accessor %d has %d elements of %d components, must be %d elements of %d",
+			key,
+			index,
+			count,
+			comps,
+			vertex_count,
+			expected_components,
+		)
 	}
 	return v, true, .None
 }

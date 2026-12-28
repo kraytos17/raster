@@ -2,6 +2,7 @@ package gltf
 
 import "core:encoding/json"
 import "src:asset"
+import "src:logs"
 
 @(private)
 sparse_override_data :: proc(
@@ -30,7 +31,12 @@ sparse_override_data :: proc(
 
 	sparse, sparse_ok := as_object(sparse_value)
 	if !sparse_ok {
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: \"sparse\" is not an object",
+			accessor_index,
+		)
 	}
 
 	count, count_err := int_field(sparse, "count", -1)
@@ -38,7 +44,13 @@ sparse_override_data :: proc(
 		return nil, nil, count_err
 	}
 	if count < 0 {
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: sparse count %d must be 0 or more (-1 is missing)",
+			accessor_index,
+			count,
+		)
 	}
 	if count == 0 {
 		return nil, nil, .None
@@ -49,7 +61,16 @@ sparse_override_data :: proc(
 	indices_obj, indices_ok := as_object(indices_value)
 	values_obj, values_ok := as_object(values_value)
 	if !has_indices || !has_values || !indices_ok || !values_ok {
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: sparse needs two objects: indices (present %v, object %v), values (present %v, object %v)",
+			accessor_index,
+			has_indices,
+			indices_ok,
+			has_values,
+			values_ok,
+		)
 	}
 
 	idx_type, idx_type_err := int_field(indices_obj, "componentType", -1)
@@ -66,7 +87,13 @@ sparse_override_data :: proc(
 	case 5125:
 		idx_size = 4
 	case:
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: componentType %d of the sparse indices is not one of 5121, 5123, 5125",
+			accessor_index,
+			idx_type,
+		)
 	}
 
 	views, views_err := array_field(doc.root, "bufferViews")
@@ -88,7 +115,13 @@ sparse_override_data :: proc(
 			return nil, 0, view_err
 		}
 		if view_index < 0 {
-			return nil, 0, .MalformedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"sparse data: bufferView %d must be 0 or more and below %d (-1 is missing)",
+				view_index,
+				len(views),
+			)
 		}
 
 		view, view_obj_err := object_at(views, view_index)
@@ -101,28 +134,63 @@ sparse_override_data :: proc(
 			return nil, 0, source_err
 		}
 
-		byte_offset, _ := int_field(obj, "byteOffset", 0)
+		byte_offset, offset_err := int_field(obj, "byteOffset", 0)
+		if offset_err != .None {
+			logs.warn(
+				.Gltf,
+				"sparse data in bufferView %d: byteOffset is not a whole number, reading from 0 instead",
+				view_index,
+			)
+		}
 		offset = view_offset + byte_offset
 		if offset < 0 {
-			return nil, 0, .MalformedGltf
+			return nil, 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"sparse data: byte offset %d in bufferView %d (view %d + sparse %d) must not be negative",
+				offset,
+				view_index,
+				view_offset,
+				byte_offset,
+			)
 		}
 		return doc.buffers[buffer_index].data, offset, .None
 	}
 
 	idx_data, idx_off, idx_res_err := resolve_view(doc, views, indices_obj)
 	if idx_res_err != .None {
+		logs.debug(.Gltf, "in the sparse indices of accessor %d", accessor_index)
 		return nil, nil, idx_res_err
 	}
 
 	val_data, val_off, val_res_err := resolve_view(doc, views, values_obj)
 	if val_res_err != .None {
+		logs.debug(.Gltf, "in the sparse values of accessor %d", accessor_index)
 		return nil, nil, val_res_err
 	}
 	if u64(idx_off) + u64(count) * u64(idx_size) > u64(len(idx_data)) {
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: %d sparse indices of %d bytes from offset %d do not fit in a buffer of %d bytes",
+			accessor_index,
+			count,
+			idx_size,
+			idx_off,
+			len(idx_data),
+		)
 	}
 	if u64(val_off) + u64(count) * u64(elem_size) > u64(len(val_data)) {
-		return nil, nil, .MalformedGltf
+		return nil, nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"accessor %d: %d sparse values of %d bytes from offset %d do not fit in a buffer of %d bytes",
+			accessor_index,
+			count,
+			elem_size,
+			val_off,
+			len(val_data),
+		)
 	}
 
 	indices = make([]u32, count, doc_scratch_allocator(doc))

@@ -145,7 +145,12 @@ TEST_SHAPE :: "builtin:sphere"
 test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 	data, read_err := os.read_entire_file("assets/textures/checker.png", context.allocator)
 	if read_err != nil {
-		return nil, .FileNotFound
+		return nil, asset.fail(
+			.Load,
+			.FileNotFound,
+			"cannot read assets/textures/checker.png: %v",
+			read_err,
+		)
 	}
 
 	defer delete(data)
@@ -162,7 +167,14 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 	checker, texture_err := texture.init(width, height, pixels, .Tiled_4x4, .Srgb)
 	if texture_err != .None {
 		meshes.destroy(&mesh)
-		return nil, .AllocationFailed
+		return nil, asset.fail(
+			.Load,
+			.AllocationFailed,
+			"no texture for the checker of %dx%d: %v",
+			width,
+			height,
+			texture_err,
+		)
 	}
 
 	checker.mag_filter, checker.min_filter = .Linear, .Linear_Mipmap_Linear

@@ -7,6 +7,7 @@ import "base:intrinsics"
 import "core:encoding/endian"
 import "core:os"
 import "src:asset"
+import "src:logs"
 
 Image :: struct {
 	width, height: int,
@@ -16,7 +17,7 @@ Image :: struct {
 parse :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	HEADER_SIZE :: 18
 	if len(data) < HEADER_SIZE {
-		return {}, .MalformedImage
+		return {}, asset.fail(.Image, .MalformedImage, "tga has %d bytes, its header alone needs %d", len(data), HEADER_SIZE)
 	}
 
 	id_length := int(data[0])
@@ -27,31 +28,31 @@ parse :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	bits_per_pixel := data[16]
 	descriptor := data[17]
 	if !width_ok || !height_ok {
-		return {}, .MalformedImage
+		return {}, asset.fail(.Image, .MalformedImage, "tga header: width readable: %v, height readable: %v", width_ok, height_ok)
 	}
 	if color_map_type != 0 ||
 	   image_type != 2 ||
 	   width == 0 ||
 	   height == 0 ||
 	   (bits_per_pixel != 24 && bits_per_pixel != 32) {
-		return {}, .UnsupportedFormat
+		return {}, asset.fail(.Image, .UnsupportedFormat, "tga type %d, color map %d, %dx%d, %d bits, only type 2 without color map, 24 or 32 bits, is supported", image_type, color_map_type, width, height, bits_per_pixel)
 	}
 
 	w, h := int(width), int(height)
 	pixel_count, count_overflowed := intrinsics.overflow_mul(w, h)
 	if count_overflowed {
-		return {}, .MalformedImage
+		return {}, asset.fail(.Image, .MalformedImage, "tga of %dx%d has too many pixels to count", w, h)
 	}
 
 	bytes_per_pixel := int(bits_per_pixel / 8)
 	payload_size, size_overflowed := intrinsics.overflow_mul(pixel_count, bytes_per_pixel)
 	if size_overflowed {
-		return {}, .MalformedImage
+		return {}, asset.fail(.Image, .MalformedImage, "tga of %dx%d with %d bytes per pixel is too large", w, h, bytes_per_pixel)
 	}
 
 	payload_offset := HEADER_SIZE + id_length
 	if payload_offset > len(data) || len(data) - payload_offset < payload_size {
-		return {}, .MalformedImage
+		return {}, asset.fail(.Image, .MalformedImage, "tga of %dx%d needs %d bytes of pixels from byte %d on, the file has %d bytes", w, h, payload_size, payload_offset, len(data))
 	}
 
 	pixels := make([]u32, pixel_count)
@@ -87,11 +88,18 @@ parse :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 load :: proc(path: string) -> (image: Image, err: asset.Error) {
 	data, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
-		return {}, .FileNotFound
+		return {}, asset.fail(.Image, .FileNotFound, "cannot read %q: %v", path, read_err)
 	}
 
 	defer delete(data)
-	return parse(data)
+	image, err = parse(data)
+	if err != .None {
+		logs.debug(.Image, "in %q", path)
+		return image, err
+	}
+
+	logs.debug(.Image, "%q: %dx%d, %d KB", path, image.width, image.height, len(data) / 1024)
+	return image, .None
 }
 
 serialize :: proc(image: Image) -> (bytes: []byte, err: asset.Error) {
@@ -100,7 +108,14 @@ serialize :: proc(image: Image) -> (bytes: []byte, err: asset.Error) {
 	   image.width > 0xFFFF ||
 	   image.height > 0xFFFF ||
 	   len(image.pixels) != image.width * image.height {
-		return nil, .MalformedImage
+		return nil, asset.fail(
+			.Image,
+			.MalformedImage,
+			"cannot store %dx%d with %d pixels as tga, sides must be 1 to 65535 and match the pixels",
+			image.width,
+			image.height,
+			len(image.pixels),
+		)
 	}
 
 	out := make([dynamic]byte, 0, 18 + len(image.pixels) * 4)
@@ -130,7 +145,14 @@ write :: proc(path: string, image: Image) -> asset.Error {
 	bytes := serialize(image) or_return
 	defer delete(bytes)
 	if err := os.write_entire_file(path, bytes); err != nil {
-		return .FileWriteFailed
+		return asset.fail(
+			.Image,
+			.FileWriteFailed,
+			"cannot write %d KB to %q: %v",
+			len(bytes) / 1024,
+			path,
+			err,
+		)
 	}
 	return .None
 }

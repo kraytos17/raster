@@ -3,7 +3,9 @@ package environment
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:time"
 import "src:asset"
+import "src:logs"
 import "src:manifest"
 import "src:targa"
 import "src:texture"
@@ -44,13 +46,13 @@ load_buffer :: proc(source: string, base_directory: string) -> (env: Ibl, err: a
 	for line, ok := manifest.next_line(&rest); ok; line, ok = manifest.next_line(&rest) {
 		separator := strings.index_any(line, " \t")
 		if separator < 0 {
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Environment, .MalformedMaterial, "line %q has no path after its key", line)
 		}
 
 		key := line[:separator]
 		relative := manifest.trim_line(line[separator + 1:])
 		if len(relative) == 0 || manifest.has_material_separator(relative) {
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Environment, .MalformedMaterial, "%s takes exactly one path without spaces, found %q", key, relative)
 		}
 
 		path := manifest.resolve_texture_path(base_directory, relative) or_return
@@ -61,11 +63,11 @@ load_buffer :: proc(source: string, base_directory: string) -> (env: Ibl, err: a
 			append(&paths, path)
 		case:
 			delete(path)
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Environment, .MalformedMaterial, "line %q: the key must be irradiance, only once, or specular_mip", line)
 		}
 	}
 	if paths[0] == "" || len(paths) == 1 {
-		return {}, .MalformedMaterial
+		return {}, asset.fail(.Environment, .MalformedMaterial, "irradiance given: %v, specular_mip lines: %d, one irradiance and at least one specular_mip are needed", paths[0] != "", len(paths) - 1)
 	}
 	if strings.has_suffix(paths[0], ".hdr") {
 		return load_bright(paths[:])
@@ -85,22 +87,26 @@ load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 	for path, i in paths {
 		data, read_err := os.read_entire_file(path, context.allocator)
 		if read_err != nil {
-			return {}, .FileNotFound
+			return {}, asset.fail(.Environment, .FileNotFound, "cannot read %q: %v", path, read_err)
 		}
 
 		defer delete(data)
-		pixels, width, height := load_hdr(data) or_return
+		pixels, width, height, hdr_err := load_hdr(data)
+		if hdr_err != .None {
+			logs.debug(.Environment, "in %q", path)
+			return {}, hdr_err
+		}
 		defer delete(pixels)
 
 		// From the second level on, half of the one before; the last is 1x1.
 		size := images[i - 1].width / 2 if i > 1 else width
 		if width != height || width != size || i > 0 && (width == 1) != (i == len(paths) - 1) {
-			return {}, .MalformedMaterial
+			return {}, asset.fail(.Environment, .MalformedMaterial, "%q (image %d of %d) is %dx%d, expected %dx%d, halving down to 1x1 only at the last", path, i + 1, len(paths), width, height, size, size)
 		}
 
 		texels, alloc_err := make([][4]f32, len(pixels))
 		if alloc_err != nil {
-			return {}, .AllocationFailed
+			return {}, asset.fail(.Environment, .AllocationFailed, "no memory for %dx%d texels of %q: %v", width, height, path, alloc_err)
 		}
 		for pixel, k in pixels {
 			texels[k].rgb = pixel
@@ -141,6 +147,13 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 
 		delete(image.pixels)
 		if tex_err != .None {
+			logs.debug(
+				.Environment,
+				"in irradiance %q, %dx%d pixels",
+				path,
+				image.width,
+				image.height,
+			)
 			return {}, manifest.map_authored_error(tex_err)
 		}
 		irradiance = tex
@@ -158,6 +171,12 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 
 	specular, specular_err := texture.init_authored(authored, .Tiled_4x4, .Encoded_Bytes)
 	if specular_err != .None {
+		logs.debug(
+			.Environment,
+			"in the specular chain of %d images, the first %q",
+			len(images),
+			paths[1],
+		)
 		return {}, fail_load(&irradiance, manifest.map_authored_error(specular_err))
 	}
 	defer texture.destroy(&irradiance)
@@ -179,11 +198,27 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 load :: proc(manifest_path: string) -> (env: Ibl, err: asset.Error) {
 	contents, read_err := os.read_entire_file(manifest_path, context.allocator)
 	if read_err != nil {
-		return {}, .FileNotFound
+		return {}, asset.fail(.Environment, .FileNotFound, "cannot read environment %q: %v", manifest_path, read_err)
 	}
 
 	defer delete(contents)
-	return load_buffer(string(contents), filepath.dir(manifest_path))
+	start := time.tick_now()
+	env, err = load_buffer(string(contents), filepath.dir(manifest_path))
+	if err != .None {
+		logs.debug(.Environment, "in environment %q", manifest_path)
+		return env, err
+	}
+
+	logs.debug(
+		.Environment,
+		"%q: irradiance %.0f texels wide, specular %.0f with %d levels in %.1f ms",
+		manifest_path,
+		env.irradiance.levels[0].width,
+		env.specular.levels[0].width,
+		len(env.specular.levels),
+		time.duration_milliseconds(time.tick_since(start)),
+	)
+	return env, .None
 }
 
 @(private = "file")

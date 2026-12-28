@@ -3,6 +3,7 @@ package gltf
 import "base:runtime"
 import "core:encoding/json"
 import "src:asset"
+import "src:logs"
 import "src:vmath"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
@@ -54,6 +55,13 @@ build_rigs :: proc(
 	for rig in state.rigs {
 		rig.shared = shared
 	}
+	logs.debug(
+		.Gltf,
+		"%d skins and %d animations over %d nodes",
+		len(skins),
+		len(shared.anims),
+		len(nodes),
+	)
 	return .None
 }
 
@@ -112,7 +120,9 @@ parse_node_rests :: proc(
 	shared: ^Rig_Shared,
 	nodes: json.Array,
 	allocator: runtime.Allocator,
-) -> asset.Error {
+) -> (
+	err: asset.Error,
+) {
 	node_count := len(nodes)
 	shared.parents = make([]int, node_count, allocator)
 	shared.rest_t = make([]vmath.Vec3, node_count, allocator)
@@ -123,6 +133,9 @@ parse_node_rests :: proc(
 		shared.parents[i] = -1
 	}
 	for i in 0 ..< node_count {
+		defer if err != .None {
+			logs.debug(.Gltf, "in node %d", i)
+		}
 		node := object_at(nodes, i) or_return
 		translation := number_array(node, "translation", 3, {0, 0, 0}) or_return
 		rotation := number_array(node, "rotation", 4, {0, 0, 0, 1}) or_return
@@ -134,12 +147,28 @@ parse_node_rests :: proc(
 		if children_value, present := field(node, "children"); present {
 			children, children_ok := as_array(children_value)
 			if !children_ok {
-				return .MalformedGltf
+				return asset.fail(.Gltf, .MalformedGltf, "node %d: children is not an array", i)
 			}
 			for child_value in children {
 				child, child_ok := gltf_int(child_value)
 				if !child_ok || child < 0 || child >= node_count {
-					return .MalformedGltf
+					return asset.fail(
+						.Gltf,
+						.MalformedGltf,
+						"node %d: child %v is not a node index from 0 to %d",
+						i,
+						child_value,
+						node_count - 1,
+					)
+				}
+				if shared.parents[child] >= 0 {
+					logs.warn(
+						.Gltf,
+						"node %d is a child of both node %d and node %d, the last one is used",
+						child,
+						shared.parents[child],
+						i,
+					)
 				}
 				shared.parents[child] = i
 			}
@@ -162,7 +191,7 @@ parse_animations :: proc(
 
 	anim_values, anims_ok := as_array(anims_value)
 	if !anims_ok {
-		return .MalformedGltf
+		return asset.fail(.Gltf, .MalformedGltf, "animations is not an array")
 	}
 	if len(anim_values) == 0 {
 		return .None
@@ -170,22 +199,39 @@ parse_animations :: proc(
 
 	shared.anims = make([]Animation, len(anim_values), allocator)
 	for &anim, ai in shared.anims {
-		anim_obj := object_at(anim_values, ai) or_return
+		anim_obj, anim_err := object_at(anim_values, ai)
+		if anim_err != .None {
+			logs.debug(.Gltf, "in animation %d", ai)
+			return anim_err
+		}
 		samplers_value, has_samplers := field(anim_obj, "samplers")
 		channels_value, has_channels := field(anim_obj, "channels")
 		if !has_samplers && !has_channels {
+			logs.debug(.Gltf, "animation %d has neither samplers nor channels, skipped", ai)
 			continue
 		}
 
 		sampler_values, samplers_ok := as_array(samplers_value)
 		channel_values, channels_ok := as_array(channels_value)
 		if !samplers_ok || !channels_ok {
-			return .MalformedGltf
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"animation %d: samplers is an array: %v, channels is an array: %v, both must be",
+				ai,
+				samplers_ok,
+				channels_ok,
+			)
 		}
 
 		anim.samplers = make([]Sampler, len(sampler_values), allocator)
 		for &sampler, si in anim.samplers {
-			sampler = parse_anim_sampler(doc, sampler_values[si]) or_return
+			sampler_err: asset.Error
+			sampler, sampler_err = parse_anim_sampler(doc, sampler_values[si])
+			if sampler_err != .None {
+				logs.debug(.Gltf, "in animation %d, sampler %d", ai, si)
+				return sampler_err
+			}
 			if len(sampler.times) > 0 {
 				anim.duration = max(anim.duration, sampler.times[len(sampler.times) - 1])
 			}
@@ -193,7 +239,16 @@ parse_animations :: proc(
 
 		anim.channels = make([]Channel, len(channel_values), allocator)
 		for &channel, ci in anim.channels {
-			channel = parse_anim_channel(channel_values[ci], anim.samplers, node_count) or_return
+			channel_err: asset.Error
+			channel, channel_err = parse_anim_channel(
+				channel_values[ci],
+				anim.samplers,
+				node_count,
+			)
+			if channel_err != .None {
+				logs.debug(.Gltf, "in animation %d, channel %d", ai, ci)
+				return channel_err
+			}
 		}
 		if len(anim.channels) > 0 {
 			shared.has_anim = true
@@ -206,13 +261,13 @@ parse_animations :: proc(
 parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, err: asset.Error) {
 	sampler_obj, sampler_ok := as_object(value)
 	if !sampler_ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler is not a JSON object")
 	}
 
 	input_index, input_err := int_field(sampler_obj, "input", -1)
 	output_index, output_err := int_field(sampler_obj, "output", -1)
 	if input_err != .None || output_err != .None || input_index < 0 || output_index < 0 {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: input accessor %d (%v), output accessor %d (%v), both must be given and at least 0", input_index, input_err, output_index, output_err)
 	}
 
 	interp_value, has_interp := field(sampler_obj, "interpolation")
@@ -225,7 +280,7 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 	} else if interp_ok && interp_name == "CUBICSPLINE" {
 		interpolation = .CubicSpline
 	} else {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: interpolation %q (is a string: %v) is not LINEAR, STEP or CUBICSPLINE", interp_name, interp_ok)
 	}
 
 	times, time_count, time_comps, times_err := accessor_f32(doc, input_index)
@@ -233,7 +288,10 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 		if times != nil {
 			delete(times, doc.allocator)
 		}
-		return {}, .MalformedGltf if times_err == .None else times_err
+		if times_err != .None {
+			return {}, times_err
+		}
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: input accessor %d has %d components, key times need 1", input_index, time_comps)
 	}
 
 	output, output_count, out_comps, out_read_err := accessor_f32(doc, output_index)
@@ -244,7 +302,7 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 	if interpolation == .CubicSpline && output_count != time_count * 3 {
 		delete(times, doc.allocator)
 		delete(output, doc.allocator)
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: CUBICSPLINE output accessor %d has %d elements, %d keys need %d", output_index, output_count, time_count, time_count * 3)
 	}
 	return {times = times, output = output, components = out_comps, interpolation = interpolation},
 		.None
@@ -261,7 +319,7 @@ parse_anim_channel :: proc(
 ) {
 	channel_obj, channel_ok := as_object(value)
 	if !channel_ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel is not a JSON object")
 	}
 
 	target_value, has_target := field(channel_obj, "target")
@@ -280,7 +338,7 @@ parse_anim_channel :: proc(
 	   node_index >= node_count ||
 	   !has_path ||
 	   !path_ok {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel: sampler %d (%v) of %d, target node %d (%v) of %d, path %q, all must be given and in range", sampler_index, sampler_err, len(samplers), node_index, node_err, node_count, path_name)
 	}
 
 	path: Anim_Path
@@ -296,10 +354,22 @@ parse_anim_channel :: proc(
 	case "weights":
 		path = .Weights
 	case:
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: path %q is not translation, rotation, scale or weights", node_index, path_name)
 	}
 	if path != .Weights && samplers[sampler_index].components != expected_comps {
-		return {}, .MalformedGltf
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: %s needs %d components, sampler %d has %d", node_index, path_name, expected_comps, sampler_index, samplers[sampler_index].components)
+	}
+	sampler := &samplers[sampler_index]
+	if path == .Weights &&
+	   sampler.interpolation != .CubicSpline &&
+	   len(sampler.output) != len(sampler.times) * sampler.components {
+		logs.warn(
+			.Gltf,
+			"animation channel for node %d: %d weights for %d keys, only one morph target per node can be animated",
+			node_index,
+			len(sampler.output),
+			len(sampler.times),
+		)
 	}
 	return {sampler = sampler_index, node = node_index, path = path}, .None
 }
@@ -316,11 +386,23 @@ build_skin_rig :: proc(
 	rig: ^Skin_Rig,
 	err: asset.Error,
 ) {
-	skin := object_at(skins, skin_index) or_return
+	skin, skin_err := object_at(skins, skin_index)
+	if skin_err != .None {
+		logs.debug(.Gltf, "in skin %d", skin_index)
+		return nil, skin_err
+	}
 	joints_field, has_joints_field := field(skin, "joints")
 	joint_values, joints_ok := as_array(joints_field)
 	if !has_joints_field || !joints_ok || len(joint_values) == 0 {
-		return nil, .MalformedGltf
+		return nil, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"skin %d: joints is present: %v, is an array: %v, has %d entries, at least 1 is needed",
+			skin_index,
+			has_joints_field,
+			joints_ok,
+			len(joint_values),
+		)
 	}
 
 	joint_nodes := make([]int, len(joint_values), allocator)
@@ -328,7 +410,15 @@ build_skin_rig :: proc(
 		jn, jn_ok := gltf_int(joint_values[j])
 		if !jn_ok || jn < 0 || jn >= node_count {
 			delete(joint_nodes, allocator)
-			return nil, .MalformedGltf
+			return nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"skin %d: joint %d is %v, not a node index from 0 to %d",
+				skin_index,
+				j,
+				joint_values[j],
+				node_count - 1,
+			)
 		}
 		joint_nodes[j] = jn
 	}
@@ -342,6 +432,7 @@ build_skin_rig :: proc(
 	if ibm_err != .None {
 		delete(joint_nodes, allocator)
 		delete(ibms, allocator)
+		logs.debug(.Gltf, "in the inverse bind matrices of skin %d", skin_index)
 		return nil, ibm_err
 	}
 	if ibm_index >= 0 {
@@ -349,13 +440,22 @@ build_skin_rig :: proc(
 		if ibm_read_err != .None {
 			delete(joint_nodes, allocator)
 			delete(ibms, allocator)
+			logs.debug(.Gltf, "in the inverse bind matrices of skin %d", skin_index)
 			return nil, ibm_read_err
 		}
 		if ibm_count != len(joint_nodes) {
 			delete(joint_nodes, allocator)
 			delete(ibms, allocator)
 			delete(ibm_values, doc.allocator)
-			return nil, .MalformedGltf
+			return nil, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"skin %d: accessor %d has %d inverse bind matrices for %d joints",
+				skin_index,
+				ibm_index,
+				ibm_count,
+				len(joint_values),
+			)
 		}
 
 		delete(ibms, allocator)

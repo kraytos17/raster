@@ -6,6 +6,7 @@ import "core:simd"
 import "core:sync"
 import "core:thread"
 import "src:asset"
+import "src:logs"
 import "src:vmath"
 
 // A panorama as it is seen: an octahedral map of linear R,G,B,0 in half precision,
@@ -46,10 +47,18 @@ picture_init :: proc(
 	err: asset.Error,
 ) {
 	size := clamp(panorama.width / 2, SMALLEST_SIZE, LARGEST_SIZE)
+	if panorama.width > 2 * LARGEST_SIZE {
+		logs.info(
+			.Environment,
+			"panorama is %d pixels wide, the backdrop shows the detail of %d",
+			panorama.width,
+			2 * LARGEST_SIZE,
+		)
+	}
 	stride := size + 2
 	texels, alloc_err := make([][4]f16, stride * stride, allocator)
 	if alloc_err != nil {
-		return {}, .AllocationFailed
+		return {}, asset.fail(.Environment, .AllocationFailed, "no memory for a %dx%d backdrop, %d MB: %v", size, size, stride * stride * size_of([4]f16) >> 20, alloc_err)
 	}
 
 	picture = {size, texels, allocator}
@@ -60,11 +69,20 @@ picture_init :: proc(
 	}
 
 	workers: [MAX_THREADS - 1]^thread.Thread
-	for &worker in workers {
+	for &worker, i in workers {
 		// A thread that fails to start leaves its share to the others.
 		worker = thread.create_and_start_with_data(&build, proc(data: rawptr) {
+			context.assertion_failure_proc = logs.failed_assertion
+			logs.name_thread("backdrop")
 			build_rows((^Build)(data))
 		})
+		if worker == nil {
+			logs.debug(
+				.Environment,
+				"backdrop thread %d did not start, the others do its share",
+				i,
+			)
+		}
 	}
 
 	build_rows(&build)
@@ -80,6 +98,14 @@ picture_init :: proc(
 			texels[at.y * stride + at.x] = texels[(row + 1) * stride + column + 1]
 		}
 	}
+	logs.debug(
+		.Environment,
+		"backdrop %dx%d, %d MB, %d samples per texel",
+		size,
+		size,
+		len(texels) * size_of([4]f16) >> 20,
+		build.taps * build.taps,
+	)
 	return picture, .None
 }
 

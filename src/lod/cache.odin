@@ -11,6 +11,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "src:logs"
 import meshes "src:mesh"
 
 // Raise when the simplifier, or what it is asked for, changes.
@@ -47,6 +48,11 @@ Key :: xxhash.XXH3_128_hash
 cache_directory :: proc(allocator := context.allocator) -> string {
 	base, err := os.user_cache_dir(context.temp_allocator)
 	if err != nil || base == "" {
+		logs.info(
+			.Lod,
+			"no cache directory for this user (%v), levels are made again at every start",
+			err,
+		)
 		return ""
 	}
 	return strings.concatenate({base, "/raster-odin/lod"}, allocator)
@@ -83,6 +89,13 @@ cache_read :: proc(directory: string, key: Key) -> (levels: [dynamic]Level, ok: 
 	defer delete(data)
 	header: Header
 	if len(data) < size_of(header) {
+		logs.info(
+			.Lod,
+			"cache file %q has %d bytes, its header needs %d, the levels are made again",
+			path,
+			len(data),
+			size_of(header),
+		)
 		return nil, false
 	}
 
@@ -91,6 +104,13 @@ cache_read :: proc(directory: string, key: Key) -> (levels: [dynamic]Level, ok: 
 	if header.magic != MAGIC ||
 	   header.level_count > MAX_LEVELS ||
 	   header.content != xxhash.XXH3_64(rest) {
+		logs.info(
+			.Lod,
+			"cache file %q is damaged or of another version (magic %x, %d levels), the levels are made again",
+			path,
+			header.magic,
+			header.level_count,
+		)
 		return nil, false
 	}
 
@@ -142,6 +162,12 @@ cache_write :: proc(directory: string, key: Key, levels: []Level) {
 	partial := fmt.aprintf("%s.%d-%d", path, os.get_pid(), os.get_current_thread_id())
 	defer delete(partial)
 	if os.write_entire_file(partial, data) != nil || os.rename(partial, path) != nil {
+		logs.debug(
+			.Lod,
+			"cannot store %d KB in %q, the levels are made again next time",
+			size / 1024,
+			path,
+		)
 		os.remove(partial)
 	}
 }
@@ -151,6 +177,7 @@ cache_write :: proc(directory: string, key: Key, levels: []Level) {
 cache_trim :: proc(directory: string, limit: i64 = MAX_BYTES) {
 	files, err := os.read_all_directory_by_path(directory, context.temp_allocator)
 	if err != nil {
+		logs.debug(.Lod, "cannot list the cache directory %q: %v", directory, err)
 		return
 	}
 
@@ -162,11 +189,13 @@ cache_trim :: proc(directory: string, limit: i64 = MAX_BYTES) {
 		return
 	}
 
+	before := total
 	slice.sort_by(files, proc(a, b: os.File_Info) -> bool {
 		return time.diff(a.modification_time, b.modification_time) > 0
 	})
 	for file in files {
 		if total <= limit {
+			logs.debug(.Lod, "cache trimmed from %d MB to %d MB", before >> 20, total >> 20)
 			return
 		}
 		// Unfinished files count and go like any other.
@@ -174,4 +203,11 @@ cache_trim :: proc(directory: string, limit: i64 = MAX_BYTES) {
 			total -= file.size
 		}
 	}
+	logs.debug(
+		.Lod,
+		"cache trimmed from %d MB to %d MB, the limit is %d MB",
+		before >> 20,
+		total >> 20,
+		limit >> 20,
+	)
 }

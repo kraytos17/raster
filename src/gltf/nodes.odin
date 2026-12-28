@@ -2,6 +2,7 @@ package gltf
 
 import "core:slice"
 import "src:asset"
+import "src:logs"
 import geo "src:mesh"
 import "src:vmath"
 
@@ -13,10 +14,22 @@ visit_node :: proc(
 	depth: int,
 ) -> asset.Error {
 	if depth > 128 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d is %d levels deep, at most 128 are allowed",
+			node_index,
+			depth,
+		)
 	}
 	if slice.contains(state.path[:], node_index) {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d is its own ancestor, found again at depth %d",
+			node_index,
+			depth,
+		)
 	}
 
 	append(&state.path, node_index)
@@ -32,7 +45,13 @@ visit_node_inner :: proc(
 	depth: int,
 ) -> asset.Error {
 	if depth > 128 {
-		return .MalformedGltf
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d is %d levels deep, at most 128 are allowed",
+			node_index,
+			depth,
+		)
 	}
 
 	nodes, nodes_err := array_field(state.doc.root, "nodes")
@@ -42,11 +61,13 @@ visit_node_inner :: proc(
 
 	node, node_err := object_at(nodes, node_index)
 	if node_err != .None {
+		logs.debug(.Gltf, "in node %d", node_index)
 		return node_err
 	}
 
 	local, matrix_err := node_matrix(node)
 	if matrix_err != .None {
+		logs.debug(.Gltf, "in node %d", node_index)
 		return matrix_err
 	}
 
@@ -57,14 +78,26 @@ visit_node_inner :: proc(
 	if mesh_value, present := field(node, "mesh"); present && !state.skip_meshes {
 		mesh_index, mesh_ok := gltf_int(mesh_value)
 		if !mesh_ok {
-			return .MalformedGltf
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"node %d: mesh %v is not a whole number",
+				node_index,
+				mesh_value,
+			)
 		}
 
 		skin_index := -1
 		if skin_value, skin_present := field(node, "skin"); skin_present {
 			si, si_ok := gltf_int(skin_value)
 			if !si_ok {
-				return .MalformedGltf
+				return asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"node %d: skin %v is not a whole number",
+					node_index,
+					skin_value,
+				)
 			}
 			skin_index = si
 		}
@@ -76,16 +109,19 @@ visit_node_inner :: proc(
 
 		gltf_mesh, mesh_obj_err := object_at(meshes, mesh_index)
 		if mesh_obj_err != .None {
+			logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)
 			return mesh_obj_err
 		}
 
 		morph_weights, has_node_weights, nw_err := weights_field(node)
 		if nw_err != .None {
+			logs.debug(.Gltf, "in node %d", node_index)
 			return nw_err
 		}
 		if !has_node_weights {
 			mesh_weights, _, mw_err := weights_field(gltf_mesh)
 			if mw_err != .None {
+				logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)
 				return mw_err
 			}
 			morph_weights = mesh_weights
@@ -93,6 +129,7 @@ visit_node_inner :: proc(
 
 		primitives, prim_err := array_field(gltf_mesh, "primitives")
 		if prim_err != .None {
+			logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)
 			return prim_err
 		}
 		// Targets without default weights start at zero, and still animate.
@@ -101,14 +138,28 @@ visit_node_inner :: proc(
 				if value, has_targets := field(first, "targets"); has_targets {
 					if targets, is_array := as_array(value); is_array {
 						morph_weights = make([]f32, len(targets), context.temp_allocator)
+					} else {
+						logs.warn(
+							.Gltf,
+							"node %d, mesh %d: morph targets is not an array, the mesh will not morph",
+							node_index,
+							mesh_index,
+						)
 					}
 				}
 			}
 		}
-		for primitive_value in primitives {
+		for primitive_value, primitive_index in primitives {
 			primitive, prim_ok := as_object(primitive_value)
 			if !prim_ok {
-				return .MalformedGltf
+				return asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"node %d, mesh %d: primitive %d is not a JSON object",
+					node_index,
+					mesh_index,
+					primitive_index,
+				)
 			}
 
 			prim_err_code := append_primitive(
@@ -120,6 +171,13 @@ visit_node_inner :: proc(
 				morph_weights,
 			)
 			if prim_err_code != .None {
+				logs.debug(
+					.Gltf,
+					"in node %d, mesh %d, primitive %d",
+					node_index,
+					mesh_index,
+					primitive_index,
+				)
 				return prim_err_code
 			}
 		}
@@ -127,12 +185,23 @@ visit_node_inner :: proc(
 	if children_value, present := field(node, "children"); present {
 		children, children_ok := as_array(children_value)
 		if !children_ok {
-			return .MalformedGltf
+			return asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"node %d: children is not an array",
+				node_index,
+			)
 		}
 		for child_value in children {
 			child_index, child_ok := gltf_int(child_value)
 			if !child_ok {
-				return .MalformedGltf
+				return asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"node %d: child %v is not a whole number",
+					node_index,
+					child_value,
+				)
 			}
 
 			child_err := visit_node(state, child_index, world, depth + 1)

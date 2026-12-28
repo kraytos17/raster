@@ -5,6 +5,7 @@ package gltf
 
 import "core:encoding/json"
 import "src:asset"
+import "src:logs"
 
 @(private)
 emit_primitive_indices :: proc(
@@ -24,11 +25,17 @@ emit_primitive_indices :: proc(
 	if indices_value, has_indices := field(primitive, "indices"); has_indices {
 		indices_index, indices_ok := gltf_int(indices_value)
 		if !indices_ok {
-			return 0, .MalformedGltf
+			return 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"primitive \"indices\" is %v, must be the whole number of an accessor",
+				indices_value,
+			)
 		}
 
 		vals, indices_err := accessor_indices(doc, indices_index)
 		if indices_err != .None {
+			logs.debug(.Gltf, "in the primitive indices, accessor %d", indices_index)
 			return 0, indices_err
 		}
 
@@ -43,8 +50,34 @@ emit_primitive_indices :: proc(
 	defer if seq_vals != nil { delete(seq_vals, doc.allocator) }
 	for index in seq {
 		if int(index) >= vertex_count {
-			return 0, .MalformedGltf
+			return 0, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"primitive index %d must be below its vertex count %d",
+				index,
+				vertex_count,
+			)
 		}
+	}
+	index_count := len(seq) if seq != nil else vertex_count
+	incomplete: bool
+	switch prim_mode {
+	case 1:
+		incomplete = index_count % 2 != 0
+	case 2, 3:
+		incomplete = index_count < 2
+	case 4:
+		incomplete = index_count % 3 != 0
+	case 5, 6:
+		incomplete = index_count < 3
+	}
+	if incomplete {
+		logs.warn(
+			.Gltf,
+			"primitive mode %d has %d indices, which leaves an incomplete point, line or triangle",
+			prim_mode,
+			index_count,
+		)
 	}
 	switch prim_mode {
 	case 0:

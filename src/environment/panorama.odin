@@ -5,7 +5,9 @@ package environment
 // row is straight up.
 
 import "core:math"
+import "core:time"
 import "src:asset"
+import "src:logs"
 import "src:vmath"
 
 // Sides of the octahedral maps made from a panorama.
@@ -83,6 +85,7 @@ from_panorama :: proc(
 	err: asset.Error,
 ) {
 	assert(len(pixels) == width * height && width > 0 && height > 0)
+	start := time.tick_now()
 	panorama := Panorama{pixels, width, height, EXPOSED_MEAN / log_average(pixels, width)}
 
 	// The source the convolutions read: whole first, to find the sun.
@@ -125,12 +128,31 @@ from_panorama :: proc(
 	env.backdrop = picture_init(&panorama, allocator) or_return
 	reflections := source if sun.reflected else without
 	env.irradiance, env.specular = light_maps(without, reflections, allocator) or_return
+	logs.debug(
+		.Environment,
+		"panorama %dx%d: exposure %.3f, sun %v, %.1f degrees wide, maps in %.1f ms",
+		width,
+		height,
+		panorama.scale,
+		has_sun,
+		math.to_degrees(2 * sun.size),
+		time.duration_milliseconds(time.tick_since(start)),
+	)
 	if !has_sun || sun.reflected {
+		logs.info(
+			.Environment,
+			"the light of this panorama cannot be moved, it has a sun: %v, too large for one: %v",
+			has_sun,
+			sun.reflected,
+		)
 		return env, sun, has_sun, .None
 	}
 
 	env.glow = measure_glow(&env.backdrop, &sun)
 	env.glow.open_sky = is_open_sky(&env)
+	if !env.glow.open_sky {
+		logs.debug(.Environment, "no open sky around the sun, its colors stay when the sun moves")
+	}
 	// Again without what the sun lights up around itself, for when it moves.
 	for &texel, i in without.texels {
 		d := texel_direction(i, SOURCE_SIZE)
@@ -258,7 +280,7 @@ sample_panorama :: proc(p: ^Panorama, direction: [3]f64) -> [3]f32 {
 alloc_image :: proc(size: int) -> (image: Float_Image, err: asset.Error) {
 	texels, alloc_err := make([][4]f32, size * size)
 	if alloc_err != nil {
-		return {}, .AllocationFailed
+		return {}, asset.fail(.Environment, .AllocationFailed, "no memory for a %dx%d light image, %d KB: %v", size, size, size * size * size_of([4]f32) / 1024, alloc_err)
 	}
 	return {size, size, texels}, .None
 }
