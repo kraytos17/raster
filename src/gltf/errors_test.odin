@@ -3,6 +3,15 @@ package gltf
 import "core:testing"
 import "src:asset"
 
+// The plain triangle with TEXCOORD_1.
+@(private = "file")
+second_uvs_glb :: proc(uvs: []f32) -> []u8 {
+	f := triangle_geometry()
+	add_accessor(&f, uvs, "VEC2")
+	mesh := replaced(MESH, `"TEXCOORD_0":2`, `"TEXCOORD_0":2,"TEXCOORD_1":4`)
+	return scene_glb(&f, `{"mesh":0}`, mesh)
+}
+
 @(test)
 test_rejects_malformed_documents :: proc(t: ^testing.T) {
 	Case :: struct {
@@ -19,6 +28,10 @@ test_rejects_malformed_documents :: proc(t: ^testing.T) {
 		return build_glb(changed, f.bin[:])
 	}
 	skin := skin_geometry()
+	// Two keys: 8 translates to one place, 9 has weights for one and a half.
+	short := skin_geometry()
+	add_accessor(&short, []f32{10, 0, 0}, "VEC3")
+	add_accessor(&short, []f32{0, 1, 0}, "SCALAR")
 	cases := []Case {
 		{"mesh index out of range", edited(`{"mesh":0}`, `{"mesh":1}`), .MalformedGltf},
 		{"node index out of range", edited(`[{"nodes":[0]}]`, `[{"nodes":[1]}]`), .MalformedGltf},
@@ -30,6 +43,28 @@ test_rejects_malformed_documents :: proc(t: ^testing.T) {
 		{"zero scale", edited(`{"mesh":0}`, `{"mesh":0,"scale":[0,1,1]}`), .UnsupportedGltf},
 		{"no POSITION", edited(`"POSITION":0,`, ``), .MalformedGltf},
 		{"attribute counts differ", edited(`"NORMAL":1`, `"NORMAL":2`), .MalformedGltf},
+		{
+			"fewer second texture coordinates than vertices",
+			second_uvs_glb({0, 0, 1, 0}),
+			.MalformedGltf,
+		},
+		{
+			"fewer animation outputs than keys",
+			skinned_glb(&short, replaced(SLIDE_ANIMATION, `"output":7`, `"output":8`)),
+			.MalformedGltf,
+		},
+		{
+			"weights for a part of a key",
+			skinned_glb(
+				&short,
+				replaced(
+					replaced(SLIDE_ANIMATION, `"output":7`, `"output":9`),
+					"translation",
+					"weights",
+				),
+			),
+			.MalformedGltf,
+		},
 		{
 			"material index out of range",
 			edited(`"indices":3`, `"indices":3,"material":0`),

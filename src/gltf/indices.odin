@@ -97,12 +97,14 @@ emit_primitive_indices :: proc(
 			append(&state.mesh.indices, u32(base) + seq[len(seq) - 1], first, first)
 		}
 	case 4:
+		// Indices left over would shift the triangles of every primitive after this one.
+		whole := index_count - index_count % 3
 		if seq != nil {
-			for index in seq {
+			for index in seq[:whole] {
 				append(&state.mesh.indices, u32(base) + index)
 			}
 		} else {
-			for vertex in 0 ..< vertex_count {
+			for vertex in 0 ..< whole {
 				append(&state.mesh.indices, u32(base + vertex))
 			}
 		}

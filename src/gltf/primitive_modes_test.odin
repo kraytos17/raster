@@ -68,6 +68,25 @@ test_primitive_modes_become_triangle_lists :: proc(t: ^testing.T) {
 	}
 }
 
+// Vertices or indices past the last whole triangle leave the next primitive alone.
+@(test)
+test_an_incomplete_triangle_is_dropped :: proc(t: ^testing.T) {
+	for indices in ([]string{"", `,"indices":1`}) {
+		glb := corners_glb(
+			cat(
+				`{"attributes":{"POSITION":0},"material":0`,
+				indices,
+				`},{"attributes":{"POSITION":0},"material":0,"mode":5}`,
+			),
+		)
+		submeshes := load_ok(t, glb) or_continue
+		defer destroy(&submeshes)
+		got := submeshes[0].mesh.indices[:]
+		testing.expectf(t, len(got) == 9, "whole triangles: %v", got)
+		testing.expectf(t, slice.equal(got[3:], []u32{4, 5, 6, 6, 5, 7}), "the strip: %v", got)
+	}
+}
+
 @(test)
 test_primitives_too_short_to_draw_are_empty :: proc(t: ^testing.T) {
 	for mode in ([]int{1, 2, 3, 5, 6}) {

@@ -645,6 +645,29 @@ fetch_optional_attributes :: proc(
 	return attrs, .None
 }
 
+// An animation whose weights are not one per morph target is not played.
+@(private = "file")
+warn_unusable_weights :: proc(state: ^Build_State, node_index, targets: int) {
+	if targets == 0 || len(state.rigs) == 0 {
+		return
+	}
+	for anim, i in state.rigs[0].anims {
+		for channel in anim.channels {
+			weights := anim.samplers[channel.sampler].components
+			if channel.path == .Weights && channel.node == node_index && weights != targets {
+				logs.warn(
+					.Gltf,
+					"animation %d has %d weights a key for the %d morph targets of node %d, it is not played",
+					i,
+					weights,
+					targets,
+					node_index,
+				)
+			}
+		}
+	}
+}
+
 append_primitive :: proc(
 	state: ^Build_State,
 	primitive: json.Object,
@@ -770,6 +793,16 @@ append_primitive :: proc(
 			pos_index,
 		)
 	}
+	if attrs.has_uv1s && len(attrs.uv1s) != vertex_count * 2 {
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"attribute TEXCOORD_1 has %d elements, must match the %d of POSITION (accessor %d)",
+			len(attrs.uv1s) / 2,
+			vertex_count,
+			pos_index,
+		)
+	}
 	if attrs.has_tangents && len(attrs.tangents) != vertex_count * 4 {
 		return asset.fail(
 			.Gltf,
@@ -797,6 +830,7 @@ append_primitive :: proc(
 		return morph_err
 	}
 
+	warn_unusable_weights(state, node_index, morph_result.count)
 	prim_morph_count := morph_result.count
 	prim_morph_start := morph_result.start
 	prim_morph_normals_complete := morph_result.normals_complete

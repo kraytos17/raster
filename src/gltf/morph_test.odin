@@ -80,6 +80,39 @@ test_morph_targets_without_default_weights :: proc(t: ^testing.T) {
 	testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 2.5})
 }
 
+// The weights of a key lie one after another, one for each target.
+@(test)
+test_several_morph_targets_animate :: proc(t: ^testing.T) {
+	// Two targets over two keys, and the same with zero tangents around each value.
+	linear := []f32{0, 1, 1, 0}
+	cubic := []f32{0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0}
+	for smooth in ([]bool{false, true}) {
+		f := morph_geometry()
+		add_accessor(&f, []f32{0, 0, 10, 0, 0, 10, 0, 0, 10}, "VEC3") // 6: the second target
+		add_accessor(&f, []f32{0, 1}, "SCALAR") // 7: times
+		add_accessor(&f, cubic if smooth else linear, "SCALAR") // 8: weights
+		glb := scene_glb(
+			&f,
+			`{"mesh":0}`,
+			`{"primitives":[{"attributes":{"POSITION":0},` +
+			`"targets":[{"POSITION":4},{"POSITION":6}]}]}`,
+			cat(
+				`,"animations":[{"samplers":[{"input":7,"output":8,"interpolation":"`,
+				"CUBICSPLINE" if smooth else "LINEAR",
+				`"}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}]`,
+			),
+		)
+		submeshes := load_ok(t, glb) or_continue
+		defer destroy(&submeshes)
+		sub := &submeshes[0]
+		apply_animation(sub, 0)
+		testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 10})
+		// Halfway, both have half their weight either way.
+		apply_animation(sub, 0.5)
+		testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 7.5})
+	}
+}
+
 @(test)
 test_unskinned_morph_animation :: proc(t: ^testing.T) {
 	f := morph_geometry()

@@ -283,7 +283,7 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: interpolation %q (is a string: %v) is not LINEAR, STEP or CUBICSPLINE", interp_name, interp_ok)
 	}
 
-	times, time_count, time_comps, times_err := accessor_f32(doc, input_index)
+	times, _, time_comps, times_err := accessor_f32(doc, input_index)
 	if times_err != .None || time_comps != 1 {
 		if times != nil {
 			delete(times, doc.allocator)
@@ -294,15 +294,10 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: input accessor %d has %d components, key times need 1", input_index, time_comps)
 	}
 
-	output, output_count, out_comps, out_read_err := accessor_f32(doc, output_index)
+	output, _, out_comps, out_read_err := accessor_f32(doc, output_index)
 	if out_read_err != .None {
 		delete(times, doc.allocator)
 		return {}, out_read_err
-	}
-	if interpolation == .CubicSpline && output_count != time_count * 3 {
-		delete(times, doc.allocator)
-		delete(output, doc.allocator)
-		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: CUBICSPLINE output accessor %d has %d elements, %d keys need %d", output_index, output_count, time_count, time_count * 3)
 	}
 	return {times = times, output = output, components = out_comps, interpolation = interpolation},
 		.None
@@ -359,17 +354,18 @@ parse_anim_channel :: proc(
 	if path != .Weights && samplers[sampler_index].components != expected_comps {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: %s needs %d components, sampler %d has %d", node_index, path_name, expected_comps, sampler_index, samplers[sampler_index].components)
 	}
+
+	// A cubic key has a value between two tangents.
 	sampler := &samplers[sampler_index]
-	if path == .Weights &&
-	   sampler.interpolation != .CubicSpline &&
-	   len(sampler.output) != len(sampler.times) * sampler.components {
-		logs.warn(
-			.Gltf,
-			"animation channel for node %d: %d weights for %d keys, only one morph target per node can be animated",
-			node_index,
-			len(sampler.output),
-			len(sampler.times),
-		)
+	elements := len(sampler.times) * (3 if sampler.interpolation == .CubicSpline else 1)
+	if path == .Weights {
+		// Single numbers, one after another for every morph target of a key.
+		if len(sampler.output) < elements || len(sampler.output) % elements != 0 {
+			return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: sampler %d has %d weights, its %d keys need a multiple of %d", node_index, sampler_index, len(sampler.output), len(sampler.times), elements)
+		}
+		sampler.components = len(sampler.output) / elements
+	} else if len(sampler.output) < elements * expected_comps {
+		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: sampler %d has %d outputs, its %d keys need %d", node_index, sampler_index, len(sampler.output) / expected_comps, len(sampler.times), elements)
 	}
 	return {sampler = sampler_index, node = node_index, path = path}, .None
 }
@@ -391,6 +387,7 @@ build_skin_rig :: proc(
 		logs.debug(.Gltf, "in skin %d", skin_index)
 		return nil, skin_err
 	}
+
 	joints_field, has_joints_field := field(skin, "joints")
 	joint_values, joints_ok := as_array(joints_field)
 	if !has_joints_field || !joints_ok || len(joint_values) == 0 {
