@@ -164,10 +164,17 @@ mouse is captured and looks around, `W` `A` `S` `D` move level with the ground,
 `Q` and `E` go down and up, and `C` or `Esc` returns to the orbit. `Shift` is four times
 as fast and the wheel sets the speed. While flying, those letters only move.
 
+**List.** `Enter` opens a list of the models with their sections. Typing keeps those that
+have every word in their name, description or section; the arrows, `Page Up` and
+`Page Down`, the wheel or the pointer select, and `Enter` or a click shows the choice.
+`Tab` or `←` `→` go on to the panoramas and the materials, `Esc` closes it. The view beside
+the list can still be turned with the mouse.
+
 **Keyboard**
 
 | Key | Effect |
 |---|---|
+| `Enter` | List of models; `Tab` goes on to panoramas and materials |
 | `←` `→` | Previous / next model |
 | `C` | Free camera on / off |
 | `↑` `↓` | Zoom |
@@ -204,7 +211,7 @@ as fast and the wheel sets the speed. While flying, those letters only move.
 | `F`, `F11` | Fullscreen |
 | `H`, `F1` | Help |
 | `J` | Latest messages of the log |
-| `Esc` | Close help or the log, leave the free camera, then quit |
+| `Esc` | Close the list, help or the log, leave the free camera, then quit |
 
 The turntable starts five seconds after a model was opened or the camera last moved by
 hand, easing up to speed while the resting picture fades away. Everything else, from the

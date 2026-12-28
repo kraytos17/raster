@@ -15,20 +15,20 @@ import "src:logs"
 import "src:tiled"
 import "vendor:sdl3"
 
-@(private = "file")
+@(private)
 MARGIN :: 14
 
-@(private = "file")
+@(private)
 PAD :: 14
 
-@(private = "file")
+@(private)
 RADIUS :: 8
 
-@(private = "file")
+@(private)
 LINE_GAP :: 4
 
 // Between groups of lines in a panel.
-@(private = "file")
+@(private)
 GROUP_GAP :: 10
 
 // The overlay is drawn anew this often, or when something it shows is changed by hand:
@@ -55,13 +55,13 @@ NAME_RUNES :: 28
 @(private = "file")
 ROOMY :: [2]f32{960, 600}
 
-@(private = "file")
+@(private)
 TEXT :: Color{236, 238, 244, 255}
 
-@(private = "file")
+@(private)
 DIM :: Color{160, 168, 186, 255}
 
-@(private = "file")
+@(private)
 ACCENT :: Color{110, 231, 210, 255}
 
 @(private = "file")
@@ -73,10 +73,10 @@ ALARM :: Color{255, 122, 122, 255}
 @(private = "file")
 PANEL :: Color{13, 15, 21, 226}
 
-@(private = "file")
+@(private)
 KEYCAP :: Color{52, 58, 72, 255}
 
-@(private = "file")
+@(private)
 RULE :: Color{255, 255, 255, 28}
 
 @(private, rodata)
@@ -106,7 +106,7 @@ Line :: struct {
 	color: Color,
 }
 
-@(private = "file")
+@(private)
 Hud :: struct {
 	renderer:      ^sdl3.Renderer,
 	fonts:         ^Fonts,
@@ -132,6 +132,7 @@ Hud_Inputs :: struct {
 	toast_until, loaded_ns:     u64,
 	flying, moving, loading:    bool,
 	log_count:                  int, // messages, while they are shown
+	picker:                     int, // counts its changes
 }
 
 @(private = "file")
@@ -162,6 +163,7 @@ HELP := []Help_Section {
 	{
 		"Model",
 		{
+			{"enter", "choose from a list"},
 			{"← →", "previous / next model"},
 			{"drop .glb", "open a model, .gltf too"},
 			{"space", "pause the animation"},
@@ -227,7 +229,7 @@ HELP := []Help_Section {
 	},
 }
 
-@(private = "file")
+@(private)
 card :: proc(hud: ^Hud, x, y, w, h: f32) {
 	rounded_rect(hud.renderer, x, y, w, h, RADIUS * hud.scale, PANEL)
 }
@@ -254,7 +256,7 @@ panel :: proc(hud: ^Hud, x, y: f32, lines: []Line) {
 	}
 }
 
-@(private = "file")
+@(private)
 draw_right :: proc(hud: ^Hud, role: Role, right, y: f32, text: string, color: Color) {
 	draw_text(hud.fonts, role, right - text_size(hud.fonts, role, text).x, y, text, color)
 }
@@ -268,7 +270,7 @@ grouped :: proc(value: int) -> string {
 	return fmt.tprintf("%s,%03d", grouped(value / 1000), value % 1000)
 }
 
-@(private = "file")
+@(private)
 shortened :: proc(name: string, runes := NAME_RUNES) -> string {
 	if utf8.rune_count_in_string(name) <= runes {
 		return name
@@ -630,6 +632,7 @@ draw_curve :: proc(hud: ^Hud, d: ^State, left, bottom, width, height, highest: f
 @(private = "file")
 draw_hints :: proc(hud: ^Hud, flying: bool) {
 	orbiting := [][2]string {
+		{"enter", "list"},
 		{"← →", "model"},
 		{"N", "panorama"},
 		{"Y", "material"},
@@ -911,6 +914,7 @@ draw_overlay :: proc(d: ^State) {
 		moving      = d.moving,
 		loading     = d.loader.thread != nil,
 		log_count   = logs.count() if d.settings.log else 0,
+		picker      = d.picker.changes,
 	}
 	if cache.drawn_ns == 0 || now - cache.drawn_ns >= REDRAW_NS || inputs != cache.shown {
 		cache.drawn_ns, cache.shown = now, inputs
@@ -943,20 +947,26 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 	if d.model.draws > 0 && !d.settings.help {
 		switch d.settings.overlay {
 		case .Full:
-			draw_model_panel(&hud, d)
 			draw_state_panel(&hud, d)
-			if !d.settings.log {
+			if !d.picker.open {
+				draw_model_panel(&hud, d)
+			}
+			if !d.picker.open && !d.settings.log {
 				draw_pace_panel(&hud, d)
 				draw_hints(&hud, d.flying)
 			}
 		case .Compact:
-			draw_compact(&hud, d)
+			if !d.picker.open {
+				draw_compact(&hud, d)
+			}
 		case .Off:
 		}
 	}
 
 	toast_bottom := TOAST_BOTTOM * hud.scale
-	if d.settings.log && !d.settings.help {
+	if d.picker.open {
+		draw_picker(&hud, d)
+	} else if d.settings.log && !d.settings.help {
 		toast_bottom = draw_log(&hud) + 2 * MARGIN * hud.scale
 	}
 

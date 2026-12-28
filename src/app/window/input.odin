@@ -50,8 +50,14 @@ step_panorama :: proc(d: ^State) {
 		current = d.loader.request.path
 	}
 
-	path, found := next_path(paths, current)
-	if found {
+	path, _ := next_path(paths, current)
+	show_panorama(d, path)
+}
+
+// Lights the model with a panorama, or with the studio for "".
+@(private)
+show_panorama :: proc(d: ^State, path: string) {
+	if path != "" {
 		listed, _ := catalogue.find_panorama(&d.panoramas, model_name(path))
 		want_image(d, .Panorama, path, true, listed.exposure)
 		return
@@ -77,10 +83,16 @@ step_material :: proc(d: ^State) {
 		current = d.failed_surface
 	}
 
-	path, found := next_path(list_materials(), current)
+	path, _ := next_path(list_materials(), current)
+	show_material(d, path)
+}
+
+// Shows the model in a bundled material, or in its own for "".
+@(private)
+show_material :: proc(d: ^State, path: string) {
 	delete(d.failed_surface)
 	d.failed_surface = ""
-	if found {
+	if path != "" {
 		want_image(d, .Material, path, true, 1)
 		return
 	}
@@ -134,6 +146,9 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		} else {
 			d.running = false
 		}
+		return
+	case sdl3.K_RETURN, sdl3.K_KP_ENTER:
+		picker_open(d, .Models)
 		return
 	case sdl3.K_C:
 		set_flying(d, !d.flying)
@@ -363,6 +378,9 @@ open_path :: proc(d: ^State, path: string) {
 
 @(private)
 handle_event :: proc(d: ^State, event: sdl3.Event) {
+	if picker_event(d, event) {
+		return
+	}
 	#partial switch event.type {
 	case .QUIT:
 		logs.info(.App, "asked to close by the desktop or a signal")

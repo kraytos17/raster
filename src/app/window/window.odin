@@ -197,6 +197,7 @@ State :: struct {
 	toast_length:    int,
 	toast_until:     u64,
 	alert_seen:      int, // number of the last log record that needs no toast
+	picker:          Picker,
 	wanted_model:    int, // index to load once the loader is free, or -1
 	dropped:         bool, // wanted_model was added for this switch
 	loader:          Loader,
@@ -843,20 +844,25 @@ set_flying :: proc(d: ^State, flying: bool) {
 	if flying {
 		d.free_camera = orbit_camera(d.orbit)
 	}
-	if !sdl3.SetWindowRelativeMouseMode(d.window, flying) && flying {
-		logs.warn(
-			.Input,
-			"the mouse cannot be captured, looking around stops at the window's edge: %s",
-			sdl3.GetError(),
-		)
-	}
-
+	capture_mouse(d, flying)
 	eye := view_camera(d).position
 	logs.debug(.Input, "free camera %v at %.3f %.3f %.3f", flying, eye.x, eye.y, eye.z)
 	if !flying {
 		// Back to another place; taking off starts from the same one.
 		d.dirty = true
 		hold_turntable(d)
+	}
+}
+
+// Hides the pointer and reads only how the mouse moves.
+@(private)
+capture_mouse :: proc(d: ^State, captured: bool) {
+	if !sdl3.SetWindowRelativeMouseMode(d.window, captured) && captured {
+		logs.warn(
+			.Input,
+			"the mouse cannot be captured, looking around stops at the window's edge: %s",
+			sdl3.GetError(),
+		)
 	}
 }
 
@@ -874,7 +880,8 @@ fly_step :: proc(d: ^State, dt: f32) -> bool {
 		.Up      = .E,
 	}
 	for scancode, key in bindings {
-		if held[int(scancode)] {
+		// They type in the list while it is open.
+		if held[int(scancode)] && !d.picker.open {
 			keys += {key}
 		}
 	}
@@ -1009,6 +1016,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		catalogue.destroy_panoramas(&d.panoramas)
 		remove_surface(d)
 		delete(d.failed_surface)
+		picker_destroy(&d.picker)
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
 		framebuffer.accumulator_destroy(&d.refine)
@@ -1161,7 +1169,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			orbit_reframe(&d.orbit, submeshes, d.model.ground.center, aspect)
 		}
 
-		held := sdl3.GetMouseState(nil, nil) != {}
+		held := sdl3.GetMouseState(nil, nil) != {} && !d.picker.pressed
 		if !held && turntable_due(d) {
 			if d.turning_ns == 0 {
 				d.turning_ns = d.now_ns
