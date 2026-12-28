@@ -261,7 +261,6 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_G:
 		toggle(d, &s.floor, "floor")
 	case sdl3.K_K:
-		still(d)
 		s.soft_shadows = !s.soft_shadows
 		update_shadows(d.model, d.tiles, s.soft_shadows)
 		toast(d, "%s shadows", "soft" if s.soft_shadows else "hard")
@@ -288,7 +287,6 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 			return
 		}
 
-		still(d)
 		index := (d.model.assets.variant_index + 2) % (count + 1) - 1
 		d.model.assets.variant_index = index
 		update_shadows(d.model, d.tiles, s.soft_shadows)

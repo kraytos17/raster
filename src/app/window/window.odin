@@ -114,14 +114,6 @@ FADE_IN_NS :: 200_000_000
 @(private = "file")
 REFRAME_DELAY_NS :: 150_000_000
 
-// Moving pictures that take less than this are waited for.
-@(private = "file")
-WORTH_WAITING_MS :: 12
-
-// Each new frame moves the averages of the stages by this much.
-@(private = "file")
-STAGE_BLEND :: 0.15
-
 // How often a hidden window looks for events.
 @(private = "file")
 HIDDEN_WAIT_MS :: 100
@@ -157,17 +149,9 @@ State :: struct {
 	renderer:        ^sdl3.Renderer,
 	texture:         ^sdl3.Texture,
 	texture_size:    [2]int,
-	relief:          Relief, // of the picture in `texture`
-	painter:         Painter,
-	refine:          framebuffer.Accumulator, // the resting view, for the painter
+	refine:          framebuffer.Accumulator, // the resting view
 	refined:         ^sdl3.Texture, // its average, drawn over `texture`
 	refined_size:    [2]int,
-	refined_relief:  Relief,
-	sample_next:     int, // of the resting view, to be asked for
-	samples_shown:   int, // that the refined picture is made of
-	epoch:           int, // counts the pictures asked for, for the samples of each
-	unseen:          bool, // the camera moved and no picture was asked for since
-	forget:          bool, // the painter's last picture is no use for the next one
 	refined_ns:      u64, // when the refined picture began to appear, 0 = not shown
 	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
@@ -198,7 +182,7 @@ State :: struct {
 	anim_index:      int,
 	anim_count:      int,
 	running:         bool,
-	dirty:           bool, // something other than the camera changed
+	dirty:           bool, // the frame on screen is out of date
 	supersampled:    bool, // the frame on screen
 	moving:          bool, // the frame on screen was drawn on the move
 	frame_ms:        f32, // cost of the frame on screen
@@ -315,7 +299,6 @@ cancel_image :: proc(d: ^State) {
 
 @(private)
 remove_picture :: proc(d: ^State) {
-	still(d)
 	tx.destroy(&d.picture)
 	delete(d.picture_path)
 	d.picture_path = ""
@@ -327,7 +310,6 @@ remove_picture :: proc(d: ^State) {
 // can rise: the horizon has to stay level. The sky and the light change with it.
 @(private)
 aim :: proc(d: ^State, turn, lift: int) -> bool {
-	still(d)
 	model := d.model
 	move_sun(model, turn, lift) or_return
 	if !d.has_sky {
@@ -365,7 +347,6 @@ relight :: proc(d: ^State) {
 // Back to the lighting and backdrop there were before a panorama.
 @(private)
 remove_sky :: proc(d: ^State) {
-	still(d)
 	environments.destroy_ibl(&d.sky.environment)
 	delete(d.sky_path)
 	d.sky_path = ""
@@ -379,7 +360,6 @@ remove_sky :: proc(d: ^State) {
 // Takes what the loader finished.
 @(private = "file")
 adopt :: proc(d: ^State) -> bool {
-	still(d)
 	defer loader_release(&d.loader)
 	switch d.loader.request.kind {
 	case .Model:
@@ -394,7 +374,6 @@ adopt :: proc(d: ^State) -> bool {
 
 @(private)
 remove_surface :: proc(d: ^State) {
-	still(d)
 	if d.surface != nil {
 		materials.destroy(d.surface)
 		free(d.surface)
@@ -567,8 +546,6 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.settings.paused, d.timeline = false, {}
 	d.toast_length = 0
 
-	// Until then the old one stays where it is.
-	d.relief.columns, d.refined_relief.columns = 0, 0
 	// The new model starts at full size, and fades in once it is drawn.
 	resolution.reset(&d.scaler)
 	pulse_reset(&d.pulse)
@@ -621,8 +598,13 @@ load_first :: proc(d: ^State) -> bool {
 // Puts the rendered pixels into a texture of their size, for present to show.
 // `texture` is made or remade when `size` is not theirs.
 @(private = "file")
-upload :: proc(d: ^State, texture: ^^sdl3.Texture, size: ^[2]int, drawn: ^Drawn) -> scene.Failure {
-	width, height := drawn.shot.width, drawn.shot.height
+upload :: proc(
+	d: ^State,
+	texture: ^^sdl3.Texture,
+	size: ^[2]int,
+	frame: framebuffer.Framebuffer,
+) -> scene.Failure {
+	width, height := frame.width, frame.height
 	if size^ != {width, height} {
 		sdl3.DestroyTexture(texture^)
 		texture^ = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
@@ -638,17 +620,9 @@ upload :: proc(d: ^State, texture: ^^sdl3.Texture, size: ^[2]int, drawn: ^Drawn)
 	}
 
 	start := time.tick_now()
-	if !sdl3.UpdateTexture(texture^, nil, raw_data(drawn.pixels), i32(width * 4)) {
+	defer record_stage(d, .Upload, &start)
+	if !sdl3.UpdateTexture(texture^, nil, raw_data(frame.color), i32(width * 4)) {
 		logs.error(.Sdl, "cannot fill a texture of %dx%d: %s", width, height, sdl3.GetError())
-	}
-
-	drawn.stages[.Upload] = f32(time.duration_milliseconds(time.tick_since(start)))
-	drawn.ms += drawn.stages[.Upload]
-	d.frame_stages = drawn.stages
-	if !drawn.shot.supersample {
-		for ms, stage in drawn.stages {
-			d.stages[stage] += (ms - d.stages[stage]) * STAGE_BLEND
-		}
 	}
 	return {}
 }
@@ -659,108 +633,44 @@ is_reduced :: proc(d: ^State) -> bool {
 	return d.scaler.fixed != 0 && d.scaler.fixed < 1
 }
 
+// Adds one more image to the resting view's average, if it still wants any.
 @(private = "file")
-samples_wanted :: proc(settings: Settings) -> int {
-	return REFINE_SAMPLES if settings.supersample else 1
-}
-
-// Asks for one more image of the resting view's average, if it still wants any.
-@(private = "file")
-refine :: proc(d: ^State) {
-	target := samples_wanted(d.settings)
-	if d.sample_next >= target || painter_has_next(&d.painter) {
-		return
-	}
-
-	shot := shot_of(d, .Sample)
-	shot.width, shot.height = resolution.extent(&d.scaler, d.fb.width, d.fb.height, true)
-	shot.sample = d.sample_next
-	// The filter is only for a lone image.
-	shot.antialias &&= target == 1
-	shot.simpler = is_reduced(d)
-	shot.changed = d.forget
-	d.forget = false
-	d.sample_next += 1
-	painter_ask(&d.painter, shot)
-}
-
-// Takes one more image of the resting view, and shows them once there are enough.
-@(private = "file")
-show_sample :: proc(d: ^State, drawn: ^Drawn) -> scene.Failure {
-	shot := &drawn.shot
-	if shot.epoch != d.epoch {
-		return {} // of a view that is gone
-	}
-
-	resolution.estimate(&d.scaler, f64(drawn.ms))
-	if shot.sample + 1 < min(SHOW_SAMPLES, samples_wanted(shot.settings)) {
+refine :: proc(d: ^State) -> scene.Failure {
+	target := REFINE_SAMPLES if d.settings.supersample else 1
+	if d.refine.count >= target {
 		return {}
 	}
-	if failure := upload(d, &d.refined, &d.refined_size, drawn); failure.what != "" {
+
+	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, true)
+	if err := framebuffer.accumulator_fit(&d.refine, width, height); err != .None {
+		return {"refining failed", err}
+	}
+
+	start := sdl3.GetTicksNS()
+	// The offsets smooth the edges; the filter is only for a lone image.
+	frame, failure := render_frame(
+		d,
+		width,
+		height,
+		false,
+		framebuffer.sample_offset(d.refine.count) if target > 1 else {},
+		target == 1 && d.settings.antialias,
+		is_reduced(d),
+	)
+	if failure.what != "" {
 		return failure
 	}
 
-	d.refined_relief, drawn.relief = drawn.relief, d.refined_relief
-	d.samples_shown = shot.sample + 1
+	resolution.estimate(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+	tiled.accumulate(&d.refine, frame.color, d.tiles)
+	if d.refine.count < min(SHOW_SAMPLES, target) {
+		return {}
+	}
+	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.what != "" {
+		return failure
+	}
 	if d.refined_ns == 0 || d.leaving_ns != 0 {
 		d.refined_ns, d.leaving_ns = sdl3.GetTicksNS(), 0
-	}
-	return {}
-}
-
-// Puts a finished picture on screen.
-@(private = "file")
-show :: proc(d: ^State, drawn: ^Drawn) -> scene.Failure {
-	if drawn.failure.what != "" {
-		return drawn.failure
-	}
-	if drawn.shot.kind == .Sample {
-		return show_sample(d, drawn)
-	}
-	if failure := upload(d, &d.texture, &d.texture_size, drawn); failure.what != "" {
-		return failure
-	}
-
-	d.relief, drawn.relief = drawn.relief, d.relief
-	d.anim_count = drawn.anim_count
-	shot := &drawn.shot
-	// The picture changed: what was refined is stale. The turntable starts so
-	// slowly that it can fade away instead of vanishing.
-	if !shot.turning || shot.changed {
-		d.refined_ns, d.leaving_ns = 0, 0
-	} else if d.refined_ns != 0 && d.leaving_ns == 0 {
-		d.leaving_ns = sdl3.GetTicksNS()
-	}
-
-	now := sdl3.GetTicksNS()
-	d.frame_ms = drawn.ms
-	resting := shot.kind == .Resting
-	shaded := is_shaded(shot.settings.view)
-	if !resting {
-		// A frame that others will reuse, but had none to reuse itself, costs more than
-		// they will. One asked for before the size changed says nothing about the new one.
-		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, !shaded)
-		if shaded && !drawn.first && width == shot.width && height == shot.height {
-			resolution.record(&d.scaler, f64(drawn.ms))
-		}
-		// The graph shows the rate of new pictures, waiting for the display included,
-		// not just what drawing costs.
-		if d.drawn_ns != 0 {
-			ms := f32(f64(now - d.drawn_ns) * 1e-6)
-			d.history[d.history_next] = ms
-			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
-			pulse_frame(d, ms)
-		}
-	} else if shaded && !shot.supersample {
-		resolution.estimate(&d.scaler, f64(drawn.ms))
-	}
-
-	d.drawn_ns = 0 if resting else now
-	d.supersampled = shot.supersample
-	d.moving = !resting
-	if shot.fresh {
-		d.loaded_ns = now
-		d.changed_ns = 0
 	}
 	return {}
 }
@@ -769,24 +679,20 @@ show :: proc(d: ^State, drawn: ^Drawn) -> scene.Failure {
 // so that it does not visibly coarsen once it is on screen.
 @(private = "file")
 settle :: proc(d: ^State) -> scene.Failure {
-	still(d)
-	drawn := &d.painter.spare
 	// Enough decisions to get from the largest size to the smallest.
 	for _ in 0 ..< 3 * resolution.WINDOW {
-		drawn.shot = shot_of(d, .Moving)
-		shot := &drawn.shot
-		shot.width, shot.height = resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
-		shot.simpler = true
-		draw_shot(&d.painter.canvas, drawn)
-		if drawn.failure.what == "" {
+		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
+		start := sdl3.GetTicksNS()
+		frame, failure := render_frame(d, width, height, false, {}, d.settings.antialias, true)
+		if failure.what == "" {
 			// Timed like a shown frame, upload included.
-			drawn.failure = upload(d, &d.texture, &d.texture_size, drawn)
+			failure = upload(d, &d.texture, &d.texture_size, frame)
 		}
-		if drawn.failure.what != "" {
-			return drawn.failure
+		if failure.what != "" {
+			return failure
 		}
 
-		resolution.record(&d.scaler, f64(drawn.ms))
+		resolution.record(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
 		d.anim_time += 1.0 / resolution.MAX_FPS
 	}
 
@@ -794,22 +700,15 @@ settle :: proc(d: ^State) -> scene.Failure {
 	return {}
 }
 
-// Shows what was finished, and asks for a new picture if anything it shows has changed.
+// Redraws the frame if anything it shows has changed.
 @(private = "file")
 update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
-	if drawn, ok := painter_take(&d.painter); ok {
-		if failure := show(d, drawn); failure.what != "" {
-			return failure
-		}
-	}
-
 	animating := d.anim_count > 0 && !d.settings.paused
 	if moving || animating {
 		d.changed_ns = d.now_ns
 	}
 
-	d.unseen ||= moving
-	shaded := is_shaded(d.settings.view)
+	shaded := d.settings.view == .Final || d.settings.view == .Clay
 	if d.fresh && animating && shaded && d.scaler.fixed == 0 {
 		if failure := settle(d); failure.what != "" {
 			return failure
@@ -818,46 +717,88 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 
 	// The first picture of a still model is made at once, not after a rest.
 	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
-	if !d.dirty && !d.unseen && !animating && !d.fresh {
-		if resting {
-			d.drawn_ns = 0
-			if shaded {
-				refine(d)
-			}
-		}
-		return {}
+	if !d.dirty && !moving && !animating && !d.fresh {
+		d.drawn_ns = 0
+		return refine(d) if resting && shaded else {}
 	}
 
-	d.epoch += 1
-	d.sample_next = 0
-	shot := shot_of(d, .Resting if resting else .Moving)
+	turning := d.turning_ns != 0 && !animating
 	// The debug views are cheap enough to draw at full size all the time.
-	full := resting || !shaded
-	shot.width, shot.height = resolution.extent(&d.scaler, d.fb.width, d.fb.height, full)
+	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, resting || !shaded)
 	// Only behind a load: it takes several times an ordinary frame.
-	shot.supersample =
+	supersample :=
 		d.fresh &&
 		resting &&
 		shaded &&
 		!is_reduced(d) &&
 		d.settings.supersample &&
-		shot.width * shot.height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
+		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
-	shot.simpler = !resting || is_reduced(d)
 	// Not where every pixel was asked for, nor across a change of anything but the view.
-	shot.reuse = !resting && shaded && d.scaler.fixed != 1
-	shot.changed = d.dirty || d.fresh || d.forget
-	shot.fresh = d.fresh
-	shot.turning = d.turning_ns != 0 && !animating
-	d.dirty, d.fresh, d.unseen, d.forget = false, false, false, false
-	painter_ask(&d.painter, shot)
+	reuse := !resting && shaded && d.scaler.fixed != 1
+	if d.dirty || d.fresh {
+		tiled.forget_history(d.tiles)
+	}
 
-	// A picture that takes less than a round is worth waiting for: it is exact.
-	if !resting && d.frame_ms < WORTH_WAITING_MS {
-		patience := time.Duration(WORTH_WAITING_MS * f32(time.Millisecond))
-		if drawn, ok := painter_take(&d.painter, patience); ok {
-			return show(d, drawn)
+	remembered := tiled.has_history(d.tiles, width, height)
+	d.frame_stages = {}
+	start := sdl3.GetTicksNS()
+	frame, failure := render_frame(
+		d,
+		width,
+		height,
+		supersample,
+		{},
+		d.settings.antialias,
+		!resting || is_reduced(d),
+		reuse,
+	)
+	if failure.what == "" {
+		failure = upload(d, &d.texture, &d.texture_size, frame)
+	}
+	if failure.what != "" {
+		return failure
+	}
+
+	// The picture changed: what was refined is stale. The turntable starts so
+	// slowly that it can fade away instead of vanishing.
+	d.refine.count = 0
+	if !turning || d.dirty {
+		d.refined_ns, d.leaving_ns = 0, 0
+	} else if d.refined_ns != 0 && d.leaving_ns == 0 {
+		d.leaving_ns = sdl3.GetTicksNS()
+	}
+
+	now := sdl3.GetTicksNS()
+	d.frame_ms = f32(f64(now - start) * 1e-6)
+	if !resting {
+		// A frame that others will reuse, but had none to reuse itself, costs more than
+		// they will.
+		first := !remembered && tiled.has_history(d.tiles, width, height)
+		if shaded && !first {
+			resolution.record(&d.scaler, f64(d.frame_ms))
 		}
+		// The graph shows the rate on screen, waiting for the display included,
+		// not just what drawing costs.
+		if d.drawn_ns != 0 {
+			ms := f32(f64(now - d.drawn_ns) * 1e-6)
+			d.history[d.history_next] = ms
+			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+			pulse_frame(d, ms)
+		}
+	}
+	if resting && shaded && !supersample {
+		resolution.estimate(&d.scaler, f64(d.frame_ms))
+	}
+
+	d.drawn_ns = 0 if resting else now
+	d.supersampled = supersample
+	d.moving = !resting
+	d.dirty = false
+	if d.fresh {
+		d.fresh = false
+		d.loaded_ns = sdl3.GetTicksNS()
+		d.changed_ns = 0
 	}
 	return {}
 }
@@ -866,10 +807,8 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 present :: proc(d: ^State) {
 	sdl3.SetRenderDrawColor(d.renderer, 0x0E, 0x10, 0x14, 0xFF)
 	sdl3.RenderClear(d.renderer)
-	camera := view_camera(d)
-	size := [2]f32{f32(d.fb.width), f32(d.fb.height)}
 	if d.texture != nil {
-		draw_shifted(d.renderer, d.texture, &d.relief, camera, size, 1)
+		sdl3.RenderTexture(d.renderer, d.texture, nil, nil)
 	}
 	if d.refined_ns != 0 {
 		now := sdl3.GetTicksNS()
@@ -880,7 +819,9 @@ present :: proc(d: ^State) {
 				d.refined_ns, d.leaving_ns = 0, 0
 			}
 		}
-		draw_shifted(d.renderer, d.refined, &d.refined_relief, camera, size, f32(shown))
+
+		sdl3.SetTextureAlphaMod(d.refined, u8(255 * shown))
+		sdl3.RenderTexture(d.renderer, d.refined, nil, nil)
 	}
 
 	draw_overlay(d)
@@ -912,7 +853,6 @@ set_flying :: proc(d: ^State, flying: bool) {
 	if flying {
 		d.free_camera = orbit_camera(d.orbit)
 	}
-
 	capture_mouse(d, flying)
 	eye := view_camera(d).position
 	logs.debug(.Input, "free camera %v at %.3f %.3f %.3f", flying, eye.x, eye.y, eye.z)
@@ -1080,8 +1020,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
 		framebuffer.accumulator_destroy(&d.refine)
-		relief_destroy(&d.relief)
-		relief_destroy(&d.refined_relief)
 		free(d)
 	}
 
@@ -1169,8 +1107,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	d.fb = fb
-	d.painter.canvas = {tiles, &d.fb, &d.samples, &d.refine}
-	defer painter_destroy(&d.painter)
 	d.scaler = resolution.init(QUALITIES[0].fps, !options.fixed_size)
 	set_quality(d, d.preferences.quality)
 
@@ -1183,10 +1119,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		if now := preferences_now(d); now != d.preferences {
 			preferences_save(kept, now)
 		}
-	}
-	// A run of a given length draws every frame in turn, so that it can be repeated.
-	if options.frame_limit == 0 {
-		painter_start(&d.painter)
 	}
 
 	presented := 0
@@ -1210,7 +1142,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		if sdl3.GetWindowSizeInPixels(d.window, &width, &height) &&
 		   min(width, height) > 0 &&
 		   (int(width) != d.fb.width || int(height) != d.fb.height) {
-			still(d)
 			resize_err := framebuffer.set_size(&d.fb, int(width), int(height))
 			if resize_err != .None {
 				logs.error(

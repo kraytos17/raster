@@ -231,10 +231,7 @@ than 15 goes down to 50 percent. `M` aims for 60 or 120
 frames per second, going down to 35 percent, or fixes the size and coarser shading
 by hand, also while the view rests. A frame that is late for the display is shown at
 once where the display allows it, not a whole refresh later. Very dense meshes are simplified
-while they move, by no more than half a pixel. The window draws in the background: until
-a new picture is done, the last one is shifted to where the camera is by now, so that
-moving stays smooth where drawing cannot keep up. The frame rate shown counts the new
-pictures. While only the camera moves, about half
+while they move, by no more than half a pixel. While only the camera moves, about half
 of the solid surfaces keep their colours from the frame before; where there is none to
 keep, smooth surfaces are shaded at one pixel in four. "Always full" shades solid
 surfaces anew in every frame. The simplified meshes are kept in `raster-odin/lod` in your

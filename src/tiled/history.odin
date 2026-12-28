@@ -10,7 +10,6 @@ import "base:runtime"
 import "core:math"
 import "core:simd"
 import "core:slice"
-import "core:sync"
 import "src:camera"
 import "src:framebuffer"
 import "src:logs"
@@ -71,12 +70,6 @@ Quad_Colors :: [TILE_QUADS * TILE_QUADS][4]simd.f32x4
 // changed.
 forget_history :: proc(renderer: ^Renderer) {
 	renderer.state.history.valid = false
-}
-
-// From any thread: whether to leave out the surfaces of the frame being drawn and of later
-// ones, as nobody will see them. Call forget_history before the next one that counts.
-abandon :: proc(renderer: ^Renderer, abandoned: bool) {
-	sync.atomic_store_explicit(&renderer.state.abandoned, abandoned, .Relaxed)
 }
 
 // Whether the next frame of this size has pixels to reuse.
