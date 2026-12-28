@@ -3,6 +3,7 @@ package images
 // Picture files as pixels: PNG, JPEG, WebP and KTX2.
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:image"
 import "core:image/jpeg"
 import "core:image/png"
@@ -75,7 +76,17 @@ decode :: proc(
 	}
 
 	// The decoder's working copy, as large as the file: freed with this call.
-	decode_storage := make([]byte, len(data) + 8192, allocator)
+	decode_storage, storage_err := make([]byte, len(data) + 8192, allocator)
+	if storage_err != nil {
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"no memory to decode a picture of %d bytes: %v",
+			len(data),
+			storage_err,
+		)
+	}
+
 	defer delete(decode_storage, allocator)
 	decode_data := decode_storage[:len(data)]
 	copy(decode_data, data)
@@ -195,7 +206,19 @@ pixels_to_u32 :: proc(
 		)
 	}
 
-	result = make([]u32, width * height, allocator)
+	alloc_err: runtime.Allocator_Error
+	result, alloc_err = make([]u32, width * height, allocator)
+	if alloc_err != nil {
+		return nil, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"no memory for a picture of %dx%d pixels: %v",
+			width,
+			height,
+			alloc_err,
+		)
+	}
+
 	// Four pixels at a time for 8-bit RGB(A): shuffle decoded bytes into
 	// 0xAARRGGBB lanes. The scalar loop below finishes the remainder.
 	packed := 0

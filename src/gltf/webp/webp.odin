@@ -2,6 +2,7 @@ package webp
 
 // WebP images (EXT_texture_webp), decoded by the system libwebp.
 
+import "base:runtime"
 import "src:asset"
 import "src:logs"
 
@@ -52,7 +53,18 @@ decode_webp :: proc(
 		)
 	}
 
-	pixels = make([]byte, width * height * 4, allocator)
+	alloc_err: runtime.Allocator_Error
+	pixels, alloc_err = make([]byte, width * height * 4, allocator)
+	if alloc_err != nil {
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"no memory to decode a WebP of %dx%d pixels: %v",
+			width,
+			height,
+			alloc_err,
+		)
+	}
 	decoded := WebPDecodeRGBAInto(
 		raw_data(data),
 		uint(len(data)),

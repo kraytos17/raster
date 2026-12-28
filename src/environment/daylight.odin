@@ -147,8 +147,14 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 		return .None
 	}
 	if len(day.irradiance) == 0 {
-		day.irradiance = clone_texels(&env.irradiance) or_return
-		day.specular = clone_texels(&env.specular) or_return
+		// Both or neither: one alone would count as kept.
+		irradiance_kept := clone_texels(&env.irradiance) or_return
+		specular_kept, err := clone_texels(&env.specular)
+		if err != .None {
+			delete(irradiance_kept, env.irradiance.allocator)
+			return err
+		}
+		day.irradiance, day.specular = irradiance_kept, specular_kept
 	}
 	if shown == {} {
 		day.height = 0

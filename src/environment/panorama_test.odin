@@ -1,5 +1,6 @@
 package environment
 
+import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:testing"
@@ -312,6 +313,50 @@ test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
 		testing.expect(t, slice.equal(env.irradiance.texels, photographed), "light restored")
 		testing.expect_value(t, seen(&env, aside), sky)
 	}
+}
+
+// Without memory for the second copy of the light the sun stays, and can move later.
+@(test)
+test_daylight_survives_running_out_of_memory :: proc(t: ^testing.T) {
+	pixels := make([][3]f32, PANORAMA_WIDTH * PANORAMA_HEIGHT)
+	defer delete(pixels)
+	slice.fill(pixels, [3]f32{0.2, 0.3, 0.6})
+	for y in 14 ..< 16 {
+		for x in 63 ..< 65 {
+			pixels[y * PANORAMA_WIDTH + x] = 2000
+		}
+	}
+
+	env, sun, _, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer destroy_ibl(&env)
+	testing.expect_value(t, err, asset.Error.None)
+	photographed := slice.clone(env.specular.texels)
+	defer delete(photographed)
+
+	low := vmath.normalize(vmath.Vec3{sun.toward.x, 0.07, sun.toward.z})
+	allocator := env.specular.allocator
+	env.specular.allocator = {
+		procedure = proc(
+			_: rawptr,
+			_: runtime.Allocator_Mode,
+			_, _: int,
+			_: rawptr,
+			_: int,
+			_: runtime.Source_Code_Location,
+		) -> (
+			[]byte,
+			runtime.Allocator_Error,
+		) {
+			return nil, .Out_Of_Memory
+		},
+	}
+	testing.expect_value(t, set_daylight(&env, low), asset.Error.AllocationFailed)
+	env.specular.allocator = allocator
+
+	testing.expect_value(t, set_daylight(&env, low), asset.Error.None)
+	testing.expect(t, !slice.equal(env.specular.texels, photographed), "the sun moved")
+	testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+	testing.expect(t, slice.equal(env.specular.texels, photographed), "light restored")
 }
 
 // A small sun becomes a light as strong as its patch, in its colour. A large lamp

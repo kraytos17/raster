@@ -3,6 +3,7 @@ package window
 // Images dropped on the window: a picture to be shown on the model, or a 360
 // degree panorama to light it. Safe on any thread.
 
+import "base:runtime"
 import "core:os"
 import "core:strings"
 import "src:asset"
@@ -52,13 +53,7 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 	if strings.has_suffix(lower, ".hdr") {
 		data, read_err := os.read_entire_file(request.path, context.allocator)
 		if read_err != nil {
-			return {}, asset.fail(
-				.Load,
-				.FileNotFound,
-				"cannot read %q: %v",
-				request.path,
-				read_err,
-			)
+			return {}, asset.fail(.Load, .FileNotFound, "cannot read %q: %v", request.path, read_err)
 		}
 
 		defer delete(data)
@@ -78,7 +73,12 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 		return image, err
 	}
 
-	linear := make([][3]f32, len(pixels))
+	linear, alloc_err := make([][3]f32, len(pixels))
+	if alloc_err != nil {
+		delete(pixels)
+		return {}, asset.fail(.Image, .AllocationFailed, "no memory for a panorama of %dx%d pixels: %v", width, height, alloc_err)
+	}
+
 	defer delete(linear)
 	for pixel, i in pixels {
 		for c in 0 ..< 3 {
@@ -122,7 +122,7 @@ picture_texture :: proc(
 	pixels, width, height := pixels, width, height
 	if max(width, height) > MAX_SIDE {
 		for max(width, height) > MAX_SIDE {
-			pixels, width, height = halve(pixels, width, height)
+			pixels, width, height = halve(pixels, width, height) or_return
 		}
 		logs.debug(.Image, "picture reduced to %dx%d, at most %d a side", width, height, MAX_SIDE)
 	}
@@ -130,14 +130,7 @@ picture_texture :: proc(
 	defer delete(pixels)
 	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
-		return {}, asset.fail(
-			.Image,
-			.AllocationFailed,
-			"no texture for a picture of %dx%d pixels: %v",
-			width,
-			height,
-			tex_err,
-		)
+		return {}, asset.fail(.Image, .AllocationFailed, "no texture for a picture of %dx%d pixels: %v", width, height, tex_err)
 	}
 
 	tex.mag_filter, tex.min_filter = .Linear, .Linear_Mipmap_Linear
@@ -172,11 +165,23 @@ picture_pixels :: proc(
 	return pixels, width, height, err
 }
 
-// Half the width and height, averaged in linear light. Frees `pixels`.
+// Half the width and height, averaged in linear light. Frees `pixels`, also on failure.
 @(private = "file")
-halve :: proc(pixels: []u32, width, height: int) -> (half: []u32, w, h: int) {
+halve :: proc(pixels: []u32, width, height: int) -> (half: []u32, w, h: int, err: asset.Error) {
+	defer delete(pixels)
 	w, h = max(width / 2, 1), max(height / 2, 1)
-	half = make([]u32, w * h)
+	alloc_err: runtime.Allocator_Error
+	half, alloc_err = make([]u32, w * h)
+	if alloc_err != nil {
+		return nil, 0, 0, asset.fail(
+			.Image,
+			.AllocationFailed,
+			"no memory to reduce a picture to %dx%d: %v",
+			w,
+			h,
+			alloc_err,
+		)
+	}
 	for y in 0 ..< h {
 		for x in 0 ..< w {
 			sum: [4]f32
@@ -198,7 +203,5 @@ halve :: proc(pixels: []u32, width, height: int) -> (half: []u32, w, h: int) {
 			half[y * w + x] = out
 		}
 	}
-
-	delete(pixels)
-	return half, w, h
+	return half, w, h, .None
 }
