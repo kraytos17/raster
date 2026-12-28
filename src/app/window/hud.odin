@@ -11,6 +11,7 @@ import "core:strings"
 import "core:unicode/utf8"
 import "src:backdrop"
 import "src:catalogue"
+import "src:logs"
 import "src:tiled"
 import "vendor:sdl3"
 
@@ -67,6 +68,9 @@ ACCENT :: Color{110, 231, 210, 255}
 WARN :: Color{255, 205, 110, 255}
 
 @(private = "file")
+ALARM :: Color{255, 122, 122, 255}
+
+@(private = "file")
 PANEL :: Color{13, 15, 21, 226}
 
 @(private = "file")
@@ -75,7 +79,7 @@ KEYCAP :: Color{52, 58, 72, 255}
 @(private = "file")
 RULE :: Color{255, 255, 255, 28}
 
-@(private = "file", rodata)
+@(private, rodata)
 STAGE_NAMES := [Stage]string {
 	.Backdrop = "backdrop",
 	.Shadows  = "shadows",
@@ -127,6 +131,7 @@ Hud_Inputs :: struct {
 	quality, index, anim_index: int,
 	toast_until, loaded_ns:     u64,
 	flying, moving, loading:    bool,
+	log_count:                  int, // messages, while they are shown
 }
 
 @(private = "file")
@@ -214,6 +219,7 @@ HELP := []Help_Section {
 			{"F, F11", "fullscreen"},
 			{"U", "overlay full, small, off"},
 			{"H, F1", "this help"},
+			{"J", "log of this run"},
 			{"esc", "back, then quit"},
 		},
 	},
@@ -689,6 +695,77 @@ draw_compact :: proc(hud: ^Hud, d: ^State) {
 	panel(hud, MARGIN * hud.scale, MARGIN * hud.scale, {{text, .Body, TEXT}})
 }
 
+// Messages shown at most, in a window with room and in a small one.
+@(private = "file")
+LOG_ROWS :: 14
+
+@(private = "file")
+LOG_ROWS_SMALL :: 8
+
+// The log needs this much height, at a scale of 1, to show all its rows below the
+// panels at the top.
+@(private = "file")
+LOG_HEIGHT :: 720
+
+// The latest messages along the bottom of the window. Returns the card's height.
+@(private = "file")
+draw_log :: proc(hud: ^Hud) -> f32 {
+	// In letters, which are all as wide.
+	SECONDS :: 9
+	LEVEL :: 9
+	AREA :: 13
+
+	s := hud.scale
+	pad := PAD * s
+	letter := text_size(hud.fonts, .Small, "x")
+	title := text_size(hud.fonts, .Title, "x").y
+	row := letter.y + LINE_GAP * s
+	limit := LOG_ROWS if hud.roomy && hud.height >= LOG_HEIGHT * s else LOG_ROWS_SMALL
+	x, w := MARGIN * s, hud.width - 2 * MARGIN * s
+	h := 2 * pad + title + GROUP_GAP * s + f32(limit) * row - LINE_GAP * s
+	y := hud.height - h - MARGIN * s
+	card(hud, x, y, w, h)
+
+	left, right := x + pad, x + w - pad
+	letters := int((right - left) / max(letter.x, 1))
+	draw_text(hud.fonts, .Title, left, y + pad, "log", TEXT)
+	path := logs.path()
+	room := letters - 8
+	if runes := utf8.rune_count_in_string(path); runes > room {
+		path = fmt.tprintf("…%s", path[utf8.rune_offset(path, runes - room + 1):])
+	}
+
+	draw_right(hud, .Small, right, y + pad + title - letter.y, path, DIM)
+	at := y + pad + title + GROUP_GAP * s
+	records: [LOG_ROWS]logs.Record
+	count := logs.recent(records[:limit])
+	if count == 0 {
+		draw_text(hud.fonts, .Small, left, at, "nothing yet", DIM)
+	}
+	for &record in records[:count] {
+		color := DIM
+		#partial switch record.level {
+		case .Warning:
+			color = WARN
+		case .Error, .Fatal:
+			color = ALARM
+		}
+
+		text := string(record.text[:record.length])
+		column := left
+		draw_text(hud.fonts, .Small, column, at, fmt.tprintf("%7.1f", record.seconds), DIM)
+		column += SECONDS * letter.x
+		draw_text(hud.fonts, .Small, column, at, logs.level_name(record.level), color)
+		column += LEVEL * letter.x
+		draw_text(hud.fonts, .Small, column, at, logs.area_name(record.area), DIM)
+		column += AREA * letter.x
+		cut := shortened(text, max(letters - SECONDS - LEVEL - AREA, 8))
+		draw_text(hud.fonts, .Small, column, at, cut, TEXT)
+		at += row
+	}
+	return h
+}
+
 // The help is laid out in rows of this height, headings included.
 @(private = "file")
 HELP_ROW :: 21
@@ -830,6 +907,7 @@ draw_overlay :: proc(d: ^State) {
 		flying      = d.flying,
 		moving      = d.moving,
 		loading     = d.loader.thread != nil,
+		log_count   = logs.count() if d.settings.log else 0,
 	}
 	if cache.drawn_ns == 0 || now - cache.drawn_ns >= REDRAW_NS || inputs != cache.shown {
 		cache.drawn_ns, cache.shown = now, inputs
@@ -864,12 +942,19 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 		case .Full:
 			draw_model_panel(&hud, d)
 			draw_state_panel(&hud, d)
-			draw_pace_panel(&hud, d)
-			draw_hints(&hud, d.flying)
+			if !d.settings.log {
+				draw_pace_panel(&hud, d)
+				draw_hints(&hud, d.flying)
+			}
 		case .Compact:
 			draw_compact(&hud, d)
 		case .Off:
 		}
+	}
+
+	toast_bottom := TOAST_BOTTOM * hud.scale
+	if d.settings.log && !d.settings.help {
+		toast_bottom = draw_log(&hud) + 2 * MARGIN * hud.scale
 	}
 
 	message := string(d.toast[:d.toast_length]) if d.now_ns < d.toast_until else ""
@@ -886,7 +971,7 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 		line := [1]Line{{message, .Body, TEXT}}
 		size := lines_size(&hud, line[:])
 		x := max(0, (width - size.x) / 2)
-		panel(&hud, x, height - TOAST_BOTTOM * hud.scale - size.y, line[:])
+		panel(&hud, x, height - toast_bottom - size.y, line[:])
 	}
 	if d.settings.help {
 		draw_help(&hud, help)

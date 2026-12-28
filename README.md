@@ -203,7 +203,8 @@ those letters only move.
 | `U` | Overlay: full, frame rate only, hidden |
 | `F`, `F11` | Fullscreen |
 | `H`, `F1` | Help |
-| `Esc` | Close help, leave the free camera, then quit |
+| `J` | Latest messages of the log |
+| `Esc` | Close help or the log, leave the free camera, then quit |
 
 The turntable starts after five idle seconds, easing up to speed while the
 resting picture fades away. While the picture moves, the window lowers the render
@@ -367,8 +368,9 @@ Benchmarks read their own switches; see
 
 Every run writes what it does, and why something failed, to a file of its own in
 `raster-odin/logs` in your state directory (`~/.local/state` by default). The last ten
-stay, and `just log` shows the newest. Warnings and errors are printed as well; after a
-failure the program says where the file is. A crash leaves a last line in it.
+stay, and `just log` shows the newest. Warnings and errors are printed as well, and shown
+in the window, where `J` opens the latest messages; after a failure the program says where
+the file is. A crash leaves a last line in it.
 
 The levels are `trace` (every frame, pass and texture), `debug` (the reason behind an
 error, and numbers once a second or once a load), `info`, `warning`, `error`, `fatal` and
@@ -635,6 +637,7 @@ src/
     scene/           asset loading and drawing one frame, for window and terminal
     window/          orbit and free cameras, input, overlay, fonts
     desktop/         shared window setup: locale, application id, icon
+    machine/         clock rate, temperature and heat throttling of the CPU
     tty/             terminal loop, raw mode, protocol probing, output
 
   render/            frame orchestration for glTF and OBJ scenes

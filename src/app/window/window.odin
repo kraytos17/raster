@@ -3,6 +3,7 @@ package window
 // The window: an orbit viewer over every model, with a free camera, scenery,
 // debug views and an on-screen overlay.
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -63,11 +64,21 @@ set_quality :: proc(d: ^State, index: int) {
 	quality := QUALITIES[index]
 	if quality.fps > 0 {
 		resolution.retarget(&d.scaler, quality.fps, quality.coarsest)
+		logs.info(
+			.Scaler,
+			"quality %q: aims for %d fps, down to %.0f%% of each side",
+			quality.name,
+			quality.fps,
+			100 * resolution.SCALES[quality.coarsest],
+		)
 	} else {
 		resolution.reset(&d.scaler)
 		d.scaler.fixed = quality.scale
+		logs.info(.Scaler, "quality %q: fixed at %.0f%%", quality.name, 100 * quality.scale)
 	}
+
 	d.history = {}
+	pulse_reset(&d.pulse)
 }
 
 // How much of the overlay is shown.
@@ -120,6 +131,7 @@ Settings :: struct {
 	paused:       bool,
 	overlay:      Overlay,
 	help:         bool,
+	log:          bool, // the latest messages are shown
 	fullscreen:   bool,
 }
 
@@ -156,6 +168,8 @@ State :: struct {
 	scaler:          resolution.Scaler,
 	quality:         int, // of QUALITIES
 	stages:          [Stage]f32, // milliseconds each takes, on average
+	frame_stages:    [Stage]f32, // and took in the last frame
+	pulse:           Pulse,
 	hud:             Hud_Cache,
 	anim_time:       f32,
 	anim_index:      int,
@@ -175,9 +189,11 @@ State :: struct {
 	toast:           [160]u8,
 	toast_length:    int,
 	toast_until:     u64,
+	alert_seen:      int, // number of the last log record that needs no toast
 	wanted_model:    int, // index to load once the loader is free, or -1
 	dropped:         bool, // wanted_model was added for this switch
 	loader:          Loader,
+	load_ns:         u64, // when it started
 	wanted_image:    Request, // to load once the loader is free; none if no path
 	picture:         tx.Texture, // shown on the model while has_picture
 	has_picture:     bool,
@@ -202,6 +218,20 @@ toast :: proc(d: ^State, format: string, args: ..any) {
 	d.toast_length = len(text)
 	// Not now_ns: a load can have run since the loop read it.
 	d.toast_until = sdl3.GetTicksNS() + 2_200_000_000
+	logs.debug(.Window, "shown on screen: %s", text)
+	// What was logged up to here led to this message, which says it better.
+	d.alert_seen = logs.count()
+}
+
+// Shows the last warning or error of the log, unless a toast has told of it already.
+@(private = "file")
+show_alert :: proc(d: ^State) {
+	buffer: [110]u8
+	if number, text := logs.latest_alert(buffer[:]); number > d.alert_seen {
+		// A text this long was most likely cut to fit.
+		cut := "…" if len(text) >= len(buffer) - 3 else ""
+		toast(d, "%s%s (J: log)", text, cut)
+	}
 }
 
 // Starts loading what is wanted, once the loader is free: a model before the
@@ -223,6 +253,24 @@ start_wanted :: proc(d: ^State) {
 		loader_start(&d.loader, d.wanted_image, d.options)
 		cancel_image(d)
 	}
+
+	d.load_ns = sdl3.GetTicksNS()
+	logs.info(.Load, "loading %s %q", KIND_NAMES[d.loader.request.kind], d.loader.request.path)
+}
+
+@(private = "file", rodata)
+KIND_NAMES := [Request_Kind]string {
+	.Model    = "model",
+	.Image    = "image",
+	.Picture  = "picture",
+	.Panorama = "panorama",
+	.Material = "material",
+}
+
+// How long the load that just finished took.
+@(private = "file")
+load_ms :: proc(d: ^State) -> f64 {
+	return f64(sdl3.GetTicksNS() - d.load_ns) * 1e-6
 }
 
 // Asks for an image, in place of any still waiting to be loaded.
@@ -271,6 +319,7 @@ aim :: proc(d: ^State, turn, lift: int) -> bool {
 		// move_sun puts the sun first.
 		model.lights[0].color *= environment.daylight.sun
 	}
+	logs.trace(.Input, "sun turned %d°, raised %d°", model.sun_turn, model.sun_lift)
 	return true
 }
 
@@ -342,6 +391,7 @@ adopt_surface :: proc(d: ^State) -> bool {
 	d.surface, d.loader.surface = d.loader.surface, nil
 	d.surface_path = strings.clone(path)
 	add_tangents(d.model)
+	logs.info(.Load, "material %q ready in %.0f ms", path, load_ms(d))
 	toast(d, "material: %s", model_name(path))
 	d.input_ns = sdl3.GetTicksNS()
 	return true
@@ -377,10 +427,12 @@ adopt_image :: proc(d: ^State) -> bool {
 		d.picture, d.loader.image.picture = d.loader.image.picture, {}
 		d.picture_path = strings.clone(request.path)
 		d.has_picture = true
+		logs.info(.Load, "picture %q ready in %.0f ms", request.path, load_ms(d))
 		toast(d, "picture applied, Backspace to restore")
 	} else {
 		// A reload at another exposure is moot once the panorama is gone.
 		if !request.dropped && !(d.has_sky && d.sky_path == request.path) {
+			logs.debug(.Load, "%s is no longer wanted, thrown away", name)
 			return false
 		}
 		if d.has_picture && d.picture_path == request.path {
@@ -397,6 +449,20 @@ adopt_image :: proc(d: ^State) -> bool {
 		d.sky, d.loader.image.sky = d.loader.image.sky, {}
 		d.has_sky = true
 		d.exposure = request.exposure
+		sun_text := "no sun"
+		if d.sky.has_sun {
+			height := math.to_degrees(math.asin(clamp(d.sky.sun.toward.y, -1, 1)))
+			sun_text = fmt.tprintf("sun %.0f° high", height)
+		}
+
+		logs.info(
+			.Load,
+			"panorama %q ready in %.0f ms, exposure %.2f, %s",
+			request.path,
+			load_ms(d),
+			d.exposure,
+			sun_text,
+		)
 		if request.dropped {
 			d.settings.backdrop = .Sky
 			d.model.sun_turn, d.model.sun_lift = 0, 0
@@ -438,6 +504,7 @@ adopt_model :: proc(d: ^State) -> bool {
 	}
 	// Something else was asked for meanwhile.
 	if d.wanted_model >= 0 && d.wanted_model != index {
+		logs.debug(.Load, "%s is no longer wanted, thrown away", model_name(request.path))
 		return false
 	}
 
@@ -470,6 +537,7 @@ adopt_model :: proc(d: ^State) -> bool {
 
 	// The new model starts at full size, and fades in once it is drawn.
 	resolution.reset(&d.scaler)
+	pulse_reset(&d.pulse)
 	d.loaded_ns = 0
 	d.fresh = true
 	// The variant argument names a variant of the first model only.
@@ -478,6 +546,17 @@ adopt_model :: proc(d: ^State) -> bool {
 		update_shadows(d.model, d.tiles, d.settings.soft_shadows)
 	}
 
+	logs.info(
+		.Load,
+		"%s loaded in %.0f ms: %d triangles in %d meshes, %d animations, %d variants, radius %.3f",
+		model_name(request.path),
+		load_ms(d),
+		d.model.triangles,
+		d.model.draws,
+		d.model.clips,
+		len(d.model.assets.variant_names),
+		d.model.ground.radius,
+	)
 	d.input_ns = sdl3.GetTicksNS()
 	d.dirty = true
 	return true
@@ -518,17 +597,21 @@ upload :: proc(
 		sdl3.DestroyTexture(texture^)
 		texture^ = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
 		if texture^ == nil {
+			logs.error(.Sdl, "no texture of %dx%d: %s", width, height, sdl3.GetError())
 			return {what = "texture creation failed"}
 		}
 
 		sdl3.SetTextureScaleMode(texture^, .LINEAR)
 		sdl3.SetTextureBlendMode(texture^, sdl3.BLENDMODE_BLEND)
 		size^ = {width, height}
+		logs.debug(.Window, "picture is %dx%d now", width, height)
 	}
 
 	start := time.tick_now()
 	defer record_stage(d, .Upload, &start)
-	sdl3.UpdateTexture(texture^, nil, raw_data(frame.color), i32(width * 4))
+	if !sdl3.UpdateTexture(texture^, nil, raw_data(frame.color), i32(width * 4)) {
+		logs.error(.Sdl, "cannot fill a texture of %dx%d: %s", width, height, sdl3.GetError())
+	}
 	return {}
 }
 
@@ -648,6 +731,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		d.settings.supersample &&
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
+	d.frame_stages = {}
 	start := sdl3.GetTicksNS()
 	frame, failure := render_frame(
 		d,
@@ -683,8 +767,10 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		// The graph shows the rate on screen, waiting for the display included,
 		// not just what drawing costs.
 		if d.drawn_ns != 0 {
-			d.history[d.history_next] = f32(f64(now - d.drawn_ns) * 1e-6)
+			ms := f32(f64(now - d.drawn_ns) * 1e-6)
+			d.history[d.history_next] = ms
 			d.history_next = (d.history_next + 1) % HISTORY_FRAMES
+			pulse_frame(d, ms)
 		}
 	}
 
@@ -757,6 +843,9 @@ set_flying :: proc(d: ^State, flying: bool) {
 			sdl3.GetError(),
 		)
 	}
+
+	eye := view_camera(d).position
+	logs.debug(.Input, "free camera %v at %.3f %.3f %.3f", flying, eye.x, eye.y, eye.z)
 	d.dirty = true
 }
 
@@ -792,6 +881,67 @@ fly_step :: proc(d: ^State, dt: f32) -> bool {
 @(private)
 is_hidden :: proc(flags: sdl3.WindowFlags) -> bool {
 	return flags & {.HIDDEN, .MINIMIZED, .OCCLUDED} != {}
+}
+
+// Sends SDL's own messages to the log. Those about its normal work are only made if the
+// log wants them.
+@(private = "file")
+log_sdl :: proc() {
+	least := sdl3.LogPriority.WARN
+	if logs.wanted(.Trace, .Sdl) {
+		least = .VERBOSE
+	} else if logs.wanted(.Debug, .Sdl) {
+		least = .DEBUG
+	}
+
+	sdl3.SetLogPriorities(least)
+	sdl3.SetLogOutputFunction(take_sdl_message, nil)
+}
+
+@(private = "file")
+take_sdl_message :: proc "c" (
+	_: rawptr,
+	_: sdl3.LogCategory,
+	priority: sdl3.LogPriority,
+	message: cstring,
+) {
+	context = runtime.default_context()
+	switch priority {
+	case .INVALID, .TRACE, .VERBOSE:
+		logs.trace(.Sdl, "%s", message)
+	case .DEBUG:
+		logs.debug(.Sdl, "%s", message)
+	case .INFO:
+		logs.info(.Sdl, "%s", message)
+	case .WARN:
+		logs.warn(.Sdl, "%s", message)
+	case .ERROR, .CRITICAL:
+		logs.error(.Sdl, "%s", message)
+	}
+}
+
+// What the window got from the desktop.
+@(private = "file")
+log_window :: proc(d: ^State, late_at_once: bool) {
+	width, height: i32
+	sdl3.GetWindowSizeInPixels(d.window, &width, &height)
+	display: sdl3.DisplayMode
+	if mode := sdl3.GetCurrentDisplayMode(sdl3.GetDisplayForWindow(d.window)); mode != nil {
+		display = mode^
+	}
+	logs.info(
+		.Window,
+		"window %dx%d pixels at scale %.2f, %s video, %s renderer, display %dx%d at %.0f Hz, late frames shown at once: %v",
+		width,
+		height,
+		sdl3.GetWindowDisplayScale(d.window),
+		sdl3.GetCurrentVideoDriver(),
+		sdl3.GetRendererName(d.renderer),
+		display.w,
+		display.h,
+		display.refresh_rate,
+		late_at_once,
+	)
 }
 
 // The window. False, with the reason printed, when it could not start or
@@ -855,6 +1005,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	desktop.prepare()
+	log_sdl()
 	if !sdl3.Init({.VIDEO}) {
 		logs.error(.Sdl, "SDL did not start: %s", sdl3.GetError())
 		return false
@@ -893,9 +1044,11 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 	// Paces the loop while nothing needs rendering. Where the display allows it, a late
 	// frame is shown at once: waiting for the next refresh would turn 50 fps into 30.
-	if !sdl3.SetRenderVSync(d.renderer, sdl3.RENDERER_VSYNC_ADAPTIVE) {
+	adaptive := sdl3.SetRenderVSync(d.renderer, sdl3.RENDERER_VSYNC_ADAPTIVE)
+	if !adaptive {
 		sdl3.SetRenderVSync(d.renderer, 1)
 	}
+	log_window(d, adaptive)
 
 	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
 	if fb_err != .None {
@@ -915,11 +1068,13 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 	presented := 0
 	previous_ns := sdl3.GetTicksNS()
+	hidden_ns: u64 // when the window went out of sight, 0 while it is seen
 	for d.running {
 		if options.frame_limit > 0 && presented >= options.frame_limit {
 			break
 		}
 
+		logs.set_frame(presented + 1)
 		d.now_ns = sdl3.GetTicksNS()
 		dt := clamp(f32(f64(d.now_ns - previous_ns) * 1e-9), 0, scene.MAX_FRAME_DT)
 		previous_ns = d.now_ns
@@ -944,6 +1099,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 				return false
 			}
 
+			logs.debug(.Window, "now %dx%d pixels", width, height)
 			d.scaler.sample_count = 0
 			d.dirty = true
 		}
@@ -958,8 +1114,16 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		// the window is back, and the wait stays out of the frame rate graph.
 		if is_hidden(sdl3.GetWindowFlags(d.window)) {
 			d.drawn_ns = 0
+			if hidden_ns == 0 {
+				hidden_ns = d.now_ns
+				logs.debug(.Window, "not visible, drawing stops")
+			}
 			// Only the wait matters: the events are read by the next round.
 			_ = sdl3.WaitEventTimeout(nil, HIDDEN_WAIT_MS)
+		} else if hidden_ns != 0 {
+			away := f64(d.now_ns - hidden_ns) * 1e-9
+			logs.debug(.Window, "visible again after %.1f s", away)
+			hidden_ns = 0
 		}
 
 		held := sdl3.GetMouseState(nil, nil) != {}
@@ -986,6 +1150,8 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			d.screenshot = false
 			screenshot(d)
 		}
+
+		show_alert(d)
 		if failure := update_frame(d, moving); failure.what != "" {
 			scene.report(failure)
 			return false
@@ -993,9 +1159,11 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 		present(d)
 		presented += 1
+		pulse_report(d)
 		free_all(context.temp_allocator)
 	}
 
+	logs.info(.App, "window closed after %d frames", presented)
 	fmt.printfln(
 		"raster-odin: presented %d frames at %dx%d",
 		presented,

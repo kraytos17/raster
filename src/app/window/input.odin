@@ -5,6 +5,7 @@ import "core:slice"
 import "core:strings"
 import "src:backdrop"
 import "src:catalogue"
+import "src:logs"
 import "vendor:sdl3"
 
 @(private = "file")
@@ -117,6 +118,8 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_ESCAPE:
 		if s.help {
 			s.help = false
+		} else if s.log {
+			s.log = false
 		} else if d.flying {
 			set_flying(d, false)
 		} else {
@@ -127,6 +130,8 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		toast(d, "free camera %s", on_off(d.flying))
 	case sdl3.K_H, sdl3.K_F1:
 		s.help = !s.help
+	case sdl3.K_J:
+		s.log = !s.log
 	case sdl3.K_U:
 		s.overlay = Overlay((int(s.overlay) + 1) % len(Overlay))
 	case sdl3.K_RIGHT:
@@ -331,9 +336,13 @@ open_path :: proc(d: ^State, path: string) {
 handle_event :: proc(d: ^State, event: sdl3.Event) {
 	#partial switch event.type {
 	case .QUIT:
+		logs.info(.App, "asked to close by the desktop or a signal")
 		d.running = false
 		return
 	case .KEY_DOWN:
+		if !event.key.repeat {
+			logs.debug(.Input, "key %s", sdl3.GetKeyName(event.key.key))
+		}
 		if !event.key.repeat || repeats(event.key.key) {
 			d.input_ns = d.now_ns
 			handle_key(d, event.key.key)
@@ -356,16 +365,19 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 			d.input_ns = d.now_ns
 		}
 	case .MOUSE_BUTTON_DOWN:
+		logs.trace(.Input, "button %d down", event.button.button)
 		if !d.flying {
 			orbit_grab(&d.orbit)
 		}
 		d.input_ns = d.now_ns
 	case .MOUSE_WHEEL:
+		logs.trace(.Input, "wheel %.2f", event.wheel.y)
 		if !d.flying && !math.is_nan(event.wheel.y) {
 			orbit_zoom(&d.orbit, event.wheel.y)
 			d.input_ns = d.now_ns
 		}
 	case .DROP_FILE:
+		logs.info(.Input, "dropped %q", event.drop.data)
 		open_path(d, string(event.drop.data))
 	}
 }

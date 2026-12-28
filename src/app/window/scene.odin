@@ -106,6 +106,7 @@ list_panoramas :: proc(list: ^catalogue.Panoramas) -> []string {
 	paths := make([dynamic]string, context.temp_allocator)
 	infos, err := os.read_all_directory_by_path(PANORAMA_DIR, context.temp_allocator)
 	if err != nil {
+		logs.warn(.Load, "cannot list %q: %v", PANORAMA_DIR, err)
 		return nil
 	}
 	for info in infos {
@@ -143,6 +144,7 @@ next_path :: proc(paths: []string, current: string) -> (path: string, found: boo
 list_models :: proc(models: ^[dynamic]string, list: ^catalogue.Catalogue) {
 	infos, err := os.read_all_directory_by_path(MODEL_DIR, context.temp_allocator)
 	if err != nil {
+		logs.warn(.Load, "cannot list %q: %v", MODEL_DIR, err)
 		return
 	}
 	for info in infos {
@@ -166,6 +168,7 @@ list_models :: proc(models: ^[dynamic]string, list: ^catalogue.Catalogue) {
 		return ranks[0] < ranks[1] if ranks[0] != ranks[1] else first < second
 	})
 	append(models, strings.clone(scene.TEST_SHAPE))
+	logs.debug(.Load, "%d models", len(models))
 }
 
 @(private)
@@ -291,6 +294,7 @@ list_materials :: proc() -> []string {
 	paths := make([dynamic]string, context.temp_allocator)
 	infos, err := os.read_all_directory_by_path(MATERIAL_DIR, context.temp_allocator)
 	if err != nil {
+		logs.warn(.Load, "cannot list %q: %v", MATERIAL_DIR, err)
 		return nil
 	}
 	for info in infos {
@@ -412,6 +416,7 @@ STAGE_BLEND :: 0.15
 
 @(private)
 add_stage :: proc(d: ^State, stage: Stage, ms: f64) {
+	d.frame_stages[stage] += f32(ms)
 	if !d.supersampled {
 		d.stages[stage] += (f32(ms) - d.stages[stage]) * STAGE_BLEND
 	}
@@ -434,6 +439,7 @@ draw_scene :: proc(
 	camera: cameras.Camera,
 	moving := false,
 ) -> scene.Failure {
+	start := time.tick_now()
 	model := d.model
 	settings := d.settings
 	debug: tiled.Debug_View
@@ -522,8 +528,43 @@ draw_scene :: proc(
 	add_stage(d, .Glass, timings.transmissive_ms)
 	d.anim_count = anim_count
 	if !ok {
+		// Everything needed to see the same frame again.
+		logs.error(
+			.Render,
+			"%s could not be drawn at %dx%d: camera at %.4f %.4f %.4f, yaw %.4f, pitch %.4f, near %.4f, far %.4f, view %v, moving %v, animation %d at %.3f s, variant %d, material %q, panorama %q",
+			model_name(d.models[d.index]),
+			target.width,
+			target.height,
+			camera.position.x,
+			camera.position.y,
+			camera.position.z,
+			camera.yaw,
+			camera.pitch,
+			camera.near_plane,
+			camera.far_plane,
+			settings.view,
+			moving,
+			d.anim_index,
+			d.anim_time,
+			model.assets.variant_index,
+			d.surface_path,
+			d.sky_path,
+		)
 		return {what = "render failed"}
 	}
+
+	logs.trace(
+		.Render,
+		"%dx%d drawn in %.2f ms: camera at %.3f %.3f %.3f, yaw %.3f, pitch %.3f",
+		target.width,
+		target.height,
+		time.duration_milliseconds(time.tick_since(start)),
+		camera.position.x,
+		camera.position.y,
+		camera.position.z,
+		camera.yaw,
+		camera.pitch,
+	)
 	return {}
 }
 
@@ -594,12 +635,14 @@ screenshot :: proc(d: ^State) {
 
 	png, ok := framebuffer.encode_png(&frame, frame.width, frame.height)
 	if !ok {
+		logs.error(.App, "a screenshot of %dx%d cannot be encoded", frame.width, frame.height)
 		toast(d, "screenshot failed: could not encode")
 		return
 	}
 
 	defer delete(png)
 	if err := os.make_directory_all(SCREENSHOT_DIR); err != nil && err != .Exist {
+		logs.error(.App, "cannot create %q: %v", SCREENSHOT_DIR, err)
 		toast(d, "screenshot failed: cannot create screenshots/")
 		return
 	}
@@ -610,10 +653,12 @@ screenshot :: proc(d: ^State) {
 		time.time_to_unix_nano(time.now()) / 1_000_000,
 	)
 	if err := os.write_entire_file(path, png[:]); err != nil {
+		logs.error(.App, "cannot write %q: %v", path, err)
 		toast(d, "screenshot failed: cannot write")
 		return
 	}
 
+	logs.info(.App, "saved %q, %dx%d, %d KB", path, frame.width, frame.height, len(png) / 1024)
 	toast(d, "saved %s", path)
 	d.dirty = true
 }
