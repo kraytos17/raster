@@ -16,6 +16,7 @@ Options :: struct {
 	frame_limit:   int,
 	fps:           int, // terminal frame cap, 0 = uncapped
 	width, height: int, // window size
+	size_given:    bool, // it was asked for
 	fixed_size:    bool, // never render below the output size
 	no_antialias:  bool, // leave edges jagged
 	hard_shadows:  bool, // single-sample shadows on a fixed-size map
@@ -125,7 +126,6 @@ parse :: proc(args: []string) -> (Options, bool) {
 	gltf_missing, variant_missing, glyphs_invalid: bool
 	term_protocol_invalid, fps_invalid, size_invalid, frames_invalid: bool
 	log_invalid, log_file_invalid, log_path_invalid: bool
-	size_given: bool
 	unknown: string
 	for index := 0; index < len(args); index += 1 {
 		// The argument after this one, which the flags that take a value consume.
@@ -165,7 +165,7 @@ parse :: proc(args: []string) -> (Options, bool) {
 		case "--size":
 			if w, h, ok := parse_size(value); ok {
 				options.width, options.height = w, h
-				size_given = true
+				options.size_given = true
 			} else {
 				size_invalid = true
 			}
@@ -262,7 +262,7 @@ parse :: proc(args: []string) -> (Options, bool) {
 		fmt.eprintln("raster-odin: --frames requires a frame count (0 = unlimited)")
 		return {}, false
 	}
-	if !options.term_mode && !size_given {
+	if !options.term_mode && !options.size_given {
 		options.width, options.height = WINDOW_WIDTH, WINDOW_HEIGHT
 	}
 	return options, true

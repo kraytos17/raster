@@ -365,19 +365,26 @@ picker_key :: proc(d: ^State, key: sdl3.Keycode) {
 	}
 }
 
+// A place in the window, which events give in its own units, in pixels.
+@(private)
+pointer_pixels :: proc(d: ^State, x, y: f32) -> [2]f32 {
+	density := sdl3.GetWindowPixelDensity(d.window)
+	return {x, y} * (density if density > 0 else 1)
+}
+
+// Whether `at` is in an area of x, y, width and height.
+@(private)
+inside :: proc(area: [4]f32, at: [2]f32) -> bool {
+	return at.x >= area.x && at.x < area.x + area.z && at.y >= area.y && at.y < area.y + area.w
+}
+
 // The row of an entry under a point of the window, -1 for none, and whether the point
 // is over the list at all.
 @(private = "file")
 row_at :: proc(d: ^State, x, y: f32) -> (row: int, over: bool) {
 	picker := &d.picker
-	density := sdl3.GetWindowPixelDensity(d.window)
-	if density <= 0 {
-		density = 1
-	}
-
-	at := [2]f32{x, y} * density
-	area := picker.area
-	if at.x < area.x || at.x >= area.x + area.z || at.y < area.y || at.y >= area.y + area.w {
+	at := pointer_pixels(d, x, y)
+	if !inside(picker.area, at) {
 		return -1, false
 	}
 	if at.y < picker.list_top || picker.row_height <= 0 {

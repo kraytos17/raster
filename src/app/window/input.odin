@@ -238,13 +238,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		want_image(d, kind, d.image_path, true, 1)
 		return
 	case sdl3.K_SPACE:
-		if d.anim_count == 0 {
-			toast(d, "this model has no animation, T stops the turntable")
-			return
-		}
-
-		s.paused = !s.paused
-		toast(d, "animation %s", "paused" if s.paused else "playing")
+		animation_pause(d)
+		return
+	case sdl3.K_PAGEUP:
+		animation_speed(d, 1)
+		return
+	case sdl3.K_PAGEDOWN:
+		animation_speed(d, -1)
 		return
 	case sdl3.K_TAB:
 		if d.anim_count < 2 {
@@ -378,7 +378,7 @@ open_path :: proc(d: ^State, path: string) {
 
 @(private)
 handle_event :: proc(d: ^State, event: sdl3.Event) {
-	if picker_event(d, event) {
+	if picker_event(d, event) || timeline_event(d, event) {
 		return
 	}
 	#partial switch event.type {
@@ -390,8 +390,11 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		if !event.key.repeat {
 			logs.debug(.Input, "key %s", sdl3.GetKeyName(event.key.key))
 		}
-		if !event.key.repeat || repeats(event.key.key) {
-			handle_key(d, event.key.key)
+		key := event.key.key
+		if event.key.mod & sdl3.KMOD_SHIFT != {} && (key == sdl3.K_LEFT || key == sdl3.K_RIGHT) {
+			animation_step(d, 1 if key == sdl3.K_RIGHT else -1)
+		} else if !event.key.repeat || repeats(key) {
+			handle_key(d, key)
 		}
 	case .MOUSE_MOTION:
 		motion := event.motion
@@ -414,6 +417,9 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		logs.trace(.Input, "button %d down", event.button.button)
 		if !d.flying {
 			orbit_grab(&d.orbit)
+			if event.button.button == sdl3.BUTTON_LEFT && event.button.clicks == 2 {
+				focus_at(d, event.button.x, event.button.y)
+			}
 		}
 		hold_turntable(d)
 	case .MOUSE_WHEEL:

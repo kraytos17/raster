@@ -198,6 +198,8 @@ State :: struct {
 	toast_until:     u64,
 	alert_seen:      int, // number of the last log record that needs no toast
 	picker:          Picker,
+	timeline:        Timeline,
+	preferences:     Preferences, // as they were at the start
 	wanted_model:    int, // index to load once the loader is free, or -1
 	dropped:         bool, // wanted_model was added for this switch
 	loader:          Loader,
@@ -540,6 +542,8 @@ adopt_model :: proc(d: ^State) -> bool {
 	title := fmt.ctprintf("raster-odin — %s", model_name(d.models[index]))
 	sdl3.SetWindowTitle(d.window, title)
 	d.anim_time, d.anim_index, d.anim_count = 0, 0, d.model.clips
+	// A new model plays, as it was made to.
+	d.settings.paused, d.timeline = false, {}
 	d.toast_length = 0
 
 	// The new model starts at full size, and fades in once it is drawn.
@@ -981,20 +985,11 @@ log_window :: proc(d: ^State, late_at_once: bool) {
 run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	d := new(State)
 	d^ = {
-		model = new(Model),
-		tiles = tiles,
-		options = options,
-		running = true,
+		model        = new(Model),
+		tiles        = tiles,
+		options      = options,
+		running      = true,
 		wanted_model = -1,
-		fly_speed = 1,
-		settings = {
-			floor = true,
-			soft_shadows = !options.hard_shadows,
-			environment = true,
-			antialias = !options.no_antialias,
-			supersample = true,
-			turntable = true,
-		},
 	}
 	defer {
 		loader_destroy(&d.loader)
@@ -1023,6 +1018,21 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		free(d)
 	}
 
+	// Not the temporary string: that is freed with every frame.
+	kept := "" if options.frame_limit > 0 else strings.clone(preferences_path())
+	defer delete(kept)
+	preferences_apply(d, preferences_load(kept) if kept != "" else DEFAULT_PREFERENCES)
+	size := [2]int{options.width, options.height}
+	flags := sdl3.WindowFlags{.RESIZABLE, .HIGH_PIXEL_DENSITY}
+	if !options.size_given {
+		if d.preferences.size != {} {
+			size = d.preferences.size
+		}
+		if d.preferences.maximized {
+			flags += {.MAXIMIZED}
+		}
+	}
+
 	d.catalogue, _ = catalogue.load()
 	list_models(&d.models, &d.catalogue)
 	if options.gltf_path != "" {
@@ -1048,9 +1058,9 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.Quit()
 	if !sdl3.CreateWindowAndRenderer(
 		"raster-odin",
-		i32(options.width),
-		i32(options.height),
-		{.RESIZABLE, .HIGH_PIXEL_DENSITY},
+		i32(size.x),
+		i32(size.y),
+		flags,
 		&d.window,
 		&d.renderer,
 	) {
@@ -1085,20 +1095,25 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	}
 
 	log_window(d, adaptive)
-	fb, fb_err := framebuffer.init_ex(options.width, options.height, true)
+	fb, fb_err := framebuffer.init_ex(size.x, size.y, true)
 	if fb_err != .None {
-		logs.error(.App, "no framebuffer of %dx%d: %v", options.width, options.height, fb_err)
+		logs.error(.App, "no framebuffer of %dx%d: %v", size.x, size.y, fb_err)
 		return false
 	}
 
 	d.fb = fb
 	d.scaler = resolution.init(QUALITIES[0].fps, !options.fixed_size)
-	set_quality(d, 0)
+	set_quality(d, d.preferences.quality)
 
 	d.panoramas, _ = catalogue.load_panoramas()
 	d.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {
 		return false
+	}
+	defer if kept != "" {
+		if now := preferences_now(d); now != d.preferences {
+			preferences_save(kept, now)
+		}
 	}
 
 	presented := 0
@@ -1169,7 +1184,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			orbit_reframe(&d.orbit, submeshes, d.model.ground.center, aspect)
 		}
 
-		held := sdl3.GetMouseState(nil, nil) != {} && !d.picker.pressed
+		held := sdl3.GetMouseState(nil, nil) != {} && !d.picker.pressed && !d.timeline.pressed
 		if !held && turntable_due(d) {
 			if d.turning_ns == 0 {
 				d.turning_ns = d.now_ns
@@ -1182,9 +1197,9 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		}
 
 		moving := fly_step(d, dt) if d.flying else orbit_step(&d.orbit, dt, held)
-		if d.anim_count > 0 && !d.settings.paused {
-			d.anim_time += dt
-		}
+		animation_advance(d, dt)
+		moving ||= d.timeline.moved
+		d.timeline.moved = false
 		if d.screenshot {
 			d.screenshot = false
 			screenshot(d)

@@ -133,6 +133,8 @@ Hud_Inputs :: struct {
 	flying, moving, loading:    bool,
 	log_count:                  int, // messages, while they are shown
 	picker:                     int, // counts its changes
+	anim_time:                  f32, // while it stands still
+	anim_rate:                  int,
 }
 
 @(private = "file")
@@ -149,6 +151,7 @@ HELP := []Help_Section {
 		{
 			{"left drag", "orbit"},
 			{"right drag", "pan, middle drag too"},
+			{"double-click", "turn around a point"},
 			{"wheel, ↑ ↓", "zoom"},
 			{"R", "reset the view"},
 			{"T", "turntable on / off"},
@@ -168,6 +171,8 @@ HELP := []Help_Section {
 			{"drop .glb", "open a model, .gltf too"},
 			{"space", "pause the animation"},
 			{"tab", "next animation"},
+			{"shift ← →", "step through it"},
+			{"page ↑ ↓", "faster / slower"},
 			{"V", "next material variant"},
 			{"Y", "try a bundled material"},
 		},
@@ -628,6 +633,11 @@ draw_curve :: proc(hud: ^Hud, d: ^State, left, bottom, width, height, highest: f
 	}
 }
 
+@(private = "file")
+hints_height :: proc(hud: ^Hud) -> f32 {
+	return text_size(hud.fonts, .Small, "x").y + (4 + 2 * 9) * hud.scale
+}
+
 // The keys worth knowing, each on a cap.
 @(private = "file")
 draw_hints :: proc(hud: ^Hud, flying: bool) {
@@ -675,7 +685,7 @@ draw_hints :: proc(hud: ^Hud, flying: bool) {
 	}
 
 	small := text_size(hud.fonts, .Small, "x").y
-	h := small + 4 * s + 2 * 9 * s
+	h := hints_height(hud)
 	w := used + 2 * PAD * s
 	x, y := hud.width - w - MARGIN * s, hud.height - h - MARGIN * s
 	card(hud, x, y, w, h)
@@ -778,7 +788,7 @@ HELP_ROW :: 21
 
 // Widths of the keys and of a whole column. Body text is 8.5 wide a letter.
 @(private = "file")
-HELP_KEYS :: 11 * 8.5
+HELP_KEYS :: 13 * 8.5
 
 @(private = "file")
 HELP_COLUMN :: HELP_KEYS + 24 * 8.5
@@ -915,6 +925,8 @@ draw_overlay :: proc(d: ^State) {
 		loading     = d.loader.thread != nil,
 		log_count   = logs.count() if d.settings.log else 0,
 		picker      = d.picker.changes,
+		anim_time   = d.anim_time if d.settings.paused || d.timeline.scrubbing else 0,
+		anim_rate   = d.timeline.rate,
 	}
 	if cache.drawn_ns == 0 || now - cache.drawn_ns >= REDRAW_NS || inputs != cache.shown {
 		cache.drawn_ns, cache.shown = now, inputs
@@ -944,6 +956,8 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 	}
 
 	fonts_scale(&d.fonts, hud.scale)
+	toast_bottom := TOAST_BOTTOM * hud.scale
+	d.timeline.area, d.timeline.bar = {}, {}
 	if d.model.draws > 0 && !d.settings.help {
 		switch d.settings.overlay {
 		case .Full:
@@ -954,6 +968,12 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 			if !d.picker.open && !d.settings.log {
 				draw_pace_panel(&hud, d)
 				draw_hints(&hud, d.flying)
+				if d.anim_count > 0 {
+					below := hints_height(&hud) + MARGIN * hud.scale
+					beside := (PACE_WIDTH + 2 * MARGIN) * hud.scale
+					reach := draw_timeline(&hud, d, below, beside)
+					toast_bottom = max(toast_bottom, reach + MARGIN * hud.scale)
+				}
 			}
 		case .Compact:
 			if !d.picker.open {
@@ -962,8 +982,6 @@ draw_panels :: proc(d: ^State, width, height: f32) {
 		case .Off:
 		}
 	}
-
-	toast_bottom := TOAST_BOTTOM * hud.scale
 	if d.picker.open {
 		draw_picker(&hud, d)
 	} else if d.settings.log && !d.settings.help {

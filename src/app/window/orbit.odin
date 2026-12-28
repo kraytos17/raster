@@ -46,6 +46,7 @@ Orbit :: struct {
 	home:       Orbit_Pose, // what reset returns to
 	radius:     f32, // of the scene, sets the zoom limits and clip planes
 	aspect:     f32, // of the window it is framed for
+	focused:    bool, // on a point chosen by hand, which it may get close to
 	inverted:   bool, // the view was upside down when the drag began
 	inside:     bool, // it starts within the model, where a turntable hits walls
 }
@@ -146,11 +147,36 @@ orbit_drag :: proc(orbit: ^Orbit, right, down: f32) {
 	orbit_rotate(orbit, -right if orbit.inverted else right, -down)
 }
 
+@(private = "file")
+closest :: proc(orbit: ^Orbit) -> f32 {
+	if orbit.focused {
+		return orbit.radius * 0.05
+	}
+	return min(orbit.radius * 0.45, orbit.home.distance * 0.5)
+}
+
+// Turns around `point` from now on, which is `depth` ahead of the camera: it moves to the
+// middle of the view and stays as large.
+@(private)
+orbit_focus :: proc(orbit: ^Orbit, point: vmath.Vec3, depth: f32) {
+	orbit.focused = true
+	orbit.goal.target = point
+	orbit.goal.distance = max(depth, closest(orbit))
+}
+
+// Turns around the whole model again, seen from the same side.
+@(private)
+orbit_unfocus :: proc(orbit: ^Orbit) {
+	orbit.focused = false
+	orbit.goal.target = orbit.home.target
+	orbit.goal.distance = orbit.home.distance
+}
+
 @(private)
 orbit_zoom :: proc(orbit: ^Orbit, steps: f32) {
 	orbit.goal.distance = clamp(
 		orbit.goal.distance * math.pow(0.88, steps),
-		min(orbit.radius * 0.45, orbit.home.distance * 0.5),
+		closest(orbit),
 		max(orbit.radius * 4, orbit.home.distance * 4),
 	)
 }
@@ -169,7 +195,7 @@ orbit_reset :: proc(orbit: ^Orbit) {
 	// The shortest way round.
 	yaw_turns := math.round((orbit.pose.yaw - orbit.home.yaw) / math.TAU)
 	pitch_turns := math.round((orbit.pose.pitch - orbit.home.pitch) / math.TAU)
-	orbit.goal = orbit.home
+	orbit.goal, orbit.focused = orbit.home, false
 	orbit.goal.yaw += yaw_turns * math.TAU
 	orbit.goal.pitch += pitch_turns * math.TAU
 }

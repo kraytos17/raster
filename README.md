@@ -155,9 +155,13 @@ pixel density.
 
 | Input | Effect |
 |---|---|
+| Double-click | Turn around that point of the model, or around all of it again beside the model |
 | Left drag | Orbit, all the way round in any direction, over the top and underneath |
 | Right or middle drag | Pan |
 | Wheel | Zoom |
+
+**Animation.** A model with an animation has a bar at the bottom right: drag it to go to
+any moment, or click above it to pause. Another model starts playing at normal speed.
 
 **Free camera.** `C` leaves the orbit and flies, into and through the model. The
 mouse is captured and looks around, `W` `A` `S` `D` move level with the ground,
@@ -202,6 +206,8 @@ the list can still be turned with the mouse.
 | `Backspace` | Remove a material, dropped picture or panorama |
 | `Space` | Pause animation |
 | `Tab` | Next animation clip |
+| `Shift` `←` `→` | Step the animation by a thirtieth of a second, and pause it |
+| `Page Up` / `Page Down` | Animation speed, from a tenth to four times |
 | `V` | Next material variant |
 | `Y` | Next material from `assets/materials`, then the model's own |
 | `T` | Turntable |
@@ -233,6 +239,12 @@ meshes, with every pixel shaded, are offset within a pixel and averaged one at a
 up to 16 samples per pixel; the result fades in over the moving picture. No step
 of this takes longer than an ordinary frame. A newly loaded model is
 supersampled before it appears.
+
+Quality, backdrop, floor, light, effects, overlay, turntable, flying speed and the size of
+the window are kept for the next start, in `raster-odin/window.txt` in your configuration
+directory (`~/.config` by default). Deleting the file goes back to the defaults. `--size`,
+`--hard-shadows` and `--no-antialias` hold for one run only, and one with `--frames` neither
+reads nor writes the file.
 
 A window that cannot be seen (minimized, on another desktop or fully covered)
 draws nothing until it is back.

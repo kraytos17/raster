@@ -1,0 +1,117 @@
+package window
+
+import "core:testing"
+import "src:gltf"
+import "vendor:sdl3"
+
+// A model with one animation of two seconds, shown for a second.
+@(private = "file")
+Animated :: struct {
+	d:      State,
+	model:  Model,
+	rig:    gltf.Skin_Rig,
+	shared: gltf.Rig_Shared,
+	anims:  [1]gltf.Animation,
+}
+
+@(private = "file")
+animated :: proc() -> ^Animated {
+	a := new(Animated, context.temp_allocator)
+	a.anims[0].duration = 2
+	a.shared.anims = a.anims[:]
+	a.rig.shared = &a.shared
+	context.allocator = context.temp_allocator
+	sub: gltf.Submesh
+	append(&sub.parts, gltf.Anim_Part{rig = &a.rig})
+	append(&a.model.assets.submeshes, sub)
+	a.d.model, a.d.anim_count, a.d.anim_time = &a.model, 1, 1
+	return a
+}
+
+@(private = "file")
+near :: proc(a, b: f32) -> bool {
+	return abs(a - b) < 1e-4
+}
+
+@(private = "file")
+press :: proc(d: ^State, key: sdl3.Keycode, shift := false) {
+	event: sdl3.Event
+	event.type = .KEY_DOWN
+	event.key.key = key
+	event.key.mod = sdl3.KMOD_LSHIFT if shift else {}
+	handle_event(d, event)
+}
+
+@(test)
+test_animation_time_follows_speed_and_repeats :: proc(t: ^testing.T) {
+	d := &animated().d
+	animation_advance(d, 0.5)
+	testing.expect(t, near(d.anim_time, 1.5), "normal speed")
+	press(d, sdl3.K_PAGEDOWN)
+	animation_advance(d, 0.5)
+	testing.expect(t, near(d.anim_time, 1.75), "half")
+	press(d, sdl3.K_PAGEUP)
+	press(d, sdl3.K_PAGEUP)
+	animation_advance(d, 0.25)
+	testing.expectf(t, near(d.anim_time, 0.25), "double, past the end: %v", d.anim_time)
+	for _ in 0 ..< 20 {
+		press(d, sdl3.K_PAGEUP)
+	}
+	testing.expect_value(t, animation_rate(d.timeline), 4)
+	for _ in 0 ..< 20 {
+		press(d, sdl3.K_PAGEDOWN)
+	}
+	testing.expect_value(t, animation_rate(d.timeline), 0.1)
+}
+
+@(test)
+test_animation_steps_pause_and_go_round :: proc(t: ^testing.T) {
+	d := &animated().d
+	d.wanted_model = -1
+	d.anim_time = 0
+	press(d, sdl3.K_LEFT, true)
+	testing.expect(t, near(d.anim_time, 2 - 1.0 / 30), "back over the start")
+	testing.expect(t, d.settings.paused && d.timeline.moved, "paused and drawn")
+	testing.expect(t, d.wanted_model < 0, "not another model")
+	press(d, sdl3.K_RIGHT, true)
+	testing.expectf(t, near(wrap_time(d.anim_time + 1, 2), 1), "and forward: %v", d.anim_time)
+	animation_advance(d, 1)
+	testing.expect(t, near(wrap_time(d.anim_time + 1, 2), 1), "stands still")
+}
+
+@(test)
+test_dragging_the_bar_moves_the_time :: proc(t: ^testing.T) {
+	d := &animated().d
+	d.timeline.area, d.timeline.bar = {0, 0, 200, 40}, {50, 30, 100, 6}
+	mouse :: proc(d: ^State, type: sdl3.EventType, x, y: f32) {
+		event: sdl3.Event
+		event.type = type
+		if type == .MOUSE_MOTION {
+			event.motion.x, event.motion.y, event.motion.state = x, y, {.LEFT}
+		} else {
+			event.button.x, event.button.y, event.button.button = x, y, sdl3.BUTTON_LEFT
+		}
+		handle_event(d, event)
+	}
+
+	d.now_ns = 5
+	mouse(d, .MOUSE_BUTTON_DOWN, 75, 32)
+	testing.expectf(t, near(d.anim_time, 0.5), "a quarter: %v", d.anim_time)
+	animation_advance(d, 1)
+	testing.expect(t, near(d.anim_time, 0.5), "held")
+	mouse(d, .MOUSE_MOTION, 125, 400)
+	testing.expect(t, near(d.anim_time, 1.5), "follows outside the bar")
+	mouse(d, .MOUSE_MOTION, 900, 32)
+	testing.expect(t, d.anim_time < 2 && d.anim_time > 1.99, "stops at the end")
+	testing.expect(t, d.orbit.goal.yaw == 0 && d.input_ns == 0, "the view stays")
+	mouse(d, .MOUSE_BUTTON_UP, 900, 32)
+	d.anim_time = 0
+	animation_advance(d, 1)
+	testing.expect(t, near(d.anim_time, 1), "plays on")
+
+	mouse(d, .MOUSE_BUTTON_DOWN, 20, 8)
+	mouse(d, .MOUSE_BUTTON_UP, 20, 8)
+	testing.expect(t, d.settings.paused && near(d.anim_time, 1), "a click above pauses")
+	mouse(d, .MOUSE_BUTTON_DOWN, 300, 8)
+	testing.expect_value(t, d.input_ns, 5) // beside it the view is grabbed
+}
