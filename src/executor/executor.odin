@@ -29,7 +29,6 @@ Executor :: struct {
 	remaining:     int, // background workers still running, under state_mutex
 	generation:    uint,
 	stopping:      bool,
-	giving_way:    bool, // under state_mutex, see workers_give_way
 	user:          rawptr,
 	function:      Work_Fn,
 	allocator:     runtime.Allocator,
@@ -62,20 +61,6 @@ hardware_concurrency :: proc() -> int {
 	} else {
 		return 0
 	}
-}
-
-// From now on the calling thread only runs where threads of ordinary priority leave room.
-// It still gets all the time nobody else wants.
-give_way :: proc() {
-	when ODIN_OS == .Linux {
-		linux_give_way()
-	}
-}
-
-// Makes the background workers give way, for a program that has to react while they work.
-workers_give_way :: proc(e: ^Executor) {
-	sync.guard(&e.state_mutex)
-	e.giving_way = true
 }
 
 // Worker count: an explicit positive request wins but stays capped;
@@ -206,7 +191,6 @@ executor_worker :: proc(data: rawptr) {
 	arg := (^Executor_Worker_Arg)(data)
 	logs.name_thread("worker", arg.index)
 	e := arg.executor
-	gives_way := false
 	observed: uint
 	for {
 		sync.mutex_lock(&e.state_mutex)
@@ -219,13 +203,7 @@ executor_worker :: proc(data: rawptr) {
 		}
 
 		observed = e.generation
-		asked := e.giving_way
 		sync.mutex_unlock(&e.state_mutex)
-		if asked && !gives_way {
-			give_way()
-			gives_way = true
-		}
-
 		executor_run_tiles(e)
 		sync.mutex_lock(&e.state_mutex)
 		e.remaining -= 1

@@ -4,16 +4,6 @@ package executor
 import "base:intrinsics"
 import sys "core:sys/linux"
 
-// How far below ordinary threads those that give way are, of 19.
-@(private = "file")
-NICENESS :: 5
-
-@(private)
-linux_give_way :: proc() {
-	// Zero is the calling thread, not its process.
-	_ = sys.setpriority(.PROCESS, 0, NICENESS)
-}
-
 // CPUs visible to this process, from the affinity mask. Zero on failure,
 // which drops the caller to serial rendering.
 linux_hardware_concurrency :: proc() -> int {

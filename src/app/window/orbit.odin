@@ -34,14 +34,6 @@ FILL :: 0.80
 @(private)
 AZIMUTHS :: 16
 
-// How much slower looking around turns than circling.
-@(private = "file")
-LOOK_SHARE :: 0.3
-
-// Just short of straight up or down, where the heading would flip.
-@(private = "file")
-MAX_LOOK_PITCH :: 1.5
-
 @(private)
 Orbit_Pose :: struct {
 	yaw, pitch, distance: f32,
@@ -148,27 +140,10 @@ orbit_grab :: proc(orbit: ^Orbit) {
 	orbit.inverted = math.cos(orbit.goal.pitch) < 0
 }
 
-// Within a model a drag looks around from where the camera is: circling a point would
-// swing it through the walls. Zoomed out, or around a point chosen by hand, it circles.
-@(private = "file")
-looks_around :: proc(orbit: ^Orbit) -> bool {
-	return orbit.inside && !orbit.focused && orbit.goal.distance <= orbit.home.distance
-}
-
 // Turns the model with the pointer, which moved `right` and `down`, in radians:
 // what is under it follows it.
 @(private)
 orbit_drag :: proc(orbit: ^Orbit, right, down: f32) {
-	if looks_around(orbit) {
-		goal := &orbit.goal
-		forward, _ := orbit_basis(goal^)
-		eye := goal.target - forward * goal.distance
-		goal.yaw -= right * LOOK_SHARE
-		goal.pitch = clamp(goal.pitch + down * LOOK_SHARE, -MAX_LOOK_PITCH, MAX_LOOK_PITCH)
-		forward, _ = orbit_basis(goal^)
-		goal.target = eye + forward * goal.distance
-		return
-	}
 	orbit_rotate(orbit, -right if orbit.inverted else right, -down)
 }
 

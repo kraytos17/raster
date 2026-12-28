@@ -96,30 +96,34 @@ test_corners_move_as_the_renderer_would_draw_them :: proc(t: ^testing.T) {
 	}
 }
 
-// However near something is, the picture goes all the way: one that stops short and then
-// jumps is worse than one with stretched gaps. Only a view from behind is given up.
+// Beside a near edge the picture follows only a little; without one, all the way.
 @(test)
-test_the_picture_never_stops_short :: proc(t: ^testing.T) {
+test_a_near_edge_holds_the_shift_back :: proc(t: ^testing.T) {
 	from := cameras.Camera {
 		fov_y      = 1,
 		near_plane = 0.01,
 		far_plane  = 100,
 	}
+	to := from
+	to.position.x = 0.2
+	moved_by :: proc(t: ^testing.T, relief: ^Relief, to: cameras.Camera) -> f32 {
+		shifted, ok := shift(relief, to, ASPECT)
+		testing.expect(t, ok, "shifted")
+		right := corner(relief, relief.columns * 3 / 4, relief.rows / 2)
+		return shifted.turned[right].x - shifted.moved[right].x
+	}
+
 	relief: Relief
 	defer relief_destroy(&relief)
+	wall(&relief, from, 20, 20)
+	plain := moved_by(t, &relief, to)
 	wall(&relief, from, 0.3, 20)
-	to := from
-	to.position.x = 0.1
-	shifted, ok := shift(&relief, to, ASPECT)
-	testing.expect(t, ok, "shifted")
-	left := corner(&relief, relief.columns / 4, relief.rows / 2)
-	// Half the picture is as wide as the distance times the tangent of half the angle.
-	wanted := 0.1 / (0.3 * 0.5463 * ASPECT) / 2
-	moved := shifted.turned[left].x - shifted.moved[left].x
-	testing.expectf(t, abs(moved - wanted) < 0.02 * wanted, "moved %v, not %v", moved, wanted)
+	held := moved_by(t, &relief, to)
+	testing.expectf(t, plain > 0.003, "a far wall moves: %v", plain)
+	testing.expectf(t, held < plain / 2, "held back: %v against %v", held, plain)
 
 	to.yaw = 2
-	_, ok = shift(&relief, to, ASPECT)
+	_, ok := shift(&relief, to, ASPECT)
 	testing.expect(t, !ok, "not from behind")
 }
 

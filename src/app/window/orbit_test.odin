@@ -83,45 +83,6 @@ test_drag_moves_the_model_with_the_pointer :: proc(t: ^testing.T) {
 	}
 }
 
-// Within a building a drag leaves the camera where it is, and what is ahead follows the
-// pointer. Zoomed out, the drag circles the building.
-@(test)
-test_a_drag_inside_looks_around :: proc(t: ^testing.T) {
-	home := Orbit_Pose {
-		yaw      = 0.7,
-		pitch    = 0.1,
-		distance = 8,
-		target   = {1, 2, 3},
-	}
-	orbit := Orbit {
-		pose   = home,
-		goal   = home,
-		home   = home,
-		radius = 18,
-		inside = true,
-	}
-	before := orbit_camera(orbit)
-	forward, up := camera.direction(before)
-	ahead := before.position + forward * 5
-	for _ in 0 ..< 20 {
-		orbit_drag(&orbit, 0.05, 0.02)
-	}
-	orbit.pose = orbit.goal
-	after := orbit_camera(orbit)
-	testing.expect(t, vmath.length(after.position - before.position) < 1e-3, "it stays")
-	seen := ahead - after.position
-	forward, up = camera.direction(after)
-	testing.expect(t, vmath.dot(seen, vmath.cross(forward, up)) > 0.5, "what is ahead goes right")
-	testing.expect(t, vmath.dot(seen, up) < -0.2, "and down")
-
-	orbit.goal.distance = 20
-	orbit.pose = orbit.goal
-	before = orbit_camera(orbit)
-	orbit_drag(&orbit, 0.5, 0)
-	orbit.pose = orbit.goal
-	testing.expect(t, vmath.length(orbit_camera(orbit).position - before.position) > 1, "circles")
-}
-
 // A sideways drag moves the model the same way on screen whether the view is
 // upright or has been tipped over.
 @(test)

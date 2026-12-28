@@ -19,9 +19,23 @@ CELL :: 8
 @(private = "file")
 MAX_COLUMNS :: 168
 
+// The part of the picture that may be stretched over when the camera moves away from where
+// it was drawn. Past that it waits there for the next one.
+@(private = "file")
+MAX_OPEN :: 0.02
+
+// How much less it counts what its borders leave open. The picture that only turned
+// shows there, which is close to what belongs there.
+@(private = "file")
+BORDER_WEIGHT :: 0.1
+
 // Distances that cells are ordered by.
 @(private = "file")
 SHELLS :: 256
+
+// A cell that gets so many times wider or higher is stretched over a gap.
+@(private = "file")
+TORN :: 3
 
 // The picture is not shown from more than about 60 degrees aside.
 @(private = "file")
@@ -209,6 +223,57 @@ place :: proc(relief: ^Relief, from, to: ^Basis, distances: []f32, places: [][2]
 	}
 }
 
+// About how much of the view has nothing to show: what cells are stretched over, and what
+// the borders leave open, compared to a camera that only `turned`.
+@(private = "file")
+open_part :: proc(relief: ^Relief, places, turned: [][2]f32) -> (open: f32) {
+	clip :: proc(p: [2]f32) -> [2]f32 {
+		return {clamp(p.x, 0, 1), clamp(p.y, 0, 1)}
+	}
+
+	wide := TORN * [2]f32{1 / f32(relief.columns - 1), 1 / f32(relief.rows - 1)}
+	for first in relief.order {
+		below := int(first) + relief.columns
+		a, b := places[first], places[first + 1]
+		c, d := places[below], places[below + 1]
+		// Cells with a corner behind the camera are left out.
+		sum := a.x + b.x + c.x + d.x
+		if sum != sum {
+			continue
+		}
+
+		low := [2]f32{min(a.x, b.x, c.x, d.x), min(a.y, b.y, c.y, d.y)}
+		high := [2]f32{max(a.x, b.x, c.x, d.x), max(a.y, b.y, c.y, d.y)}
+		if high.x - low.x > wide.x || high.y - low.y > wide.y {
+			// Half a box, as most torn cells are slanted.
+			size := clip(high) - clip(low)
+			open += size.x * size.y / 2
+		}
+	}
+
+	inward :: proc(now, before, sign: f32) -> f32 {
+		if now != now || before != before {
+			return 0
+		}
+		return BORDER_WEIGHT * max(sign * (now - before), 0)
+	}
+
+	last := relief.columns - 1
+	for row in 0 ..< relief.rows {
+		left, right := row * relief.columns, row * relief.columns + last
+		open += inward(places[left].x, turned[left].x, 1) / f32(relief.rows)
+		open += inward(places[right].x, turned[right].x, -1) / f32(relief.rows)
+	}
+
+	bottom := (relief.rows - 1) * relief.columns
+	for column in 0 ..< relief.columns {
+		open += inward(places[column].y, turned[column].y, 1) / f32(relief.columns)
+		low := bottom + column
+		open += inward(places[low].y, turned[low].y, -1) / f32(relief.columns)
+	}
+	return open
+}
+
 // The part of the view, from its low to its high corner, that the moved picture covers for
 // certain. Empty if some of its cells are left out.
 @(private)
@@ -271,6 +336,26 @@ shift :: proc(
 	}
 
 	result.moved = make([][2]f32, count, context.temp_allocator)
+	goal := to.position
+	place(relief, &from, &to, relief.distances[:], result.moved)
+	if open_part(relief, result.moved, result.turned) <= MAX_OPEN {
+		return result, true
+	}
+
+	// As far along as it may go.
+	low, high := f32(0), f32(1)
+	for _ in 0 ..< 6 {
+		share := (low + high) / 2
+		to.position = from.position + (goal - from.position) * share
+		place(relief, &from, &to, relief.distances[:], result.moved)
+		if open_part(relief, result.moved, result.turned) <= MAX_OPEN {
+			low = share
+		} else {
+			high = share
+		}
+	}
+
+	to.position = from.position + (goal - from.position) * low
 	place(relief, &from, &to, relief.distances[:], result.moved)
 	return result, true
 }
@@ -370,7 +455,6 @@ draw_shifted :: proc(
 	if shifted.moved != nil {
 		low, high = covered_part(relief, shifted.moved)
 	}
-
 	add_corners(&vertices, &indices, relief, shifted.turned, low, high, size, color)
 	if shifted.moved != nil {
 		add_corners(&vertices, &indices, relief, shifted.moved, 0, 0, size, color)
