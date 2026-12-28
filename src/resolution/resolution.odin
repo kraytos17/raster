@@ -31,6 +31,18 @@ URGENT :: 2
 @(private = "file")
 RELUCTANCE :: 2
 
+// A larger size that proved too slow is not tried again for so many decisions, twice
+// as long each time it fails anew.
+@(private = "file")
+FIRST_WAIT :: 4
+
+@(private = "file")
+LONGEST_WAIT :: 64
+
+// A larger size held for so many decisions has proved itself.
+@(private = "file")
+PROVEN :: 16
+
 // A view unchanged for this long is drawn at full size.
 STILL_DELAY :: 150 * time.Millisecond
 
@@ -47,6 +59,10 @@ Scaler :: struct {
 	sample_count: int,
 	other:        Measurement, // at the level before this one
 	measured:     bool, // from movement, since the last reset
+	// Against going back and forth between two sizes, which shows.
+	raised_for:   int, // decisions since it grew, 0 = it did not, or that has proved well
+	patience:     int, // decisions to wait after the last time growing failed
+	waiting:      int, // decisions left before it may grow
 }
 
 // What frames of one size cost. No area: nothing measured.
@@ -72,12 +88,24 @@ estimate :: proc(s: ^Scaler, cost_ms: f64) {
 	s.sample_count = 0
 }
 
-// Aims for another frame rate, starting over at full size.
+// Aims for another frame rate, going on from the size in use: starting over at full
+// size would stall a heavy scene.
 retarget :: proc(s: ^Scaler, fps: int, coarsest: int) {
+	level := s.level
+	if s.fixed != 0 {
+		level = 0
+		for scale, i in SCALES {
+			if scale >= s.fixed {
+				level = i
+			}
+		}
+	}
+
 	s.budget_ms = 0.9 * 1000 / f64(fps)
 	s.coarsest = coarsest
 	s.fixed = 0
 	reset(s)
+	s.level = min(level, max(coarsest, HALF_LEVEL))
 }
 
 // Records the cost of one frame drawn at the current level.
@@ -100,6 +128,16 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 	s.measured = true
 	here := Measurement{level_area(s.level), median}
 	level := finest_fitting(s, here, cost_per_area(here, s.other))
+	if s.waiting > 0 {
+		s.waiting -= 1
+		level = max(level, s.level)
+	}
+	if s.raised_for > 0 {
+		s.raised_for += 1
+		if s.raised_for > PROVEN {
+			s.raised_for, s.patience = 0, 0
+		}
+	}
 	if level == s.level {
 		logs.trace(
 			.Scaler,
@@ -122,6 +160,12 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 		s.budget_ms,
 		100 * SCALES[s.coarsest],
 	)
+	if level > s.level && s.raised_for > 0 {
+		s.patience = clamp(2 * s.patience, FIRST_WAIT, LONGEST_WAIT)
+		s.waiting = s.patience
+	}
+
+	s.raised_for = 1 if level < s.level else 0
 	s.level, s.other = level, here
 }
 
@@ -149,6 +193,7 @@ finest_fitting :: proc(s: ^Scaler, here: Measurement, per_area: f64) -> int {
 // Back to full size, for something else to draw.
 reset :: proc(s: ^Scaler) {
 	s.level, s.sample_count, s.other, s.measured = 0, 0, {}, false
+	s.raised_for, s.patience, s.waiting = 0, 0, 0
 }
 
 @(private = "file")

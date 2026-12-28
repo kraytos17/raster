@@ -17,9 +17,20 @@ NORMAL_RATE :: 3 // of RATES
 @(private = "file")
 STEP :: 1.0 / 30
 
+// How long playing takes to run down after a pause, and to get going again.
+@(private = "file")
+RAMP :: 0.35
+
+// How fast a new speed is taken up.
+@(private = "file")
+RATE_EASE :: 10
+
 @(private)
 Timeline :: struct {
 	rate:      int, // steps of RATES from the normal one
+	// Zero for both is the steady state of playing.
+	held:      f32, // how far playing has run down, 1 = stopped
+	lag:       f32, // what is still to be shed of the speed before
 	pressed:   bool, // a mouse button went down on it and is still held
 	scrubbing: bool, // and drags the time, which stands still otherwise
 	moved:     bool, // the time was changed by hand since the last frame
@@ -56,13 +67,29 @@ wrap_time :: proc(time, duration: f32) -> f32 {
 	return wrapped + duration if wrapped < 0 else wrapped
 }
 
+// Whether the time goes on, which for a moment it still does after a pause.
+@(private)
+animation_running :: proc(d: ^State) -> bool {
+	return d.anim_count > 0 && (!d.settings.paused || d.timeline.held < 1)
+}
+
 // Lets the time go on by `dt` seconds, unless something holds it.
 @(private)
 animation_advance :: proc(d: ^State, dt: f32) {
-	if d.anim_count == 0 || d.settings.paused || d.timeline.scrubbing {
+	if d.anim_count == 0 || d.timeline.scrubbing {
 		return
 	}
-	d.anim_time = wrap_time(d.anim_time + dt * animation_rate(d.timeline), animation_duration(d))
+
+	timeline := &d.timeline
+	change := dt / RAMP if d.settings.paused else -dt / RAMP
+	timeline.held = clamp(timeline.held + change, 0, 1)
+	flow := 1 - math.smoothstep(f32(0), 1, timeline.held)
+	rate := animation_rate(timeline^) + timeline.lag
+	timeline.lag *= math.exp(-RATE_EASE * dt)
+	if abs(timeline.lag) < 0.005 {
+		timeline.lag = 0
+	}
+	d.anim_time = wrap_time(d.anim_time + dt * flow * rate, animation_duration(d))
 }
 
 @(private)
@@ -84,7 +111,8 @@ animation_step :: proc(d: ^State, direction: f32) {
 		return
 	}
 
-	d.settings.paused = true
+	// A step is exact: nothing runs on from before it.
+	d.settings.paused, d.timeline.held = true, 1
 	d.anim_time = wrap_time(d.anim_time + direction * STEP, animation_duration(d))
 	d.timeline.moved = true
 }
@@ -97,7 +125,9 @@ animation_speed :: proc(d: ^State, change: int) {
 	}
 
 	last := len(RATES) - 1 - NORMAL_RATE
+	before := animation_rate(d.timeline)
 	d.timeline.rate = clamp(d.timeline.rate + change, -NORMAL_RATE, last)
+	d.timeline.lag += before - animation_rate(d.timeline)
 	toast(d, "animation speed ×%v", animation_rate(d.timeline))
 }
 

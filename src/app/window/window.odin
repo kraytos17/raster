@@ -89,9 +89,9 @@ Overlay :: enum {
 	Off,
 }
 
-// How long the refined picture takes to give way once the turntable moves.
+// How long the refined picture takes to give way to what has replaced it.
 @(private = "file")
-FADE_OUT_NS :: 400_000_000
+FADE_OUT_NS :: 300_000_000
 
 // How long the view has to rest before it is refined.
 @(private = "file")
@@ -157,7 +157,10 @@ State :: struct {
 	refined:         ^sdl3.Texture, // its average, drawn over `texture`
 	refined_size:    [2]int,
 	refined_ns:      u64, // when the refined picture began to appear, 0 = not shown
-	leaving_ns:      u64, // when it began to fade away again, 0 = it has not
+	outgoing:        ^sdl3.Texture, // a refined picture that is fading away
+	outgoing_size:   [2]int,
+	outgoing_ns:     u64, // when it began to, 0 = none is
+	outgoing_alpha:  f64, // how far it was shown then
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
 	drawn_ns:        u64, // when the last moving frame was due on screen, 0 = none just was
 	in_motion:       bool, // the last round drew a moving picture
@@ -706,6 +709,10 @@ present_paced :: proc(d: ^State) {
 		return
 	}
 
+	// All that takes time comes before the wait: the overlay is drawn anew ten times
+	// a second, which would make those pictures late.
+	compose(d)
+	sdl3.FlushRenderer(d.renderer)
 	now := sdl3.GetTicksNS()
 	due := now
 	interval := pace(d)
@@ -718,7 +725,7 @@ present_paced :: proc(d: ^State) {
 		due = max(due, now)
 	}
 
-	present(d)
+	sdl3.RenderPresent(d.renderer)
 	// The graph shows the rate on screen, waiting for the display included, not just
 	// what drawing costs.
 	if d.drawn_ns != 0 {
@@ -771,10 +778,43 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.what != "" {
 		return failure
 	}
-	if d.refined_ns == 0 || d.leaving_ns != 0 {
-		d.refined_ns, d.leaving_ns = sdl3.GetTicksNS(), 0
+	if d.refined_ns == 0 {
+		d.refined_ns = sdl3.GetTicksNS()
 	}
 	return {}
+}
+
+// How far the refined picture has appeared at `now`, 0 to 1.
+@(private = "file")
+refined_alpha :: proc(d: ^State, now: u64) -> f64 {
+	return 0 if d.refined_ns == 0 else min(f64(now - d.refined_ns) / FADE_IN_NS, 1)
+}
+
+// Lets the refined picture go, as the one under it has changed: dissolving where both
+// are seen from the same place or nearly, else at once.
+@(private)
+drop_refined :: proc(d: ^State, dissolve: bool) {
+	if !dissolve {
+		d.refined_ns, d.outgoing_ns = 0, 0
+		return
+	}
+	if d.refined_ns == 0 {
+		return
+	}
+
+	now := sdl3.GetTicksNS()
+	d.outgoing_alpha, d.outgoing_ns = refined_alpha(d, now), now
+	d.outgoing, d.refined = d.refined, d.outgoing
+	d.outgoing_size, d.refined_size = d.refined_size, d.outgoing_size
+	d.refined_ns = 0
+}
+
+// Whether a picture is appearing or fading away. A pass of a large window takes long
+// enough to turn either into a jump, so refining waits.
+@(private = "file")
+fading :: proc(d: ^State) -> bool {
+	now := sdl3.GetTicksNS()
+	return d.outgoing_ns != 0 || d.refined_ns != 0 && now - d.refined_ns < FADE_IN_NS
 }
 
 // Draws an animated model unseen until the render size it can keep up is found,
@@ -805,7 +845,7 @@ settle :: proc(d: ^State) -> scene.Failure {
 // Redraws the frame if anything it shows has changed.
 @(private = "file")
 update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
-	animating := d.anim_count > 0 && !d.settings.paused
+	animating := animation_running(d)
 	if moving || animating {
 		d.changed_ns = d.now_ns
 	}
@@ -821,7 +861,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	resting := !animating && (d.fresh || !moving && d.now_ns - d.changed_ns >= REST_DELAY_NS)
 	if !d.dirty && !moving && !animating && !d.fresh {
 		d.in_motion = false
-		return refine(d) if resting && shaded else {}
+		return refine(d) if resting && shaded && !fading(d) else {}
 	}
 
 	turning := d.turning_ns != 0 && !animating
@@ -862,15 +902,11 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		return failure
 	}
 
-	// The picture changed: what was refined is stale. The turntable starts so
-	// slowly that it can fade away instead of vanishing.
+	// The picture changed: what was refined is stale. It dissolves where the camera
+	// holds still, or sets off as slowly as the turntable does; a view moved by hand
+	// has left it behind.
 	d.refine.count = 0
-	if !turning || d.dirty {
-		d.refined_ns, d.leaving_ns = 0, 0
-	} else if d.refined_ns != 0 && d.leaving_ns == 0 {
-		d.leaving_ns = sdl3.GetTicksNS()
-	}
-
+	drop_refined(d, !moving || turning)
 	now := sdl3.GetTicksNS()
 	d.frame_ms = f32(f64(now - start) * 1e-6)
 	if !resting {
@@ -899,27 +935,34 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 
 @(private = "file")
 present :: proc(d: ^State) {
+	compose(d)
+	sdl3.RenderPresent(d.renderer)
+}
+
+// Draws the window's picture and overlay, ready to be shown.
+@(private = "file")
+compose :: proc(d: ^State) {
 	sdl3.SetRenderDrawColor(d.renderer, 0x0E, 0x10, 0x14, 0xFF)
 	sdl3.RenderClear(d.renderer)
 	if d.texture != nil {
 		sdl3.RenderTexture(d.renderer, d.texture, nil, nil)
 	}
-	if d.refined_ns != 0 {
-		now := sdl3.GetTicksNS()
-		shown := min(f64(now - d.refined_ns) / FADE_IN_NS, 1)
-		if d.leaving_ns != 0 {
-			shown *= max(1 - f64(now - d.leaving_ns) / FADE_OUT_NS, 0)
-			if shown == 0 {
-				d.refined_ns, d.leaving_ns = 0, 0
-			}
-		}
 
-		sdl3.SetTextureAlphaMod(d.refined, u8(255 * shown))
+	now := sdl3.GetTicksNS()
+	if d.refined_ns != 0 {
+		sdl3.SetTextureAlphaMod(d.refined, u8(255 * refined_alpha(d, now)))
 		sdl3.RenderTexture(d.renderer, d.refined, nil, nil)
 	}
-
+	if d.outgoing_ns != 0 {
+		left := 1 - f64(now - d.outgoing_ns) / FADE_OUT_NS
+		if left <= 0 {
+			d.outgoing_ns = 0
+		} else {
+			sdl3.SetTextureAlphaMod(d.outgoing, u8(255 * d.outgoing_alpha * left))
+			sdl3.RenderTexture(d.renderer, d.outgoing, nil, nil)
+		}
+	}
 	draw_overlay(d)
-	sdl3.RenderPresent(d.renderer)
 }
 
 // The camera the frame is drawn from.
@@ -1170,6 +1213,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	defer sdl3.DestroyRenderer(d.renderer)
 	defer sdl3.DestroyTexture(d.texture)
 	defer sdl3.DestroyTexture(d.refined)
+	defer sdl3.DestroyTexture(d.outgoing)
 	defer sdl3.DestroyTexture(d.hud.texture)
 
 	desktop.set_icon(d.window)
@@ -1250,6 +1294,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 
 			logs.debug(.Window, "now %dx%d pixels", width, height)
 			resolution.reset(&d.scaler)
+			drop_refined(d, false)
 			d.dirty = true
 			d.resized_ns = d.now_ns
 		}

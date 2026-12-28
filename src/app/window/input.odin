@@ -108,6 +108,12 @@ select_view :: proc(d: ^State, view: View_Mode) {
 	toast(d, "%s", VIEW_NAMES[view])
 }
 
+// The size a view at rest is drawn at, per side.
+@(private = "file")
+rest_scale :: proc(d: ^State) -> f32 {
+	return d.scaler.fixed if d.scaler.fixed != 0 else 1
+}
+
 @(private = "file")
 toggle :: proc(d: ^State, value: ^bool, name: string) {
 	value^ = !value^
@@ -273,8 +279,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	case sdl3.K_A:
 		toggle(d, &s.antialias, "anti-aliasing")
 	case sdl3.K_M:
+		before := rest_scale(d)
 		set_quality(d, (d.quality + 1) % len(QUALITIES))
 		toast(d, "quality: %s", QUALITIES[d.quality].name)
+		// A resting view looks the same unless the size chosen by hand changed.
+		if !d.in_motion && rest_scale(d) == before {
+			return
+		}
 	case sdl3.K_Y:
 		step_material(d)
 		return

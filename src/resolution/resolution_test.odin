@@ -165,6 +165,46 @@ test_resolution_extent_has_a_floor :: proc(t: ^testing.T) {
 	testing.expect_value(t, [2]int{width, height}, [2]int{32, 24})
 }
 
+// Another target starts from the size on screen, not from full size.
+@(test)
+test_resolution_retarget_goes_on_from_the_size_in_use :: proc(t: ^testing.T) {
+	s := init(60, true)
+	s.level = HALF_LEVEL
+	retarget(&s, 120, len(SCALES) - 1)
+	testing.expect_value(t, s.level, HALF_LEVEL)
+
+	s.fixed = 0.5
+	retarget(&s, 60, len(SCALES) - 1)
+	testing.expect_value(t, SCALES[s.level], 0.5)
+	s.fixed = 1
+	retarget(&s, 60, len(SCALES) - 1)
+	testing.expect_value(t, s.level, 0)
+
+	// Not coarser than the new quality goes.
+	s.level = len(SCALES) - 1
+	retarget(&s, 30, SHARP_LEVEL)
+	testing.expect_value(t, s.level, HALF_LEVEL)
+}
+
+// A size whose larger neighbour only seems to fit is not left for it over and over.
+@(test)
+test_resolution_scaler_stops_going_back_and_forth :: proc(t: ^testing.T) {
+	s := init(60, true)
+	s.coarsest = len(SCALES) - 1
+	changes, last := 0, -1
+	for _ in 0 ..< 200 {
+		for _ in 0 ..< WINDOW {
+			// Cheap up to 35 percent, far too slow anywhere above it.
+			record(&s, 17 if s.level < len(SCALES) - 1 else 6)
+		}
+		if last >= 0 && (s.level == len(SCALES) - 1) != (last == len(SCALES) - 1) {
+			changes += 1
+		}
+		last = s.level
+	}
+	testing.expectf(t, changes < 16, "%d changes of size", changes)
+}
+
 // A scale chosen by hand holds whatever frames cost, at rest too.
 @(test)
 test_resolution_fixed_scale_ignores_cost :: proc(t: ^testing.T) {

@@ -38,7 +38,8 @@ test_keys_only_interrupt_what_they_change :: proc(t: ^testing.T) {
 		{sdl3.K_LSHIFT, false, false},
 		{sdl3.K_G, false, true},
 		{sdl3.K_E, false, true},
-		{sdl3.K_M, false, true},
+		// Another frame rate looks the same at rest.
+		{sdl3.K_M, false, false},
 		{sdl3.K_2, false, true},
 		{sdl3.K_UP, true, false}, // the camera moves, which draws by itself
 		{sdl3.K_R, true, true},
@@ -54,6 +55,13 @@ test_keys_only_interrupt_what_they_change :: proc(t: ^testing.T) {
 		testing.expectf(t, (d.input_ns == 100) == c.holds, "%v: held %v", c.key, d.input_ns)
 		testing.expectf(t, d.dirty == c.redraw, "%v: redraws %v", c.key, d.dirty)
 	}
+
+	// A size chosen by hand does not.
+	d^ = {
+		quality = 2,
+	}
+	press(d, sdl3.K_M)
+	testing.expect(t, d.dirty, "drawn at the size chosen")
 
 	// T starts it without the wait, right after the program started too.
 	d^ = {

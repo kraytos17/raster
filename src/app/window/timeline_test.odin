@@ -48,10 +48,12 @@ test_animation_time_follows_speed_and_repeats :: proc(t: ^testing.T) {
 	animation_advance(d, 0.5)
 	testing.expect(t, near(d.anim_time, 1.5), "normal speed")
 	press(d, sdl3.K_PAGEDOWN)
+	take_up(d)
 	animation_advance(d, 0.5)
-	testing.expect(t, near(d.anim_time, 1.75), "half")
+	testing.expectf(t, near(d.anim_time, 1.75), "half: %v", d.anim_time)
 	press(d, sdl3.K_PAGEUP)
 	press(d, sdl3.K_PAGEUP)
+	take_up(d)
 	animation_advance(d, 0.25)
 	testing.expectf(t, near(d.anim_time, 0.25), "double, past the end: %v", d.anim_time)
 	for _ in 0 ..< 20 {
@@ -62,6 +64,54 @@ test_animation_time_follows_speed_and_repeats :: proc(t: ^testing.T) {
 		press(d, sdl3.K_PAGEDOWN)
 	}
 	testing.expect_value(t, animation_rate(d.timeline), 0.1)
+}
+
+// Lets a new speed be taken up, leaving the time where it was.
+@(private = "file")
+take_up :: proc(d: ^State) {
+	time := d.anim_time
+	for _ in 0 ..< 60 {
+		animation_advance(d, 1.0 / 60)
+	}
+	d.anim_time = time
+}
+
+// Pausing and playing again slow down and pick up over several pictures, none of them a
+// jump, and a new speed is taken up the same way.
+@(test)
+test_playing_runs_down_and_picks_up :: proc(t: ^testing.T) {
+	d := &animated().d
+	d.anim_time = 0
+	FRAME :: f32(1.0 / 60)
+	advance :: proc(d: ^State) -> (moved: f32) {
+		before := d.anim_time
+		animation_advance(d, FRAME)
+		return wrap_time(d.anim_time - before, 2)
+	}
+
+	press(d, sdl3.K_SPACE)
+	last := FRAME
+	frames := 0
+	for animation_running(d) {
+		step := advance(d)
+		testing.expect(t, step <= last + 1e-5 && last - step < 0.2 * FRAME, "slows evenly")
+		last = step
+		frames += 1
+	}
+	testing.expectf(t, frames > 15 && last < 0.05 * FRAME, "%d frames, then %v", frames, last)
+	testing.expect(t, near(advance(d), 0), "stopped")
+
+	press(d, sdl3.K_SPACE)
+	last = 0
+	for _ in 0 ..< 30 {
+		step := advance(d)
+		testing.expect(t, step >= last - 1e-5 && step - last < 0.2 * FRAME, "picks up evenly")
+		last = step
+	}
+	testing.expect(t, near(last, FRAME), "at full speed")
+
+	press(d, sdl3.K_PAGEUP)
+	testing.expect(t, advance(d) < 1.1 * FRAME, "not twice as fast at once")
 }
 
 @(test)

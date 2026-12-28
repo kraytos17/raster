@@ -170,6 +170,9 @@ time. Drag on the bar, or just above it, to go to any moment; click higher on th
 to pause or play. `Page Up` and `Page Down` step through the speeds 0.1, 0.25, 0.5, 1,
 2 and 4.
 
+Pausing runs the animation down and playing picks it up over about a third of a second,
+and a new speed is taken up smoothly. Stepping and dragging are exact.
+
 The bar is shown with the full overlay, while the list and the log are closed and the
 window is wide enough. The keys work regardless.
 
@@ -236,6 +239,10 @@ A fixed size also applies while the view rests. `--fixed-resolution` stops the f
 three from lowering the size. The debug views 3 to 7 are not scaled down by the first
 three, and are not sharpened.
 
+Changing the setting goes on from the size in use and adjusts from there. A larger size
+that proved too slow is left alone for a while, longer each time, so that the picture
+does not go back and forth between two sizes.
+
 **While the picture moves**, very dense meshes are replaced by simplified ones that
 stray by at most half a pixel, and smooth surfaces are shaded at one pixel in four. When
 only the camera moves, many solid surfaces keep their colours from the frame before,
@@ -252,6 +259,10 @@ offset within a pixel and averaged, one per frame, up to 16 per pixel. The avera
 fades in once it has four. With `X` off, a single full-resolution frame is used. A
 click, key, wheel turn, drop or resize interrupts this at once, so the window stays
 responsive.
+
+A sharpened picture that goes out of date dissolves into the new one over 0.3 seconds,
+unless the camera was moved by hand or the window resized. At rest, switching between
+the frame-rate settings leaves the picture as it is.
 
 A newly loaded model that is not animating appears already supersampled, four samples
 per pixel, if supersampling is on, the quality is not a fixed size and the window has

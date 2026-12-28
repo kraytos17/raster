@@ -322,7 +322,7 @@ draw_model_panel :: proc(hud: ^Hud, d: ^State) {
 @(private = "file")
 draw_state_panel :: proc(hud: ^Hud, d: ^State) {
 	s := &d.settings
-	refined := d.refined_ns != 0 && d.leaving_ns == 0
+	refined := d.refined_ns != 0
 	shown := d.refined_size if refined else d.texture_size
 	size := fmt.tprintf("%d×%d", shown.x, shown.y)
 	if d.fb.height > 0 && shown.y < d.fb.height {

@@ -460,6 +460,11 @@ test_specular_tint_and_f0 :: proc(t: ^testing.T) {
 	// A factor or colour of 0 reflects nothing.
 	testing.expect_value(
 		t,
+		specular_tint(Material{specular_color_factor = {1, 1, 1}}),
+		vmath.Vec3{},
+	)
+	testing.expect_value(
+		t,
 		specular_tint(Material{specular_factor = 0.5, specular_color_factor = {0.5, 0, 2}}),
 		vmath.Vec3{0.25, 0, 1.0},
 	)

@@ -307,8 +307,8 @@ store_pbr_quads :: proc(
 	roughness := sat8(F32x8(factors.perceptual_roughness) * metal_rough.y)
 	dielectric := one - metal
 	d0 := F32x8(pbr.dielectric_f0(base^))
-
 	strength := sat8(F32x8(base.specular_factor) * specular_factor)
+
 	// A colour above 1 raises the reflectance, which stops at all of the light.
 	limit := F32x8(1 / pbr.dielectric_f0(base^))
 	base_color: Vec8x3
