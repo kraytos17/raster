@@ -456,7 +456,6 @@ draw_scene :: proc(
 		contrast /= d.scaler.fixed
 	}
 
-	start := time.tick_now()
 	environment: ^environments.Ibl
 	if model.assets.has_environment {
 		outdoors := settings.backdrop == .Sky
@@ -465,6 +464,8 @@ draw_scene :: proc(
 	if d.has_sky {
 		environment = &d.sky.environment
 	}
+
+	scenery: backdrop.Scenery
 	if debug == .None {
 		shade := backdrop.STUDIO_SHADE
 		if light, found := tiled.authored_sun(model.lights[:]);
@@ -472,25 +473,19 @@ draw_scene :: proc(
 			radiance := light.color * light.intensity
 			shade = backdrop.sun_shade(radiance, sun(model), environment)
 		}
-		backdrop.draw(
-			target,
-			camera,
-			d.tiles,
-			{
-				style = settings.backdrop,
-				environment = environment,
-				ground = &model.ground if settings.floor else nil,
-				sun_toward = sun(model),
-				shade = shade,
-				vantage = d.vantage,
-			},
-		)
+		scenery = {
+			style       = settings.backdrop,
+			environment = environment,
+			ground      = &model.ground if settings.floor else nil,
+			sun_toward  = sun(model),
+			shade       = shade,
+			vantage     = d.vantage,
+		}
 	} else {
 		slice.fill(target.color, DEBUG_BACKGROUND)
 		slice.fill(target.depth, 0)
 	}
 
-	record_stage(d, .Backdrop, &start)
 	timings: render.Frame_Timings
 	anim_count, ok := render.gltf_frame(
 		target,
@@ -505,6 +500,7 @@ draw_scene :: proc(
 			anim_time = d.anim_time,
 			anim_index = d.anim_index,
 			keep_backdrop = true,
+			scenery = &scenery if debug == .None else nil,
 			clay = settings.view == .Clay,
 			base_override = &d.picture if d.has_picture else nil,
 			material = d.surface,
@@ -519,6 +515,7 @@ draw_scene :: proc(
 		&timings,
 	)
 
+	add_stage(d, .Backdrop, timings.backdrop_ms)
 	add_stage(d, .Shadows, timings.anim_ms + timings.shadow_ms)
 	add_stage(d, .Surfaces, timings.draw_ms)
 	add_stage(d, .Glass, timings.transmissive_ms)

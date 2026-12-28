@@ -206,8 +206,9 @@ those letters only move.
 
 The turntable starts after five idle seconds, easing up to speed while the
 resting picture fades away. While the picture moves, the window lowers the render
-resolution only as far as needed to hold 30 frames per second, and never below 70
-percent of each side, so that it stays sharp. `M` aims for 60 or 120
+resolution only as far as needed to hold 30 frames per second, and not below 70
+percent of each side, so that it stays sharp. Only a scene that would then run at less
+than 15 goes down to 50 percent. `M` aims for 60 or 120
 frames per second, going down to 35 percent, or fixes the size and coarser shading
 by hand, also while the view rests. A frame that is late for the display is shown at
 once where the display allows it, not a whole refresh later. Very dense meshes are simplified
@@ -324,9 +325,11 @@ restoring the terminal.
 
 **Render resolution.** When frames take too long, they are drawn at 92, 85, 78,
 70, 60 or 50 percent of each side and scaled up. A view that has not changed for
-150 ms is drawn at full size. The window never goes below 70 percent, nor does a
-kitty-protocol terminal fed through shared memory, such as a local Ghostty, as
-images are shown pixel for pixel; one sent PNG images can go down to 50.
+150 ms is drawn at full size. The window, and a kitty-protocol terminal fed through
+shared memory, such as a local Ghostty, stop at 70 percent unless the frame rate would
+be less than half of what is asked for, as images are shown pixel for pixel; one sent
+PNG images goes down to 50 for the full rate. Only the window's 60 and 120 frames per
+second go down to 42 and 35.
 `--fixed-resolution` keeps full size at a lower frame rate. Sixel output never
 scales down.
 
@@ -547,8 +550,10 @@ flowchart TD
    the same pixel, so no locks are needed.
    - Opaque triangles go through a tile-local visibility buffer: depth is
      resolved first, then only the visible pixels are shaded.
-   - Masked and blended triangles need their alpha to decide visibility, so they
-     are shaded as they are rasterized.
+   - Cut-outs come after solid surfaces, which hide many of them. Their alpha is
+     tested as they are rasterized, and what shows is shaded with the rest.
+   - Blended triangles are shaded as they are rasterized, farthest first.
+   - The backdrop is drawn last, only where no surface hides it.
    - Transmissive surfaces form a later pass over a copy of the frame.
 7. **Shading** works on 2×2 quads, which give the texture derivatives for mip
    selection. Two quads fill one 8-wide SIMD batch that stays in vector registers

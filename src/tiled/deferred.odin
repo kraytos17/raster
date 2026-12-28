@@ -11,6 +11,7 @@ import meshes "src:mesh"
 import "src:raster"
 import "src:shade"
 import "src:texture"
+import "src:vmath"
 
 @(private)
 TILE_QUADS :: RASTER_TILE_SIZE / 2
@@ -65,6 +66,35 @@ Deferred_Geometry_Ctx :: struct {
 	origin_x, origin_y: int,
 	owner:              u8,
 	buffer:             ^Deferred_Buffer,
+	// For cut-outs only, whose pixels show once their alpha is known.
+	fb:                 ^framebuffer.Framebuffer,
+	source:             ^Triangle_Source,
+	z_ndc:              [3]f32,
+	cutout:             shade.Cutout,
+	vertices:           [3]raster.Clip_Vertex, // set with `fetched`
+	fetched:            bool,
+}
+
+@(private = "file")
+record_cutout_quad :: proc(
+	ctx: ^Deferred_Geometry_Ctx,
+	quad_x, quad_y: int,
+	quad: ^raster.Quad_Barycentrics,
+) {
+	// Many are hidden altogether and never get here.
+	if !ctx.fetched {
+		fetch_triangle(ctx.source, ctx.triangle, &ctx.vertices)
+		ctx.fetched = true
+	}
+
+	quad.visible_mask = shade.cutout_solid(&ctx.cutout, &ctx.vertices, quad)
+	if quad.visible_mask == 0 {
+		return
+	}
+
+	fb := ctx.fb
+	shade.store_quad_depth(fb.depth, fb.width, quad_x, quad_y, quad.visible_mask, quad, &ctx.z_ndc)
+	record_quad(ctx, quad_x, quad_y, quad)
 }
 
 @(private = "file")
@@ -116,16 +146,40 @@ rasterize_prepared_deferred :: proc(
 		buffer.draw_count += 1
 	}
 
-	ctx := Deferred_Geometry_Ctx {
-		triangle = tri,
-		origin_x = region.min_x,
-		origin_y = region.min_y,
-		owner    = u8(buffer.draw_count - 1),
-		buffer   = buffer,
+	ctx: Deferred_Geometry_Ctx = ---
+	ctx.triangle, ctx.buffer = tri, buffer
+	ctx.origin_x, ctx.origin_y = region.min_x, region.min_y
+	ctx.owner = u8(buffer.draw_count - 1)
+	setup := pending_setup(source, tri)
+	shader := &source.shaders[tri.draw]
+	if shader.material.alpha_mode == .Mask {
+		material := &shader.material
+		ctx.fb, ctx.source, ctx.fetched = fb, source, false
+		ctx.z_ndc = setup.z_ndc
+		ctx.cutout = {
+			texture   = shader.texture,
+			texcoord  = material.base_texcoord,
+			transform = material.base_transform,
+			alpha     = material.alpha,
+			cutoff    = vmath.saturate(material.alpha_cutoff),
+		}
+		raster.rasterize_triangle_quads(
+			Deferred_Geometry_Ctx,
+			setup,
+			fb.width,
+			fb.height,
+			fb.depth,
+			&ctx,
+			record_cutout_quad,
+			region,
+			hiz,
+			false,
+		)
+		return
 	}
 	raster.rasterize_triangle_quads(
 		Deferred_Geometry_Ctx,
-		pending_setup(source, tri),
+		setup,
 		fb.width,
 		fb.height,
 		fb.depth,
@@ -199,6 +253,41 @@ fetch_visible :: proc(source: ^Triangle_Source, buffer: ^Deferred_Buffer) {
 	}
 }
 
+// The quads of a tile that show a draw, and those that show nothing else.
+@(private = "file")
+Draw_Share :: struct {
+	seen, whole: Quad_Set,
+}
+
+@(private = "file")
+find_shares :: proc(buffer: ^Deferred_Buffer, shares: ^[TILE_DRAWS]Draw_Share) {
+	for won, index in buffer.won {
+		if won == {} {
+			continue
+		}
+
+		owners := &buffer.owners[index]
+		for pixels, slot in won {
+			if pixels == 0 {
+				continue
+			}
+
+			covered := pixels
+			for others in slot + 1 ..< len(won) {
+				if owners[others] == owners[slot] {
+					covered |= won[others]
+				}
+			}
+
+			share := &shares[owners[slot]]
+			share.seen += {index}
+			if covered == 0xF {
+				share.whole += {index}
+			}
+		}
+	}
+}
+
 // Shades the recorded pixels, each once and with its own draw, and empties the
 // buffer. A `coarse_contrast` above 0 lets smooth quads of an HDR frame be shaded
 // at one pixel in four.
@@ -210,8 +299,19 @@ shade_deferred_tile :: proc(
 	shading: shade.Shading,
 	coarse_contrast: f32 = 0,
 ) {
+	if buffer.draw_count == 0 {
+		return
+	}
+
 	fetch_visible(source, buffer)
+	shares: [TILE_DRAWS]Draw_Share
+	find_shares(buffer, &shares)
 	for draw, owner in buffer.draws[:buffer.draw_count] {
+		share := &shares[owner]
+		if share.seen == {} {
+			continue
+		}
+
 		shader := &source.shaders[draw]
 		filled: Quad_Set
 		if coarse_contrast > 0 && fb.hdr != nil {
@@ -222,17 +322,18 @@ shade_deferred_tile :: proc(
 				region.min_x,
 				region.min_y,
 				buffer,
+				share.whole,
 				shading,
 				coarse_contrast,
 			)
 		}
-		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, filled)
+		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, share.seen - filled)
 	}
 	deferred_buffer_reset(buffer)
 }
 
-// Shades the pixels of one draw outside the `filled` quads, a quad at a time however many triangles share
-// it. Mip LODs come from the uvs of a triangle's whole quad, as in forward
+// Shades the pixels of one draw in `quads`, a quad at a time however many triangles
+// share it. Mip LODs come from the uvs of a triangle's whole quad, as in forward
 // shading, so each triangle's derivatives go along.
 @(private = "file")
 shade_deferred_draw :: proc(
@@ -242,23 +343,20 @@ shade_deferred_draw :: proc(
 	region: raster.Raster_Region,
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
-	filled: Quad_Set,
+	quads: Quad_Set,
 ) {
-	batch: shade.Quad_Batch = ---
-	shade.quad_batch_init(&batch, fb, shader, shading)
-	for recorded, index in buffer.won {
-		if recorded == {} || index in filled {
-			continue
-		}
+	if quads == {} {
+		return
+	}
 
-		won := recorded
+	batch: shade.Quad_Batch = ---
+	shade.quad_batch_init(&batch, fb, shader, shading, true)
+	for index in quads {
+		won := buffer.won[index]
 		for &pixels, slot in won {
 			if buffer.owners[index][slot] != owner {
 				pixels = 0
 			}
-		}
-		if won == {} {
-			continue
 		}
 
 		entry := &buffer.quads[index]

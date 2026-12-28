@@ -123,6 +123,12 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 			other = shader
 			other.sun_scale = f32(i + 1) / len(shaders)
 			other.ambient = 1 - other.sun_scale
+			// Cut-outs among them, whose alpha is not all in the texture.
+			if shading == .Pbr && i % 3 == 1 {
+				other.material.alpha_mode = .Mask
+				other.material.alpha_cutoff = 0.4
+				other.material.alpha = 0.9
+			}
 		}
 		triangles := random_triangles(400, WIDTH, HEIGHT, second_set)
 		defer delete(triangles)

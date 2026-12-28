@@ -216,6 +216,59 @@ test_a_mere_sky_gets_a_plain_ground :: proc(t: ^testing.T) {
 	testing.expectf(t, shown[far + 2] < 0.02, "no haze: %v", shown[far:][:3])
 }
 
+// Behind surfaces it changes only what they leave open, to the same colours.
+@(test)
+test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
+	WIDTH :: 173
+	HEIGHT :: 41
+	parts := [1]gltf.Submesh{square(1, 0)}
+	defer square_destroy(&parts[0])
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+	texels: [9][4]f16
+	slice.fill(texels[:], [4]f16{0.4, 0.5, 0.6, 0})
+	environment := environments.Ibl {
+		backdrop = {size = 1, texels = texels[:]},
+	}
+	cam := camera.Camera {
+		position = {0, 1, 0},
+	}
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2), "renderer")
+	defer tiled.renderer_destroy(&renderer)
+	fb, err := framebuffer.init_ex(WIDTH, HEIGHT, true)
+	testing.expect_value(t, err, framebuffer.Error.None)
+	defer framebuffer.destroy(&fb)
+	for panorama in ([]bool{false, true}) {
+		scenery := Scenery{style = .Studio, ground = &ground, vantage = 2}
+		if panorama {
+			scenery.style, scenery.environment = .Sky, &environment
+		}
+
+		whole := render(t, WIDTH, HEIGHT, 2, cam, scenery)
+		defer delete(whole)
+		slice.fill(fb.hdr, -1)
+		for &depth, i in fb.depth {
+			// Wide and narrow pieces, and a whole band.
+			x, y := i % WIDTH, i / WIDTH
+			covered := x < 60 || x % 7 == 0 || y >= 8 && y < 16
+			depth = 0.5 if covered else 0
+		}
+		draw(&fb, cam, &renderer, scenery, true)
+		for depth, i in fb.depth {
+			got := fb.hdr[i * 3]
+			testing.expectf(
+				t,
+				got == (-1 if depth != 0 else whole[i * 3]),
+				"panorama %v, pixel %d: %v",
+				panorama,
+				i,
+				got,
+			)
+		}
+	}
+}
+
 // Odd sizes, any worker count: the same pixels. A floor shows only below the
 // horizon, and Sky without an environment is the Studio sweep.
 @(test)

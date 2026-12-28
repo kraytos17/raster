@@ -6,6 +6,7 @@ package backdrop
 
 import "core:math"
 import "core:simd"
+import "core:slice"
 import "src:camera"
 import clr "src:color"
 import environments "src:environment"
@@ -225,6 +226,7 @@ Backdrop_Ctx :: struct {
 	plain:              vmath.Vec3, // the light off the ground under a mere sky
 	horizon:            [HORIZON]vmath.Vec3, // the light all round that it fades into
 	jitter:             [2]f32, // the camera's, in pixels
+	behind:             bool, // only where the depth plane shows nothing
 }
 
 // How much of the floor a view shows. It fades out, with its shadow, as the eye
@@ -684,6 +686,22 @@ dither :: #force_inline proc(x0, y: int) -> Pixels {
 	return Pixels(simd.shr_masked(hash, Bits(24))) / 255 - 0.5
 }
 
+// Whether surfaces hide all of the pixels from `left` to `right` and `top` to `bottom`.
+@(private = "file")
+hidden :: proc(ctx: ^Backdrop_Ctx, left, right, top, bottom: int) -> bool {
+	if !ctx.behind {
+		return false
+	}
+	for y in top ..< bottom {
+		for depth in ctx.fb.depth[y * ctx.fb.width + left:][:right - left] {
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 @(private = "file")
 backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	fb := ctx.fb
@@ -691,6 +709,10 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	top := band * BAND_ROWS
 	bottom := min(top + BAND_ROWS, fb.height)
 	for x0 := 0; x0 < width; x0 += RUN {
+		if hidden(ctx, x0, min(x0 + RUN, width), top, bottom) {
+			continue
+		}
+
 		below := hdr_points(ctx, x0, top)
 		for y0 := top; y0 < bottom; y0 += SPACING {
 			above := below
@@ -706,14 +728,18 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 					out[c] = simd.to_array(spread(hdr) + spread(step) * noise)
 				}
 				for dx in 0 ..< min(RUN, width - x0) {
+					if ctx.behind && fb.depth[y * width + x0 + dx] != 0 {
+						continue
+					}
+
 					at := (y * width + x0 + dx) * 3
 					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = out[0][dx], out[1][dx], out[2][dx]
 				}
 			}
 		}
 	}
-	for &depth in fb.depth[top * width:bottom * width] {
-		depth = 0
+	if !ctx.behind {
+		slice.fill(fb.depth[top * width:bottom * width], 0)
 	}
 }
 
@@ -736,6 +762,10 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 	bottom := min(top + BAND_ROWS, fb.height)
 	for left := 0; left < width; left += CHUNK {
 		right := min(left + CHUNK, width)
+		if hidden(ctx, left, right, top, bottom) {
+			continue
+		}
+
 		// Points up to the one after the last pixel.
 		shade: [BAND_ROWS / SPACING + 1][3][CHUNK / SPACING + POINTS]f32
 		shaded := false
@@ -755,6 +785,10 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 			row := (y - top) / SPACING
 			down := f32((y - top) % SPACING) / SPACING
 			for x := left; x < right; x += POINTS {
+				if hidden(ctx, x, min(x + POINTS, right), y, y + 1) {
+					continue
+				}
+
 				ray, ndc_x, ndc_y := rays(ctx, x, y, 1)
 				dx, dy, dz := grounded(ctx, wide.normalize(ray.x, ray.y, ray.z))
 				light := environments.seen8(ctx.backdrop.environment, dx, dy, dz)
@@ -783,24 +817,30 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 					out[c] = simd.to_array(color)
 				}
 				for i in 0 ..< min(POINTS, right - x) {
+					if ctx.behind && fb.depth[y * width + x + i] != 0 {
+						continue
+					}
+
 					at := (y * width + x + i) * 3
 					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = out[0][i], out[1][i], out[2][i]
 				}
 			}
 		}
 	}
-	for &depth in fb.depth[top * width:bottom * width] {
-		depth = 0
+	if !ctx.behind {
+		slice.fill(fb.depth[top * width:bottom * width], 0)
 	}
 }
 
 // Fills the HDR plane of `fb` with the scenery seen by `cam` and clears its
-// depth. The floor takes the renderer's soft shadow map when that was rendered.
+// depth. With `behind` it goes only where that depth shows no surface, and the depth
+// stays. The floor takes the renderer's soft shadow map when that was rendered.
 draw :: proc(
 	fb: ^framebuffer.Framebuffer,
 	cam: camera.Camera,
 	renderer: ^tiled.Renderer,
 	backdrop: Scenery,
+	behind := false,
 ) {
 	direction, world_up := camera.direction(cam)
 	right := vmath.normalize(vmath.cross(direction, world_up))
@@ -816,6 +856,7 @@ draw :: proc(
 		right    = right * (half * f32(fb.width) / f32(fb.height)),
 		up       = up * half,
 		jitter   = cam.jitter,
+		behind   = behind,
 	}
 
 	panorama := false // a photographed one, floor included

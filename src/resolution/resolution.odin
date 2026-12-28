@@ -6,13 +6,29 @@ import "core:time"
 
 // Per-axis scale of each level.
 @(rodata)
-SCALES := [7]f32{1, 0.92, 0.85, 0.78, 0.7, 0.6, 0.5}
+SCALES := [9]f32{1, 0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.42, 0.35}
 
 // The level of 70 percent, the coarsest one that does not look out of focus.
 SHARP_LEVEL :: 4
 
+// The level of 50 percent. Coarser ones are only for those who ask for them.
+HALF_LEVEL :: 6
+
 // Frames per decision.
 WINDOW :: 8
+
+// So many frames settle it if each takes more than URGENT times the budget: waiting
+// for all of them would take seconds.
+@(private)
+FEWEST :: 4
+
+@(private = "file")
+URGENT :: 2
+
+// Where not even the coarsest allowed level meets the frame rate, a picture may get
+// coarser still to keep up at least one frame for so many.
+@(private = "file")
+RELUCTANCE :: 2
 
 // A view unchanged for this long is drawn at full size.
 STILL_DELAY :: 150 * time.Millisecond
@@ -25,7 +41,7 @@ Scaler :: struct {
 	fixed:        f32, // a scale chosen by hand, 0 = found from the cost
 	budget_ms:    f64,
 	level:        int,
-	coarsest:     int, // the highest level it may drop to
+	coarsest:     int, // the highest level it may drop to for the full frame rate
 	samples:      [WINDOW]f64,
 	sample_count: int,
 	other:        Measurement, // at the level before this one
@@ -40,7 +56,7 @@ Measurement :: struct {
 init :: proc(target_fps: int, enabled: bool) -> Scaler {
 	fps := min(target_fps, MAX_FPS) if target_fps > 0 else MAX_FPS
 	budget := 0.9 * 1000 / f64(fps)
-	return {enabled = enabled, budget_ms = budget, coarsest = len(SCALES) - 1}
+	return {enabled = enabled, budget_ms = budget, coarsest = HALF_LEVEL}
 }
 
 // Aims for another frame rate, starting over at full size.
@@ -59,30 +75,41 @@ record :: proc(s: ^Scaler, cost_ms: f64) {
 
 	s.samples[s.sample_count] = cost_ms
 	s.sample_count += 1
-	if s.sample_count < WINDOW {
+	samples := s.samples[:s.sample_count]
+	if s.sample_count < WINDOW &&
+	   (s.sample_count < FEWEST || slice.min(samples) <= URGENT * s.budget_ms) {
 		return
 	}
 
+	slice.sort(samples)
+	median := samples[len(samples) / 2]
 	s.sample_count = 0
-	slice.sort(s.samples[:])
-	median := s.samples[WINDOW / 2]
 	here := Measurement{level_area(s.level), median}
-	per_area := cost_per_area(here, s.other)
-	first, last, limit := 0, s.level, 0.9 * s.budget_ms
-	level := s.level
-	if median > s.budget_ms {
-		first, last, limit = min(s.level + 1, s.coarsest), s.coarsest, s.budget_ms
-		level = last
-	}
-	for candidate in first ..= last {
-		if median + (level_area(candidate) - here.area) * per_area <= limit {
-			level = candidate
-			break
-		}
-	}
+	level := finest_fitting(s, here, cost_per_area(here, s.other))
 	if level != s.level {
 		s.level, s.other = level, here
 	}
+}
+
+// The finest level within the budget, or beyond the coarsest allowed one the finest
+// within a longer one.
+@(private = "file")
+finest_fitting :: proc(s: ^Scaler, here: Measurement, per_area: f64) -> int {
+	last := max(s.coarsest, HALF_LEVEL)
+	for level in 0 ..= last {
+		limit := s.budget_ms if level < s.coarsest else RELUCTANCE * s.budget_ms
+		if s.coarsest == last {
+			limit = s.budget_ms
+		}
+		// A margin before the picture gets larger again.
+		if level < s.level {
+			limit *= 0.9
+		}
+		if here.cost_ms + (level_area(level) - here.area) * per_area <= limit {
+			return level
+		}
+	}
+	return last
 }
 
 // Back to full size, for something else to draw.

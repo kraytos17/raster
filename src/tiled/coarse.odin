@@ -30,7 +30,7 @@ Quad_Set :: bit_set[0 ..< TILE_QUADS * TILE_QUADS;u64]
 @(private = "file")
 PROBES :: Quad_Set{0, 2, 4, 6, 16, 18, 20, 22, 32, 34, 36, 38, 48, 50, 52, 54}
 
-// Shades the quads that one draw covers whole and returns them, or none where most
+// Shades the quads in `whole`, which one draw covers whole, and returns them, or none where most
 // of them would need every pixel anyway. Those smooth to within `contrast`, a share
 // of their brightness, are shaded at one pixel only.
 @(private)
@@ -40,22 +40,10 @@ shade_coarse_quads :: proc(
 	owner: u8,
 	origin_x, origin_y: int,
 	buffer: ^Deferred_Buffer,
+	whole: Quad_Set,
 	shading: shade.Shading,
 	contrast: f32,
-) -> (
-	whole: Quad_Set,
-) {
-	for won, index in buffer.won {
-		covered: u8
-		for pixels, slot in won {
-			if buffer.owners[index][slot] == owner {
-				covered |= pixels
-			}
-		}
-		if covered == 0xF {
-			whole += {index}
-		}
-	}
+) -> Quad_Set {
 	if card(whole) < FEWEST_QUADS {
 		return {}
 	}
@@ -155,7 +143,7 @@ shade_pixels :: proc(
 	}
 
 	batch: shade.Quad_Batch = ---
-	shade.quad_batch_init(&batch, &picture, shader, shading)
+	shade.quad_batch_init(&batch, &picture, shader, shading, true)
 	quad: shade.Quad_Samples = ---
 	sets: [2]texture.Quad_Derivatives
 	last_quad, last_slot := -1, -1

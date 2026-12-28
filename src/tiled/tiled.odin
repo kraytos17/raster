@@ -199,8 +199,8 @@ composite_before :: proc(i, j: u64, user: rawptr) -> bool {
 }
 
 // Rasterizes one tile's bin. Opaque draws are deferred when enabled, so that a
-// pixel is shaded once however many draws cover it; masked and blended triangles
-// need their alpha to resolve visibility, so they are shaded forward.
+// pixel is shaded once however many draws cover it; blended triangles are shaded
+// forward, and so are masked ones without PBR shading.
 @(private = "file")
 tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
@@ -243,8 +243,8 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 			continue
 		}
 
-		deferred :=
-			c.state.use_deferred_shading && shaders[tri.draw].material.alpha_mode == .Opaque
+		mode := shaders[tri.draw].material.alpha_mode
+		deferred := c.state.use_deferred_shading && (mode == .Opaque || mode == .Mask && c.pbr)
 		if !deferred || deferred_buffer_full(buffer, tri.draw) {
 			shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
 		}
@@ -258,6 +258,26 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		}
 	}
 	shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
+}
+
+@(private = "file")
+CLEAR_ROWS :: 32
+
+// Empties the depth plane and leaves the colours, for a frame that is to be covered
+// whole.
+clear_depth :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
+	clear_band :: proc(fb: ^framebuffer.Framebuffer, band: int) {
+		first := band * CLEAR_ROWS
+		last := min(first + CLEAR_ROWS, fb.height)
+		slice.fill(fb.depth[first * fb.width:last * fb.width], 0)
+	}
+	executors.execute(
+		framebuffer.Framebuffer,
+		&renderer.state.executor,
+		(fb.height + CLEAR_ROWS - 1) / CLEAR_ROWS,
+		fb,
+		clear_band,
+	)
 }
 
 // Serial-equivalent scene render through the tile state: every draw is

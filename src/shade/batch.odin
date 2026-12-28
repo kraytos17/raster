@@ -53,17 +53,22 @@ Quad_Batch :: struct {
 	mixed:    [2][2]texture.Lane_Derivatives, // for the quad with the same samples
 }
 
-// Leaves the quads and samples unset, so a triangle costs no clearing.
+// Leaves the quads and samples unset, so a triangle costs no clearing. With `resolved`
+// a cut-out has been tested already, and the visible pixels are all solid.
 quad_batch_init :: proc(
 	batch: ^Quad_Batch,
 	fb: ^framebuffer.Framebuffer,
 	shader: ^Shader,
 	shading: Shading,
+	resolved := false,
 ) {
 	batch.fb, batch.shader, batch.shading = fb, shader, shading
 	batch.uses_uv1 = pbr.uses_texcoord1(shader.material)
 	if shading == .Pbr {
 		batch.base = pbr_draw_material(shader)
+		if resolved && batch.base.alpha_mode == .Mask {
+			batch.base.alpha_mode = .Opaque
+		}
 	}
 	batch.count = 0
 }

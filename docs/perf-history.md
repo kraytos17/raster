@@ -1252,3 +1252,33 @@ Moving the sun takes 4-6 ms: two modelled skies of 32x32 directions at 1.4 ms ea
 and the lighting maps scaled by the change between them. The glow around the sun
 moves in those maps too. For that they are made a second time without it, which adds
 60 ms to the 260 a panorama takes to load, off the main thread.
+
+## Interiors: cut-outs, backdrop and size control
+
+Sponza from inside, turning, in the window at 2880x1652, on eight threads. User-space
+cycles per frame in millions, which do not change with the clock:
+
+| Step | 50% of each side | Full size |
+|---|---|---|
+| Before | 1475 | 5616 |
+| Cut-outs after solid surfaces, shaded once | 1146 | 4708 |
+| Backdrop behind surfaces, one scan per tile | 1038 | 4407 |
+
+- **Cut-outs** were shaded in full for each triangle before their alpha was looked at,
+  took a quarter of the frame and came first, so walls hid nothing of them. Each also
+  had the tile shaded that was collected so far, ten times per tile. Now only their
+  alpha is read while visibility is worked out.
+- **The backdrop** was drawn first and then covered. It follows the solid surfaces and
+  skips what they hide.
+- **Size control** waited for eight frames, two seconds of them after a switch, and
+  "sharp" stopped at 70 percent even at 9 frames per second. It settles after four
+  frames that take more than twice the budget, and may go to 50 percent when the rate
+  would be less than half.
+
+Pictures at rest are the same bit for bit in eleven scenes, with cut-outs, glass,
+blending, occlusion and panoramas. Typical frames took 85-125 ms before and 35-60 after
+with "sharp", 60-75 and 20-34 with "smooth, 60 fps".
+
+Memory is not what limits this scene: 5% of the cycles wait for a cache miss and less
+than 1% for an address, as the textures already lie in huge pages. Turning coarse
+shading off costs 27%.

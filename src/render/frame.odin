@@ -1,6 +1,7 @@
 package render
 
 import "core:time"
+import "src:backdrop"
 import "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
@@ -93,6 +94,8 @@ Frame :: struct {
 	anim_index:      int,
 	// The caller has drawn a backdrop and cleared depth, so keep the frame.
 	keep_backdrop:   bool,
+	// Drawn where no solid surface hides it, in place of clearing; nil = none.
+	scenery:         ^backdrop.Scenery,
 	clay:            bool, // plain white surfaces, to show lighting on its own
 	// Shown in place of every base colour, cut-out materials aside.
 	base_override:   ^texture.Texture,
@@ -117,6 +120,7 @@ Frame_Timings :: struct {
 	anim_ms:         f64,
 	shadow_ms:       f64,
 	draw_ms:         f64,
+	backdrop_ms:     f64,
 	transmissive_ms: f64,
 }
 
@@ -277,10 +281,13 @@ gltf_frame :: proc(
 		}
 	}
 
-	// Blended surfaces must also composite over transmissive ones and over the
-	// occlusion, so with either they wait for a pass of their own.
+	// Blended surfaces must also composite over transmissive ones, over the occlusion
+	// and over the scenery, so with any of those they wait for a pass of their own.
 	occlude := frame.ao_radius > 0
 	blended := make([dynamic]tiled.Draw, context.temp_allocator)
+	// Cut-outs come after what is solid, which hides many of them: testing their alpha
+	// is slow.
+	cutouts := make([dynamic]tiled.Draw, context.temp_allocator)
 	for i in 0 ..< len(frame.submeshes^) {
 		active_material, active_ok := surface_material(frame, i)
 		if !active_ok {
@@ -290,16 +297,20 @@ gltf_frame :: proc(
 			continue
 		}
 
-		late := (has_transmissive || occlude) && active_material.factors.alpha_mode == .Blend
-		append(
-			&blended if late else &draws,
-			submesh_draw(frame, i, active_material, cam, fb.height),
-		)
+		late :=
+			(has_transmissive || occlude || frame.scenery != nil) &&
+			active_material.factors.alpha_mode == .Blend
+		list := &blended if late else &draws
+		if active_material.factors.alpha_mode == .Mask {
+			list = &cutouts
+		}
+		append(list, submesh_draw(frame, i, active_material, cam, fb.height))
 	}
 
+	append(&draws, ..cutouts[:])
 	state := &frame.renderer.state
 	state.coarse_contrast = frame.coarse_contrast
-	clear_frame := !frame.keep_backdrop
+	clear_frame := !frame.keep_backdrop && frame.scenery == nil
 	if frame.debug_view != .None {
 		// Every surface, blended and transmissive ones included, as opaque.
 		clear(&draws)
@@ -312,15 +323,27 @@ gltf_frame :: proc(
 		ok = tiled.draw_debug(fb, draws[:], cam, state, frame.debug_view)
 		return anim_count, ok
 	}
+	if frame.scenery != nil {
+		tiled.clear_depth(fb, frame.renderer)
+	}
 	if !tiled.draw(fb, draws[:], cam, state, true, .Pbr, clear_frame) {
 		return anim_count, false
+	}
+	if timings != nil {
+		timings.draw_ms = lap_ms(&tick)
+	}
+	if frame.scenery != nil {
+		backdrop.draw(fb, cam, frame.renderer, frame.scenery^, true)
+	}
+	if timings != nil {
+		timings.backdrop_ms = lap_ms(&tick)
 	}
 	// Over the opaque surfaces only, before anything composites onto them.
 	if occlude {
 		tiled.ambient_occlusion(fb, cam, frame.renderer, frame.ao_radius)
 	}
 	if timings != nil {
-		timings.draw_ms = lap_ms(&tick)
+		timings.draw_ms += lap_ms(&tick)
 	}
 	if has_transmissive {
 		source, source_ok := tiled.capture_frame(frame.renderer, fb)

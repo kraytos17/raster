@@ -8,8 +8,8 @@ import "core:testing"
 drive :: proc(s: ^Scaler, fixed, per_area: f64, windows: int) -> [dynamic]int {
 	levels := make([dynamic]int, context.temp_allocator)
 	for _ in 0 ..< windows {
-		scale := f64(SCALES[s.level])
 		for _ in 0 ..< WINDOW {
+			scale := f64(SCALES[s.level])
 			record(s, fixed + per_area * scale * scale)
 		}
 		append(&levels, s.level)
@@ -30,22 +30,27 @@ test_resolution_scaler_reaches_floor_and_recovers :: proc(t: ^testing.T) {
 	s := init(0, true)
 	levels := drive(&s, 14, 10, 20)
 	for level in levels[3:] {
-		testing.expect_value(t, level, len(SCALES) - 1)
+		testing.expect_value(t, level, HALF_LEVEL)
 	}
 	for level in drive(&s, 0, 5, 20) {
 		testing.expect_value(t, level, 0)
 	}
 }
 
-// However far over budget, it stops at its coarsest allowed level.
+// It stops at its coarsest allowed level, unless that leaves less than half the frame
+// rate.
 @(test)
 test_resolution_scaler_stops_at_the_coarsest_level :: proc(t: ^testing.T) {
 	s := init(60, true)
 	s.coarsest = SHARP_LEVEL
 	testing.expect_value(t, SCALES[SHARP_LEVEL], 0.7)
-	for level in drive(&s, 100, 10, 5) {
+	for level in drive(&s, 18, 12, 5) {
 		testing.expect_value(t, level, SHARP_LEVEL)
 	}
+	levels := drive(&s, 0, 70, 5)
+	testing.expect_value(t, SCALES[levels[4]], 0.6) // 25 of 30 ms
+	levels = drive(&s, 100, 10, 5)
+	testing.expect_value(t, levels[4], HALF_LEVEL)
 	for level in drive(&s, 0, 5, 5) {
 		testing.expect_value(t, level, 0)
 	}
@@ -85,7 +90,7 @@ test_resolution_scaler_tells_fixed_cost_from_pixel_cost :: proc(t: ^testing.T) {
 @(test)
 test_resolution_scaler_extent :: proc(t: ^testing.T) {
 	s := init(60, true)
-	s.level = len(SCALES) - 1
+	s.level = HALF_LEVEL
 	width, height := extent(&s, 1920, 1080, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{960, 540})
 	width, height = extent(&s, 1920, 1080, true)
@@ -101,11 +106,20 @@ test_resolution_scaler_extent :: proc(t: ^testing.T) {
 test_resolution_scaler_decides_once_per_window :: proc(t: ^testing.T) {
 	s := init(60, true)
 	for _ in 0 ..< WINDOW - 1 {
+		record(&s, 28)
+	}
+	testing.expect_value(t, s.level, 0)
+	record(&s, 28)
+	testing.expect(t, s.level > 0, "a full window")
+
+	// Far over the budget it does not wait for all of them.
+	reset(&s)
+	for _ in 0 ..< FEWEST - 1 {
 		record(&s, 1000)
 	}
 	testing.expect_value(t, s.level, 0)
 	record(&s, 1000)
-	testing.expect_value(t, s.level, len(SCALES) - 1)
+	testing.expect_value(t, s.level, HALF_LEVEL)
 }
 
 // A few slow frames do not lower the resolution.
@@ -128,7 +142,7 @@ test_resolution_budget_is_capped_at_the_highest_frame_rate :: proc(t: ^testing.T
 @(test)
 test_resolution_extent_has_a_floor :: proc(t: ^testing.T) {
 	s := init(60, true)
-	s.level = len(SCALES) - 1
+	s.level = HALF_LEVEL
 	width, height := extent(&s, 40, 30, false)
 	testing.expect_value(t, [2]int{width, height}, [2]int{32, 24})
 }
