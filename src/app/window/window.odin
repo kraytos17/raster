@@ -26,7 +26,7 @@ import "src:vmath"
 import "vendor:sdl3"
 import "vendor:sdl3/ttf"
 
-// Idle time before the model starts turning on its own.
+// Time without the camera moved by hand before the model starts turning on its own.
 @(private = "file")
 TURNTABLE_DELAY_NS :: 5_000_000_000
 
@@ -182,7 +182,7 @@ State :: struct {
 	history:         [HISTORY_FRAMES]f32,
 	history_next:    int,
 	now_ns:          u64,
-	input_ns:        u64, // last interaction
+	input_ns:        u64, // last time the camera was moved by hand, 0 = turn at once
 	changed_ns:      u64, // last time the image moved
 	loaded_ns:       u64,
 	fresh:           bool, // the model has not been drawn yet
@@ -394,7 +394,6 @@ adopt_surface :: proc(d: ^State) -> bool {
 	add_tangents(d.model)
 	logs.info(.Load, "material %q ready in %.0f ms", path, load_ms(d))
 	toast(d, "material: %s", model_name(path))
-	d.input_ns = sdl3.GetTicksNS()
 	return true
 }
 
@@ -481,7 +480,6 @@ adopt_image :: proc(d: ^State) -> bool {
 	}
 
 	d.dirty = true
-	d.input_ns = sdl3.GetTicksNS()
 	return true
 }
 
@@ -848,7 +846,11 @@ set_flying :: proc(d: ^State, flying: bool) {
 
 	eye := view_camera(d).position
 	logs.debug(.Input, "free camera %v at %.3f %.3f %.3f", flying, eye.x, eye.y, eye.z)
-	d.dirty = true
+	if !flying {
+		// Back to another place; taking off starts from the same one.
+		d.dirty = true
+		hold_turntable(d)
+	}
 }
 
 // Moves the free camera by the keys held; true if it moved or turned.
@@ -874,9 +876,18 @@ fly_step :: proc(d: ^State, dt: f32) -> bool {
 	moved := keys != {} || d.looked
 	d.looked = false
 	if moved {
-		d.input_ns = d.now_ns
+		hold_turntable(d)
 	}
 	return moved
+}
+
+// Whether the model turns on its own now, unless a mouse button is held.
+@(private)
+turntable_due :: proc(d: ^State) -> bool {
+	if d.flying || d.orbit.inside || !d.settings.turntable {
+		return false
+	}
+	return d.input_ns == 0 || d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS
 }
 
 // Whether nobody can see the window: minimized, on another desktop or covered.
@@ -1110,7 +1121,8 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		start_wanted(d)
 		if loader_poll(&d.loader) {
 			adopt(d)
-			previous_ns = sdl3.GetTicksNS()
+			// Nothing moves on for the time this took, nor for a screenshot below.
+			previous_ns, d.drawn_ns = sdl3.GetTicksNS(), 0
 		}
 		// A compositor holds back the frames of a window it does not show, which
 		// stalls the loop and reads as a slow renderer. Nothing is drawn until
@@ -1130,11 +1142,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		}
 
 		held := sdl3.GetMouseState(nil, nil) != {}
-		if !held &&
-		   !d.flying &&
-		   !d.orbit.inside &&
-		   d.settings.turntable &&
-		   d.now_ns - min(d.now_ns, d.input_ns) > TURNTABLE_DELAY_NS {
+		if !held && turntable_due(d) {
 			if d.turning_ns == 0 {
 				d.turning_ns = d.now_ns
 			}
@@ -1152,6 +1160,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		if d.screenshot {
 			d.screenshot = false
 			screenshot(d)
+			previous_ns, d.drawn_ns = sdl3.GetTicksNS(), 0
 		}
 
 		show_alert(d)

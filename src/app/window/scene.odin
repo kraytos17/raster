@@ -661,5 +661,4 @@ screenshot :: proc(d: ^State) {
 
 	logs.info(.App, "saved %q, %dx%d, %d KB", path, frame.width, frame.height, len(png) / 1024)
 	toast(d, "saved %s", path)
-	d.dirty = true
 }

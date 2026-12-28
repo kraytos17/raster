@@ -206,8 +206,12 @@ those letters only move.
 | `J` | Latest messages of the log |
 | `Esc` | Close help or the log, leave the free camera, then quit |
 
-The turntable starts after five idle seconds, easing up to speed while the
-resting picture fades away. While the picture moves, the window lowers the render
+The turntable starts five seconds after a model was opened or the camera last moved by
+hand, easing up to speed while the resting picture fades away. Everything else, from the
+overlay to another material, light or quality, leaves it turning; `Space` pauses only the
+model's own animation.
+
+While the picture moves, the window lowers the render
 resolution only as far as needed to hold 30 frames per second, and not below 70
 percent of each side, so that it stays sharp. Only a scene that would then run at less
 than 15 goes down to 50 percent. `M` aims for 60 or 120

@@ -102,6 +102,15 @@ toggle :: proc(d: ^State, value: ^bool, name: string) {
 	toast(d, "%s %s", name, on_off(value^))
 }
 
+// The camera was moved by hand: the turntable waits before it takes over again. What
+// does not move the camera leaves it turning.
+@(private)
+hold_turntable :: proc(d: ^State) {
+	d.input_ns = d.now_ns
+}
+
+// Keys that leave the picture as it is return early: drawing it anew would throw away
+// the refined one of a resting view.
 @(private = "file")
 handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 	s := &d.settings
@@ -125,27 +134,35 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		} else {
 			d.running = false
 		}
+		return
 	case sdl3.K_C:
 		set_flying(d, !d.flying)
 		toast(d, "free camera %s", on_off(d.flying))
+		return
 	case sdl3.K_H, sdl3.K_F1:
 		s.help = !s.help
+		return
 	case sdl3.K_J:
 		s.log = !s.log
+		return
 	case sdl3.K_U:
 		s.overlay = Overlay((int(s.overlay) + 1) % len(Overlay))
+		return
 	case sdl3.K_RIGHT:
 		step_model(d, 1)
+		return
 	case sdl3.K_LEFT:
 		step_model(d, -1)
-	case sdl3.K_UP:
-		orbit_zoom(&d.orbit, 1)
-	case sdl3.K_DOWN:
-		orbit_zoom(&d.orbit, -1)
+		return
+	case sdl3.K_UP, sdl3.K_DOWN:
+		orbit_zoom(&d.orbit, 1 if key == sdl3.K_UP else -1)
+		hold_turntable(d)
+		return
 	case sdl3.K_1 ..= sdl3.K_7:
 		select_view(d, View_Mode(key - sdl3.K_1))
 	case sdl3.K_R:
 		orbit_reset(&d.orbit)
+		hold_turntable(d)
 		if d.flying {
 			home := d.orbit
 			home.pose = home.home
@@ -156,8 +173,8 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		if s.turntable {
 			// Start turning now rather than after the idle wait.
 			d.input_ns = 0
-			return
 		}
+		return
 	case sdl3.K_BACKSPACE:
 		cancel_image(d)
 		if !d.has_picture && !d.has_sky && d.surface == nil {
@@ -206,13 +223,23 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		want_image(d, kind, d.image_path, true, 1)
 		return
 	case sdl3.K_SPACE:
-		toggle(d, &s.paused, "animation paused")
-	case sdl3.K_TAB:
-		if d.anim_count > 1 {
-			d.anim_index = (d.anim_index + 1) % d.anim_count
-			d.anim_time = 0
-			toast(d, "animation %d / %d", d.anim_index + 1, d.anim_count)
+		if d.anim_count == 0 {
+			toast(d, "this model has no animation, T stops the turntable")
+			return
 		}
+
+		s.paused = !s.paused
+		toast(d, "animation %s", "paused" if s.paused else "playing")
+		return
+	case sdl3.K_TAB:
+		if d.anim_count < 2 {
+			toast(d, "this model has no other animation")
+			return
+		}
+
+		d.anim_index = (d.anim_index + 1) % d.anim_count
+		d.anim_time = 0
+		toast(d, "animation %d / %d", d.anim_index + 1, d.anim_count)
 	case sdl3.K_B:
 		s.backdrop = backdrop.Style((int(s.backdrop) + 1) % len(backdrop.Style))
 		toast(d, "backdrop: %v", s.backdrop)
@@ -242,16 +269,13 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		count := len(d.model.assets.variant_names)
 		if count == 0 {
 			toast(d, "this model has no material variants")
-		} else {
-			index := (d.model.assets.variant_index + 2) % (count + 1) - 1
-			d.model.assets.variant_index = index
-			update_shadows(d.model, d.tiles, s.soft_shadows)
-			toast(
-				d,
-				"variant: %s",
-				"default" if index < 0 else d.model.assets.variant_names[index],
-			)
+			return
 		}
+
+		index := (d.model.assets.variant_index + 2) % (count + 1) - 1
+		d.model.assets.variant_index = index
+		update_shadows(d.model, d.tiles, s.soft_shadows)
+		toast(d, "variant: %s", "default" if index < 0 else d.model.assets.variant_names[index])
 	case sdl3.K_LEFTBRACKET, sdl3.K_RIGHTBRACKET:
 		aim_sun(d, SUN_STEP if key == sdl3.K_RIGHTBRACKET else -SUN_STEP, 0)
 		return
@@ -260,9 +284,11 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		return
 	case sdl3.K_P:
 		d.screenshot = true
+		return
 	case sdl3.K_F, sdl3.K_F11:
 		s.fullscreen = !s.fullscreen
 		sdl3.SetWindowFullscreen(d.window, s.fullscreen)
+		return
 	case:
 		return
 	}
@@ -344,7 +370,6 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 			logs.debug(.Input, "key %s", sdl3.GetKeyName(event.key.key))
 		}
 		if !event.key.repeat || repeats(event.key.key) {
-			d.input_ns = d.now_ns
 			handle_key(d, event.key.key)
 		}
 	case .MOUSE_MOTION:
@@ -352,29 +377,29 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		if d.flying {
 			fly_look(&d.free_camera, motion.xrel, motion.yrel)
 			d.looked = true
-			d.input_ns = d.now_ns
+			hold_turntable(d)
 		} else if .LEFT in motion.state {
 			orbit_drag(&d.orbit, motion.xrel * DRAG_SPEED, motion.yrel * DRAG_SPEED)
-			d.input_ns = d.now_ns
+			hold_turntable(d)
 		} else if .RIGHT in motion.state || .MIDDLE in motion.state {
 			// Motion is in logical units, not framebuffer pixels.
 			window_width, window_height: i32
 			sdl3.GetWindowSize(d.window, &window_width, &window_height)
 			height := f32(max(window_height, 1))
 			orbit_pan(&d.orbit, motion.xrel / height, motion.yrel / height)
-			d.input_ns = d.now_ns
+			hold_turntable(d)
 		}
 	case .MOUSE_BUTTON_DOWN:
 		logs.trace(.Input, "button %d down", event.button.button)
 		if !d.flying {
 			orbit_grab(&d.orbit)
 		}
-		d.input_ns = d.now_ns
+		hold_turntable(d)
 	case .MOUSE_WHEEL:
 		logs.trace(.Input, "wheel %.2f", event.wheel.y)
 		if !d.flying && !math.is_nan(event.wheel.y) {
 			orbit_zoom(&d.orbit, event.wheel.y)
-			d.input_ns = d.now_ns
+			hold_turntable(d)
 		}
 	case .DROP_FILE:
 		logs.info(.Input, "dropped %q", event.drop.data)

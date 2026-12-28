@@ -13,6 +13,68 @@ drop :: proc(d: ^State, path: cstring) {
 }
 
 @(private = "file")
+press :: proc(d: ^State, key: sdl3.Keycode) {
+	event: sdl3.Event
+	event.type = .KEY_DOWN
+	event.key.key = key
+	handle_event(d, event)
+}
+
+// The turntable keeps going unless the camera is moved, and a resting picture stays
+// unless the key changes it.
+@(test)
+test_keys_only_interrupt_what_they_change :: proc(t: ^testing.T) {
+	Case :: struct {
+		key:           sdl3.Keycode,
+		holds, redraw: bool,
+	}
+	cases := []Case {
+		{sdl3.K_J, false, false},
+		{sdl3.K_H, false, false},
+		{sdl3.K_U, false, false},
+		{sdl3.K_P, false, false},
+		{sdl3.K_SPACE, false, false},
+		{sdl3.K_TAB, false, false},
+		{sdl3.K_LSHIFT, false, false},
+		{sdl3.K_G, false, true},
+		{sdl3.K_E, false, true},
+		{sdl3.K_M, false, true},
+		{sdl3.K_2, false, true},
+		{sdl3.K_UP, true, false}, // the camera moves, which draws by itself
+		{sdl3.K_R, true, true},
+	}
+	d := new(State)
+	defer free(d)
+	for c in cases {
+		d^ = {
+			now_ns   = 100,
+			input_ns = 1,
+		}
+		press(d, c.key)
+		testing.expectf(t, (d.input_ns == 100) == c.holds, "%v: held %v", c.key, d.input_ns)
+		testing.expectf(t, d.dirty == c.redraw, "%v: redraws %v", c.key, d.dirty)
+	}
+
+	// T starts it without the wait, right after the program started too.
+	d^ = {
+		now_ns   = 100,
+		input_ns = 90,
+	}
+	press(d, sdl3.K_T)
+	testing.expect(t, turntable_due(d), "turns at once")
+	press(d, sdl3.K_UP)
+	testing.expect(t, !turntable_due(d), "waits for the camera")
+
+	// Escape closes the log before anything else.
+	d^ = {
+		running = true,
+	}
+	press(d, sdl3.K_J)
+	press(d, sdl3.K_ESCAPE)
+	testing.expect(t, d.running && !d.settings.log && !d.dirty, "only the log closed")
+}
+
+@(private = "file")
 destroy_state :: proc(d: ^State) {
 	for path in d.models {
 		delete(path)
