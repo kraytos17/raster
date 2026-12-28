@@ -45,6 +45,7 @@ Orbit :: struct {
 	pose, goal: Orbit_Pose,
 	home:       Orbit_Pose, // what reset returns to
 	radius:     f32, // of the scene, sets the zoom limits and clip planes
+	aspect:     f32, // of the window it is framed for
 	inverted:   bool, // the view was upside down when the drag began
 	inside:     bool, // it starts within the model, where a turntable hits walls
 }
@@ -97,7 +98,32 @@ orbit_init :: proc(
 		fitted := max(fit_distance(submeshes, center, view.pitch, aspect), radius * 0.45)
 		home.distance = fitted / view.zoom
 	}
-	return {pose = home, goal = home, home = home, radius = radius, inside = inside}
+	return {
+		pose = home,
+		goal = home,
+		home = home,
+		radius = radius,
+		aspect = aspect,
+		inside = inside,
+	}
+}
+
+// Eases closer or further away, to show as much of the model in a window of another
+// shape. Goes over every vertex twice.
+@(private)
+orbit_reframe :: proc(orbit: ^Orbit, submeshes: []gltf.Submesh, center: vmath.Vec3, aspect: f32) {
+	former := orbit.aspect
+	orbit.aspect = aspect
+	if orbit.inside || former <= 0 {
+		return
+	}
+
+	// Of the model as it is now, posed by its animation: only the ratio counts.
+	least := orbit.radius * 0.45
+	before := max(fit_distance(submeshes, center, orbit.home.pitch, former), least)
+	after := max(fit_distance(submeshes, center, orbit.home.pitch, aspect), least)
+	orbit.home.distance *= after / before
+	orbit.goal.distance *= after / before
 }
 
 @(private)

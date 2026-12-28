@@ -161,8 +161,8 @@ pixel density.
 
 **Free camera.** `C` leaves the orbit and flies, into and through the model. The
 mouse is captured and looks around, `W` `A` `S` `D` move level with the ground,
-`Q` and `E` go down and up, and `C` or `Esc` returns to the orbit. While flying,
-those letters only move.
+`Q` and `E` go down and up, and `C` or `Esc` returns to the orbit. `Shift` is four times
+as fast and the wheel sets the speed. While flying, those letters only move.
 
 **Keyboard**
 

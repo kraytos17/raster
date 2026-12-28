@@ -14,6 +14,21 @@ LOOK_SPEED :: 0.0025 // radians per pixel of mouse motion
 @(private = "file")
 MAX_PITCH :: 1.5
 
+// How fast a flight gets up to speed and comes to rest, per second.
+@(private = "file")
+EASE_RATE :: 10
+
+// How much faster it is with Shift held.
+@(private)
+FLY_BOOST :: 4
+
+// What a step of the wheel changes the speed by.
+@(private = "file")
+SPEED_STEP :: 1.25
+
+@(private = "file")
+MOST_SPEED :: 16
+
 @(private)
 Fly_Key :: enum {
 	Forward,
@@ -31,33 +46,56 @@ fly_look :: proc(camera: ^cameras.Camera, dx, dy: f32) {
 	camera.pitch = clamp(camera.pitch - dy * LOOK_SPEED, -MAX_PITCH, MAX_PITCH)
 }
 
-// Moves for `dt` seconds, level with the ground: looking down does not sink.
-// The speed follows the size of the scene, so that it is the same everywhere
-// in it.
+// `speed` after the wheel turned by `steps`.
 @(private)
-fly_move :: proc(camera: ^cameras.Camera, keys: bit_set[Fly_Key], radius, dt: f32) {
+fly_speed :: proc(speed, steps: f32) -> f32 {
+	return clamp(speed * math.pow(SPEED_STEP, steps), 1.0 / MOST_SPEED, MOST_SPEED)
+}
+
+// Moves for `dt` seconds, level with the ground: looking down does not sink.
+// `velocity` eases toward `speed` in the direction of the keys, the same however the
+// time is cut into frames. False once at rest.
+@(private)
+fly_move :: proc(
+	camera: ^cameras.Camera,
+	velocity: ^vmath.Vec3,
+	keys: bit_set[Fly_Key],
+	speed, dt: f32,
+) -> bool {
 	s, c := math.sincos(camera.yaw)
 	forward := vmath.Vec3{s, 0, -c}
 	right := vmath.Vec3{c, 0, s}
-	step := radius * dt
+	goal: vmath.Vec3
 	if .Forward in keys {
-		camera.position += forward * step
+		goal += forward
 	}
 	if .Back in keys {
-		camera.position -= forward * step
+		goal -= forward
 	}
 	if .Right in keys {
-		camera.position += right * step
+		goal += right
 	}
 	if .Left in keys {
-		camera.position -= right * step
+		goal -= right
 	}
 	if .Up in keys {
-		camera.position.y += step
+		goal.y += 1
 	}
 	if .Down in keys {
-		camera.position.y -= step
+		goal.y -= 1
 	}
+	if goal != {} {
+		goal = vmath.normalize(goal) * speed
+	} else if vmath.length(velocity^) < speed * 2e-3 {
+		velocity^ = {}
+		return false
+	}
+
+	left := math.exp(-EASE_RATE * dt)
+	lag := velocity^ - goal
+	camera.position += goal * dt + lag * ((1 - left) / EASE_RATE)
+	velocity^ = goal + lag * left
+	return true
 }
 
 // Clip planes that hold the whole scene from where the camera is.

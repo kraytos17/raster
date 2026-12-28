@@ -155,6 +155,8 @@ HELP := []Help_Section {
 			{"  mouse", "look around"},
 			{"  W A S D", "fly"},
 			{"  Q  E", "fly down / up"},
+			{"  shift", "fly faster"},
+			{"  wheel", "flying speed"},
 		},
 	},
 	{
@@ -638,6 +640,7 @@ draw_hints :: proc(hud: ^Hud, flying: bool) {
 	aloft := [][2]string {
 		{"W A S D", "move"},
 		{"Q E", "down, up"},
+		{"shift", "faster"},
 		{"M", "quality"},
 		{"C", "back to orbit"},
 		{"H", "all keys"},

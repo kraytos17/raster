@@ -286,8 +286,11 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		d.screenshot = true
 		return
 	case sdl3.K_F, sdl3.K_F11:
-		s.fullscreen = !s.fullscreen
-		sdl3.SetWindowFullscreen(d.window, s.fullscreen)
+		// Asked every time: the desktop can change it too.
+		full := .FULLSCREEN in sdl3.GetWindowFlags(d.window)
+		if !sdl3.SetWindowFullscreen(d.window, !full) {
+			logs.warn(.Window, "fullscreen cannot be changed: %s", sdl3.GetError())
+		}
 		return
 	case:
 		return
@@ -397,7 +400,13 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		hold_turntable(d)
 	case .MOUSE_WHEEL:
 		logs.trace(.Input, "wheel %.2f", event.wheel.y)
-		if !d.flying && !math.is_nan(event.wheel.y) {
+		if math.is_nan(event.wheel.y) {
+			return
+		}
+		if d.flying {
+			d.fly_speed = fly_speed(d.fly_speed, event.wheel.y)
+			toast(d, "flying speed ×%.2f", d.fly_speed)
+		} else {
 			orbit_zoom(&d.orbit, event.wheel.y)
 			hold_turntable(d)
 		}

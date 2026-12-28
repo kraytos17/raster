@@ -109,6 +109,11 @@ SHOW_SAMPLES :: 4
 @(private = "file")
 FADE_IN_NS :: 200_000_000
 
+// How long the window has to keep its size before the model is framed for it, which
+// takes a while for a large one.
+@(private = "file")
+REFRAME_DELAY_NS :: 150_000_000
+
 // How often a hidden window looks for events.
 @(private = "file")
 HIDDEN_WAIT_MS :: 100
@@ -132,7 +137,6 @@ Settings :: struct {
 	overlay:      Overlay,
 	help:         bool,
 	log:          bool, // the latest messages are shown
-	fullscreen:   bool,
 }
 
 // A field of State has the name of the package.
@@ -164,6 +168,9 @@ State :: struct {
 	flying:          bool, // the free camera is in use, in place of the orbit
 	free_camera:     cameras.Camera,
 	looked:          bool, // the mouse turned the free camera since the last frame
+	fly_velocity:    vmath.Vec3,
+	fly_speed:       f32, // times the usual, set with the wheel
+	resized_ns:      u64, // last time the window changed size
 	settings:        Settings,
 	scaler:          resolution.Scaler,
 	quality:         int, // of QUALITIES
@@ -832,7 +839,7 @@ set_flying :: proc(d: ^State, flying: bool) {
 	}
 
 	d.flying = flying
-	d.looked = false
+	d.looked, d.fly_velocity = false, {}
 	if flying {
 		d.free_camera = orbit_camera(d.orbit)
 	}
@@ -872,8 +879,13 @@ fly_step :: proc(d: ^State, dt: f32) -> bool {
 		}
 	}
 
-	fly_move(&d.free_camera, keys, d.model.ground.radius, dt)
-	moved := keys != {} || d.looked
+	// The speed follows the size of the scene, so that it feels the same in any.
+	speed := d.model.ground.radius * d.fly_speed
+	if held[int(sdl3.Scancode.LSHIFT)] || held[int(sdl3.Scancode.RSHIFT)] {
+		speed *= FLY_BOOST
+	}
+
+	moved := fly_move(&d.free_camera, &d.fly_velocity, keys, speed, dt) || d.looked
 	d.looked = false
 	if moved {
 		hold_turntable(d)
@@ -967,6 +979,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		options = options,
 		running = true,
 		wanted_model = -1,
+		fly_speed = 1,
 		settings = {
 			floor = true,
 			soft_shadows = !options.hard_shadows,
@@ -1116,6 +1129,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			logs.debug(.Window, "now %dx%d pixels", width, height)
 			d.scaler.sample_count = 0
 			d.dirty = true
+			d.resized_ns = d.now_ns
 		}
 
 		start_wanted(d)
@@ -1139,6 +1153,12 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 			away := f64(d.now_ns - hidden_ns) * 1e-9
 			logs.debug(.Window, "visible again after %.1f s", away)
 			hidden_ns = 0
+		}
+
+		aspect := f32(d.fb.width) / f32(d.fb.height)
+		if d.orbit.aspect != aspect && d.now_ns - d.resized_ns >= REFRAME_DELAY_NS {
+			submeshes := d.model.assets.submeshes[:]
+			orbit_reframe(&d.orbit, submeshes, d.model.ground.center, aspect)
 		}
 
 		held := sdl3.GetMouseState(nil, nil) != {}

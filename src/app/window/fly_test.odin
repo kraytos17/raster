@@ -5,19 +5,69 @@ import "core:testing"
 import cameras "src:camera"
 import "src:vmath"
 
-// Movement follows the heading and stays level, whatever the pitch.
+// Movement follows the heading and stays level, whatever the pitch, and is as fast
+// with several keys as with one.
 @(test)
 test_fly_move_follows_the_heading :: proc(t: ^testing.T) {
-	camera := cameras.Camera {
-		yaw   = math.PI / 2,
-		pitch = -1,
+	Case :: struct {
+		keys: bit_set[Fly_Key],
+		want: vmath.Vec3,
 	}
-	fly_move(&camera, {.Forward}, 4, 0.5)
-	testing.expectf(t, vmath.length(camera.position - {2, 0, 0}) < 1e-5, "%v", camera.position)
-	fly_move(&camera, {.Right, .Up}, 4, 0.5)
-	testing.expectf(t, vmath.length(camera.position - {2, 2, 2}) < 1e-5, "%v", camera.position)
-	fly_move(&camera, {.Back, .Left, .Down}, 4, 0.5)
-	testing.expectf(t, vmath.length(camera.position) < 1e-5, "%v", camera.position)
+	cases := []Case {
+		{{.Forward}, {1, 0, 0}},
+		{{.Back}, {-1, 0, 0}},
+		{{.Right, .Up}, {0, math.SQRT_TWO / 2, math.SQRT_TWO / 2}},
+		{{.Left, .Down}, {0, -math.SQRT_TWO / 2, -math.SQRT_TWO / 2}},
+		{{.Left, .Right}, {}},
+	}
+	for c in cases {
+		camera := cameras.Camera {
+			yaw   = math.PI / 2,
+			pitch = -1,
+		}
+		velocity: vmath.Vec3
+		moved := fly_move(&camera, &velocity, c.keys, 4, 5)
+		testing.expect_value(t, moved, c.want != {})
+		off := vmath.length(velocity - c.want * 4)
+		testing.expectf(t, off < 1e-4, "%v: %v, want %v", c.keys, velocity, c.want)
+	}
+}
+
+// It starts and stops gradually, gets as far at any frame rate, and comes to rest.
+@(test)
+test_flight_eases_the_same_at_any_frame_rate :: proc(t: ^testing.T) {
+	fly :: proc(frames: int) -> (camera: cameras.Camera, velocity: vmath.Vec3) {
+		for _ in 0 ..< frames {
+			fly_move(&camera, &velocity, {.Forward}, 1, 0.5 / f32(frames))
+		}
+		return camera, velocity
+	}
+	slow, slow_velocity := fly(5)
+	fast, _ := fly(100)
+	testing.expectf(
+		t,
+		vmath.length(slow.position - fast.position) < 1e-4,
+		"%v and %v",
+		slow.position,
+		fast.position,
+	)
+
+	_, early := fly(1)
+	testing.expect(t, vmath.length(early) < 1, "not at full speed at once")
+	camera, velocity := slow, slow_velocity
+	testing.expect(t, fly_move(&camera, &velocity, {}, 1, 0.01), "glides on")
+	for _ in 0 ..< 100 {
+		fly_move(&camera, &velocity, {}, 1, 0.01)
+	}
+	testing.expect(t, !fly_move(&camera, &velocity, {}, 1, 0.01), "at rest")
+	testing.expect_value(t, velocity, vmath.Vec3{})
+}
+
+@(test)
+test_flying_speed_stays_in_bounds :: proc(t: ^testing.T) {
+	testing.expect(t, fly_speed(1, 1) > 1 && fly_speed(1, -1) < 1, "up is faster")
+	testing.expect(t, fly_speed(1, 1000) == fly_speed(1, 2000), "most")
+	testing.expect(t, fly_speed(1, -1000) > 0, "least")
 }
 
 @(test)

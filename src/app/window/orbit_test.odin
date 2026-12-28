@@ -106,6 +106,35 @@ test_drag_keeps_its_direction_upside_down :: proc(t: ^testing.T) {
 	testing.expectf(t, upright * inverted > 0, "upright %v, inverted %v", upright, inverted)
 }
 
+// A window made narrow and wide again shows what one opened that way does, and a zoom
+// by hand is kept.
+@(test)
+test_reframing_follows_the_shape_of_the_window :: proc(t: ^testing.T) {
+	sub: gltf.Submesh
+	defer delete(sub.mesh.positions)
+	append(&sub.mesh.positions, vmath.Vec3{-2, 0, 0}, vmath.Vec3{2, 0, 0}, vmath.Vec3{0, 1, 0})
+	wide := orbit_init({sub}, {}, 2, 1.6)
+	narrow := orbit_init({sub}, {}, 2, 0.5)
+	testing.expect(t, narrow.home.distance > 1.5 * wide.home.distance, "further away")
+
+	orbit := wide
+	orbit.goal.distance *= 0.5
+	orbit_reframe(&orbit, {sub}, {}, 0.5)
+	testing.expect_value(t, orbit.pose, wide.pose) // it eases there
+	near :: proc(a, b: f32) -> bool {
+		return abs(a / b - 1) < 1e-4
+	}
+	testing.expect(t, near(orbit.home.distance, narrow.home.distance), "home")
+	testing.expect(t, near(orbit.goal.distance, narrow.home.distance * 0.5), "zoom kept")
+	orbit_reframe(&orbit, {sub}, {}, 1.6)
+	testing.expect(t, near(orbit.home.distance, wide.home.distance), "and back")
+
+	inside := orbit_init({sub}, {}, 2, 1.6, {zoom = 1, distance = 0.4})
+	before := inside.goal
+	orbit_reframe(&inside, {sub}, {}, 0.5)
+	testing.expect_value(t, inside.goal, before)
+}
+
 @(private = "file")
 test_orbit :: proc() -> Orbit {
 	home := Orbit_Pose {
