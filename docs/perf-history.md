@@ -1282,3 +1282,30 @@ with "sharp", 60-75 and 20-34 with "smooth, 60 fps".
 Memory is not what limits this scene: 5% of the cycles wait for a cache miss and less
 than 1% for an address, as the textures already lie in huge pages. Turning coarse
 shading off costs 27%.
+
+## Pixels reused between frames
+
+While only the camera moves, one 2x2 quad in each block of four is shaded. The others
+take their colours from the last frame where their depth is found again, no edge runs
+through them there, and the shaded quad still looks as it did, to within 10%.
+
+`bench moving` in Sponza from inside, soft shadows, eight threads, against every pixel
+shaded. The processor was throttling, so only the shares compare:
+
+| Motion | 1280x720 | 1920x1080 | Lowest PSNR |
+|---|---|---|---|
+| turn | -28.8% | -28.1% | 43.5 dB |
+| strafe | -27.8% | -31.8% | 44.1 dB |
+| fly | -30.5% | -25.5% | 42.1 dB |
+
+With coarse shading in both, turning and flying take 24-25% less. Around single models
+at 1280x720: helmet -21%, duck -16%, car -11%, chess set -11%.
+
+- **One pixel per quad** instead of whole quads leaves as few to shade, but saves less:
+  pixels from many places cost more each.
+- **Edges** held half of the error in 0.5% of the pixels. Leaving them out took 1% of
+  the quads and gained 2 dB.
+- **A sharper filter** than the bilinear one gained 0.3 dB and cost as much time as
+  it saved.
+- **Smaller frames put together to a full one** were worse than stretching them while
+  flying forward.

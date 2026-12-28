@@ -743,6 +743,13 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		d.settings.supersample &&
 		width * height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
+	// Not where every pixel was asked for, nor across a change of anything but the view.
+	reuse := !resting && shaded && d.scaler.fixed != 1
+	if d.dirty || d.fresh {
+		tiled.forget_history(d.tiles)
+	}
+
+	remembered := tiled.has_history(d.tiles, width, height)
 	d.frame_stages = {}
 	start := sdl3.GetTicksNS()
 	frame, failure := render_frame(
@@ -753,6 +760,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		{},
 		d.settings.antialias,
 		!resting || is_reduced(d),
+		reuse,
 	)
 	if failure.what == "" {
 		failure = upload(d, &d.texture, &d.texture_size, frame)
@@ -773,7 +781,10 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	now := sdl3.GetTicksNS()
 	d.frame_ms = f32(f64(now - start) * 1e-6)
 	if !resting {
-		if shaded {
+		// A frame that others will reuse, but had none to reuse itself, costs more than
+		// they will.
+		first := !remembered && tiled.has_history(d.tiles, width, height)
+		if shaded && !first {
 			resolution.record(&d.scaler, f64(d.frame_ms))
 		}
 		// The graph shows the rate on screen, waiting for the display included,

@@ -22,7 +22,7 @@ import "src:texture"
 import "src:tiled"
 
 // The app's frame path (HDR framebuffer, PBR, tonemap), headless.
-@(private = "file")
+@(private)
 App_Bench_Scene :: struct {
 	use_gltf:     bool,
 	mesh:         meshes.Mesh,
@@ -36,7 +36,7 @@ App_Bench_Scene :: struct {
 	camera:       cameras.Camera,
 }
 
-@(private = "file")
+@(private)
 app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, workers: int) {
 	scene.use_gltf = path != "obj"
 	scene.soft_shadows = bench_soft_shadows_enabled()
@@ -103,7 +103,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	}
 }
 
-@(private = "file")
+@(private)
 app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 	if scene.use_gltf {
 		gltf.destroy(&scene.submeshes)
@@ -118,12 +118,13 @@ app_scene_destroy :: proc(scene: ^App_Bench_Scene) {
 	tiled.renderer_destroy(&scene.renderer)
 }
 
-@(private = "file")
+@(private)
 app_scene_draw :: proc(
 	scene: ^App_Bench_Scene,
 	fb: ^framebuffer.Framebuffer,
 	anim_time: f32,
 	timings: ^render.Frame_Timings,
+	reuse_contrast: f32 = 0,
 ) {
 	ok: bool
 	if scene.use_gltf {
@@ -139,6 +140,7 @@ app_scene_draw :: proc(
 				variant_index = -1,
 				anim_time = anim_time,
 				coarse_contrast = bench_coarse_contrast(),
+				reuse_contrast = reuse_contrast,
 			},
 			scene.camera,
 			timings,
@@ -153,7 +155,7 @@ app_scene_draw :: proc(
 	}
 }
 
-@(private = "file")
+@(private)
 median :: proc(samples: []f64) -> f64 {
 	slice.sort(samples)
 	return samples[len(samples) / 2]

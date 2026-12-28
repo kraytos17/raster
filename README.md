@@ -231,8 +231,10 @@ than 15 goes down to 50 percent. `M` aims for 60 or 120
 frames per second, going down to 35 percent, or fixes the size and coarser shading
 by hand, also while the view rests. A frame that is late for the display is shown at
 once where the display allows it, not a whole refresh later. Very dense meshes are simplified
-while they move, by no more than half a pixel, and smooth surfaces are shaded at
-one pixel in four. The simplified meshes are kept in `raster-odin/lod` in your
+while they move, by no more than half a pixel. While only the camera moves, about half
+of the solid surfaces keep their colours from the frame before; where there is none to
+keep, smooth surfaces are shaded at one pixel in four. "Always full" shades solid
+surfaces anew in every frame. The simplified meshes are kept in `raster-odin/lod` in your
 cache directory (`~/.cache` by default, at most 512 MB), which can be deleted at
 any time. Once the picture rests, full-resolution frames of the full
 meshes, with every pixel shaded, are offset within a pixel and averaged one at a time,
@@ -800,6 +802,7 @@ just bench
 | `just heap-aging [W H NODES SEED]` | Effect of a fragmented heap |
 | `just gltf FILE` | Load statistics, frame time and checksum for a model |
 | `./bin/bench frame SCENE [W H FRAMES WORKERS DUMP]` | Whole application frames, stage by stage |
+| `./bin/bench moving FILE MOTION [W H FRAMES WORKERS DUMP]` | A moving camera with and without reused pixels: time, difference and flicker. `MOTION` is `turn`, `strafe`, `fly` or `orbit` |
 | `./bin/bench present SCENE [COLS ROWS REPS]` | Encode cost of each terminal protocol |
 | `./bin/bench compare A.tga B.tga` | Visual difference between two images |
 

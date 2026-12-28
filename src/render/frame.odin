@@ -117,6 +117,10 @@ Frame :: struct {
 	// Smooth surfaces whose neighbouring pixels differ by at most this share of
 	// their brightness are shaded at a lower rate in an HDR frame; 0 shades all.
 	coarse_contrast: f32,
+	// Solid surfaces of an HDR frame that differ from the last frame by at most this
+	// share of their brightness keep their colour from there; 0 shades all. Only the
+	// camera may have changed since, or call tiled.forget_history first.
+	reuse_contrast:  f32,
 }
 
 Frame_Timings :: struct {
@@ -350,6 +354,14 @@ gltf_frame :: proc(
 	// Blended surfaces must also composite over transmissive ones, over the occlusion
 	// and over the scenery, so with any of those they wait for a pass of their own.
 	occlude := frame.ao_radius > 0
+	reuse := frame.reuse_contrast
+	if animated || frame.debug_view != .None {
+		reuse = 0
+	}
+	if reuse == 0 {
+		tiled.forget_history(frame.renderer)
+	}
+
 	blended := make([dynamic]tiled.Draw, context.temp_allocator)
 	// Cut-outs come after what is solid, which hides many of them: testing their alpha
 	// is slow.
@@ -364,7 +376,7 @@ gltf_frame :: proc(
 		}
 
 		late :=
-			(has_transmissive || occlude || frame.scenery != nil) &&
+			(has_transmissive || occlude || frame.scenery != nil || reuse > 0) &&
 			active_material.factors.alpha_mode == .Blend
 		list := &blended if late else &draws
 		if active_material.factors.alpha_mode == .Mask {
@@ -392,7 +404,11 @@ gltf_frame :: proc(
 	if frame.scenery != nil {
 		tiled.clear_depth(fb, frame.renderer)
 	}
-	if !draw_pass("opaque", fb, draws[:], cam, state, true, clear_frame) {
+
+	state.reuse_contrast = reuse
+	opaque_ok := draw_pass("opaque", fb, draws[:], cam, state, true, clear_frame)
+	state.reuse_contrast = 0
+	if !opaque_ok {
 		return anim_count, false
 	}
 	if timings != nil {

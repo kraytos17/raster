@@ -35,14 +35,15 @@ Triangle_Source :: struct {
 Deferred_Buffer :: struct {
 	// Pixels won by each triangle slot of a quad, one bit per lane. No bits: the
 	// slot is free and its Deferred_Quad entry is stale.
-	won:        [TILE_QUADS * TILE_QUADS][4]u8,
-	owners:     [TILE_QUADS * TILE_QUADS][4]u8, // the draw of each slot, in `draws`
-	quads:      [TILE_QUADS * TILE_QUADS]Deferred_Quad,
-	draws:      [TILE_DRAWS]u32,
-	draw_count: int,
-	vertices:   [TILE_TRIANGLES][3]raster.Clip_Vertex, // of the visible triangles
-	fetched:    [TILE_TRIANGLES]^shade.Pending_Triangle, // whose they are
-	buckets:    [FETCH_BUCKETS]u16, // one more than an index into `fetched`, by hash
+	won:         [TILE_QUADS * TILE_QUADS][4]u8,
+	owners:      [TILE_QUADS * TILE_QUADS][4]u8, // the draw of each slot, in `draws`
+	quads:       [TILE_QUADS * TILE_QUADS]Deferred_Quad,
+	draws:       [TILE_DRAWS]u32,
+	draw_count:  int,
+	vertices:    [TILE_TRIANGLES][3]raster.Clip_Vertex, // of the visible triangles
+	fetch_count: int, // how many of them there are
+	fetched:     [TILE_TRIANGLES]^shade.Pending_Triangle, // whose they are
+	buckets:     [FETCH_BUCKETS]u16, // one more than an index into `fetched`, by hash
 }
 
 // Each pixel shows one triangle at most.
@@ -56,7 +57,7 @@ FETCH_BUCKETS :: 2 * TILE_TRIANGLES
 @(private = "file")
 TILE_DRAWS :: 32
 
-// Reusable per-thread scratch. Only `won` and `draw_count` are reset per tile.
+// Reusable per-thread scratch. Only `won` and the counts are reset per tile.
 @(thread_local)
 deferred_buffer: Deferred_Buffer
 
@@ -124,6 +125,7 @@ record_quad :: proc(
 deferred_buffer_reset :: proc(buffer: ^Deferred_Buffer) {
 	buffer.won = {}
 	buffer.draw_count = 0
+	buffer.fetch_count = 0
 }
 
 // Whether a triangle of `draw` has to wait until the buffer has been shaded.
@@ -216,17 +218,25 @@ fetch_triangle :: proc(
 	}
 }
 
-// Fetches the vertices of the triangles that stayed visible, each once, and points
-// the quads to them.
+// Fetches the vertices of the triangles that stayed visible in `quads`, each once,
+// and points the quads to them.
 @(private)
-fetch_visible :: proc(source: ^Triangle_Source, buffer: ^Deferred_Buffer) {
+fetch_visible :: proc(
+	source: ^Triangle_Source,
+	buffer: ^Deferred_Buffer,
+	quads: Quad_Set = ~Quad_Set{},
+) {
 	if buffer.draw_count == 0 {
 		return
 	}
+	if buffer.fetch_count == 0 {
+		buffer.buckets = {}
+	}
 
-	buffer.buckets = {}
-	count := 0
-	for won, index in buffer.won {
+	count := buffer.fetch_count
+	defer buffer.fetch_count = count
+	for index in quads {
+		won := buffer.won[index]
 		if won == {} {
 			continue
 		}
@@ -288,9 +298,53 @@ find_shares :: proc(buffer: ^Deferred_Buffer, shares: ^[TILE_DRAWS]Draw_Share) {
 	}
 }
 
+// The quads whose four pixels all show some draw.
+@(private = "file")
+covered_quads :: proc(buffer: ^Deferred_Buffer) -> (covered: Quad_Set) {
+	for won, index in buffer.won {
+		if won[0] | won[1] | won[2] | won[3] == 0xF {
+			covered += {index}
+		}
+	}
+	return covered
+}
+
+// Shades the quads that are always shaded and takes what it can of the others from
+// the last frame. Returns the quads that are done; none if the tile was not in sight.
+@(private = "file")
+reuse_quads :: proc(
+	fb: ^framebuffer.Framebuffer,
+	source: ^Triangle_Source,
+	region: raster.Raster_Region,
+	buffer: ^Deferred_Buffer,
+	shading: shade.Shading,
+	shares: ^[TILE_DRAWS]Draw_Share,
+	reuse: ^Reuse,
+) -> Quad_Set {
+	colors: Quad_Colors = ---
+	covered := covered_quads(buffer)
+	seen, _ := look_up(reuse, fb, region, covered & reuse.fresh, &colors)
+	if seen == {} {
+		return {}
+	}
+
+	fetch_visible(source, buffer, reuse.fresh)
+	for draw, owner in buffer.draws[:buffer.draw_count] {
+		shader := &source.shaders[draw]
+		quads := shares[owner].seen & reuse.fresh
+		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, quads)
+	}
+
+	same := unchanged(reuse, fb, region, seen, &colors)
+	wanted := (blocks_of(same) - reuse.fresh) & covered
+	_, taken := look_up(reuse, fb, region, wanted, &colors)
+	store_quads(fb, region, taken, &colors)
+	return reuse.fresh + taken
+}
+
 // Shades the recorded pixels, each once and with its own draw, and empties the
 // buffer. A `coarse_contrast` above 0 lets smooth quads of an HDR frame be shaded
-// at one pixel in four.
+// at one pixel in four, where nothing can be taken from the last frame with `reuse`.
 shade_deferred_tile :: proc(
 	fb: ^framebuffer.Framebuffer,
 	source: ^Triangle_Source,
@@ -298,14 +352,20 @@ shade_deferred_tile :: proc(
 	buffer: ^Deferred_Buffer,
 	shading: shade.Shading,
 	coarse_contrast: f32 = 0,
+	reuse: ^Reuse = nil,
 ) {
 	if buffer.draw_count == 0 {
 		return
 	}
 
-	fetch_visible(source, buffer)
 	shares: [TILE_DRAWS]Draw_Share
 	find_shares(buffer, &shares)
+	done: Quad_Set
+	if reuse != nil && len(reuse.old) > 0 {
+		done = reuse_quads(fb, source, region, buffer, shading, &shares, reuse)
+	}
+
+	fetch_visible(source, buffer, ~done)
 	for draw, owner in buffer.draws[:buffer.draw_count] {
 		share := &shares[owner]
 		if share.seen == {} {
@@ -314,7 +374,7 @@ shade_deferred_tile :: proc(
 
 		shader := &source.shaders[draw]
 		filled: Quad_Set
-		if coarse_contrast > 0 && fb.hdr != nil {
+		if coarse_contrast > 0 && fb.hdr != nil && done == {} {
 			filled = shade_coarse_quads(
 				fb,
 				shader,
@@ -327,7 +387,9 @@ shade_deferred_tile :: proc(
 				coarse_contrast,
 			)
 		}
-		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, share.seen - filled)
+
+		quads := share.seen - filled - done
+		shade_deferred_draw(fb, shader, u8(owner), region, buffer, shading, quads)
 	}
 	deferred_buffer_reset(buffer)
 }

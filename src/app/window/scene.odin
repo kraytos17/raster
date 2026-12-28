@@ -51,6 +51,12 @@ MOVING_LOD_PIXELS :: 0.5
 @(private = "file")
 MOVING_CONTRAST :: 0.1
 
+// How much a surface may have changed since the last frame, as a share of its
+// brightness, for its pixels to be reused while only the camera moves. More dulls fine
+// detail.
+@(private = "file")
+REUSE_CONTRAST :: 0.1
+
 // Degrees the sun moves at a time.
 @(private)
 SUN_STEP :: 5
@@ -439,6 +445,7 @@ draw_scene :: proc(
 	target: ^framebuffer.Framebuffer,
 	camera: cameras.Camera,
 	moving := false,
+	reuse := false,
 ) -> scene.Failure {
 	start := time.tick_now()
 	model := d.model
@@ -518,6 +525,7 @@ draw_scene :: proc(
 			lods = model.lods,
 			lod_pixels = MOVING_LOD_PIXELS if moving && debug == .None else 0,
 			coarse_contrast = contrast if moving else 0,
+			reuse_contrast = REUSE_CONTRAST if reuse else 0,
 		},
 		camera,
 		&timings,
@@ -579,6 +587,7 @@ render_frame :: proc(
 	jitter: [2]f32,
 	antialias: bool,
 	moving := false, // may be drawn with simpler meshes and shading
+	reuse := false, // may take pixels from the last frame, if that was drawn so too
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,
@@ -594,7 +603,7 @@ render_frame :: proc(
 		target = &d.samples
 	}
 
-	failure = draw_scene(d, target, camera, moving)
+	failure = draw_scene(d, target, camera, moving, reuse)
 	if failure.what != "" {
 		return frame, failure
 	}

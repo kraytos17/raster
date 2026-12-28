@@ -282,6 +282,9 @@ usage :: proc() {
 		"  gltf <path>\n" +
 		"  frame <obj|path.glb> [width height frames workers dump.tga]\n" +
 		"      workers: 0 picks the default worker count\n" +
+		"  moving <path.glb> <turn|strafe|fly|orbit> [width height frames workers dump-prefix]\n" +
+		"      RASTER_REUSE: how far a colour may be off to be reused, 0.1 by default\n" +
+		"      RASTER_VIEW: the first view, as \"x y z yaw pitch fov near far\"\n" +
 		"  present <obj|path.glb> [cols rows reps]\n" +
 		"  compare <a.tga> <b.tga>\n",
 	)
@@ -333,6 +336,8 @@ main :: proc() {
 		run_fetch(args[2:])
 	case "frame":
 		run_frame(args)
+	case "moving":
+		run_moving(args)
 	case "present":
 		run_present(args)
 	case "compare":

@@ -12,7 +12,7 @@ import "src:texture"
 import "src:vmath"
 
 // Light below this counts as black when two colours are compared.
-@(private = "file")
+@(private)
 DARK :: 0.02
 
 // Fewer quads than this are not worth a coarse pass.
@@ -257,7 +257,7 @@ gradient :: #force_inline proc(
 	return (after - before) * (0.25 if has_before && has_after else 0.5), true
 }
 
-@(private = "file")
+@(private)
 close :: #force_inline proc(a, b: vmath.Vec3, contrast: f32) -> bool {
 	for channel in 0 ..< 3 {
 		if !(abs(a[channel] - b[channel]) <= contrast * (max(a[channel], b[channel]) + DARK)) {

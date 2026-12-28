@@ -60,6 +60,10 @@ State :: struct {
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
 	coarse_contrast:        f32, // up to which smooth quads are shaded coarsely; 0 = never
+	// Up to which a colour may differ from the last frame's to be reused by the next
+	// opaque pass of an HDR frame; 0 = never.
+	reuse_contrast:         f32,
+	history:                History,
 	has_blend:              bool, // some draw of this pass is alpha blended
 	allocator:              runtime.Allocator,
 }
@@ -89,6 +93,7 @@ state_init :: proc(state: ^State, concurrency: int, allocator := context.allocat
 	state.draw_shaders = make([dynamic]shade.Shader, allocator)
 	state.draw_meshes = make([dynamic]^meshes.Mesh, allocator)
 	state.work_ranges = make([dynamic]Work_Range, allocator)
+	history_init(&state.history, allocator)
 	return true
 }
 
@@ -120,6 +125,7 @@ state_destroy :: proc(state: ^State) {
 	delete(state.draw_shaders)
 	delete(state.draw_meshes)
 	delete(state.work_ranges)
+	history_destroy(&state.history)
 	shadow.destroy(&state.shadow_map, allocator)
 	delete(state.soft_shadow.depth, allocator)
 	delete(state.soft_shadow.blocks, allocator)
@@ -134,6 +140,7 @@ Tiled_Raster_Ctx :: struct {
 	pbr:        bool,
 	clear:      bool,
 	hiz_culled: ^int,
+	reuse:      ^Reuse, // nil: the last frame is neither read nor kept
 }
 
 @(private)
@@ -207,6 +214,10 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	c := ctx
 	bins := &c.state.bins
 	bin := tile_bin_indices(bins, tile)
+	region := tile_region(bins.columns, tile, c.fb.width, c.fb.height)
+	defer if c.reuse != nil {
+		keep_tile(c.reuse, c.fb, region, tile, len(bin) == 0)
+	}
 	if c.clear {
 		tile_x, tile_y := tile % bins.columns, tile / bins.columns
 		// An empty tile left clear by an earlier frame needs no writes.
@@ -219,7 +230,6 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		return
 	}
 
-	region := tile_region(bins.columns, tile, c.fb.width, c.fb.height)
 	hiz: raster.HiZ_Pyramid
 	hiz_ptr: ^raster.HiZ_Pyramid = nil
 	if c.state.use_hierarchical_z {
@@ -247,7 +257,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 		mode := shaders[tri.draw].material.alpha_mode
 		deferred := c.state.use_deferred_shading && (mode == .Opaque || mode == .Mask && c.pbr)
 		if !deferred || deferred_buffer_full(buffer, tri.draw) {
-			shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
+			shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast, c.reuse)
 		}
 		if deferred {
 			rasterize_prepared_deferred(c.fb, &source, tri, region, hiz_ptr, buffer)
@@ -258,7 +268,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 			shade.rasterize_prepared(c.fb, &shaders[tri.draw], &prepared, shading, region, hiz_ptr)
 		}
 	}
-	shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast)
+	shade_deferred_tile(c.fb, &source, region, buffer, shading, contrast, c.reuse)
 }
 
 @(private = "file")
@@ -296,12 +306,24 @@ draw :: proc(
 ) -> bool {
 	prepare_draws(fb, draws, cam, state, shadows_enabled, shading, diagnostics) or_return
 	hiz_culled := 0
+	// A blended surface would leave its colour on the one behind it.
+	reuse: Reuse
+	reusing :=
+		state.reuse_contrast > 0 &&
+		state.use_deferred_shading &&
+		fb.hdr != nil &&
+		shading == .Pbr &&
+		cam.jitter == {} &&
+		!state.has_blend &&
+		history_begin(&state.history, &reuse, fb, cam, state.reuse_contrast)
+
 	raster_ctx := Tiled_Raster_Ctx {
 		fb         = fb,
 		state      = state,
 		pbr        = shading == .Pbr,
 		clear      = clear_framebuffer,
 		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
+		reuse      = &reuse if reusing else nil,
 	}
 	executors.execute(
 		Tiled_Raster_Ctx,
@@ -310,6 +332,9 @@ draw :: proc(
 		&raster_ctx,
 		tiled_raster_worker,
 	)
+	if reusing {
+		history_end(&state.history, &reuse)
+	}
 	if raster_ctx.hiz_culled != nil {
 		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
 	}
