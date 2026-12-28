@@ -11,7 +11,9 @@ import "src:vmath"
 
 @(private = "file")
 white_material :: proc() -> pbr.Material {
-	return {base_color = {1, 1, 1}, perceptual_roughness = 0.9}
+	material := pbr.material_default()
+	material.perceptual_roughness = 0.9
+	return material
 }
 
 @(test)

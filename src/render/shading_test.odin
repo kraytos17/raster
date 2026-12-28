@@ -13,7 +13,9 @@ import "src:vmath"
 
 @(private = "file")
 white_material :: proc(roughness: f32) -> pbr.Material {
-	return {base_color = {1, 1, 1}, perceptual_roughness = roughness}
+	material := pbr.material_default()
+	material.perceptual_roughness = roughness
+	return material
 }
 
 // Each material extension changes the shaded sphere, and tiled rendering agrees.
@@ -121,6 +123,44 @@ test_lower_dielectric_specular_dims_the_highlight :: proc(t: ^testing.T) {
 	}
 }
 
+// A black specular colour, or no strength in the alpha channel, takes the reflection
+// away, the same as a factor of 0. The strength map's colour plays no part.
+@(test)
+test_black_specular_texels_reflect_nothing :: proc(t: ^testing.T) {
+	mesh := load_sphere(t)
+	defer meshes.destroy(&mesh)
+	base := make_solid_texture(t, 0xFF404040)
+	defer texture.destroy(&base)
+	black_colour := make_solid_texture(t, 0xFF000000)
+	defer texture.destroy(&black_colour)
+	no_strength := make_solid_texture(t, 0x00FFFFFF, .Encoded_Bytes)
+	defer texture.destroy(&no_strength)
+	full_strength := make_solid_texture(t, 0xFF000000, .Encoded_Bytes)
+	defer texture.destroy(&full_strength)
+
+	full := white_material(0.2)
+	none := full
+	none.specular_color_factor = {}
+	shiny := render_pbr(t, &mesh, {base = &base}, full)
+	defer framebuffer.destroy(&shiny)
+	matte := render_pbr(t, &mesh, {base = &base}, none)
+	defer framebuffer.destroy(&matte)
+	testing.expect(t, !same_color(shiny, matte), "the highlight counts for something")
+
+	maps := [?]tiled.Pbr_Scene_Textures {
+		{base = &base, specular_color = &black_colour},
+		{base = &base, specular = &no_strength},
+	}
+	for textures in maps {
+		mapped := render_pbr(t, &mesh, textures, full)
+		defer framebuffer.destroy(&mapped)
+		testing.expect(t, same_color(mapped, matte))
+	}
+	strong := render_pbr(t, &mesh, {base = &base, specular = &full_strength}, full)
+	defer framebuffer.destroy(&strong)
+	testing.expect(t, same_color(strong, shiny), "black colour in the strength map")
+}
+
 @(test)
 test_unlit_ignores_every_lighting_input :: proc(t: ^testing.T) {
 	mesh := load_sphere(t)
@@ -133,10 +173,12 @@ test_unlit_ignores_every_lighting_input :: proc(t: ^testing.T) {
 	dull := white_material(0.1)
 	dull.unlit = true
 	metal := pbr.Material {
-		base_color           = {1, 1, 1},
-		metallic             = 1,
-		perceptual_roughness = 1,
-		unlit                = true,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		metallic              = 1,
+		perceptual_roughness  = 1,
+		unlit                 = true,
 	}
 	lit := dull
 	lit.unlit = false

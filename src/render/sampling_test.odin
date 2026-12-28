@@ -13,7 +13,9 @@ import "src:vmath"
 
 @(private = "file")
 white_material :: proc(roughness: f32) -> pbr.Material {
-	return {base_color = {1, 1, 1}, perceptual_roughness = roughness}
+	material := pbr.material_default()
+	material.perceptual_roughness = roughness
+	return material
 }
 
 // G of the metallic-roughness map scales roughness, B metalness.

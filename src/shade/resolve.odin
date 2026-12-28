@@ -68,7 +68,7 @@ Pbr_Resolve_Ctx :: struct {
 	sampled_alpha:         [4]f32,
 	sampled_coat:          [4]vmath.Vec3,
 	sampled_coat_rough:    [4]vmath.Vec3,
-	sampled_specular:      [4]vmath.Vec3,
+	sampled_specular_a:    [4]f32,
 	sampled_spec_color:    [4]vmath.Vec3,
 	sampled_retro:         [4]vmath.Vec3,
 	sampled_sheen_color:   [4]vmath.Vec3,
@@ -154,7 +154,7 @@ resolve_quad_materials :: proc(
 				base.clearcoat_roughness * ctx.sampled_coat_rough[lane].y,
 			),
 			specular_factor       = vmath.saturate(
-				base.specular_factor * ctx.sampled_specular[lane].z,
+				base.specular_factor * ctx.sampled_specular_a[lane],
 			),
 			specular_color        = base.specular_color_factor * ctx.sampled_spec_color[lane],
 			retroreflection       = vmath.saturate(

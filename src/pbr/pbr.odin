@@ -150,15 +150,11 @@ perceptual_roughness_to_alpha :: proc(perceptual_roughness: f32) -> f32 {
 }
 
 specular_tint :: proc(material: Material) -> vmath.Vec3 {
-	factor := material.specular_factor if material.specular_factor != 0 else f32(1)
+	factor := material.specular_factor
 	cf := material.specular_color_factor
 	// A colour above 1 raises the reflectance, which stops at all of the light.
 	limit := 1 / dielectric_f0(material)
-	return {
-		factor * min(cf.x if cf.x != 0 else f32(1), limit),
-		factor * min(cf.y if cf.y != 0 else f32(1), limit),
-		factor * min(cf.z if cf.z != 0 else f32(1), limit),
-	}
+	return {factor * min(cf.x, limit), factor * min(cf.y, limit), factor * min(cf.z, limit)}
 }
 
 dielectric_f0 :: proc(material: Material) -> f32 {

@@ -275,12 +275,16 @@ store_pbr_quads :: proc(
 			&factors.occlusion_transform,
 		)
 	}
-	specular_factor := sample_slot8(
-		textures,
-		shader.specular_texture,
-		factors.specular_texcoord,
-		&factors.specular_transform,
-	)
+	// The strength is in the map's alpha channel.
+	specular_factor := one
+	if shader.specular_texture != nil {
+		specular_factor = sample_alpha8(
+			textures,
+			shader.specular_texture,
+			factors.specular_texcoord,
+			&factors.specular_transform,
+		)
+	}
 	specular_color := sample_slot8(
 		textures,
 		shader.specular_color_texture,
@@ -304,15 +308,14 @@ store_pbr_quads :: proc(
 	dielectric := one - metal
 	d0 := F32x8(pbr.dielectric_f0(base^))
 
-	// A zero specular factor or colour means unset.
-	strength := one_if_zero8(sat8(F32x8(base.specular_factor) * specular_factor.z))
+	strength := sat8(F32x8(base.specular_factor) * specular_factor)
 	// A colour above 1 raises the reflectance, which stops at all of the light.
 	limit := F32x8(1 / pbr.dielectric_f0(base^))
 	base_color: Vec8x3
 	for c in 0 ..< 3 {
 		base_color[c] = sat8(F32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
 		emissive[c] *= F32x8(base.emissive[c])
-		colour := one_if_zero8(F32x8(base.specular_color_factor[c]) * specular_color[c])
+		colour := F32x8(base.specular_color_factor[c]) * specular_color[c]
 		tint := strength * simd.select(simd.lanes_lt(colour, limit), colour, limit)
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
@@ -643,9 +646,4 @@ store8 :: #force_inline proc(
 			store_pbr_pixel(color, hdr, pixel, base.alpha_mode, shaded[index], alphas[index])
 		}
 	}
-}
-
-@(private = "file")
-one_if_zero8 :: #force_inline proc(x: F32x8) -> F32x8 {
-	return simd.select(simd.lanes_ne(x, F32x8(0)), x, F32x8(1))
 }

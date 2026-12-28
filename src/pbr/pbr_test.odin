@@ -185,9 +185,11 @@ test_metallic_workflow_partitions_energy :: proc(t: ^testing.T) {
 @(test)
 test_ggx_direct_brdf_finite_and_reciprocal :: proc(t: ^testing.T) {
 	material := Material {
-		base_color           = {0.65, 0.32, 0.12},
-		metallic             = 0.35,
-		perceptual_roughness = 0.42,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {0.65, 0.32, 0.12},
+		metallic              = 0.35,
+		perceptual_roughness  = 0.42,
 	}
 	normal := vmath.Vec3{0, 0, 1}
 	view := vmath.normalize(vmath.Vec3{0.2, 0.1, 1})
@@ -205,9 +207,11 @@ test_ggx_direct_brdf_finite_and_reciprocal :: proc(t: ^testing.T) {
 @(test)
 test_white_dielectric_normal_incidence_hand_case :: proc(t: ^testing.T) {
 	material := Material {
-		base_color           = {1, 1, 1},
-		metallic             = 0,
-		perceptual_roughness = 1,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		metallic              = 0,
+		perceptual_roughness  = 1,
 	}
 	normal := vmath.Vec3{0, 0, 1}
 	brdf := evaluate_brdf(material, normal, normal, normal)
@@ -220,11 +224,13 @@ test_white_dielectric_normal_incidence_hand_case :: proc(t: ^testing.T) {
 @(test)
 test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 	coated := Material {
-		base_color           = {1, 1, 1},
-		metallic             = 0,
-		perceptual_roughness = 1,
-		clearcoat            = 1,
-		clearcoat_roughness  = 1,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		metallic              = 0,
+		perceptual_roughness  = 1,
+		clearcoat             = 1,
+		clearcoat_roughness   = 1,
 	}
 	normal := vmath.Vec3{0, 0, 1}
 	brdf := evaluate_brdf(coated, normal, normal, normal)
@@ -235,9 +241,11 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 
 	// Zero coat leaves the uncoated BRDF bit-identical.
 	plain := Material {
-		base_color           = {0.65, 0.32, 0.12},
-		metallic             = 0.35,
-		perceptual_roughness = 0.42,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {0.65, 0.32, 0.12},
+		metallic              = 0.35,
+		perceptual_roughness  = 0.42,
 	}
 	uncoated := plain
 	uncoated.clearcoat = 0
@@ -254,9 +262,11 @@ test_white_dielectric_clearcoat_hand_case :: proc(t: ^testing.T) {
 @(test)
 test_textured_factors_combine_with_data_channels :: proc(t: ^testing.T) {
 	factors := Material {
-		base_color           = {1, 0.5, 0.25},
-		metallic             = 0.5,
-		perceptual_roughness = 0.8,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 0.5, 0.25},
+		metallic              = 0.5,
+		perceptual_roughness  = 0.8,
 	}
 	base_linear := vmath.Vec3{0.5, 0.25, 1}
 	mr_linear := vmath.Vec3{0, 0.5, 1} // R ignored, G roughness, B metallic
@@ -272,11 +282,13 @@ test_textured_factors_combine_with_data_channels :: proc(t: ^testing.T) {
 	testing.expect_value(t, no_map.base_color.x, f32(0.5))
 
 	coated_factors := Material {
-		base_color           = {1, 1, 1},
-		metallic             = 0,
-		perceptual_roughness = 0.5,
-		clearcoat            = 1.4,
-		clearcoat_roughness  = -0.2,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		metallic              = 0,
+		perceptual_roughness  = 0.5,
+		clearcoat             = 1.4,
+		clearcoat_roughness   = -0.2,
 	}
 	coated := resolve_textured_material(coated_factors, base_linear, mr_linear, true)
 	testing.expect_value(t, coated.clearcoat, f32(1))
@@ -286,9 +298,11 @@ test_textured_factors_combine_with_data_channels :: proc(t: ^testing.T) {
 	testing.expect_value(t, coated_plain.clearcoat_roughness, f32(0))
 
 	plain_factors := Material {
-		base_color           = {1, 1, 1},
-		metallic             = 0,
-		perceptual_roughness = 0.5,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		metallic              = 0,
+		perceptual_roughness  = 0.5,
 	}
 	plain_resolved := resolve_textured_material(plain_factors, base_linear, mr_linear, true)
 	testing.expect_value(t, plain_resolved.clearcoat, f32(0))
@@ -335,8 +349,10 @@ test_sheen_layer :: proc(t: ^testing.T) {
 	view := vmath.normalize(vmath.Vec3{0.5, 0, 1})
 	light := vmath.normalize(vmath.Vec3{-0.5, 0, 1})
 	plain := Material {
-		base_color           = {0.8, 0.8, 0.8},
-		perceptual_roughness = 0.5,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {0.8, 0.8, 0.8},
+		perceptual_roughness  = 0.5,
 	}
 	rough_variant := plain
 	rough_variant.sheen_roughness_factor = 0.9
@@ -384,8 +400,10 @@ test_iridescence_layer :: proc(t: ^testing.T) {
 	)
 
 	plain := Material {
-		base_color           = {1, 1, 1},
-		perceptual_roughness = 0.25,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		perceptual_roughness  = 0.25,
 	}
 	n := vmath.Vec3{0, 0, 1}
 	guarded := plain
@@ -416,8 +434,10 @@ test_anisotropy_layer :: proc(t: ^testing.T) {
 	)
 
 	plain := Material {
-		base_color           = {1, 1, 1},
-		perceptual_roughness = 0.25,
+		specular_factor       = 1,
+		specular_color_factor = {1, 1, 1},
+		base_color            = {1, 1, 1},
+		perceptual_roughness  = 0.25,
 	}
 	n := vmath.Vec3{0, 0, 1}
 	testing.expect_value(
@@ -435,12 +455,13 @@ test_anisotropy_layer :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_specular_tint_guard_and_f0 :: proc(t: ^testing.T) {
-	testing.expect_value(t, specular_tint(Material{}), vmath.Vec3{1, 1, 1})
+test_specular_tint_and_f0 :: proc(t: ^testing.T) {
+	testing.expect_value(t, specular_tint(material_default()), vmath.Vec3{1, 1, 1})
+	// A factor or colour of 0 reflects nothing.
 	testing.expect_value(
 		t,
 		specular_tint(Material{specular_factor = 0.5, specular_color_factor = {0.5, 0, 2}}),
-		vmath.Vec3{0.25, 0.5, 1.0},
+		vmath.Vec3{0.25, 0, 1.0},
 	)
 	testing.expect_value(
 		t,

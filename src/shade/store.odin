@@ -212,13 +212,19 @@ store_pbr_quad_scalar :: proc(
 		&shader.material.coat_rough_transform,
 		{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
 	)
-	sampled_specular := sample_slot_quad(
-		&textures,
-		shader.specular_texture,
-		shader.material.specular_texcoord,
-		&shader.material.specular_transform,
-		{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
-	)
+	sampled_specular_a := [4]f32{1, 1, 1, 1}
+	{
+		packed := sample_slot_packed(
+			&textures,
+			shader.specular_texture,
+			shader.material.specular_texcoord,
+			&shader.material.specular_transform,
+			{0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF},
+		)
+		for lane in 0 ..< 4 {
+			sampled_specular_a[lane] = f32(packed[lane] >> 24) / 255
+		}
+	}
 	sampled_spec_color := sample_slot_quad(
 		&textures,
 		shader.specular_color_texture,
@@ -304,7 +310,7 @@ store_pbr_quad_scalar :: proc(
 		sampled_alpha         = sampled_alpha,
 		sampled_coat          = sampled_coat,
 		sampled_coat_rough    = sampled_coat_rough,
-		sampled_specular      = sampled_specular,
+		sampled_specular_a    = sampled_specular_a,
 		sampled_spec_color    = sampled_spec_color,
 		sampled_retro         = sampled_retro,
 		sampled_sheen_color   = sampled_sheen_color,
