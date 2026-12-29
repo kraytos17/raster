@@ -1,9 +1,19 @@
 package gltf
 
+import "core:encoding/json"
 import "core:slice"
 import "src:asset"
 import "src:logs"
 import "src:vmath"
+
+// The nodes array, cached in build_scene; read from the document when unset.
+@(private)
+state_nodes :: proc(state: ^Build_State) -> (json.Array, asset.Error) {
+	if state.nodes != nil {
+		return state.nodes, .None
+	}
+	return array_field(state.doc.root, "nodes")
+}
 
 @(private)
 visit_node :: proc(
@@ -56,17 +66,7 @@ visit_node_inner :: proc(
 	parent_world: vmath.Mat4,
 	depth: int,
 ) -> asset.Error {
-	if depth > 128 {
-		return asset.fail(
-			.Gltf,
-			.MalformedGltf,
-			"node %d is %d levels deep, at most 128 are allowed",
-			node_index,
-			depth,
-		)
-	}
-
-	nodes, nodes_err := array_field(state.doc.root, "nodes")
+	nodes, nodes_err := state_nodes(state)
 	if nodes_err != .None {
 		return nodes_err
 	}

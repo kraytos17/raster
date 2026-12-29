@@ -259,6 +259,7 @@ Build_State :: struct {
 	needs_normals:       [dynamic][2]int,
 	path:                [dynamic]int,
 	visited:             [dynamic]bool, // every node already walked, by index
+	nodes:               json.Array,
 	node_worlds:         [dynamic]vmath.Mat4,
 	skip_meshes:         bool,
 	bind_positions:      [dynamic]vmath.Vec3,

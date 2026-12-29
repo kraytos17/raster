@@ -188,7 +188,7 @@ extract_authored_camera :: proc(
 	roots: json.Array,
 	out: ^Authored_Camera,
 ) -> asset.Error {
-	nodes, nodes_err := array_field(state.doc.root, "nodes")
+	nodes, nodes_err := state_nodes(state)
 	if nodes_err != .None {
 		return nodes_err
 	}
@@ -475,7 +475,7 @@ collect_lights :: proc(
 	roots: json.Array,
 	out: ^[dynamic]Light,
 ) -> asset.Error {
-	nodes, nodes_err := array_field(state.doc.root, "nodes")
+	nodes, nodes_err := state_nodes(state)
 	if nodes_err != .None {
 		return nodes_err
 	}

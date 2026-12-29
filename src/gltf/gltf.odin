@@ -388,6 +388,8 @@ build_scene :: proc(
 		return nodes_err
 	}
 
+	state.nodes = nodes_array
+	state.visited = make([dynamic]bool, len(nodes_array), allocator)
 	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
 	for &node_world in state.node_worlds {
 		node_world = vmath.IDENTITY
