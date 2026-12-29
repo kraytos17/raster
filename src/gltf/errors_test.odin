@@ -12,6 +12,18 @@ second_uvs_glb :: proc(uvs: []f32) -> []u8 {
 	return scene_glb(&f, `{"mesh":0}`, mesh)
 }
 
+// Repeated children would otherwise be walked exponentially many times.
+@(test)
+test_repeated_children_are_rejected :: proc(t: ^testing.T) {
+	f := triangle_geometry()
+	glb := scene_glb(
+		&f,
+		`{"children":[1,1]},{"children":[2,2]},{"children":[3,3]},{"mesh":0}`,
+		MESH,
+	)
+	expect_rejected(t, glb, .MalformedGltf, "node visited again")
+}
+
 @(test)
 test_rejects_malformed_documents :: proc(t: ^testing.T) {
 	Case :: struct {

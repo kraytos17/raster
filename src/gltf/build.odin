@@ -310,6 +310,7 @@ Build_State :: struct {
 	records:             [dynamic]Prim_Record,
 	needs_normals:       [dynamic][2]int,
 	path:                [dynamic]int,
+	visited:             [dynamic]bool, // every node already walked, by index
 	node_worlds:         [dynamic]vmath.Mat4,
 	skip_meshes:         bool,
 	bind_positions:      [dynamic]vmath.Vec3,
@@ -338,6 +339,7 @@ build_destroy :: proc(state: ^Build_State) {
 	meshes.destroy(&state.mesh)
 	delete(state.needs_normals)
 	delete(state.path)
+	delete(state.visited)
 	delete(state.node_worlds)
 	delete(state.bind_positions)
 	delete(state.bind_normals)

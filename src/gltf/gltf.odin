@@ -232,6 +232,7 @@ warn_ignored_normal_scale :: proc(root: json.Object) {
 visit_scene_roots :: proc(state: ^Build_State, roots: json.Array) -> asset.Error {
 	for pass in 0 ..< 2 {
 		state.skip_meshes = pass == 0
+		slice.fill(state.visited[:], false)
 		for value in roots {
 			root_index, ok := gltf_int(value)
 			if !ok {
@@ -427,6 +428,7 @@ parse :: proc(
 
 	delete(state.needs_normals)
 	delete(state.path)
+	delete(state.visited)
 	delete(state.node_worlds)
 	sub_list, bucket_err := build_submeshes(&state, doc, allocator)
 	if bucket_err != .None {

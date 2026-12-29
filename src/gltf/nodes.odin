@@ -31,7 +31,20 @@ visit_node :: proc(
 			depth,
 		)
 	}
+	for node_index >= len(state.visited) {
+		append(&state.visited, false)
+	}
+	if state.visited[node_index] {
+		return asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"node %d is visited again at depth %d, a node has only one parent",
+			node_index,
+			depth,
+		)
+	}
 
+	state.visited[node_index] = true
 	append(&state.path, node_index)
 	defer pop(&state.path)
 	return visit_node_inner(state, node_index, parent_world, depth)
