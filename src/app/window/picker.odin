@@ -100,7 +100,7 @@ picker_close :: proc(d: ^State) {
 }
 
 // Everything of a kind, with what is shown now selected.
-@(private = "file")
+@(private)
 list_entries :: proc(d: ^State, kind: Picker_Kind) {
 	picker := &d.picker
 	clear_entries(picker)

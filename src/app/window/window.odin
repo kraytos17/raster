@@ -519,6 +519,9 @@ adopt_model :: proc(d: ^State) -> bool {
 			ordered_remove(&d.models, index)
 			d.index -= int(d.index > index)
 			d.wanted_model -= int(d.wanted_model > index)
+			if d.picker.open && d.picker.kind == .Models {
+				list_entries(d, .Models)
+			}
 		}
 		return false
 	}
@@ -531,9 +534,12 @@ adopt_model :: proc(d: ^State) -> bool {
 	d.wanted_model, d.dropped = -1, false
 	model_destroy(d.model)
 	free(d.model)
-
 	d.model, d.loader.result = d.loader.result, nil
 	d.index = index
+	if d.picker.open && d.picker.kind == .Models {
+		d.picker.current = d.index
+	}
+
 	set_flying(d, false)
 	remove_picture(d)
 	if d.surface != nil {

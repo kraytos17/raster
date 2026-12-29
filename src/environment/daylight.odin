@@ -142,8 +142,8 @@ measure_halo :: proc(env: ^Ibl) {
 // colour with it. Nothing changes if the panorama has none that can be moved.
 set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 	day := &env.daylight
-	env.glow.shown = shown
 	if env.glow.home == {} || shown.y == day.height {
+		env.glow.shown = shown
 		return .None
 	}
 	if len(day.irradiance) == 0 {
@@ -160,25 +160,28 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 		day.height = 0
 		copy(env.irradiance.texels, day.irradiance)
 		copy(env.specular.texels, day.specular)
+		env.glow.shown = shown
 		return .None
 	}
 
 	tints: [2]^Map // of the irradiance and of the specular map
 	irradiance: Map
-	day.sun = 1
+	sun: vmath.Vec3 = 1
 	around: vmath.Vec3 = 1
 	if env.glow.open_sky {
-		irradiance = change_sky(env, shown) or_return
+		irradiance, sun = change_sky(env, shown) or_return
 		tints = {&irradiance, &day.tint}
 		around = tint_at(day, shown)
 	}
 
-	color := env.glow.color * day.sun
+	color := env.glow.color * sun
 	env.glow.strength = glow_strength(&env.glow, color, around)
 	color /= brightness(env.glow.color)
 	halos := day.halo_specular[:]
 	relight(&env.irradiance, &day.plain_irradiance, tints[0], {day.halo_irradiance}, shown, color)
 	relight(&env.specular, &day.plain_specular, tints[1], halos, shown, color)
+	day.sun = sun
+	env.glow.shown = shown
 	day.height = shown.y
 	logs.trace(
 		.Environment,
@@ -193,7 +196,14 @@ set_daylight :: proc(env: ^Ibl, shown: vmath.Vec3) -> asset.Error {
 // sun toward `shown`. Also returns the change of the irradiance, in the temporary
 // allocator.
 @(private = "file")
-change_sky :: proc(env: ^Ibl, shown: vmath.Vec3) -> (irradiance: Map, err: asset.Error) {
+change_sky :: proc(
+	env: ^Ibl,
+	shown: vmath.Vec3,
+) -> (
+	irradiance: Map,
+	sun: vmath.Vec3,
+	err: asset.Error,
+) {
 	day := &env.daylight
 	old, new: Modelled_Sky
 	model_sky(&old, env.glow.home)
@@ -207,8 +217,7 @@ change_sky :: proc(env: ^Ibl, shown: vmath.Vec3) -> (irradiance: Map, err: asset
 	)
 
 	exposure := math.pow(change, -ADAPTED if change < 1 else -1)
-	day.sun = new.sun / old.sun * clearing(env.glow.color / old.sun, old.air, new.air) * exposure
-
+	sun = new.sun / old.sun * clearing(env.glow.color / old.sun, old.air, new.air) * exposure
 	images: [SKY_LEVELS]Float_Image
 	first := 0
 	for &image, i in images {
@@ -224,10 +233,13 @@ change_sky :: proc(env: ^Ibl, shown: vmath.Vec3) -> (irradiance: Map, err: asset
 	}
 
 	tint := init_floats(images[:], env.irradiance.allocator) or_return
+	defer destroy(&tint)
+	side := SKY_SIZE >> IRRADIANCE_LEVEL
+	irradiance = init_floats({{side, side, new.irradiance[:]}}, context.temp_allocator) or_return
 	destroy(&day.tint)
 	day.tint = tint
-	side := SKY_SIZE >> IRRADIANCE_LEVEL
-	return init_floats({{side, side, new.irradiance[:]}}, context.temp_allocator)
+	tint = {}
+	return
 }
 
 // How much less a sun is coloured by haze that the modelled air lacks once its light

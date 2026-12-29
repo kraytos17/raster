@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import linux "core:sys/linux"
 
 @(private = "file")
 THROTTLED :: "/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms"
@@ -101,17 +102,22 @@ read_number :: proc(path: string) -> (value: int, ok: bool) {
 	return strconv.parse_int(text, 10)
 }
 
-// The start of a file, without the line break at its end.
+// The start of a file, without the line break at its end. Raw syscalls, so
+// readings from the frame loop allocate nothing.
 @(private = "file")
 read_text :: proc(path: string, buffer: []u8) -> (text: string, ok: bool) {
-	file, open_err := os.open(path)
-	if open_err != nil {
+	name: [128]u8
+	if len(path) >= len(name) {
 		return "", false
 	}
-
-	defer os.close(file)
-	length, read_err := os.read(file, buffer)
-	if read_err != nil {
+	copy(name[:], path)
+	fd, open_err := linux.open((cstring)(raw_data(name[:])), {})
+	if open_err != .NONE {
+		return "", false
+	}
+	defer linux.close(fd)
+	length, read_err := linux.read(fd, buffer)
+	if read_err != .NONE || length < 0 {
 		return "", false
 	}
 	return strings.trim_space(string(buffer[:length])), true

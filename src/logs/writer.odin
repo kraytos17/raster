@@ -121,6 +121,7 @@ stop :: proc(l: ^Logger, ok: bool) {
 		fmt.fprintfln(l.console, "raster-odin: details are in %s", l.path)
 	}
 	if l.handle != nil {
+		forget_crash_file(l.handle)
 		os.close(l.handle)
 		l.handle = nil
 	}
@@ -355,6 +356,7 @@ write_file :: proc(
 	// In one piece and at once, so that a crash loses nothing.
 	written, err := os.write(l.handle, buffer[:strings.builder_len(builder)])
 	if err != nil {
+		forget_crash_file(l.handle)
 		os.close(l.handle)
 		l.handle = nil
 		write_console(l, .Warning, .App, "the log file cannot be written any more")

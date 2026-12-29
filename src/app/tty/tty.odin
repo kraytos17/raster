@@ -15,6 +15,13 @@ import "src:term/caps"
 import "src:term/cells"
 import "src:term/input"
 
+// Asks the loop to stop, from a signal handler: `user_data` is its running flag.
+@(private = "file")
+stop_on_signal :: proc "contextless" (user_data: rawptr) -> bool {
+	(^bool)(user_data)^ = false
+	return true
+}
+
 run :: proc(
 	fb: ^framebuffer.Framebuffer,
 	scene: ^scenes.Scene,
@@ -31,6 +38,15 @@ run :: proc(
 	// Declared first so that leaving raw mode runs after the output is torn down.
 	output: Output
 	raw_mode := raw_enter()
+	if raw_mode.active {
+		// A signal outside the terminal (kill, a closed shell) stops the loop
+		// the same way, so raw mode and the alternate screen are left behind.
+		cterm.set_termination_handler(stop_on_signal, &input_state.running)
+	}
+	defer if raw_mode.active {
+		cterm.set_termination_handler(nil, nil)
+	}
+
 	// Deferred before the leave so that it runs after it: the alternate screen
 	// would take the messages with it.
 	failure: scenes.Failure
@@ -50,14 +66,14 @@ run :: proc(
 	if raw_mode.active {
 		write_all_string(ENTER_MOUSE)
 	}
-	if protocol == .Unicode && !proto_forced && cterm.is_terminal(os.stdin) {
+	if protocol == .Unicode && !proto_forced && raw_mode.active {
 		if kitty_query_supported() {
 			protocol = .Kitty
 		}
 	}
+
 	output_init(&output)
 	defer output_destroy(&output)
-
 	output.protocol, output.sync_output, output.wrap_tmux = protocol, sync_output, wrap_tmux
 	output.use_shm =
 		protocol == .Kitty &&
@@ -81,7 +97,6 @@ run :: proc(
 	if output.use_shm {
 		scaler.coarsest = resolution.SHARP_LEVEL
 	}
-
 	logs.info(
 		.Terminal,
 		"protocol %v (forced %v), shared memory %v, synchronized output %v, tmux %v, raw input %v",
@@ -118,7 +133,7 @@ run :: proc(
 		}
 
 		logs.set_frame(presented + 1)
-		frame_start := time.now()
+		frame_start := time.tick_now()
 		poll_dt := f32(min(time.duration_seconds(time.tick_lap_time(&polled_at)), 0.1))
 		if poll_input(&input_state, scene, &output.pres, &parser, &keys, poll_dt) {
 			break
@@ -141,7 +156,6 @@ run :: proc(
 					f32(fb.width) / f32(fb.height),
 				)
 			}
-
 			logs.debug(
 				.Terminal,
 				"terminal is %dx%d cells, drawing %dx%d pixels",
@@ -150,6 +164,7 @@ run :: proc(
 				fb.width,
 				fb.height,
 			)
+
 			input_state.dirty = true
 			scaler.sample_count = 0
 			if grid_changed {
@@ -173,7 +188,7 @@ run :: proc(
 		if idle && !refine {
 			// Poll floor keeps an uncapped idle loop from spinning.
 			idle_interval := max(frame_interval, 4 * time.Millisecond)
-			elapsed := time.since(frame_start)
+			elapsed := time.tick_since(frame_start)
 			if elapsed < idle_interval {
 				time.sleep(idle_interval - elapsed)
 			}
@@ -235,7 +250,6 @@ run :: proc(
 		if strings.builder_len(output.builder) > 0 {
 			write_all_string(strings.to_string(output.builder))
 		}
-
 		logs.trace(
 			.Terminal,
 			"%dx%d drawn and encoded in %.2f ms, %d KB",
@@ -244,9 +258,10 @@ run :: proc(
 			time.duration_milliseconds(time.tick_since(now)),
 			strings.builder_len(output.builder) / 1024,
 		)
+
 		presented += 1
 		input_state.dirty = false
-		elapsed := time.since(frame_start)
+		elapsed := time.tick_since(frame_start)
 		if elapsed < frame_interval {
 			time.sleep(frame_interval - elapsed)
 		}

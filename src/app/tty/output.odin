@@ -210,6 +210,14 @@ encode_frame :: proc(
 				frame.height,
 				out.protocol,
 			)
+			if out.protocol == .Kitty && out.image_sent {
+				kitty.delete_frame(&out.builder, 1)
+				out.image_sent = false
+			}
+
+			// The presenter remembers the last glyph frame; without a reset it
+			// would skip cells it believes are already on screen.
+			cells.reset(&out.pres)
 			cells.encode(
 				&out.pres,
 				frame,

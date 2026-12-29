@@ -24,6 +24,15 @@ SIGNALS := [?]posix.Signal {
 	posix.Signal(posix.SIGTRAP),
 }
 
+// A closed handle may be reused by another file; the crash line must not
+// follow it there.
+@(private)
+forget_crash_file :: proc(handle: ^os.File) {
+	if crash_file == posix.FD(os.fd(handle)) {
+		crash_file = -1
+	}
+}
+
 @(private)
 install_crash_handler :: proc(handle: ^os.File) {
 	if handle != nil {

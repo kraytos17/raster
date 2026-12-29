@@ -90,8 +90,8 @@ kitty_shm_supported :: proc() -> bool {
 kitty_reply_ok :: proc(id: string) -> bool {
 	acc: [2048]u8
 	acc_len := 0
-	start := time.now()
-	for time.since(start) < 100 * time.Millisecond {
+	start := time.tick_now()
+	for time.tick_since(start) < 100 * time.Millisecond {
 		tmp: [256]u8
 		n, read_err := os.read(os.stdin, tmp[:])
 		if read_err == nil && n > 0 {

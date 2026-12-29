@@ -114,13 +114,16 @@ init :: proc(
 	}
 
 	first := 0
-	for level in tex.levels {
+	for &level in tex.levels {
 		width, height := level.width, level.height
 		for y in -1 ..= height {
 			for x in -1 ..= width {
 				column, row := octahedral_fold(x, y, width, height)
-				texel :=
-					level.texels[texture.layout_index(level.layout, width, height, row, column)]
+				texel := texture.texel(
+					&level,
+					texture.layout_index(level.layout, width, height, row, column),
+				)
+
 				color := texture.texel_rgb(texel, tex.color_space)
 				environment.texels[first] = {color.x, color.y, color.z, 0}
 				first += 1

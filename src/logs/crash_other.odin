@@ -8,3 +8,7 @@ import "core:os"
 @(private)
 install_crash_handler :: proc(handle: ^os.File) {
 }
+
+@(private)
+forget_crash_file :: proc(handle: ^os.File) {
+}
