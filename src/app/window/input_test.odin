@@ -20,6 +20,31 @@ press :: proc(d: ^State, key: sdl3.Keycode) {
 	handle_event(d, event)
 }
 
+@(private = "file")
+press_scancode :: proc(d: ^State, key: sdl3.Keycode, scancode: sdl3.Scancode) {
+	event: sdl3.Event
+	event.type = .KEY_DOWN
+	event.key.key = key
+	event.key.scancode = scancode
+	handle_event(d, event)
+}
+
+// While flying, suppression follows the physical key: the key that types R on
+// this layout but sits where S sits does not reset the view, and the key that
+// flies forward does not reach the sun key it types on another layout.
+@(test)
+test_flying_keys_match_by_scancode :: proc(t: ^testing.T) {
+	d := new(State)
+	defer free(d)
+	d.flying = true
+	press_scancode(d, sdl3.K_R, .S)
+	testing.expect(t, !d.dirty, "physical S steers, it does not reset")
+	press_scancode(d, sdl3.K_COMMA, .W)
+	testing.expect(t, !d.dirty, "physical W steers, it does not aim the sun")
+	press_scancode(d, sdl3.K_W, .UNKNOWN)
+	testing.expect(t, !d.dirty, "an unmapped scancode is not a steering key")
+}
+
 // The turntable keeps going unless the camera is moved, and a resting picture stays
 // unless the key changes it.
 @(test)

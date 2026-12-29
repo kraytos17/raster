@@ -130,14 +130,14 @@ hold_turntable :: proc(d: ^State) {
 // Keys that leave the picture as it is return early: drawing it anew would throw away
 // the refined one of a resting view.
 @(private = "file")
-handle_key :: proc(d: ^State, key: sdl3.Keycode) {
+handle_key :: proc(d: ^State, key: sdl3.Keycode, scancode: sdl3.Scancode) {
 	s := &d.settings
-	// These steer the free camera; the loop reads them as held keys.
+	// These steer the free camera; the loop reads them as held keys. Matched by
+	// scancode, as the loop reads held keys by scancode: on another keyboard
+	// layout the same physical key types a different character.
 	if d.flying {
-		switch key {
-		case sdl3.K_W, sdl3.K_A, sdl3.K_S, sdl3.K_D, sdl3.K_Q, sdl3.K_E:
-			return
-		case sdl3.K_UP, sdl3.K_DOWN:
+		#partial switch scancode {
+		case .W, .A, .S, .D, .Q, .E, .UP, .DOWN:
 			return
 		}
 	}
@@ -408,7 +408,7 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		if event.key.mod & sdl3.KMOD_SHIFT != {} && (key == sdl3.K_LEFT || key == sdl3.K_RIGHT) {
 			animation_step(d, 1 if key == sdl3.K_RIGHT else -1)
 		} else if !event.key.repeat || repeats(key) {
-			handle_key(d, key)
+			handle_key(d, key, event.key.scancode)
 		}
 	case .MOUSE_MOTION:
 		motion := event.motion
