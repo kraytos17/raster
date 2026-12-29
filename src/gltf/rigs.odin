@@ -91,6 +91,7 @@ fill_rigs :: proc(
 		}
 	}
 
+	state.skin_count = len(skins)
 	state.rigs = make([]^Skin_Rig, len(skins) + (1 if shared.has_anim else 0), allocator)
 	for skin_index in 0 ..< len(skins) {
 		state.rigs[skin_index] = build_skin_rig(
@@ -140,9 +141,18 @@ parse_node_rests :: proc(
 			logs.debug(.Gltf, "in node %d", i)
 		}
 		node := object_at(nodes, i) or_return
-		translation := number_array(node, "translation", 3, {0, 0, 0}) or_return
-		rotation := number_array(node, "rotation", 4, {0, 0, 0, 1}) or_return
-		scale := number_array(node, "scale", 3, {1, 1, 1}) or_return
+		translation: [3]f64 = {0, 0, 0}
+		rotation: [4]f64 = {0, 0, 0, 1}
+		scale: [3]f64 = {1, 1, 1}
+		if _, num_err := numbers(node, "translation", translation[:]); num_err != .None {
+			return num_err
+		}
+		if _, num_err := numbers(node, "rotation", rotation[:]); num_err != .None {
+			return num_err
+		}
+		if _, num_err := numbers(node, "scale", scale[:]); num_err != .None {
+			return num_err
+		}
 		shared.rest_t[i] = {f32(translation[0]), f32(translation[1]), f32(translation[2])}
 		shared.rest_r[i] = {f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
 		shared.rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}

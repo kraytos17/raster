@@ -98,13 +98,13 @@ texture_info_transform :: proc(
 		return {}, false, asset.fail(.Gltf, .MalformedGltf, "texture info: KHR_texture_transform is %s, it must be an object", kind_name(tf_value))
 	}
 
-	offset, off_err := number_array(tf, "offset", 2, {0, 0})
-	if off_err != .None {
+	offset: [2]f64 = {0, 0}
+	if _, off_err := numbers(tf, "offset", offset[:]); off_err != .None {
 		return {}, false, off_err
 	}
 
-	scale, scale_err := number_array(tf, "scale", 2, {1, 1})
-	if scale_err != .None {
+	scale: [2]f64 = {1, 1}
+	if _, scale_err := numbers(tf, "scale", scale[:]); scale_err != .None {
 		return {}, false, scale_err
 	}
 
@@ -259,26 +259,20 @@ decode_pbr_core :: proc(doc: ^Doc, mat_obj: json.Object, material: ^mats.Loaded)
 		}
 	}
 
-	metallic, metallic_err := factor_number(pbr_obj, "metallicFactor", 1)
+	metallic, metallic_err := unit_factor(pbr_obj, "metallicFactor", 1)
 	if metallic_err != .None {
 		mats.destroy(material)
 		return metallic_err
 	}
-	if metallic < 0 || metallic > 1 {
-		logs.debug(.Gltf, "metallicFactor is %v, clamped to 0 to 1", metallic)
-	}
 
-	material.factors.metallic = vmath.saturate(f32(metallic))
-	roughness, roughness_err := factor_number(pbr_obj, "roughnessFactor", 1)
+	material.factors.metallic = metallic
+	roughness, roughness_err := unit_factor(pbr_obj, "roughnessFactor", 1)
 	if roughness_err != .None {
 		mats.destroy(material)
 		return roughness_err
 	}
-	if roughness < 0 || roughness > 1 {
-		logs.debug(.Gltf, "roughnessFactor is %v, clamped to 0 to 1", roughness)
-	}
 
-	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
+	material.factors.perceptual_roughness = roughness
 	if err := decode_texture_slot(
 		doc,
 		material,

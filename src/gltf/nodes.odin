@@ -3,7 +3,6 @@ package gltf
 import "core:slice"
 import "src:asset"
 import "src:logs"
-import geo "src:mesh"
 import "src:vmath"
 
 @(private)
@@ -224,64 +223,4 @@ visit_node_inner :: proc(
 		}
 	}
 	return .None
-}
-
-@(private = "file")
-Normal_Accum :: struct {
-	mesh:        ^geo.Mesh,
-	accumulated: []vmath.Vec3, // of the vertices from `first` on
-	first:       int,
-}
-
-@(private = "file")
-accumulate_face_normal :: proc(ctx: ^Normal_Accum, i0, i1, i2: u32) {
-	mesh := ctx.mesh
-	face := vmath.cross(
-		mesh.positions[i1] - mesh.positions[i0],
-		mesh.positions[i2] - mesh.positions[i0],
-	)
-	for index in ([3]u32{i0, i1, i2}) {
-		ctx.accumulated[int(index) - ctx.first] += face
-	}
-}
-
-@(private = "file")
-normal_from_faces :: proc(sum: vmath.Vec3) -> vmath.Vec3 {
-	if vmath.length_squared(sum) == 0 {
-		return {0, 0, 1}
-	}
-	return vmath.normalize(sum)
-}
-
-// Smooth normals for a vertex range from the triangles in `indices`, which
-// refer to that range only.
-@(private)
-recompute_normals :: proc(mesh: ^geo.Mesh, indices: []u32, first, count: int) {
-	accum := Normal_Accum {
-		mesh        = mesh,
-		accumulated = make([]vmath.Vec3, count, context.temp_allocator),
-		first       = first,
-	}
-
-	geo.for_each_triangle(Normal_Accum, indices, &accum, accumulate_face_normal)
-	for sum, i in accum.accumulated {
-		mesh.normals[first + i] = normal_from_faces(sum)
-	}
-}
-
-@(private)
-fill_missing_normals :: proc(state: ^Build_State) {
-	mesh := &state.mesh
-	accumulated := make([]vmath.Vec3, len(mesh.positions), context.temp_allocator)
-	accum := Normal_Accum {
-		mesh        = mesh,
-		accumulated = accumulated,
-	}
-
-	geo.for_each_triangle(Normal_Accum, mesh.indices[:], &accum, accumulate_face_normal)
-	for range_pair in state.needs_normals {
-		for vertex in range_pair[0] ..< range_pair[1] {
-			mesh.normals[vertex] = normal_from_faces(accumulated[vertex])
-		}
-	}
 }

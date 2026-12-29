@@ -1,5 +1,6 @@
 package gltf
 
+import "base:runtime"
 import "core:encoding/json"
 import vmem "core:mem/virtual"
 import "core:os"
@@ -31,7 +32,6 @@ parse_container :: proc(
 	allocator := context.allocator,
 ) -> (
 	^Doc,
-	json.Value,
 	[]byte,
 	asset.Error,
 ) {
@@ -41,13 +41,13 @@ parse_container :: proc(
 	if len(data) >= 4 && data[0] == 'g' && data[1] == 'l' && data[2] == 'T' && data[3] == 'F' {
 		is_glb = true
 		if len(data) < 12 {
-			return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: file is %d bytes, at least 12 are needed", len(data))
+			return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: file is %d bytes, at least 12 are needed", len(data))
 		}
 
 		version := read_u32(data, 4)
 		length := read_u32(data, 8)
 		if version != 2 || length < 12 || int(length) > len(data) {
-			return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: version %d, length %d bytes in a file of %d; allowed is version 2, length from 12 to the file size", version, length, len(data))
+			return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: version %d, length %d bytes in a file of %d; allowed is version 2, length from 12 to the file size", version, length, len(data))
 		}
 
 		end := int(length)
@@ -55,19 +55,19 @@ parse_container :: proc(
 		seen_json := false
 		for offset < end {
 			if offset + 8 > end {
-				return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: its 8 byte header runs past the end at byte %d", offset, end)
+				return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: its 8 byte header runs past the end at byte %d", offset, end)
 			}
 
 			chunk_length := int(read_u32(data, offset))
 			chunk_type := read_u32(data, offset + 4)
 			if chunk_length < 0 || offset + 8 + chunk_length > end {
-				return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: %d bytes of data run past the end at byte %d", offset, chunk_length, end)
+				return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: %d bytes of data run past the end at byte %d", offset, chunk_length, end)
 			}
 
 			chunk := data[offset + 8:offset + 8 + chunk_length]
 			if !seen_json {
 				if chunk_type != 0x4E4F534A {
-					return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: first chunk has type 0x%08x, it must be JSON (0x4e4f534a)", offset, chunk_type)
+					return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: first chunk has type 0x%08x, it must be JSON (0x4e4f534a)", offset, chunk_type)
 				}
 
 				json_data = chunk
@@ -86,33 +86,33 @@ parse_container :: proc(
 			offset += 8 + chunk_length
 		}
 		if !seen_json {
-			return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "GLB has no JSON chunk, its length is only %d bytes", end)
+			return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB has no JSON chunk, its length is only %d bytes", end)
 		}
 	}
 
-	root_value, parse_err := json.parse_bytes(json_data, .JSON, false, allocator)
+	doc := new(Doc, allocator)
+	if arena_err := vmem.arena_init_growing(&doc.arena); arena_err != nil {
+		free(doc, allocator)
+		return nil, nil, asset.fail(.Gltf, .AllocationFailed, "no memory for the document's arena: %v", arena_err)
+	}
+	doc.allocator = allocator
+	doc.base_directory = base_directory
+	doc.is_glb = is_glb
+
+	root_value, parse_err := json.parse_bytes(json_data, .JSON, false, vmem.arena_allocator(&doc.arena))
 	if parse_err != nil {
-		return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "JSON of %d bytes does not parse: %v", len(json_data), parse_err)
+		doc_destroy(doc)
+		return nil, nil, asset.fail(.Gltf, .MalformedGltf, "JSON of %d bytes does not parse: %v", len(json_data), parse_err)
 	}
 
 	root, root_ok := as_object(root_value)
 	if !root_ok {
-		json.destroy_value(root_value, allocator)
-		return nil, {}, nil, asset.fail(.Gltf, .MalformedGltf, "JSON root of %d bytes is not an object", len(json_data))
+		doc_destroy(doc)
+		return nil, nil, asset.fail(.Gltf, .MalformedGltf, "JSON root of %d bytes is not an object", len(json_data))
 	}
-
-	doc := new(Doc, allocator)
 	doc.root = root
 	doc.variant_count = count_variants(root)
-	doc.base_directory = base_directory
-	doc.allocator = allocator
-	doc.is_glb = is_glb
-	if arena_err := vmem.arena_init_growing(&doc.arena); arena_err != nil {
-		free(doc, allocator)
-		json.destroy_value(root_value, allocator)
-		return nil, {}, nil, asset.fail(.Gltf, .AllocationFailed, "no memory for the document's arena: %v", arena_err)
-	}
-	return doc, root_value, bin_data, .None
+	return doc, bin_data, .None
 }
 
 // Extensions a document may require and still load.
@@ -266,12 +266,11 @@ parse :: proc(
 ) {
 	// Helpers here and below allocate and free with context.allocator.
 	context.allocator = allocator
-	doc, root_value, bin_data, container_err := parse_container(data, base_directory, allocator)
+	doc, bin_data, container_err := parse_container(data, base_directory, allocator)
 	if container_err != .None {
 		return {}, container_err
 	}
 
-	defer json.destroy_value(root_value, allocator)
 	defer doc_destroy(doc)
 	root := doc.root
 	if ext_err := check_required_extensions(root); ext_err != .None {
@@ -295,123 +294,12 @@ parse :: proc(
 		node_rig = -1,
 	}
 
-	nodes_array, nodes_err := array_field(doc.root, "nodes")
-	if nodes_err != .None {
-		return {}, nodes_err
-	}
-
-	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
-	for &node_world in state.node_worlds {
-		node_world = vmath.IDENTITY
-	}
-
-	skins_array, skins_err := array_field(doc.root, "skins")
-	if skins_err != .None {
-		logs.warn(.Gltf, "skins cannot be read, the model loads without skins and animations")
-	}
-	has_anims_field := false
-	if anims_value, has_anims := field(doc.root, "animations"); has_anims {
-		_, anims_is_array := as_array(anims_value)
-		has_anims_field = anims_is_array
-		if !anims_is_array {
-			logs.warn(
-				.Gltf,
-				"animations is %s, not an array, so nothing is animated",
-				kind_name(anims_value),
-			)
-		}
-	}
-	if skins_err == .None && (len(skins_array) > 0 || has_anims_field) {
-		if rig_err := build_rigs(&state, nodes_array, skins_array, allocator); rig_err != .None {
-			build_destroy(&state)
-			return {}, rig_err
-		}
-	}
-
-	state.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
-	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
-	state.morph_pos_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.morph_norm_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.morph_tan_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	state.morph_uv_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.morph_uv1_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.morph_color_deltas = make([dynamic]vmath.Vec4, 0, 64, allocator)
-
-	state.mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	state.mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
-	state.path = make([dynamic]int, 0, 16, allocator)
-	state.records = make([dynamic]Prim_Record, 0, 16, allocator)
-	scene_index, scene_err := int_field(root, "scene", 0)
+	scene_err := build_scene(&state, root, allocator, authored_camera, lights, variant_names)
 	if scene_err != .None {
-		build_destroy(&state)
 		return {}, scene_err
 	}
-
-	scenes, scenes_err := array_field(root, "scenes")
-	if scenes_err != .None {
-		build_destroy(&state)
-		return {}, scenes_err
-	}
-	if len(scenes) == 0 {
-		build_destroy(&state)
-		return {}, asset.fail(.Gltf, .MalformedGltf, "scenes is missing or empty, at least one scene is needed")
-	}
-
-	scene_obj, scene_obj_err := object_at(scenes, scene_index)
-	if scene_obj_err != .None {
-		logs.debug(.Gltf, "in scene %d of %d, the one to show", scene_index, len(scenes))
-		build_destroy(&state)
-		return {}, scene_obj_err
-	}
-
-	roots, roots_err := array_field(scene_obj, "nodes")
-	if roots_err != .None {
-		build_destroy(&state)
-		return {}, roots_err
-	}
-	if visit_err := visit_scene_roots(&state, roots); visit_err != .None {
-		build_destroy(&state)
-		return {}, visit_err
-	}
-
-	state.skip_meshes = false
-	if authored_camera != nil {
-		cam_err := extract_authored_camera(&state, roots, authored_camera)
-		if cam_err != .None {
-			build_destroy(&state)
-			return {}, cam_err
-		}
-	}
-	if lights != nil {
-		lights_err := collect_lights(&state, roots, lights)
-		if lights_err != .None {
-			build_destroy(&state)
-			return {}, lights_err
-		}
-	}
-	if variant_names != nil {
-		names_err := extract_variant_names(&state, variant_names)
-		if names_err != .None {
-			build_destroy(&state)
-			return {}, names_err
-		}
-	}
-	if len(state.mesh.indices) == 0 {
-		build_destroy(&state)
-		return {}, asset.fail(.Gltf, .EmptyMesh, "scene %d with %d root nodes has no triangles to draw", scene_index, len(roots))
-	}
 	if len(state.needs_normals) > 0 {
-		fill_missing_normals(&state)
+		mesh.fill_missing_normals(&state.mesh, state.needs_normals[:])
 	}
 	if state.any_tangent_missing {
 		logs.debug(
@@ -481,4 +369,123 @@ load :: proc(
 		time.duration_milliseconds(time.tick_since(start)),
 	)
 	return submeshes, .None
+}
+
+@(private)
+build_scene :: proc(
+	state: ^Build_State,
+	root: json.Object,
+	allocator: runtime.Allocator,
+	authored_camera: ^Authored_Camera,
+	lights: ^[dynamic]Light,
+	variant_names: ^[dynamic]string,
+) -> (err: asset.Error) {
+	defer if err != .None {
+		build_destroy(state)
+	}
+	nodes_array, nodes_err := array_field(state.doc.root, "nodes")
+	if nodes_err != .None {
+		return nodes_err
+	}
+
+	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
+	for &node_world in state.node_worlds {
+		node_world = vmath.IDENTITY
+	}
+
+	skins_array, skins_err := array_field(state.doc.root, "skins")
+	if skins_err != .None {
+		logs.warn(.Gltf, "skins cannot be read, the model loads without skins and animations")
+	}
+	has_anims_field := false
+	if anims_value, has_anims := field(state.doc.root, "animations"); has_anims {
+		_, anims_is_array := as_array(anims_value)
+		has_anims_field = anims_is_array
+		if !anims_is_array {
+			logs.warn(
+				.Gltf,
+				"animations is %s, not an array, so nothing is animated",
+				kind_name(anims_value),
+			)
+		}
+	}
+	if skins_err == .None && (len(skins_array) > 0 || has_anims_field) {
+		if rig_err := build_rigs(state, nodes_array, skins_array, allocator); rig_err != .None {
+			return rig_err
+		}
+	}
+
+	state.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
+	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
+	state.morph_pos_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.morph_norm_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.morph_tan_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.morph_uv_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.morph_uv1_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.morph_color_deltas = make([dynamic]vmath.Vec4, 0, 64, allocator)
+
+	state.mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.mesh.normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
+	state.mesh.uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.mesh.uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
+	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
+	state.path = make([dynamic]int, 0, 16, allocator)
+	state.records = make([dynamic]Prim_Record, 0, 16, allocator)
+	scene_index, scene_err := int_field(root, "scene", 0)
+	if scene_err != .None {
+		return scene_err
+	}
+
+	scenes, scenes_err := array_field(root, "scenes")
+	if scenes_err != .None {
+		return scenes_err
+	}
+	if len(scenes) == 0 {
+		return asset.fail(.Gltf, .MalformedGltf, "scenes is missing or empty, at least one scene is needed")
+	}
+
+	scene_obj, scene_obj_err := object_at(scenes, scene_index)
+	if scene_obj_err != .None {
+		logs.debug(.Gltf, "in scene %d of %d, the one to show", scene_index, len(scenes))
+		return scene_obj_err
+	}
+
+	roots, roots_err := array_field(scene_obj, "nodes")
+	if roots_err != .None {
+		return roots_err
+	}
+	if visit_err := visit_scene_roots(state, roots); visit_err != .None {
+		return visit_err
+	}
+
+	state.skip_meshes = false
+	if authored_camera != nil {
+		cam_err := extract_authored_camera(state, roots, authored_camera)
+		if cam_err != .None {
+			return cam_err
+		}
+	}
+	if lights != nil {
+		lights_err := collect_lights(state, roots, lights)
+		if lights_err != .None {
+			return lights_err
+		}
+	}
+	if variant_names != nil {
+		names_err := extract_variant_names(state, variant_names)
+		if names_err != .None {
+			return names_err
+		}
+	}
+	if len(state.mesh.indices) == 0 {
+		return asset.fail(.Gltf, .EmptyMesh, "scene %d with %d root nodes has no triangles to draw", scene_index, len(roots))
+	}
+	return .None
 }

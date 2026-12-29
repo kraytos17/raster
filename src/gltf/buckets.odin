@@ -117,7 +117,7 @@ append_record :: proc(
 	append(&sub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
 	rig_index := -1
 	if record.skinned {
-		if record.skin_index >= 0 && record.skin_index < len(state.rigs) {
+		if record.skin_index >= 0 && record.skin_index < state.skin_count {
 			rig_index = record.skin_index
 		}
 	} else if state.node_rig >= 0 &&
@@ -135,16 +135,11 @@ append_record :: proc(
 			rig_owned            = !rig_taken[rig_index],
 			node                 = -1 if record.skinned else record.node_index,
 			mirrored             = record.mirrored,
-			normals_valid        = record.has_normals,
-			tangents_valid       = record.has_tangents,
+			authored             = record.authored,
 			morph_node           = record.node_index,
 			morph_start          = len(sub.morph_positions),
 			morph_count          = record.morph_count,
-			morph_normals_valid  = record.morph_normals_complete,
-			morph_tangents_valid = record.morph_tangents_complete,
-			morph_uvs_valid      = record.morph_uvs_complete,
-			morph_uv1s_valid     = record.morph_uv1s_complete,
-			morph_colors_valid   = record.morph_colors_complete,
+			morphed              = record.morphed,
 		}
 		if record.morph_count > 0 {
 			part.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
@@ -220,7 +215,7 @@ bucket_records :: proc(
 		key := Bucket_Key {
 			material = record.material_index,
 			topology = record.topology,
-			unlit    = record.topology != .Triangles && !record.has_normals,
+			unlit    = record.topology != .Triangles && .Normal not_in record.authored,
 		}
 		if has_volume(doc, record.material_index, record.variant_materials) {
 			// Rotations leave rounding noise in the scale, which must not keep

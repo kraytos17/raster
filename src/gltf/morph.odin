@@ -10,10 +10,10 @@ import "src:vmath"
 
 @(private)
 Morph_Result :: struct {
-	count:                                                                             int,
-	start:                                                                             int,
-	normals_complete, tangents_complete, uvs_complete, uv1s_complete, colors_complete: bool,
-	bind_pos, bind_norm, bind_tan, bind_uv, bind_uv1, bind_color:                      []f32,
+	count:                                  int,
+	start:                                  int,
+	morphed:                                Vertex_Attributes,
+	bind_pos, bind_norm, bind_tan, bind_uv, bind_uv1, bind_color: []f32,
 }
 
 // Reads one delta accessor of a morph target, adds it to `base` by `weight`
@@ -29,11 +29,12 @@ morph_attribute :: proc(
 	base_stride: int,
 	weight: f32,
 	deltas: ^[dynamic]$T,
+	allocator := context.allocator,
 ) -> (
 	complete: bool,
 	err: asset.Error,
 ) {
-	vals, present := read_morph_delta_vals(state, target, key, vertex_count, comps) or_return
+	vals, present := read_morph_delta_vals(state, target, key, vertex_count, comps, allocator) or_return
 	if weight != 0 && base != nil && present {
 		for v in 0 ..< vertex_count {
 			for c in 0 ..< comps {
@@ -51,9 +52,16 @@ morph_attribute :: proc(
 		append(deltas, delta)
 	}
 	if present {
-		delete(vals, state.doc.allocator)
+		delete(vals, allocator)
 	}
 	return present && base != nil, .None
+}
+
+@(private = "file")
+copy_f32s :: proc(src: []f32) -> []f32 {
+	out := make([]f32, len(src), context.temp_allocator)
+	copy(out, src)
+	return out
 }
 
 // Applies morph-target deltas in place (slices share backing with the
@@ -66,20 +74,19 @@ apply_morph_targets :: proc(
 	vertex_count: int,
 	positions: []f32,
 	attrs: ^Prim_Attributes,
+	allocator := context.allocator,
 ) -> (
 	result: Morph_Result,
 	err: asset.Error,
 ) {
 	normals, tangents := attrs.normals, attrs.tangents
 	uvs, uv1s, colors := attrs.uvs, attrs.uv1s, attrs.colors
-	has_uvs, has_uv1s := attrs.has_uvs, attrs.has_uv1s
-	has_normals, has_tangents := attrs.has_normals, attrs.has_tangents
+	has_uvs := .Uv0 in attrs.authored
+	has_uv1s := .Uv1 in attrs.authored
+	has_normals := .Normal in attrs.authored
+	has_tangents := .Tangent in attrs.authored
 	color_components := attrs.color_components
-	result.normals_complete = true
-	result.tangents_complete = true
-	result.uvs_complete = true
-	result.uv1s_complete = true
-	result.colors_complete = true
+	result.morphed = {.Normal, .Tangent, .Uv0, .Uv1, .Color}
 	result.bind_pos = positions
 	result.bind_norm = normals
 	result.bind_tan = tangents
@@ -95,18 +102,12 @@ apply_morph_targets :: proc(
 
 			result.count = len(targets)
 			result.start = len(state.morph_pos_deltas)
-			base_pos_copy := make([]f32, len(positions), context.temp_allocator)
-			copy(base_pos_copy, positions)
-			base_norm_copy := make([]f32, len(normals), context.temp_allocator)
-			copy(base_norm_copy, normals)
-			base_tan_copy := make([]f32, len(tangents), context.temp_allocator)
-			copy(base_tan_copy, tangents)
-			base_uv_copy := make([]f32, len(uvs), context.temp_allocator)
-			copy(base_uv_copy, uvs)
-			base_uv1_copy := make([]f32, len(uv1s), context.temp_allocator)
-			copy(base_uv1_copy, uv1s)
-			base_color_copy := make([]f32, len(colors), context.temp_allocator)
-			copy(base_color_copy, colors)
+			base_pos_copy := copy_f32s(positions)
+			base_norm_copy := copy_f32s(normals)
+			base_tan_copy := copy_f32s(tangents)
+			base_uv_copy := copy_f32s(uvs)
+			base_uv1_copy := copy_f32s(uv1s)
+			base_color_copy := copy_f32s(colors)
 
 			result.bind_pos = base_pos_copy
 			result.bind_norm = base_norm_copy
@@ -133,9 +134,9 @@ apply_morph_targets :: proc(
 					positions,
 					3,
 					weight,
-					&state.morph_pos_deltas,
+					&state.morph_pos_deltas, allocator,
 				) or_return
-				result.normals_complete &= morph_attribute(
+				if !(morph_attribute(
 					state,
 					target,
 					"NORMAL",
@@ -144,9 +145,11 @@ apply_morph_targets :: proc(
 					normals if has_normals else nil,
 					3,
 					weight,
-					&state.morph_norm_deltas,
-				) or_return
-				result.tangents_complete &= morph_attribute(
+					&state.morph_norm_deltas, allocator,
+				) or_return) {
+					result.morphed -= {.Normal}
+				}
+				if !(morph_attribute(
 					state,
 					target,
 					"TANGENT",
@@ -155,9 +158,11 @@ apply_morph_targets :: proc(
 					tangents if has_tangents else nil,
 					4,
 					weight,
-					&state.morph_tan_deltas,
-				) or_return
-				result.uvs_complete &= morph_attribute(
+					&state.morph_tan_deltas, allocator,
+				) or_return) {
+					result.morphed -= {.Tangent}
+				}
+				if !(morph_attribute(
 					state,
 					target,
 					"TEXCOORD_0",
@@ -166,9 +171,11 @@ apply_morph_targets :: proc(
 					uvs if has_uvs else nil,
 					2,
 					weight,
-					&state.morph_uv_deltas,
-				) or_return
-				result.uv1s_complete &= morph_attribute(
+					&state.morph_uv_deltas, allocator,
+				) or_return) {
+					result.morphed -= {.Uv0}
+				}
+				if !(morph_attribute(
 					state,
 					target,
 					"TEXCOORD_1",
@@ -177,8 +184,10 @@ apply_morph_targets :: proc(
 					uv1s if has_uv1s else nil,
 					2,
 					weight,
-					&state.morph_uv1_deltas,
-				) or_return
+					&state.morph_uv1_deltas, allocator,
+				) or_return) {
+					result.morphed -= {.Uv1}
+				}
 				// COLOR_0 deltas of a primitive without colors are not read.
 				if colors == nil {
 					if _, has_deltas := field(target, "COLOR_0"); has_deltas {
@@ -188,23 +197,15 @@ apply_morph_targets :: proc(
 							ti,
 						)
 					}
-					result.colors_complete = false
+					result.morphed -= {.Color}
 					for _ in 0 ..< vertex_count {
 						append(&state.morph_color_deltas, vmath.Vec4{})
 					}
 					continue
 				}
-				result.colors_complete &= morph_attribute(
-					state,
-					target,
-					"COLOR_0",
-					vertex_count,
-					color_components,
-					colors,
-					color_components,
-					weight,
-					&state.morph_color_deltas,
-				) or_return
+				if !(morph_attribute(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, &state.morph_color_deltas, allocator) or_return) {
+					result.morphed -= {.Color}
+				}
 			}
 		}
 	}

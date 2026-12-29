@@ -1,6 +1,5 @@
 package mesh
 
-import "core:math"
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:os"
@@ -63,13 +62,6 @@ Raw_Face_Index :: struct {
 @(private = "file")
 is_obj_space :: proc(r: rune) -> bool {
 	return r == ' ' || r == '\t'
-}
-
-// A finite number.
-@(private = "file")
-parse_obj_float :: proc(token: string) -> (value: f32, ok: bool) {
-	value = strconv.parse_f32(token) or_return
-	return value, !math.is_nan(value) && !math.is_inf(value)
 }
 
 // Strict int32 token: optional '-', digits only, non-zero, in range.
@@ -343,9 +335,9 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 				)
 			}
 
-			x, x_ok := parse_obj_float(args[0])
-			y, y_ok := parse_obj_float(args[1])
-			z, z_ok := parse_obj_float(args[2])
+			x, x_ok := manifest.parse_finite(args[0])
+			y, y_ok := manifest.parse_finite(args[1])
+			z, z_ok := manifest.parse_finite(args[2])
 			if !x_ok || !y_ok || !z_ok {
 				return asset.fail(
 					.Mesh,
@@ -366,8 +358,8 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 				)
 			}
 
-			u, u_ok := parse_obj_float(args[0])
-			v, v_ok := parse_obj_float(args[1])
+			u, u_ok := manifest.parse_finite(args[0])
+			v, v_ok := manifest.parse_finite(args[1])
 			if !u_ok || !v_ok {
 				return asset.fail(
 					.Mesh,
@@ -388,9 +380,9 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 				)
 			}
 
-			x, x_ok := parse_obj_float(args[0])
-			y, y_ok := parse_obj_float(args[1])
-			z, z_ok := parse_obj_float(args[2])
+			x, x_ok := manifest.parse_finite(args[0])
+			y, y_ok := manifest.parse_finite(args[1])
+			z, z_ok := manifest.parse_finite(args[2])
 			if !x_ok || !y_ok || !z_ok {
 				return asset.fail(
 					.Mesh,

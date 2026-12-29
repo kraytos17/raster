@@ -1,6 +1,14 @@
 package manifest
 
+import "core:math"
+import "core:strconv"
 import "core:strings"
+
+// A finite number.
+parse_finite :: proc(token: string) -> (value: f32, ok: bool) {
+	value = strconv.parse_f32(token) or_return
+	return value, !math.is_nan(value) && !math.is_inf(value)
+}
 
 trim_line :: proc(text: string) -> string {
 	return strings.trim(text, " \t\r\n")

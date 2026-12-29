@@ -43,54 +43,6 @@ weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: a
 	return values, true, .None
 }
 
-@(private)
-number_array :: proc(
-	obj: json.Object,
-	key: string,
-	expected: int,
-	fallback: []f64,
-) -> (
-	values: []f64,
-	err: asset.Error,
-) {
-	// Values are returned in a temp-allocator slice owned by the caller frame;
-	// all callers are within one parse_gltf_bytes call.
-	value, present := field(obj, key)
-	if !present {
-		return fallback, .None
-	}
-
-	arr, ok := as_array(value)
-	if !ok || len(arr) != expected {
-		return nil, asset.fail(
-			.Gltf,
-			.MalformedGltf,
-			"%q must be an array of %d numbers (is an array: %v, entries: %d)",
-			key,
-			expected,
-			ok,
-			len(arr),
-		)
-	}
-
-	values = make([]f64, expected, context.temp_allocator)
-	for index in 0 ..< expected {
-		number, num_ok := float(arr[index])
-		if !num_ok {
-			return nil, asset.fail(
-				.Gltf,
-				.MalformedGltf,
-				"%q: entry %d is %v, must be a number",
-				key,
-				index,
-				arr[index],
-			)
-		}
-		values[index] = number
-	}
-	return values, .None
-}
-
 @(private = "file")
 quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 	length_squared := x * x + y * y + z * z + w * w
@@ -133,21 +85,21 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 		return result, .None
 	}
 
-	translation, t_err := number_array(node, "translation", 3, {0, 0, 0})
-	if t_err != .None {
+	translation: [3]f64 = {0, 0, 0}
+	if _, t_err := numbers(node, "translation", translation[:]); t_err != .None {
 		return {}, t_err
 	}
 
-	rotation, r_err := number_array(node, "rotation", 4, {0, 0, 0, 1})
-	if r_err != .None {
+	rotation: [4]f64 = {0, 0, 0, 1}
+	if _, r_err := numbers(node, "rotation", rotation[:]); r_err != .None {
 		return {}, r_err
 	}
 	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 && rotation[3] == 0 {
 		logs.debug(.Gltf, "node \"rotation\" is all zeros, using no rotation")
 	}
 
-	scale, s_err := number_array(node, "scale", 3, {1, 1, 1})
-	if s_err != .None {
+	scale: [3]f64 = {1, 1, 1}
+	if _, s_err := numbers(node, "scale", scale[:]); s_err != .None {
 		return {}, s_err
 	}
 	return trs_matrix(
@@ -210,6 +162,17 @@ turn_round :: proc(indices: []u32) {
 	}
 }
 
+// Vertex attributes a primitive or morph set carries.
+Vertex_Attribute :: enum u8 {
+	Normal,
+	Tangent,
+	Uv0,
+	Uv1,
+	Color,
+}
+
+Vertex_Attributes :: bit_set[Vertex_Attribute; u8]
+
 // A vertex range of a submesh that animation rewrites.
 Anim_Part :: struct {
 	first_vertex, vertex_count: int,
@@ -218,16 +181,11 @@ Anim_Part :: struct {
 	rig_owned:                  bool,
 	node:                       int, // node rig only: the node whose world transform applies
 	mirrored:                   bool, // node rig only: its triangles are turned round for that
-	normals_valid:              bool, // the primitive authored normals
-	tangents_valid:             bool,
+	authored:                   Vertex_Attributes, // Normal/Tangent bits: the primitive authored them
 	morph_node:                 int,
 	morph_start, morph_count:   int, // block of morph_count * vertex_count in morph_*
 	morph_weights_static:       []f32, // owned
-	morph_normals_valid:        bool,
-	morph_tangents_valid:       bool,
-	morph_uvs_valid:            bool,
-	morph_uv1s_valid:           bool,
-	morph_colors_valid:         bool,
+	morphed:                    Vertex_Attributes, // attributes every morph target completes
 }
 
 Submesh :: struct {
@@ -282,19 +240,14 @@ Prim_Record :: struct {
 	material_index:           int,
 	skin_index:               int,
 	skinned:                  bool,
-	has_normals:              bool,
-	has_tangents:             bool,
+	authored:                 Vertex_Attributes,
 	node_index:               int,
 	mirrored:                 bool, // by the node's transform; its triangles are turned round
 	node_scale:               f32, // of the node's transform; 1 for a skin
 	morph_count:              int,
 	morph_start:              int,
 	morph_weights:            []f32,
-	morph_normals_complete:   bool,
-	morph_tangents_complete:  bool,
-	morph_uvs_complete:       bool,
-	morph_uv1s_complete:      bool,
-	morph_colors_complete:    bool,
+	morphed:                  Vertex_Attributes,
 	variant_materials:        []int,
 	topology:                 meshes.Topology,
 }
@@ -323,6 +276,7 @@ Build_State :: struct {
 	morph_uv1_deltas:    [dynamic]vmath.Vec2,
 	morph_color_deltas:  [dynamic]vmath.Vec4,
 	rigs:                []^Skin_Rig,
+	skin_count:          int, // rigs built from skins; a trailing node rig is not a skin
 	node_rig:            int, // index in rigs of the rig that moves nodes, or -1
 	node_moves:          []bool, // nodes an animation transforms, directly or above
 	node_morphs:         []bool, // nodes with animated morph weights
@@ -365,6 +319,7 @@ read_morph_delta_vals :: proc(
 	key: string,
 	vertex_count: int,
 	expected_components: int,
+	allocator := context.allocator,
 ) -> (
 	vals: []f32,
 	present: bool,
@@ -378,13 +333,13 @@ read_morph_delta_vals :: proc(
 		return nil, false, .None
 	}
 
-	v, count, comps, read_err := accessor_f32(state.doc, index, true)
+	v, count, comps, read_err := accessor_f32(state.doc, index, true, allocator)
 	if read_err != .None {
 		logs.debug(.Gltf, "in morph target attribute %s, accessor %d", key, index)
 		return nil, false, read_err
 	}
 	if comps != expected_components || count != vertex_count {
-		delete(v, state.doc.allocator)
+		delete(v, allocator)
 		return nil, false, asset.fail(
 			.Gltf,
 			.MalformedGltf,

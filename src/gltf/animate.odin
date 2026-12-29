@@ -209,7 +209,7 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 
 		evaluate_pose(rig, anim_index, t)
 		pose_part(sub, &part, anim, t)
-		stale_tangents ||= !part.tangents_valid
+		stale_tangents ||= .Tangent not_in part.authored
 	}
 	if stale_tangents &&
 	   uses_tangents(sub) &&
@@ -327,11 +327,11 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			delta := block + ti * part.vertex_count
 			d := sub.morph_positions[delta]
 			bp = {bp.x + w * d.x, bp.y + w * d.y, bp.z + w * d.z}
-			if part.morph_normals_valid {
+			if .Normal in part.morphed {
 				nd := sub.morph_normals[delta]
 				bn = {bn.x + w * nd.x, bn.y + w * nd.y, bn.z + w * nd.z}
 			}
-			if part.morph_tangents_valid {
+			if .Tangent in part.morphed {
 				td := sub.morph_tangents[delta]
 				bt = {bt.x + w * td.x, bt.y + w * td.y, bt.z + w * td.z, bt.w}
 			}
@@ -339,7 +339,7 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 
 		p := vmath.mul_mat_vec(blended, {bp.x, bp.y, bp.z, 1})
 		sub.mesh.positions[vertex] = {p.x, p.y, p.z}
-		if part.normals_valid && vertex < len(sub.mesh.normals) {
+		if .Normal in part.authored && vertex < len(sub.mesh.normals) {
 			n: vmath.Vec3
 			if skinned {
 				v := vmath.mul_mat_vec(blended, {bn.x, bn.y, bn.z, 0})
@@ -353,7 +353,7 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			}
 			sub.mesh.normals[vertex] = vmath.normalize(n)
 		}
-		if part.tangents_valid && vertex < len(sub.mesh.tangents) {
+		if .Tangent in part.authored && vertex < len(sub.mesh.tangents) {
 			tv := vmath.mul_mat_vec(blended, {bt.x, bt.y, bt.z, 0})
 			nt := vmath.normalize(vmath.Vec3{tv.x, tv.y, tv.z})
 			handedness := -bt.w if !skinned && determinant < 0 else bt.w
@@ -362,17 +362,17 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 		if part.morph_count > 0 {
 			active := weights[:part.morph_count]
 			stride := part.vertex_count
-			if part.morph_uvs_valid && vertex < len(sub.mesh.uvs) && vertex < len(sub.bind_uvs) {
+			if .Uv0 in part.morphed && vertex < len(sub.mesh.uvs) && vertex < len(sub.bind_uvs) {
 				uv := sub.bind_uvs[vertex]
 				sub.mesh.uvs[vertex] = morphed(uv, sub.morph_uvs[:], active, block, stride)
 			}
-			if part.morph_uv1s_valid &&
+			if .Uv1 in part.morphed &&
 			   vertex < len(sub.mesh.uv1s) &&
 			   vertex < len(sub.bind_uv1s) {
 				uv := sub.bind_uv1s[vertex]
 				sub.mesh.uv1s[vertex] = morphed(uv, sub.morph_uv1s[:], active, block, stride)
 			}
-			if part.morph_colors_valid &&
+			if .Color in part.morphed &&
 			   vertex < len(sub.mesh.colors) &&
 			   vertex < len(sub.bind_colors) {
 				color := sub.bind_colors[vertex]
@@ -387,8 +387,8 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 		}
 	}
 	// Moved geometry without authored normals keeps them from its faces.
-	if !skinned && !part.normals_valid && sub.mesh.topology == .Triangles {
-		recompute_normals(
+	if !skinned && .Normal not_in part.authored && sub.mesh.topology == .Triangles {
+		mesh.recompute_normals(
 			&sub.mesh,
 			sub.mesh.indices[part.first_index:part.first_index + part.index_count],
 			part.first_vertex,

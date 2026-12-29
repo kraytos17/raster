@@ -1,39 +1,58 @@
 package gltf
 
+import "base:runtime"
 import "core:encoding/json"
+import vmem "core:mem/virtual"
 import "core:math"
 import "src:asset"
 import "src:logs"
 import "src:mesh"
 import "src:vmath"
 
+// glTF primitive "mode" values 0 to 6.
+@(private)
+Primitive_Mode :: enum u8 {
+	Points,
+	Lines,
+	Line_Loop,
+	Line_Strip,
+	Triangles,
+	Triangle_Strip,
+	Triangle_Fan,
+}
+
+@(private)
+Skin_Data :: struct {
+	matrices: []vmath.Mat4,
+	joints:   []u32,
+	weights:  []f32,
+}
+
+// Static skinning: per-joint skin matrices (joint world x IBM) come from
+// the built rigs; the mesh-node world transform does not apply.
 @(private)
 build_skin_data :: proc(
 	state: ^Build_State,
 	attributes: json.Object,
 	skin_index: int,
 	vertex_count: int,
+	allocator: runtime.Allocator,
 ) -> (
-	skin_mats: []vmath.Mat4,
-	ibms: []vmath.Mat4,
-	joint_values: []u32,
-	weight_values: []f32,
+	skin: Skin_Data,
 	err: asset.Error,
 ) {
 	doc := state.doc
-	// Static skinning: per-joint skin matrices (joint world x IBM), blended
-	// per vertex below. The mesh-node world transform does not apply.
 	joints_index, joints_err := int_field(attributes, "JOINTS_0", -1)
 	if joints_err != .None {
-		return nil, nil, nil, nil, joints_err
+		return {}, joints_err
 	}
 
 	weights_index, weights_err := int_field(attributes, "WEIGHTS_0", -1)
 	if weights_err != .None {
-		return nil, nil, nil, nil, weights_err
+		return {}, weights_err
 	}
 	if (joints_index >= 0) != (weights_index >= 0) {
-		return nil, nil, nil, nil, asset.fail(
+		return {}, asset.fail(
 			.Gltf,
 			.MalformedGltf,
 			"JOINTS_0 is accessor %d and WEIGHTS_0 is accessor %d (-1 is missing), a primitive needs both or neither",
@@ -49,7 +68,7 @@ build_skin_data :: proc(
 	}
 	if joints_index >= 0 {
 		if skin_index < 0 {
-			return nil, nil, nil, nil, asset.fail(
+			return {}, asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"primitive has JOINTS_0 (accessor %d) but the skin of its node is %d, must be 0 or more (-1 is missing)",
@@ -57,106 +76,32 @@ build_skin_data :: proc(
 				skin_index,
 			)
 		}
-
-		skins, skins_err := array_field(doc.root, "skins")
-		if skins_err != .None {
-			return nil, nil, nil, nil, skins_err
-		}
-
-		skin, skin_obj_err := object_at(skins, skin_index)
-		if skin_obj_err != .None {
-			return nil, nil, nil, nil, skin_obj_err
-		}
-
-		joints_field, has_joints_field := field(skin, "joints")
-		if !has_joints_field {
-			return nil, nil, nil, nil, asset.fail(
-				.Gltf,
-				.MalformedGltf,
-				"skin %d: \"joints\" is missing, must be an array of node indices",
-				skin_index,
-			)
-		}
-
-		joint_nodes, joints_ok := as_array(joints_field)
-		if !joints_ok || len(joint_nodes) == 0 {
-			return nil, nil, nil, nil, asset.fail(
-				.Gltf,
-				.MalformedGltf,
-				"skin %d: \"joints\" must be an array of at least 1 node (is an array: %v, entries: %d)",
-				skin_index,
-				joints_ok,
-				len(joint_nodes),
-			)
-		}
-
-		joint_node_indices := make([dynamic]int, 0, len(joint_nodes), context.temp_allocator)
-		for entry in joint_nodes {
-			jn, jn_ok := gltf_int(entry)
-			if !jn_ok || jn < 0 || jn >= len(state.node_worlds) {
-				return nil, nil, nil, nil, asset.fail(
-					.Gltf,
-					.MalformedGltf,
-					"skin %d: joint %d is node %v, must be a whole number of 0 or more and below %d",
-					skin_index,
-					len(joint_node_indices),
-					entry,
-					len(state.node_worlds),
-				)
+		if skin_index >= state.skin_count {
+			skins, skins_err := array_field(doc.root, "skins")
+			if skins_err != .None {
+				return {}, skins_err
 			}
-			append(&joint_node_indices, jn)
+			_, obj_err := object_at(skins, skin_index)
+			return {}, obj_err
 		}
 
-		ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)
-		if ibm_err != .None {
-			return nil, nil, nil, nil, ibm_err
-		}
-		if ibm_index >= 0 {
-			ibm_values, ibm_count, ibm_read_err := accessor_mat4s(doc, ibm_index)
-			if ibm_read_err != .None {
-				logs.debug(
-					.Gltf,
-					"in the inverseBindMatrices of skin %d, accessor %d",
-					skin_index,
-					ibm_index,
-				)
-				return nil, nil, nil, nil, ibm_read_err
-			}
-			if ibm_count != len(joint_node_indices) {
-				delete(ibm_values, doc.allocator)
-				return nil, nil, nil, nil, asset.fail(
-					.Gltf,
-					.MalformedGltf,
-					"skin %d: inverseBindMatrices (accessor %d) has %d matrices, must have one for each of the %d joints",
-					skin_index,
-					ibm_index,
-					ibm_count,
-					len(joint_node_indices),
-				)
-			}
-			ibms = ibm_values
+		rig := state.rigs[skin_index]
+		skin.matrices = make([]vmath.Mat4, len(rig.joint_nodes), allocator)
+		for j in 0 ..< len(rig.joint_nodes) {
+			skin.matrices[j] = vmath.mul_mat_mat(state.node_worlds[rig.joint_nodes[j]], rig.ibms[j])
 		}
 
-		skin_mats = make([]vmath.Mat4, len(joint_node_indices), doc.allocator)
-		for j in 0 ..< len(joint_node_indices) {
-			ibm := ibms[j] if ibms != nil else vmath.IDENTITY
-			skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
-		}
-
-		jv, jc, j_read_err := accessor_joints(doc, joints_index)
+		jv, jc, j_read_err := accessor_joints(doc, joints_index, allocator)
 		if j_read_err != .None || jc != vertex_count {
-			delete(skin_mats, doc.allocator)
-			if ibms != nil {
-				delete(ibms, doc.allocator)
-			}
+			delete(skin.matrices, allocator)
 			if jv != nil {
-				delete(jv, doc.allocator)
+				delete(jv, allocator)
 			}
 			if j_read_err != .None {
 				logs.debug(.Gltf, "in attribute JOINTS_0, accessor %d", joints_index)
-				return nil, nil, nil, nil, j_read_err
+				return {}, j_read_err
 			}
-			return nil, nil, nil, nil, asset.fail(
+			return {}, asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"attribute JOINTS_0: accessor %d has %d elements, must match the %d of POSITION",
@@ -165,24 +110,20 @@ build_skin_data :: proc(
 				vertex_count,
 			)
 		}
+		skin.joints = jv
 
-		joint_values = jv
-		wv, wc, w_comps, w_read_err := accessor_f32(doc, weights_index)
+		wv, wc, w_comps, w_read_err := accessor_f32(doc, weights_index, false, allocator)
 		if w_read_err != .None || w_comps != 4 || wc != vertex_count {
-			delete(skin_mats, doc.allocator)
-			if ibms != nil {
-				delete(ibms, doc.allocator)
-			}
-
-			delete(joint_values, doc.allocator)
+			delete(skin.matrices, allocator)
+			delete(skin.joints, allocator)
 			if wv != nil {
-				delete(wv, doc.allocator)
+				delete(wv, allocator)
 			}
 			if w_read_err != .None {
 				logs.debug(.Gltf, "in attribute WEIGHTS_0, accessor %d", weights_index)
-				return nil, nil, nil, nil, w_read_err
+				return {}, w_read_err
 			}
-			return nil, nil, nil, nil, asset.fail(
+			return {}, asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"attribute WEIGHTS_0: accessor %d has %d elements of %d components, must be %d elements of 4",
@@ -192,7 +133,7 @@ build_skin_data :: proc(
 				vertex_count,
 			)
 		}
-		weight_values = wv
+		skin.weights = wv
 	} else if skin_index >= 0 {
 		logs.info(
 			.Gltf,
@@ -200,7 +141,7 @@ build_skin_data :: proc(
 			skin_index,
 		)
 	}
-	return skin_mats, ibms, joint_values, weight_values, .None
+	return skin, .None
 }
 
 @(private)
@@ -215,10 +156,7 @@ Prim_Vertex_Ctx :: struct {
 	uv1s:             []f32,
 	colors:           []f32,
 	color_components: int,
-	has_normals:      bool,
-	has_uvs:          bool,
-	has_uv1s:         bool,
-	has_tangents:     bool,
+	authored:         Vertex_Attributes,
 	skin_mats:        []vmath.Mat4,
 	joint_values:     []u32,
 	weight_values:    []f32,
@@ -294,7 +232,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 			{ctx.positions[src], ctx.positions[src + 1], ctx.positions[src + 2], 1},
 		)
 		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
-		if ctx.has_uvs {
+		if .Uv0 in ctx.authored {
 			append(&state.mesh.uvs, vmath.Vec2{ctx.uvs[vertex * 2], ctx.uvs[vertex * 2 + 1]})
 			append(
 				&state.bind_uvs,
@@ -304,7 +242,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 			append(&state.mesh.uvs, vmath.Vec2{0, 0})
 			append(&state.bind_uvs, vmath.Vec2{0, 0})
 		}
-		if ctx.has_uv1s {
+		if .Uv1 in ctx.authored {
 			append(&state.mesh.uv1s, vmath.Vec2{ctx.uv1s[vertex * 2], ctx.uv1s[vertex * 2 + 1]})
 			append(
 				&state.bind_uv1s,
@@ -314,7 +252,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 			append(&state.mesh.uv1s, vmath.Vec2{0, 0})
 			append(&state.bind_uv1s, vmath.Vec2{0, 0})
 		}
-		if ctx.has_normals {
+		if .Normal in ctx.authored {
 			n := vmath.Vec3{ctx.normals[src], ctx.normals[src + 1], ctx.normals[src + 2]}
 			transformed: vmath.Vec3
 			if ctx.skin_mats != nil {
@@ -331,7 +269,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 		} else {
 			append(&state.mesh.normals, vmath.Vec3{0, 0, 1})
 		}
-		if ctx.has_tangents {
+		if .Tangent in ctx.authored {
 			t_src := vertex * 4
 			tangent := vmath.Vec3 {
 				ctx.tangents[t_src],
@@ -379,7 +317,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 				ctx.bind_pos_src[src + 2],
 			},
 		)
-		if ctx.has_normals {
+		if .Normal in ctx.authored {
 			append(
 				&state.bind_normals,
 				vmath.Vec3 {
@@ -391,7 +329,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 		} else {
 			append(&state.bind_normals, vmath.Vec3{0, 0, 1})
 		}
-		if ctx.has_tangents {
+		if .Tangent in ctx.authored {
 			bt_src := vertex * 4
 			append(
 				&state.bind_tangents,
@@ -527,15 +465,12 @@ primitive_variant_materials :: proc(
 @(private)
 Prim_Attributes :: struct {
 	normals:          []f32,
-	has_normals:      bool,
 	uvs:              []f32,
-	has_uvs:          bool,
 	uv1s:             []f32,
-	has_uv1s:         bool,
 	tangents:         []f32,
-	has_tangents:     bool,
 	colors:           []f32,
 	color_components: int,
+	authored:         Vertex_Attributes,
 }
 
 @(private)
@@ -543,38 +478,39 @@ fetch_optional_attributes :: proc(
 	state: ^Build_State,
 	attributes: json.Object,
 	vertex_count: int,
+	allocator: runtime.Allocator,
 ) -> (
 	attrs: Prim_Attributes,
 	err: asset.Error,
 ) {
 	doc := state.doc
-	normals, has_normals, normals_err := accessor_optional(state, attributes, "NORMAL", 3)
+	normals, has_normals, normals_err := accessor_optional(state, attributes, "NORMAL", 3, false, allocator)
 	if normals_err != .None {
-		if has_normals { delete(normals, doc.allocator) }
+		if has_normals { delete(normals, allocator) }
 		return {}, normals_err
 	}
 
-	uvs, has_uvs, uvs_err := accessor_optional(state, attributes, "TEXCOORD_0", 2, true)
+	uvs, has_uvs, uvs_err := accessor_optional(state, attributes, "TEXCOORD_0", 2, true, allocator)
 	if uvs_err != .None {
-		if has_normals { delete(normals, doc.allocator) }
-		if has_uvs { delete(uvs, doc.allocator) }
+		if has_normals { delete(normals, allocator) }
+		if has_uvs { delete(uvs, allocator) }
 		return {}, uvs_err
 	}
 
-	uv1s, has_uv1s, uv1s_err := accessor_optional(state, attributes, "TEXCOORD_1", 2, true)
+	uv1s, has_uv1s, uv1s_err := accessor_optional(state, attributes, "TEXCOORD_1", 2, true, allocator)
 	if uv1s_err != .None {
-		if has_normals { delete(normals, doc.allocator) }
-		if has_uvs { delete(uvs, doc.allocator) }
+		if has_normals { delete(normals, allocator) }
+		if has_uvs { delete(uvs, allocator) }
 		if has_uv1s { delete(uv1s, doc.allocator) }
 		return {}, uv1s_err
 	}
 
-	tangents, has_tangents, tangents_err := accessor_optional(state, attributes, "TANGENT", 4)
+	tangents, has_tangents, tangents_err := accessor_optional(state, attributes, "TANGENT", 4, false, allocator)
 	if tangents_err != .None {
-		if has_normals { delete(normals, doc.allocator) }
-		if has_uvs { delete(uvs, doc.allocator) }
+		if has_normals { delete(normals, allocator) }
+		if has_uvs { delete(uvs, allocator) }
 		if has_uv1s { delete(uv1s, doc.allocator) }
-		if has_tangents { delete(tangents, doc.allocator) }
+		if has_tangents { delete(tangents, allocator) }
 		return {}, tangents_err
 	}
 	if _, has_uv2s := field(attributes, "TEXCOORD_2"); has_uv2s {
@@ -586,28 +522,28 @@ fetch_optional_attributes :: proc(
 	{
 		color_index, color_index_err := int_field(attributes, "COLOR_0", -1)
 		if color_index_err != .None {
-			if has_normals { delete(normals, doc.allocator) }
-			if has_uvs { delete(uvs, doc.allocator) }
+			if has_normals { delete(normals, allocator) }
+			if has_uvs { delete(uvs, allocator) }
 			if has_uv1s { delete(uv1s, doc.allocator) }
-			if has_tangents { delete(tangents, doc.allocator) }
+			if has_tangents { delete(tangents, allocator) }
 			return {}, color_index_err
 		}
 		if color_index >= 0 {
-			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index)
+			color_vals, color_count, comps, acc_err := accessor_f32(doc, color_index, false, allocator)
 			if acc_err != .None {
 				logs.debug(.Gltf, "in attribute COLOR_0, accessor %d", color_index)
-				if has_normals { delete(normals, doc.allocator) }
-				if has_uvs { delete(uvs, doc.allocator) }
+				if has_normals { delete(normals, allocator) }
+				if has_uvs { delete(uvs, allocator) }
 				if has_uv1s { delete(uv1s, doc.allocator) }
-				if has_tangents { delete(tangents, doc.allocator) }
+				if has_tangents { delete(tangents, allocator) }
 				return {}, acc_err
 			}
 			if (comps != 3 && comps != 4) || color_count != vertex_count {
-				delete(color_vals, doc.allocator)
-				if has_normals { delete(normals, doc.allocator) }
-				if has_uvs { delete(uvs, doc.allocator) }
+				delete(color_vals, allocator)
+				if has_normals { delete(normals, allocator) }
+				if has_uvs { delete(uvs, allocator) }
 				if has_uv1s { delete(uv1s, doc.allocator) }
-				if has_tangents { delete(tangents, doc.allocator) }
+				if has_tangents { delete(tangents, allocator) }
 				return {}, asset.fail(.Gltf, .MalformedGltf, "attribute COLOR_0: accessor %d has %d elements of %d components, must be %d elements of 3 or 4", color_index, color_count, comps, vertex_count)
 			}
 
@@ -617,15 +553,26 @@ fetch_optional_attributes :: proc(
 	}
 	attrs = Prim_Attributes {
 		normals          = normals,
-		has_normals      = has_normals,
 		uvs              = uvs,
-		has_uvs          = has_uvs,
 		uv1s             = uv1s,
-		has_uv1s         = has_uv1s,
 		tangents         = tangents,
-		has_tangents     = has_tangents,
 		colors           = colors,
 		color_components = color_components,
+	}
+	if has_normals {
+		attrs.authored += {.Normal}
+	}
+	if has_uvs {
+		attrs.authored += {.Uv0}
+	}
+	if has_uv1s {
+		attrs.authored += {.Uv1}
+	}
+	if has_tangents {
+		attrs.authored += {.Tangent}
+	}
+	if colors != nil {
+		attrs.authored += {.Color}
 	}
 	return attrs, .None
 }
@@ -662,7 +609,10 @@ append_primitive :: proc(
 	morph_weights: []f32,
 ) -> asset.Error {
 	doc := state.doc
-	prim_mode := 4
+	temp := vmem.arena_temp_begin(&doc.arena)
+	defer vmem.arena_temp_end(temp)
+	scratch := vmem.arena_allocator(&doc.arena)
+	prim_mode := Primitive_Mode.Triangles
 	if mode_value, present := field(primitive, "mode"); present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
@@ -683,7 +633,7 @@ append_primitive :: proc(
 				mode,
 			)
 		}
-		prim_mode = mode
+		prim_mode = Primitive_Mode(mode)
 	}
 
 	attributes_value, has_attributes := field(primitive, "attributes")
@@ -718,13 +668,12 @@ append_primitive :: proc(
 		)
 	}
 
-	positions, vertex_count, pos_components, pos_err := accessor_f32(doc, pos_index, true)
+	positions, vertex_count, pos_components, pos_err := accessor_f32(doc, pos_index, true, scratch)
 	if pos_err != .None {
 		logs.debug(.Gltf, "in attribute POSITION, accessor %d", pos_index)
 		return pos_err
 	}
 
-	defer delete(positions, doc.allocator)
 	if pos_components != 3 {
 		return asset.fail(
 			.Gltf,
@@ -735,30 +684,16 @@ append_primitive :: proc(
 		)
 	}
 
-	attrs, attrs_err := fetch_optional_attributes(state, attributes, vertex_count)
+	attrs, attrs_err := fetch_optional_attributes(state, attributes, vertex_count, scratch)
 	if attrs_err != .None {
 		return attrs_err
 	}
-	defer if attrs.has_normals { delete(attrs.normals, doc.allocator) }
-	defer if attrs.has_uvs { delete(attrs.uvs, doc.allocator) }
-	defer if attrs.has_uv1s { delete(attrs.uv1s, doc.allocator) }
-	defer if attrs.has_tangents { delete(attrs.tangents, doc.allocator) }
-	defer if attrs.colors != nil { delete(attrs.colors, doc.allocator) }
-
-	skin_mats, ibms, joint_values, weight_values, skin_err := build_skin_data(
-		state,
-		attributes,
-		skin_index,
-		vertex_count,
-	)
+	skin_data, skin_err := build_skin_data(state, attributes, skin_index, vertex_count, scratch)
 	if skin_err != .None {
 		return skin_err
 	}
-	defer if skin_mats != nil { delete(skin_mats, doc.allocator) }
-	defer if ibms != nil { delete(ibms, doc.allocator) }
-	defer if joint_values != nil { delete(joint_values, doc.allocator) }
-	defer if weight_values != nil { delete(weight_values, doc.allocator) }
-	if attrs.has_normals && len(attrs.normals) != vertex_count * 3 {
+	skin_mats, joint_values, weight_values := skin_data.matrices, skin_data.joints, skin_data.weights
+	if .Normal in attrs.authored && len(attrs.normals) != vertex_count * 3 {
 		return asset.fail(
 			.Gltf,
 			.MalformedGltf,
@@ -768,7 +703,7 @@ append_primitive :: proc(
 			pos_index,
 		)
 	}
-	if attrs.has_uvs && len(attrs.uvs) != vertex_count * 2 {
+	if .Uv0 in attrs.authored && len(attrs.uvs) != vertex_count * 2 {
 		return asset.fail(
 			.Gltf,
 			.MalformedGltf,
@@ -778,7 +713,7 @@ append_primitive :: proc(
 			pos_index,
 		)
 	}
-	if attrs.has_uv1s && len(attrs.uv1s) != vertex_count * 2 {
+	if .Uv1 in attrs.authored && len(attrs.uv1s) != vertex_count * 2 {
 		return asset.fail(
 			.Gltf,
 			.MalformedGltf,
@@ -788,7 +723,7 @@ append_primitive :: proc(
 			pos_index,
 		)
 	}
-	if attrs.has_tangents && len(attrs.tangents) != vertex_count * 4 {
+	if .Tangent in attrs.authored && len(attrs.tangents) != vertex_count * 4 {
 		return asset.fail(
 			.Gltf,
 			.MalformedGltf,
@@ -803,14 +738,7 @@ append_primitive :: proc(
 	// unmorphed base snapshots (bind appends read these) and per-target
 	// delta storage for weight animation. Deltas are applied before
 	// skinning/world transforms in the loop below.
-	morph_result, morph_err := apply_morph_targets(
-		state,
-		primitive,
-		morph_weights,
-		vertex_count,
-		positions,
-		&attrs,
-	)
+	morph_result, morph_err := apply_morph_targets(state, primitive, morph_weights, vertex_count, positions, &attrs, scratch)
 	if morph_err != .None {
 		return morph_err
 	}
@@ -818,11 +746,7 @@ append_primitive :: proc(
 	warn_unusable_weights(state, node_index, morph_result.count)
 	prim_morph_count := morph_result.count
 	prim_morph_start := morph_result.start
-	prim_morph_normals_complete := morph_result.normals_complete
-	prim_morph_tangents_complete := morph_result.tangents_complete
-	prim_morph_uvs_complete := morph_result.uvs_complete
-	prim_morph_uv1s_complete := morph_result.uv1s_complete
-	prim_morph_colors_complete := morph_result.colors_complete
+	prim_morphed := morph_result.morphed
 	bind_pos_src := morph_result.bind_pos
 	bind_norm_src := morph_result.bind_norm
 	bind_tan_src := morph_result.bind_tan
@@ -854,10 +778,7 @@ append_primitive :: proc(
 		uv1s             = attrs.uv1s,
 		colors           = attrs.colors,
 		color_components = attrs.color_components,
-		has_normals      = attrs.has_normals,
-		has_uvs          = attrs.has_uvs,
-		has_uv1s         = attrs.has_uv1s,
-		has_tangents     = attrs.has_tangents,
+		authored         = attrs.authored,
 		skin_mats        = skin_mats,
 		joint_values     = joint_values,
 		weight_values    = weight_values,
@@ -876,13 +797,15 @@ append_primitive :: proc(
 	}
 
 	topology: mesh.Topology = .Triangles
-	if prim_mode == 0 {
+	switch prim_mode {
+	case .Points:
 		topology = .Points
-	} else if prim_mode < 4 {
+	case .Lines, .Line_Loop, .Line_Strip:
 		topology = .Lines
+	case .Triangles, .Triangle_Strip, .Triangle_Fan:
 	}
 	// Lines and points without normals are drawn unlit and keep the default.
-	if !attrs.has_normals && topology == .Triangles {
+	if .Normal not_in attrs.authored && topology == .Triangles {
 		logs.debug(
 			.Gltf,
 			"node %d: primitive has no normals, computing them from its triangles",
@@ -890,7 +813,7 @@ append_primitive :: proc(
 		)
 		append(&state.needs_normals, [2]int{base, base + vertex_count})
 	}
-	if !attrs.has_tangents {
+	if .Tangent not_in attrs.authored {
 		logs.debug(
 			.Gltf,
 			"node %d: primitive has no tangents, so the tangents of the whole file are computed",
@@ -906,6 +829,7 @@ append_primitive :: proc(
 		prim_mode,
 		vertex_count,
 		base,
+		scratch,
 	)
 	if emit_err != .None {
 		return emit_err
@@ -937,18 +861,13 @@ append_primitive :: proc(
 			skin_index = skin_index,
 			skinned = skin_mats != nil,
 			node_scale = 1 if skin_mats != nil else math.pow(abs(determinant), 1.0 / 3),
-			has_normals = attrs.has_normals,
-			has_tangents = attrs.has_tangents,
+			authored = attrs.authored,
 			node_index = node_index,
 			mirrored = mirrored,
 			morph_count = prim_morph_count,
 			morph_start = prim_morph_start,
 			morph_weights = morph_weights,
-			morph_normals_complete = prim_morph_normals_complete,
-			morph_tangents_complete = prim_morph_tangents_complete,
-			morph_uvs_complete = prim_morph_uvs_complete,
-			morph_uv1s_complete = prim_morph_uv1s_complete,
-			morph_colors_complete = prim_morph_colors_complete,
+			morphed = prim_morphed,
 			variant_materials = variant_materials,
 		},
 	)
@@ -956,7 +875,7 @@ append_primitive :: proc(
 		.Gltf,
 		"node %d: primitive mode %d, %d vertices, %d indices, material %d, skin %d, %d morph targets",
 		node_index,
-		prim_mode,
+		int(prim_mode),
 		vertex_count,
 		len(state.mesh.indices) - index_start,
 		material_index,

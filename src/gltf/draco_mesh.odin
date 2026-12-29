@@ -308,18 +308,11 @@ declared_accessor :: proc(doc: ^Doc, index: int) -> (declared: Declared, err: as
 	if !has_type || !is_string {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: \"type\" must be a string (present: %v)", index, has_type)
 	}
-	switch type_name {
-	case "SCALAR":
-		declared.components = 1
-	case "VEC2":
-		declared.components = 2
-	case "VEC3":
-		declared.components = 3
-	case "VEC4":
-		declared.components = 4
-	case:
+	type_index, type_found := name_value(ACCESSOR_TYPE_NAMES[:], string(type_name))
+	if !type_found {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: type %q is not one of SCALAR, VEC2, VEC3, VEC4", index, type_name)
 	}
+	declared.components = type_index + 1
 
 	declared.count = int_field(accessor, "count", -1) or_return
 	return declared, .None

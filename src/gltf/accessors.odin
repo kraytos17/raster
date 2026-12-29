@@ -27,17 +27,13 @@ component_size :: proc(component_type: int) -> (int, bool) {
 @(private = "file")
 MAX_UNBACKED_COUNT :: 1 << 24
 
+@(private, rodata)
+ACCESSOR_TYPE_NAMES := [4]string{"SCALAR", "VEC2", "VEC3", "VEC4"}
+
 @(private = "file")
 component_count :: proc(type_name: string) -> (int, asset.Error) {
-	switch type_name {
-	case "SCALAR":
-		return 1, .None
-	case "VEC2":
-		return 2, .None
-	case "VEC3":
-		return 3, .None
-	case "VEC4":
-		return 4, .None
+	if index, found := name_value(ACCESSOR_TYPE_NAMES[:], type_name); found {
+		return index + 1, .None
 	}
 	if strings.has_prefix(type_name, "MAT") {
 		return 0, asset.fail(
@@ -207,6 +203,7 @@ accessor_f32 :: proc(
 	doc: ^Doc,
 	index: int,
 	raw_integers := false,
+	allocator := context.allocator,
 ) -> (
 	values: []f32,
 	count: int,
@@ -249,13 +246,13 @@ accessor_f32 :: proc(
 		)
 	}
 
-	values = make([]f32, info.count * info.components, doc.allocator)
+	values = make([]f32, info.count * info.components, allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, 0, 0, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -279,14 +276,14 @@ accessor_f32 :: proc(
 
 	sidx, svals, serr := sparse_override_data(doc, index, packed)
 	if serr != .None {
-		delete(values, doc.allocator)
+		delete(values, allocator)
 		return nil, 0, 0, serr
 	}
 	if sidx != nil {
 		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, 0, 0, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -312,7 +309,7 @@ accessor_f32 :: proc(
 }
 
 @(private)
-accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Error) {
+accessor_indices :: proc(doc: ^Doc, index: int, allocator := context.allocator) -> (values: []u32, err: asset.Error) {
 	info := accessor_info(doc, index) or_return
 	if info.components != 1 {
 		return nil, asset.fail(
@@ -364,13 +361,13 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 		)
 	}
 
-	values = make([]u32, info.count, doc.allocator)
+	values = make([]u32, info.count, allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + info.component_size > len(buffer) {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -395,14 +392,14 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 
 	sidx, svals, serr := sparse_override_data(doc, index, info.component_size)
 	if serr != .None {
-		delete(values, doc.allocator)
+		delete(values, allocator)
 		return nil, serr
 	}
 	if sidx != nil {
 		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -430,7 +427,7 @@ accessor_indices :: proc(doc: ^Doc, index: int) -> (values: []u32, err: asset.Er
 
 // Raw JOINTS_0 components (u8/u16 VEC4) as a flat count*4 slice.
 @(private)
-accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, err: asset.Error) {
+accessor_joints :: proc(doc: ^Doc, index: int, allocator := context.allocator) -> (values: []u32, count: int, err: asset.Error) {
 	info := accessor_info(doc, index) or_return
 	if info.components != 4 {
 		return nil, 0, asset.fail(
@@ -484,13 +481,13 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 		)
 	}
 
-	values = make([]u32, info.count * info.components, doc.allocator)
+	values = make([]u32, info.count * info.components, allocator)
 	if info.buffer_index >= 0 {
 		buffer := doc.buffers[info.buffer_index].data
 		for element in 0 ..< info.count {
 			base := info.offset + element * info.stride
 			if base < 0 || base + packed > len(buffer) {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, 0, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -515,14 +512,14 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 
 	sidx, svals, serr := sparse_override_data(doc, index, packed)
 	if serr != .None {
-		delete(values, doc.allocator)
+		delete(values, allocator)
 		return nil, 0, serr
 	}
 	if sidx != nil {
 		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= info.count {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, 0, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -554,6 +551,7 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 accessor_mat4s :: proc(
 	doc: ^Doc,
 	index: int,
+	allocator := context.allocator,
 ) -> (
 	values: []vmath.Mat4,
 	count: int,
@@ -608,21 +606,21 @@ accessor_mat4s :: proc(
 			)
 		}
 
-		values = make([]vmath.Mat4, count_value, doc.allocator)
+		values = make([]vmath.Mat4, count_value, allocator)
 		for i in 0 ..< count_value {
 			values[i] = vmath.IDENTITY
 		}
 
 		sidx, svals, serr := sparse_override_data(doc, index, 64)
 		if serr != .None {
-			delete(values, doc.allocator)
+			delete(values, allocator)
 			return nil, 0, serr
 		}
 		if sidx != nil {
 			defer delete(sidx, doc_scratch_allocator(doc))
 			for i in 0 ..< len(sidx) {
 				if int(sidx[i]) >= count_value {
-					delete(values, doc.allocator)
+					delete(values, allocator)
 					return nil, 0, asset.fail(
 						.Gltf,
 						.MalformedGltf,
@@ -695,11 +693,11 @@ accessor_mat4s :: proc(
 		)
 	}
 
-	values = make([]vmath.Mat4, count_value, doc.allocator)
+	values = make([]vmath.Mat4, count_value, allocator)
 	for element in 0 ..< count_value {
 		base := offset + element * stride
 		if base < 0 || base + 64 > len(buffer) {
-			delete(values, doc.allocator)
+			delete(values, allocator)
 			return nil, 0, asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -722,14 +720,14 @@ accessor_mat4s :: proc(
 
 	sidx, svals, serr := sparse_override_data(doc, index, 64)
 	if serr != .None {
-		delete(values, doc.allocator)
+		delete(values, allocator)
 		return nil, 0, serr
 	}
 	if sidx != nil {
 		defer delete(sidx, doc_scratch_allocator(doc))
 		for i in 0 ..< len(sidx) {
 			if int(sidx[i]) >= count_value {
-				delete(values, doc.allocator)
+				delete(values, allocator)
 				return nil, 0, asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -753,6 +751,7 @@ accessor_optional :: proc(
 	name: string,
 	components: int,
 	raw_integers := false,
+	allocator := context.allocator,
 ) -> (
 	values: []f32,
 	present: bool,
@@ -766,13 +765,13 @@ accessor_optional :: proc(
 		return nil, false, .None
 	}
 
-	vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers)
+	vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers, allocator)
 	if acc_err != .None {
 		logs.debug(.Gltf, "in attribute %s, accessor %d", name, index)
 		return nil, false, acc_err
 	}
 	if comps != components {
-		delete(vals, state.doc.allocator)
+		delete(vals, allocator)
 		return nil, false, asset.fail(
 			.Gltf,
 			.MalformedGltf,
