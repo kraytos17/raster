@@ -1,4 +1,4 @@
-package gltf
+package document
 
 import "base:runtime"
 import "core:encoding/json"
@@ -26,7 +26,7 @@ component_size :: proc(component_type: int) -> (int, bool) {
 @(private = "file")
 MAX_UNBACKED_COUNT :: 1 << 24
 
-@(private, rodata)
+@(rodata)
 ACCESSOR_TYPE_NAMES := [4]string{"SCALAR", "VEC2", "VEC3", "VEC4"}
 
 @(private = "file")
@@ -163,10 +163,10 @@ Component_Type :: enum u16 {
 @(private = "file")
 Accessor_Type :: enum u8 {
 	Scalar = 1,
-	Vec2 = 2,
-	Vec3 = 3,
-	Vec4 = 4,
-	Mat4 = 16,
+	Vec2   = 2,
+	Vec3   = 3,
+	Vec4   = 4,
+	Mat4   = 16,
 }
 
 // A resolved accessor. Nil data means unbacked: every element is zero
@@ -269,7 +269,11 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 		buffer_index, view_offset := view_source(doc, view_index, view) or_return
 		accessor_offset, offset_err := int_field(accessor, "byteOffset", 0)
 		if offset_err != .None {
-			logs.warn(.Gltf, "matrix accessor %d: byteOffset is not a whole number, reading from 0 instead", index)
+			logs.warn(
+				.Gltf,
+				"matrix accessor %d: byteOffset is not a whole number, reading from 0 instead",
+				index,
+			)
 		}
 		a.data = doc.buffers[buffer_index].data
 		a.offset = view_offset + accessor_offset
@@ -456,15 +460,32 @@ accessor_f32 :: proc(
 
 	comps := accessor_components(a)
 	packed := component_type_size(a.component) * comps
-	values, err = decode_accessor(f32, doc, index, a, a.count * comps, packed, "accessor", "elements", allocator, convert_f32_values)
+	values, err = decode_accessor(
+		f32,
+		doc,
+		index,
+		a,
+		a.count * comps,
+		packed,
+		"accessor",
+		"elements",
+		allocator,
+		convert_f32_values,
+	)
 	if err != .None {
 		return nil, 0, 0, err
 	}
 	return values, a.count, comps, .None
 }
 
-@(private)
-accessor_indices :: proc(doc: ^Doc, index: int, allocator := context.allocator) -> (values: []u32, err: asset.Error) {
+accessor_indices :: proc(
+	doc: ^Doc,
+	index: int,
+	allocator := context.allocator,
+) -> (
+	values: []u32,
+	err: asset.Error,
+) {
 	a := accessor_open(doc, index) or_return
 	if a.type == .Mat4 {
 		return nil, matrix_accessor_error()
@@ -498,12 +519,30 @@ accessor_indices :: proc(doc: ^Doc, index: int, allocator := context.allocator) 
 			a.normalized,
 		)
 	}
-	return decode_accessor(u32, doc, index, a, a.count, component_type_size(a.component), "index accessor", "indices", allocator, convert_index_values)
+	return decode_accessor(
+		u32,
+		doc,
+		index,
+		a,
+		a.count,
+		component_type_size(a.component),
+		"index accessor",
+		"indices",
+		allocator,
+		convert_index_values,
+	)
 }
 
 // Raw JOINTS_0 components (u8/u16 VEC4) as a flat count*4 slice.
-@(private)
-accessor_joints :: proc(doc: ^Doc, index: int, allocator := context.allocator) -> (values: []u32, count: int, err: asset.Error) {
+accessor_joints :: proc(
+	doc: ^Doc,
+	index: int,
+	allocator := context.allocator,
+) -> (
+	values: []u32,
+	count: int,
+	err: asset.Error,
+) {
 	a := accessor_open(doc, index) or_return
 	if a.type == .Mat4 {
 		return nil, 0, matrix_accessor_error()
@@ -539,7 +578,18 @@ accessor_joints :: proc(doc: ^Doc, index: int, allocator := context.allocator) -
 	}
 	comps := accessor_components(a)
 	packed := component_type_size(a.component) * comps
-	values, err = decode_accessor(u32, doc, index, a, a.count * comps, packed, "joint accessor", "elements", allocator, convert_joint_values)
+	values, err = decode_accessor(
+		u32,
+		doc,
+		index,
+		a,
+		a.count * comps,
+		packed,
+		"joint accessor",
+		"elements",
+		allocator,
+		convert_joint_values,
+	)
 	if err != .None {
 		return nil, 0, err
 	}
@@ -547,7 +597,6 @@ accessor_joints :: proc(doc: ^Doc, index: int, allocator := context.allocator) -
 }
 
 // MAT4 instance matrices (inverseBindMatrices).
-@(private)
 accessor_mat4s :: proc(
 	doc: ^Doc,
 	index: int,
@@ -660,7 +709,10 @@ accessor_mat4s :: proc(
 		}
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
-				values[element][column][row] = read_f32(buffer, base + (column * 4 + row) * size_of(f32))
+				values[element][column][row] = read_f32(
+					buffer,
+					base + (column * 4 + row) * size_of(f32),
+				)
 			}
 		}
 	}
@@ -705,7 +757,7 @@ accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -
 	return end <= u64(len(buffer))
 }
 accessor_optional :: proc(
-	state: ^Build_State,
+	doc: ^Doc,
 	attributes: json.Object,
 	name: string,
 	components: int,
@@ -721,7 +773,7 @@ accessor_optional :: proc(
 		return nil, false, .None
 	}
 
-	vals, _, comps, acc_err := accessor_f32(state.doc, index, raw_integers, allocator)
+	vals, _, comps, acc_err := accessor_f32(doc, index, raw_integers, allocator)
 	if acc_err != .None {
 		logs.debug(.Gltf, "in attribute %s, accessor %d", name, index)
 		return nil, false, acc_err

@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strings"
-import environments "src:environment"
+import equirect "src:environment/panorama"
 import "src:tools/output"
 import "src:vmath"
 
@@ -69,9 +69,9 @@ write_env_level :: proc(path: string, size: int, roughness: f64, diffuse := fals
 			color: Vec3d
 			switch {
 			case diffuse:
-				color = environments.diffuse_irradiance(direction, sample_source, nil)
+				color = equirect.diffuse_irradiance(direction, sample_source, nil)
 			case roughness >= 0:
-				color = environments.prefiltered_specular(direction, roughness, sample_source, nil)
+				color = equirect.prefiltered_specular(direction, roughness, sample_source, nil)
 			case:
 				color = radiance(direction)
 			}

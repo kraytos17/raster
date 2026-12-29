@@ -1,4 +1,4 @@
-package gltf
+package surface
 
 // Decoding and mip-building textures is most of a load, and each texture is
 // independent. They are built ahead on several threads; the material decoder
@@ -10,6 +10,7 @@ import "core:sync"
 import "core:time"
 import "src:asset"
 import "src:executor"
+import "src:gltf/document"
 import "src:logs"
 import mats "src:material"
 import "src:pbr"
@@ -18,7 +19,6 @@ import "src:texture"
 @(private = "file")
 MAX_BUILD_THREADS :: 8
 
-@(private)
 Texture_Job :: struct {
 	source:      int, // image index
 	color_space: texture.Color_Space,
@@ -26,26 +26,32 @@ Texture_Job :: struct {
 	err:         asset.Error,
 }
 
+// A parsed document and the textures built ahead of decoding its materials.
+Source :: struct {
+	using file: ^document.Doc,
+	prebuilt:   []Texture_Job,
+}
+
 // A material object's texture slot: the extension that holds it ("" for the
 // core material) and its key there.
-collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
-	materials, materials_err := array_field(doc.root, "materials")
+collect_jobs :: proc(doc: ^document.Doc, material_indices: []int) -> []Texture_Job {
+	materials, materials_err := document.array_field(doc.root, "materials")
 	if materials_err != .None {
 		return nil
 	}
 
-	textures, textures_err := array_field(doc.root, "textures")
+	textures, textures_err := document.array_field(doc.root, "textures")
 	if textures_err != .None {
 		return nil
 	}
 
-	jobs := make([dynamic]Texture_Job, doc_scratch_allocator(doc))
+	jobs := make([dynamic]Texture_Job, document.doc_scratch_allocator(doc))
 	for material_index in material_indices {
 		if material_index < 0 {
 			continue
 		}
 
-		material, material_err := object_at(materials, material_index)
+		material, material_err := document.object_at(materials, material_index)
 		if material_err != .None {
 			continue
 		}
@@ -53,7 +59,12 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 		_, has_ext_field := material["extensions"]
 		for slot in pbr.Texture_Slot {
 			source := SLOT_SOURCES[slot]
-			parent, has_parent, _ := resolve_slot_parent(material, ext_obj, has_ext_field && ext_ok, source.parent)
+			parent, has_parent, _ := resolve_slot_parent(
+				material,
+				ext_obj,
+				has_ext_field && ext_ok,
+				source.parent,
+			)
 			if !has_parent {
 				continue
 			}
@@ -64,12 +75,12 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 			}
 			color_space := mats.slot_space[slot]
 
-			index, index_err := int_field(info, "index", -1)
+			index, index_err := document.int_field(info, "index", -1)
 			if index_err != .None || index < 0 {
 				continue
 			}
 
-			texture_obj, texture_err := object_at(textures, index)
+			texture_obj, texture_err := document.object_at(textures, index)
 			if texture_err != .None {
 				continue
 			}
@@ -83,7 +94,6 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 	return jobs[:]
 }
 
-@(private)
 find_job :: proc(
 	jobs: []Texture_Job,
 	source: int,
@@ -104,7 +114,7 @@ PACK_ABOVE :: 256 << 20
 
 @(private = "file")
 Build_Queue :: struct {
-	doc:        ^Doc,
+	doc:        ^Source,
 	next:       int, // atomic
 	bytes:      int, // atomic, of the textures built so far
 	pack_above: int,
@@ -149,10 +159,9 @@ build_worker :: proc(queue: ^Build_Queue, worker: int) {
 
 // Builds the textures of the listed materials ahead of decoding them. The
 // threads only read `doc`; its allocator must be safe to share between them.
-@(private)
-prebuild_textures :: proc(doc: ^Doc, material_indices: []int, pack_above := PACK_ABOVE) {
+prebuild_textures :: proc(doc: ^Source, material_indices: []int, pack_above := PACK_ABOVE) {
 	start := time.tick_now()
-	doc.prebuilt = collect_jobs(doc, material_indices)
+	doc.prebuilt = collect_jobs(doc.file, material_indices)
 	queue := Build_Queue {
 		doc        = doc,
 		pack_above = pack_above,
@@ -190,8 +199,7 @@ run_queue :: proc(queue: ^Build_Queue) {
 }
 
 // Lets go of the textures; those that materials took live on in them.
-@(private)
-destroy_prebuilt :: proc(doc: ^Doc) {
+destroy_prebuilt :: proc(doc: ^Source) {
 	for &job in doc.prebuilt {
 		if job.err == .None {
 			texture.destroy(&job.tex)

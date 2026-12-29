@@ -1,18 +1,22 @@
-package tiled
+package post
 
 import "core:math"
 import "core:slice"
 import "core:testing"
 import "src:camera"
+import "src:executor"
 import "src:framebuffer"
 
 // A radius that reaches nothing, and pixels that show nothing, stay as they were,
 // including in frames of one pixel or odd size.
 @(test)
 test_occlusion_leaves_empty_pixels_and_bad_radii_alone :: proc(t: ^testing.T) {
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 2), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	for size in ([][2]int{{1, 1}, {33, 17}}) {
 		fb, err := framebuffer.init_ex(size.x, size.y, true)
 		testing.expect_value(t, err, framebuffer.Error.None)
@@ -24,10 +28,10 @@ test_occlusion_leaves_empty_pixels_and_bad_radii_alone :: proc(t: ^testing.T) {
 			depth = i % 3 == 0 ? 0 : 0.02 + f32(i % 5) * 0.001
 		}
 		for radius in ([]f32{0, -1, math.nan_f32()}) {
-			ambient_occlusion(&fb, {}, &renderer, radius)
+			ambient_occlusion(&fb, {}, &buffers, &workers, radius)
 			testing.expectf(t, slice.all_of(fb.hdr, [3]f32{2, 2, 2}), "%v radius %v", size, radius)
 		}
-		ambient_occlusion(&fb, {}, &renderer, 0.5)
+		ambient_occlusion(&fb, {}, &buffers, &workers, 0.5)
 		for depth, i in fb.depth {
 			value := fb.hdr[i][0]
 			testing.expectf(
@@ -50,9 +54,12 @@ test_occlusion_darkens_creases_only :: proc(t: ^testing.T) {
 	FOV :: f32(1)
 	NEAR :: f32(0.1)
 	FAR :: f32(50)
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 2), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	fb, err := framebuffer.init_ex(SIZE, SIZE, true)
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&fb)
@@ -79,7 +86,7 @@ test_occlusion_darkens_creases_only :: proc(t: ^testing.T) {
 		for &value in fb.hdr {
 			value = 1
 		}
-		ambient_occlusion(&fb, cam, &renderer, 0.8)
+		ambient_occlusion(&fb, cam, &buffers, &workers, 0.8)
 
 		// The rows where the floor meets the wall, and ones well clear of it.
 		crease := int((1 + 1 / (5 * tan)) / 2 * SIZE)

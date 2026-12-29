@@ -10,7 +10,9 @@ import "src:lod"
 import "src:logs"
 import materials "src:material"
 import "src:openness"
+import "src:post"
 import "src:shade"
+import shadows "src:shadow"
 import "src:texture"
 import "src:tiled"
 
@@ -236,7 +238,11 @@ glass_pass :: proc(
 	state: ^tiled.State,
 	surfaces: []^materials.Loaded,
 ) -> bool {
-	source, source_ok := tiled.capture_frame(frame.renderer, fb)
+	source, source_ok := post.capture_frame(
+		fb,
+		&frame.renderer.post,
+		&frame.renderer.state.executor,
+	)
 	if !source_ok {
 		logs.warn(
 			.Render,
@@ -331,14 +337,29 @@ gltf_frame :: proc(
 		timings.draw_ms = lap_ms(&tick)
 	}
 	if frame.scenery != nil {
-		backdrop.draw(fb, cam, frame.renderer, frame.scenery^, true, frame.scenery_cache)
+		soft_shadow, _ := state.active.(^shadows.Soft)
+		backdrop.draw(
+			fb,
+			cam,
+			&state.executor,
+			soft_shadow,
+			frame.scenery^,
+			true,
+			frame.scenery_cache,
+		)
 	}
 	if timings != nil {
 		timings.backdrop_ms = lap_ms(&tick)
 	}
 	// Over the opaque surfaces only, before anything composites onto them.
 	if occlude {
-		tiled.ambient_occlusion(fb, cam, frame.renderer, frame.ao_radius)
+		post.ambient_occlusion(
+			fb,
+			cam,
+			&frame.renderer.post,
+			&frame.renderer.state.executor,
+			frame.ao_radius,
+		)
 	}
 	if timings != nil {
 		timings.draw_ms += lap_ms(&tick)

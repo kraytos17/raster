@@ -1,4 +1,4 @@
-package tiled
+package post
 
 import "src:executor"
 import "src:framebuffer"
@@ -44,21 +44,22 @@ capture_rows :: proc(ctx: ^Capture_Ctx, first, last: int) {
 }
 
 // A mipmapped copy of the frame so far, for screen-space transmission sampling.
-// HDR values are clamped to [0, 1]. The renderer owns the texture, which stays
+// HDR values are clamped to [0, 1]. `buffers` owns the texture, which stays
 // valid until the next capture.
 capture_frame :: proc(
-	renderer: ^Renderer,
 	fb: ^framebuffer.Framebuffer,
+	buffers: ^Buffers,
+	workers: ^executor.Executor,
 ) -> (
 	^texture.Texture,
 	bool,
 ) {
-	tex := &renderer.captured
+	tex := &buffers.captured
 	if len(tex.levels) == 0 ||
 	   tex.levels[0].width != fb.width ||
 	   tex.levels[0].height != fb.height {
 		texture.destroy(tex)
-		allocator := renderer.antialiased.allocator
+		allocator := buffers.allocator
 		blank := make([]u32, fb.width * fb.height, allocator)
 		defer delete(blank, allocator)
 
@@ -81,7 +82,7 @@ capture_frame :: proc(
 		}
 		executor.execute_rows(
 			Capture_Ctx,
-			&renderer.state.executor,
+			workers,
 			rows,
 			CAPTURE_BAND_ROWS,
 			&ctx,

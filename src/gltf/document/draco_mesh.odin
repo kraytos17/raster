@@ -1,4 +1,4 @@
-package gltf
+package document
 
 // KHR_draco_mesh_compression. A compressed primitive's attribute and index
 // accessors have no bytes of their own: they are decoded ahead of the scene into
@@ -17,7 +17,6 @@ Declared :: struct {
 }
 
 // Records in doc.decoded_accessors the buffer of every compressed accessor.
-@(private)
 decode_draco_primitives :: proc(doc: ^Doc) -> asset.Error {
 	meshes_value, has_meshes := doc.root["meshes"]
 	if !has_meshes {

@@ -9,8 +9,9 @@ import "core:strings"
 import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
-import "src:render"
 import "src:images"
+import "src:post"
+import "src:render"
 import "src:tiled"
 import "src:vmath"
 
@@ -23,7 +24,12 @@ Motion :: enum {
 }
 
 @(private = "file", rodata)
-MOTION_KEYS := [Motion]string{.Turn = "turn", .Strafe = "strafe", .Fly = "fly", .Orbit = "orbit"}
+MOTION_KEYS := [Motion]string {
+	.Turn   = "turn",
+	.Strafe = "strafe",
+	.Fly    = "fly",
+	.Orbit  = "orbit",
+}
 
 // Frames of a camera at 30 per second, turning by half a radian in each.
 @(private = "file")
@@ -120,7 +126,10 @@ run_moving :: proc(args: []string) {
 		bench_usage_error(USAGE)
 	}
 
-	motion_index, motion_found := slice.linear_search(slice.enumerated_array(&MOTION_KEYS), args[1])
+	motion_index, motion_found := slice.linear_search(
+		slice.enumerated_array(&MOTION_KEYS),
+		args[1],
+	)
 	if !motion_found {
 		bench_usage_error(USAGE)
 	}
@@ -170,7 +179,7 @@ run_moving :: proc(args: []string) {
 				timings: render.Frame_Timings
 				tick := time.tick_now()
 				app_scene_draw(&scene, &fb, 0, &timings, contrast if i == 1 else 0)
-				tiled.tonemap(&fb, &scene.renderer)
+				post.tonemap(&fb, &scene.renderer.state.executor)
 				// The first one has nothing to reuse.
 				if frame > 0 {
 					append(&samples[i], time.duration_milliseconds(time.tick_since(tick)))

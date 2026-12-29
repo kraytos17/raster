@@ -9,10 +9,10 @@ import "src:framebuffer"
 import "src:logs"
 import meshes "src:mesh"
 import pbrs "src:pbr"
+import "src:post"
 import "src:raster"
 import "src:shade"
 import "src:shadow"
-import "src:texture"
 
 // One mesh with its textures and material, drawn in list order.
 Draw :: struct {
@@ -301,7 +301,13 @@ clear_depth :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 // Serial-equivalent scene render through the tile state: every draw is
 // prepared and binned in one dispatch, then each tile composites them in list
 // order. With shadows enabled the state's shadow map must already be rendered.
-draw :: proc(fb: ^framebuffer.Framebuffer, draws: []Draw, cam: camera.Camera, state: ^State, pass: Pass) -> bool {
+draw :: proc(
+	fb: ^framebuffer.Framebuffer,
+	draws: []Draw,
+	cam: camera.Camera,
+	state: ^State,
+	pass: Pass,
+) -> bool {
 	prepare_draws(fb, draws, cam, state, pass.shadows, pass.shading, pass.diagnostics) or_return
 	hiz_culled := 0
 	// A blended surface would leave its colour on the one behind it.
@@ -368,7 +374,14 @@ prepare_draws :: proc(
 			return false
 		}
 
-		draw_shader, ok := pbr_shader(fb.width, fb.height, &draw.textures, draw.material, cam, shading)
+		draw_shader, ok := pbr_shader(
+			fb.width,
+			fb.height,
+			&draw.textures,
+			draw.material,
+			cam,
+			shading,
+		)
 		if !ok {
 			logs.error(.Render, "in draw %d of %d", i, len(draws))
 			return false
@@ -470,7 +483,14 @@ draw_mesh :: proc(
 		}
 
 		one_textures := one.textures
-		draw_shader, ok := pbr_shader(fb.width, fb.height, &one_textures, one.material, cam, pass.shading)
+		draw_shader, ok := pbr_shader(
+			fb.width,
+			fb.height,
+			&one_textures,
+			one.material,
+			cam,
+			pass.shading,
+		)
 		if !ok ||
 		   !shadow_map(
 				   &state.shadow_map,
@@ -501,12 +521,8 @@ interrupted :: proc(renderer: ^Renderer) -> bool {
 
 // Owns a State with resolved worker concurrency.
 Renderer :: struct {
-	state:       State,
-	antialiased: [dynamic]u32, // antialias output, reused between frames
-	lumas:       [dynamic]u8, // brightness of its input
-	occlusion:   Occlusion_Buffers,
-	bloom:       Bloom_Buffers,
-	captured:    texture.Texture, // capture_frame's copy, reused between frames
+	state: State,
+	post:  post.Buffers, // of the passes after the draw
 }
 
 renderer_init :: proc(
@@ -517,8 +533,7 @@ renderer_init :: proc(
 	hardware := executors.hardware_concurrency()
 	workers := executors.resolve_workers(hardware, concurrency)
 	logs.info(.Render, "drawing on %d threads (%d CPUs visible)", workers, hardware)
-	renderer.antialiased = make([dynamic]u32, allocator)
-	renderer.lumas = make([dynamic]u8, allocator)
+	post.init(&renderer.post, allocator)
 	return state_init(&renderer.state, workers, allocator)
 }
 
@@ -528,10 +543,6 @@ worker_count :: proc(renderer: ^Renderer) -> int {
 }
 
 renderer_destroy :: proc(renderer: ^Renderer) {
-	delete(renderer.antialiased)
-	delete(renderer.lumas)
-	texture.destroy(&renderer.captured)
-	occlusion_destroy(&renderer.occlusion)
-	bloom_destroy(&renderer.bloom)
+	post.destroy(&renderer.post)
 	state_destroy(&renderer.state)
 }

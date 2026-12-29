@@ -1,4 +1,4 @@
-package tiled
+package post
 
 // Bloom: light brighter than white bleeds into its surroundings. The excess is
 // taken at half size, filtered down a pyramid and back up, and added to the HDR
@@ -43,6 +43,7 @@ Bloom_Buffers :: struct {
 	levels: [LEVELS][dynamic]Rgb,
 }
 
+@(private)
 bloom_destroy :: proc(buffers: ^Bloom_Buffers) {
 	for &level in buffers.levels {
 		delete(level)
@@ -69,14 +70,14 @@ Bloom_Ctx :: struct {
 
 // Adds the glow of what is brighter than white to `fb.hdr`. A frame without an
 // HDR plane, or without anything that bright, is left alone.
-bloom :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
+bloom :: proc(fb: ^framebuffer.Framebuffer, buffers: ^Buffers, workers: ^executor.Executor) {
 	if fb.hdr == nil {
 		return
 	}
 
 	ctx := Bloom_Ctx {
 		fb      = fb,
-		buffers = &renderer.bloom,
+		buffers = &buffers.bloom,
 	}
 
 	size := [2]int{fb.width, fb.height}
@@ -93,19 +94,12 @@ bloom :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 		}
 	}
 
-	run :: proc(ctx: ^Bloom_Ctx, renderer: ^Renderer, stage: Stage, level, rows: int) {
+	run :: proc(ctx: ^Bloom_Ctx, workers: ^executor.Executor, stage: Stage, level, rows: int) {
 		ctx.stage, ctx.level = stage, level
-		executor.execute_rows(
-			Bloom_Ctx,
-			&renderer.state.executor,
-			rows,
-			BAND_ROWS,
-			ctx,
-			bloom_band,
-		)
+		executor.execute_rows(Bloom_Ctx, workers, rows, BAND_ROWS, ctx, bloom_band)
 	}
 
-	run(&ctx, renderer, .Extract, 0, ctx.sizes[0].y)
+	run(&ctx, workers, .Extract, 0, ctx.sizes[0].y)
 	lit := false
 	for texel in ctx.buffers.levels[0] {
 		if simd.reduce_or(transmute(#simd[4]u32)texel) != 0 {
@@ -117,12 +111,12 @@ bloom :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 		return
 	}
 	for level in 1 ..< LEVELS {
-		run(&ctx, renderer, .Down, level, ctx.sizes[level].y)
+		run(&ctx, workers, .Down, level, ctx.sizes[level].y)
 	}
 	for level := LEVELS - 2; level >= 0; level -= 1 {
-		run(&ctx, renderer, .Up, level, ctx.sizes[level].y)
+		run(&ctx, workers, .Up, level, ctx.sizes[level].y)
 	}
-	run(&ctx, renderer, .Apply, 0, fb.height)
+	run(&ctx, workers, .Apply, 0, fb.height)
 }
 
 // The part of a pixel's light above the threshold, keeping its colour.

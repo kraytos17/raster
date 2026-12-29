@@ -7,8 +7,23 @@ import "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:gltf"
+import "src:shadow"
 import "src:tiled"
 import "src:vmath"
+
+// Draws with the renderer's workers and the soft shadow it last drew, if any.
+@(private = "file")
+draw_with :: proc(
+	fb: ^framebuffer.Framebuffer,
+	cam: camera.Camera,
+	renderer: ^tiled.Renderer,
+	scenery: Scenery,
+	behind := false,
+	cache: ^Cache = nil,
+) {
+	soft_shadow, _ := renderer.state.active.(^shadow.Soft)
+	draw(fb, cam, &renderer.state.executor, soft_shadow, scenery, behind, cache)
+}
 
 @(test)
 test_display_to_hdr_table_matches_the_curve :: proc(t: ^testing.T) {
@@ -128,7 +143,7 @@ render :: proc(
 	slice.fill(fb.depth, 0.5)
 	slice.fill(fb.hdr, [3]f32{-1, -1, -1})
 
-	draw(&fb, cam, &renderer, scenery)
+	draw_with(&fb, cam, &renderer, scenery)
 	for depth in fb.depth {
 		testing.expect_value(t, depth, f32(0))
 	}
@@ -279,7 +294,7 @@ test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
 			covered := x < 60 || x % 7 == 0 || y >= 8 && y < 16
 			depth = 0.5 if covered else 0
 		}
-		draw(&fb, cam, &renderer, scenery, true)
+		draw_with(&fb, cam, &renderer, scenery, true)
 		for depth, i in fb.depth {
 			got := fb.hdr[i][0]
 			testing.expectf(
@@ -339,7 +354,7 @@ test_kept_scenery_is_drawn_once_per_view :: proc(t: ^testing.T) {
 		for &depth, i in fb.depth {
 			depth = 0.5 if i % fb.width % every == 0 else 0
 		}
-		draw(fb, cam, renderer, scenery, true, cache)
+		draw_with(fb, cam, renderer, scenery, true, cache)
 		wrong := 0
 		for pixel, i in fb.hdr {
 			if pixel != ([3]f32{-1, -1, -1} if fb.depth[i] != 0 else shown[i]) {

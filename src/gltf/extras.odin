@@ -3,12 +3,17 @@ package gltf
 import "core:encoding/json"
 import "core:slice"
 import "src:asset"
+import "src:gltf/document"
 import "src:logs"
 import "src:pbr"
 import "src:vmath"
 
 @(private, rodata)
-LIGHT_KIND_NAMES := [pbr.Light_Kind]string{.Directional = "directional", .Point = "point", .Spot = "spot"}
+LIGHT_KIND_NAMES := [pbr.Light_Kind]string {
+	.Directional = "directional",
+	.Point       = "point",
+	.Spot        = "spot",
+}
 
 @(private)
 walk_nodes :: proc(
@@ -16,7 +21,15 @@ walk_nodes :: proc(
 	nodes: json.Array,
 	node_index: int,
 	depth: int,
-	visit: proc(state: ^Build_State, node: json.Object, node_index: int, ctx: rawptr) -> (stop: bool, err: asset.Error),
+	visit: proc(
+		state: ^Build_State,
+		node: json.Object,
+		node_index: int,
+		ctx: rawptr,
+	) -> (
+		stop: bool,
+		err: asset.Error,
+	),
 	ctx: rawptr,
 ) -> (
 	stop: bool,
@@ -26,7 +39,7 @@ walk_nodes :: proc(
 		return false, .None
 	}
 
-	node := object_at(nodes, node_index) or_return
+	node := document.object_at(nodes, node_index) or_return
 	stop, err = visit(state, node, node_index, ctx)
 	if err != .None || stop {
 		return stop, err
@@ -39,19 +52,19 @@ walk_nodes :: proc(
 				.MalformedGltf,
 				"node %d: children is %s, it must be an array",
 				node_index,
-				kind_name(children_value),
+				document.kind_name(children_value),
 			)
 		}
 		for child_value in children {
-			child_index, child_ok := gltf_int(child_value)
+			child_index, child_ok := document.gltf_int(child_value)
 			if !child_ok {
 				return false, asset.fail(
 					.Gltf,
 					.MalformedGltf,
 					"node %d: a child is %s (numeric value %v), it must be a whole node index",
 					node_index,
-					kind_name(child_value),
-					float(child_value) or_else 0,
+					document.kind_name(child_value),
+					document.float(child_value) or_else 0,
 				)
 			}
 
@@ -76,15 +89,15 @@ visit_camera :: proc(
 ) {
 	out := (^Authored_Camera)(ctx)
 
-	camera_index := int_field(node, "camera", -1) or_return
+	camera_index := document.int_field(node, "camera", -1) or_return
 	if camera_index >= 0 {
 		defer if err != .None {
 			logs.debug(.Gltf, "in camera %d of node %d", camera_index, node_index)
 		}
 		doc := state.doc
-		cameras := array_field(doc.root, "cameras") or_return
+		cameras := document.array_field(doc.root, "cameras") or_return
 
-		cam_obj := object_at(cameras, camera_index) or_return
+		cam_obj := document.object_at(cameras, camera_index) or_return
 
 		type_value, has_type := cam_obj["type"]
 		type_name, type_ok := type_value.(json.String)
@@ -94,7 +107,7 @@ visit_camera :: proc(
 				.MalformedGltf,
 				"camera %d: type is %s, it must be a string",
 				camera_index,
-				kind_name(type_value),
+				document.kind_name(type_value),
 			)
 		}
 		if type_name == "orthographic" {
@@ -123,11 +136,11 @@ visit_camera :: proc(
 				.MalformedGltf,
 				"camera %d: perspective is %s, it must be an object",
 				camera_index,
-				kind_name(persp_value),
+				document.kind_name(persp_value),
 			)
 		}
 
-		yfov := factor_number(persp_obj, "yfov", 0) or_return
+		yfov := document.factor_number(persp_obj, "yfov", 0) or_return
 		if yfov <= 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -138,7 +151,7 @@ visit_camera :: proc(
 			)
 		}
 
-		znear := factor_number(persp_obj, "znear", 0) or_return
+		znear := document.factor_number(persp_obj, "znear", 0) or_return
 		if znear < 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -149,7 +162,7 @@ visit_camera :: proc(
 			)
 		}
 
-		zfar := factor_number(persp_obj, "zfar", 0) or_return
+		zfar := document.factor_number(persp_obj, "zfar", 0) or_return
 		if zfar < 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -190,14 +203,14 @@ extract_authored_camera :: proc(
 ) -> asset.Error {
 	nodes := state_nodes(state) or_return
 	for root_value in roots {
-		root_index, root_ok := gltf_int(root_value)
+		root_index, root_ok := document.gltf_int(root_value)
 		if !root_ok {
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"scene nodes: an entry is %s (numeric value %v), it must be a whole node index",
-				kind_name(root_value),
-				float(root_value) or_else 0,
+				document.kind_name(root_value),
+				document.float(root_value) or_else 0,
 			)
 		}
 
@@ -237,7 +250,7 @@ visit_light :: proc(
 				.MalformedGltf,
 				"node %d: extensions is %s, it must be an object",
 				node_index,
-				kind_name(ext_value),
+				document.kind_name(ext_value),
 			)
 		}
 		if pl_value, has_pl := ext_obj["KHR_lights_punctual"]; has_pl {
@@ -248,16 +261,16 @@ visit_light :: proc(
 					.MalformedGltf,
 					"node %d: KHR_lights_punctual is %s, it must be an object",
 					node_index,
-					kind_name(pl_value),
+					document.kind_name(pl_value),
 				)
 			}
 
-			light_index := int_field(pl_obj, "light", -1) or_return
+			light_index := document.int_field(pl_obj, "light", -1) or_return
 			if light_index >= 0 {
 				defer if err != .None {
 					logs.debug(.Gltf, "in light %d of node %d", light_index, node_index)
 				}
-				light_obj := object_at(search.array, light_index) or_return
+				light_obj := document.object_at(search.array, light_index) or_return
 
 				type_value, has_type := light_obj["type"]
 				type_name, type_ok := type_value.(json.String)
@@ -267,12 +280,15 @@ visit_light :: proc(
 						.MalformedGltf,
 						"light %d: type is %s, it must be a string",
 						light_index,
-						kind_name(type_value),
+						document.kind_name(type_value),
 					)
 				}
 
 				light: Light
-				if kind_index, kind_found := name_value(slice.enumerated_array(&LIGHT_KIND_NAMES), string(type_name)); kind_found {
+				if kind_index, kind_found := document.name_value(
+					slice.enumerated_array(&LIGHT_KIND_NAMES),
+					string(type_name),
+				); kind_found {
 					light.kind = pbr.Light_Kind(kind_index)
 				} else {
 					return false, asset.fail(
@@ -293,14 +309,14 @@ visit_light :: proc(
 							.MalformedGltf,
 							"light %d: color is %s with %d entries, it must be an array of 3 numbers",
 							light_index,
-							kind_name(color_value),
+							document.kind_name(color_value),
 							len(color_factor),
 						)
 					}
 
 					channels: [3]f64
 					for index in 0 ..< 3 {
-						number, num_ok := float(color_factor[index])
+						number, num_ok := document.float(color_factor[index])
 						if !num_ok {
 							return false, asset.fail(
 								.Gltf,
@@ -308,7 +324,7 @@ visit_light :: proc(
 								"light %d: color entry %d is %s, it must be a number",
 								light_index,
 								index,
-								kind_name(color_factor[index]),
+								document.kind_name(color_factor[index]),
 							)
 						}
 						if number < 0 || number > 1 {
@@ -329,7 +345,7 @@ visit_light :: proc(
 					}
 				}
 
-				intensity := factor_number(light_obj, "intensity", 1) or_return
+				intensity := document.factor_number(light_obj, "intensity", 1) or_return
 				if intensity < 0 {
 					return false, asset.fail(
 						.Gltf,
@@ -341,7 +357,7 @@ visit_light :: proc(
 				}
 
 				light.intensity = f32(intensity)
-				range_value := factor_number(light_obj, "range", 0) or_return
+				range_value := document.factor_number(light_obj, "range", 0) or_return
 				if range_value < 0 {
 					return false, asset.fail(
 						.Gltf,
@@ -366,13 +382,17 @@ visit_light :: proc(
 								.MalformedGltf,
 								"light %d: spot is %s, it must be an object",
 								light_index,
-								kind_name(spot_value),
+								document.kind_name(spot_value),
 							)
 						}
 
-						inner := factor_number(spot_obj, "innerConeAngle", 0) or_return
+						inner := document.factor_number(spot_obj, "innerConeAngle", 0) or_return
 
-						outer := factor_number(spot_obj, "outerConeAngle", 0.7853982) or_return
+						outer := document.factor_number(
+							spot_obj,
+							"outerConeAngle",
+							0.7853982,
+						) or_return
 						if inner < 0 || outer < inner || outer > 1.5707963 {
 							return false, asset.fail(
 								.Gltf,
@@ -406,7 +426,7 @@ visit_light :: proc(
 				append(search.out, light)
 			}
 		}
-}
+	}
 	return false, .None
 }
 
@@ -426,7 +446,7 @@ collect_lights :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"root extensions is %s, it must be an object",
-				kind_name(ext_value),
+				document.kind_name(ext_value),
 			)
 		}
 		if pl_value, has_pl := ext_obj["KHR_lights_punctual"]; has_pl {
@@ -436,7 +456,7 @@ collect_lights :: proc(
 					.Gltf,
 					.MalformedGltf,
 					"root KHR_lights_punctual is %s, it must be an object",
-					kind_name(pl_value),
+					document.kind_name(pl_value),
 				)
 			}
 			if lights_value, has_lights := pl_obj["lights"]; has_lights {
@@ -446,23 +466,26 @@ collect_lights :: proc(
 						.Gltf,
 						.MalformedGltf,
 						"KHR_lights_punctual: lights is %s, it must be an array",
-						kind_name(lights_value),
+						document.kind_name(lights_value),
 					)
 				}
 				lights_array = arr
 			}
 		}
 	}
-	search_ctx := Light_Search{array = lights_array, out = out}
+	search_ctx := Light_Search {
+		array = lights_array,
+		out   = out,
+	}
 	for root_value in roots {
-		root_index, root_ok := gltf_int(root_value)
+		root_index, root_ok := document.gltf_int(root_value)
 		if !root_ok {
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"scene nodes: an entry is %s (numeric value %v), it must be a whole node index",
-				kind_name(root_value),
-				float(root_value) or_else 0,
+				document.kind_name(root_value),
+				document.float(root_value) or_else 0,
 			)
 		}
 

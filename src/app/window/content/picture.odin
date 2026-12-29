@@ -9,6 +9,8 @@ import "core:strings"
 import "src:asset"
 import colors "src:color"
 import environments "src:environment"
+import equirect "src:environment/panorama"
+import rgbe "src:environment/radiance"
 import "src:images"
 import "src:logs"
 import "src:texture"
@@ -50,7 +52,7 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 		}
 
 		defer delete(data)
-		pixels, width, height := environments.load_hdr(data) or_return
+		pixels, width, height := rgbe.load(data) or_return
 		defer delete(pixels)
 		return sky_from(pixels, width, height, request.exposure)
 	}
@@ -91,7 +93,7 @@ sky_from :: proc(
 	err: asset.Error,
 ) {
 	sky: Sky
-	sky.environment, sky.sun, sky.has_sun = environments.from_panorama(
+	sky.environment, sky.sun, sky.has_sun = equirect.build(
 		pixels,
 		width,
 		height,

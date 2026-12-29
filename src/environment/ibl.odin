@@ -5,9 +5,10 @@ import "core:path/filepath"
 import "core:strings"
 import "core:time"
 import "src:asset"
+import rgbe "src:environment/radiance"
+import "src:images"
 import "src:logs"
 import "src:manifest"
-import "src:images"
 import "src:texture"
 
 Ibl :: struct {
@@ -89,7 +90,7 @@ load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 		}
 
 		defer delete(data)
-		pixels, width, height, hdr_err := load_hdr(data)
+		pixels, width, height, hdr_err := rgbe.load(data)
 		if hdr_err != .None {
 			logs.debug(.Environment, "in %q", path)
 			return {}, hdr_err

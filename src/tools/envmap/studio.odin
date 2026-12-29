@@ -1,5 +1,6 @@
 package envmap
 
+import equirect "src:environment/panorama"
 import "src:vmath"
 // The studio that lights models by default: softboxes in a dark room, as .hdr files,
 // since the boxes are several times brighter than white.
@@ -67,7 +68,7 @@ studio_light :: proc(direction: Vec3d) -> (light: Vec3d) {
 
 @(private)
 write_studio :: proc(dir: string) -> bool {
-	SIZE :: environments.SOURCE_SIZE
+	SIZE :: equirect.SOURCE_SIZE
 	TAPS :: 4
 	texels := make([][4]f32, SIZE * SIZE, context.temp_allocator)
 	for &texel, i in texels {
@@ -83,7 +84,7 @@ write_studio :: proc(dir: string) -> bool {
 	}
 
 	source := environments.Float_Image{SIZE, SIZE, texels}
-	irradiance, specular, err := environments.light_maps(source, source)
+	irradiance, specular, err := equirect.light_maps(source, source)
 	if err != .None {
 		fmt.eprintln("tools: could not filter the studio:", err)
 		return false

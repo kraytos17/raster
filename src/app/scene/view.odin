@@ -4,6 +4,7 @@ import cameras "src:camera"
 import "src:framebuffer"
 import "src:logs"
 import meshes "src:mesh"
+import "src:post"
 import "src:render"
 import "src:texture"
 import "src:tiled"
@@ -140,15 +141,15 @@ present :: proc(
 	bloom := false,
 ) -> Failure {
 	if bloom {
-		tiled.bloom(samples if supersample else frame, renderer)
+		post.bloom(samples if supersample else frame, &renderer.post, &renderer.state.executor)
 	}
 	if supersample {
-		tiled.supersample(samples, frame.color, renderer)
+		post.supersample(samples, frame.color, &renderer.state.executor)
 	} else {
-		tiled.tonemap(frame, renderer)
+		post.tonemap(frame, &renderer.state.executor)
 	}
 	if antialias && !supersample {
-		pixels, ok := tiled.antialias(frame, renderer)
+		pixels, ok := post.antialias(frame, &renderer.post, &renderer.state.executor)
 		if !ok {
 			return {.Antialias, .None}
 		}

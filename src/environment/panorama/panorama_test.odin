@@ -1,10 +1,12 @@
-package environment
+package panorama
 
 import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:testing"
 import "src:asset"
+import environments "src:environment"
+import rgbe "src:environment/radiance"
 import "src:vmath"
 
 @(private = "file")
@@ -46,7 +48,7 @@ test_hdr_runs_and_literals_decode :: proc(t: ^testing.T) {
 	)
 	defer delete(data)
 
-	pixels, width, height, err := load_hdr(data)
+	pixels, width, height, err := rgbe.load(data)
 	defer delete(pixels)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect_value(t, [2]int{width, height}, [2]int{8, 1})
@@ -60,7 +62,7 @@ test_hdr_runs_and_literals_decode :: proc(t: ^testing.T) {
 test_hdr_flat_rows_decode :: proc(t: ^testing.T) {
 	data := hdr_bytes("#?RGBE\nEXPOSURE=1\r\n\n-Y 2 +X 1\n", 128, 64, 32, 130, 200, 200, 200, 0)
 	defer delete(data)
-	pixels, width, height, err := load_hdr(data)
+	pixels, width, height, err := rgbe.load(data)
 	defer delete(pixels)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect_value(t, [2]int{width, height}, [2]int{1, 2})
@@ -101,7 +103,7 @@ test_hdr_rejects_bad_files :: proc(t: ^testing.T) {
 	for c in cases {
 		data := hdr_bytes(c.header, ..c.body)
 		defer delete(data)
-		pixels, _, _, err := load_hdr(data)
+		pixels, _, _, err := rgbe.load(data)
 		testing.expectf(t, err == c.want, "%q %v: %v", c.header, c.body, err)
 		testing.expect(t, pixels == nil, "no pixels on failure")
 		delete(pixels)
@@ -119,16 +121,16 @@ test_grey_panorama_lights_evenly :: proc(t: ^testing.T) {
 	defer delete(pixels)
 	slice.fill(pixels, [3]f32{2, 2, 2})
 
-	grey, _, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 2)
-	defer destroy_ibl(&grey)
+	grey, _, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 2)
+	defer environments.destroy_ibl(&grey)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect(t, !has_sun, "no sun in a grey sky")
 	for direction in ([3][2]f32{{0.5, 0.5}, {0.1, 0.9}, {0.7, 0.2}}) {
 		for lookup in ([]struct {
-				map_: ^Map,
+				map_: ^environments.Map,
 				lod:  f32,
 			}{{&grey.irradiance, 0}, {&grey.specular, 0}, {&grey.specular, 7}}) {
-			got := sample(lookup.map_, direction.x, direction.y, lookup.lod)
+			got := environments.sample(lookup.map_, direction.x, direction.y, lookup.lod)
 			testing.expectf(t, abs(got.x - 0.7) < 0.01, "%v at %v: %v", lookup.lod, direction, got)
 		}
 	}
@@ -152,8 +154,8 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 		}
 	}
 
-	env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-	defer destroy_ibl(&env)
+	env, sun, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer environments.destroy_ibl(&env)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect(t, has_sun, "the patch is a sun")
 	azimuth := (f32(80) / PANORAMA_WIDTH - 0.5) * math.TAU
@@ -171,9 +173,9 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 		expected,
 	)
 
-	reflected :: proc(environment: ^Map, direction: vmath.Vec3) -> vmath.Vec3 {
+	reflected :: proc(environment: ^environments.Map, direction: vmath.Vec3) -> vmath.Vec3 {
 		u, v := vmath.octahedral_uv({f64(direction.x), f64(direction.y), f64(direction.z)})
-		return sample(environment, f32(u), f32(v), 0)
+		return environments.sample(environment, f32(u), f32(v), 0)
 	}
 	sides := []struct {
 		direction: vmath.Vec3,
@@ -181,14 +183,14 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 	}{{{1, 0, 0}, 0}, {{-1, 0, 0}, 2}, {{0, 1, 0}, 1}}
 	for side in sides {
 		// Not the irradiance: the sun dominates it on the sides it lights.
-		for got in ([]vmath.Vec3{seen(&env, side.direction), reflected(&env.specular, side.direction)}) {
+		for got in ([]vmath.Vec3{environments.seen(&env, side.direction), reflected(&env.specular, side.direction)}) {
 			strongest := max(got.x, got.y, got.z)
 			testing.expectf(t, got[side.channel] == strongest, "%v: %v", side.direction, got)
 		}
 	}
 
 	// Its light is in the sun now, not in what the surfaces reflect.
-	shown, lighting := seen(&env, expected).x, reflected(&env.specular, expected).x
+	shown, lighting := environments.seen(&env, expected).x, reflected(&env.specular, expected).x
 	testing.expectf(t, shown > 100, "seen %v", shown)
 	testing.expectf(t, lighting < 3, "lighting %v", lighting)
 }
@@ -212,24 +214,33 @@ patch_panorama :: proc(width: int, brightness: f32) -> [][3]f32 {
 test_the_sun_moves_in_the_picture :: proc(t: ^testing.T) {
 	pixels := patch_panorama(2, 2000)
 	defer delete(pixels)
-	env, _, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-	defer destroy_ibl(&env)
+	env, _, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer environments.destroy_ibl(&env)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect(t, has_sun, "a sun")
 
 	ahead, side, up := vmath.Vec3{0, 0, -1}, vmath.Vec3{-1, 0, 0}, vmath.Vec3{0, 1, 0}
-	bright, sky := seen(&env, ahead), seen(&env, side)
+	bright, sky := environments.seen(&env, ahead), environments.seen(&env, side)
 	testing.expectf(t, bright.x > 100 * sky.x, "sun %v, sky %v", bright, sky)
 
-	env.turn = turn_by(math.PI / 2)
-	testing.expectf(t, vmath.length(seen(&env, side) - bright) < 0.01 * bright.x, "turned")
-	testing.expectf(t, vmath.length(seen(&env, ahead) - sky) < 0.01, "%v", seen(&env, ahead))
+	env.turn = environments.turn_by(math.PI / 2)
+	testing.expectf(
+		t,
+		vmath.length(environments.seen(&env, side) - bright) < 0.01 * bright.x,
+		"turned",
+	)
+	testing.expectf(
+		t,
+		vmath.length(environments.seen(&env, ahead) - sky) < 0.01,
+		"%v",
+		environments.seen(&env, ahead),
+	)
 
 	env.turn = {}
-	testing.expect_value(t, set_daylight(&env, up), asset.Error.None)
-	left, raised := seen(&env, ahead), seen(&env, up)
-	testing.expectf(t, left.x < 2 * seen(&env, side).x, "left behind %v", left)
-	testing.expectf(t, raised.x > 100 * seen(&env, side).x, "raised %v", raised)
+	testing.expect_value(t, environments.set_daylight(&env, up), asset.Error.None)
+	left, raised := environments.seen(&env, ahead), environments.seen(&env, up)
+	testing.expectf(t, left.x < 2 * environments.seen(&env, side).x, "left behind %v", left)
+	testing.expectf(t, raised.x > 100 * environments.seen(&env, side).x, "raised %v", raised)
 }
 
 // The glow around a small sun is in the reflections, at every roughness, and leaves
@@ -247,23 +258,23 @@ test_the_glow_in_reflections_moves_with_the_sun :: proc(t: ^testing.T) {
 		}
 	}
 
-	env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-	defer destroy_ibl(&env)
+	env, sun, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer environments.destroy_ibl(&env)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect(t, has_sun && !sun.reflected && !env.glow.open_sky, "a small lamp")
 
-	look :: proc(env: ^Ibl, direction: vmath.Vec3, lod: f32) -> f32 {
+	look :: proc(env: ^environments.Ibl, direction: vmath.Vec3, lod: f32) -> f32 {
 		uv := vmath.octahedral_encode(direction)
-		return sample(&env.specular, uv.x, uv.y, lod).x
+		return environments.sample(&env.specular, uv.x, uv.y, lod).x
 	}
 	there := vmath.normalize(vmath.Vec3{0, 2, 1})
 	aside := vmath.normalize(vmath.Vec3{1, -0.5, 0})
 	for lod in ([]f32{0, 1, 2, 3}) {
-		testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+		testing.expect_value(t, environments.set_daylight(&env, {}), asset.Error.None)
 		glow, sky := look(&env, sun.toward, lod), look(&env, aside, lod)
 		testing.expectf(t, glow > 1.5 * sky, "level %v: glow %v, sky %v", lod, glow, sky)
 
-		testing.expect_value(t, set_daylight(&env, there), asset.Error.None)
+		testing.expect_value(t, environments.set_daylight(&env, there), asset.Error.None)
 		left, moved := look(&env, sun.toward, lod), look(&env, there, lod)
 		testing.expectf(t, left < 1.15 * sky, "level %v: %v left over %v", lod, left, sky)
 		testing.expectf(t, abs(moved / glow - 1) < 0.2, "level %v: %v of %v", lod, moved, glow)
@@ -284,17 +295,17 @@ test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
 			}
 		}
 
-		env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-		defer destroy_ibl(&env)
+		env, sun, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+		defer environments.destroy_ibl(&env)
 		testing.expect_value(t, err, asset.Error.None)
 		testing.expect(t, has_sun && !sun.reflected, "a small sun")
 		photographed := slice.clone(env.irradiance.texels)
 		defer delete(photographed)
 
 		aside := vmath.Vec3{1, 0, 0}
-		sky := seen(&env, aside)
+		sky := environments.seen(&env, aside)
 		low := vmath.normalize(vmath.Vec3{sun.toward.x, 0.07, sun.toward.z})
-		testing.expect_value(t, set_daylight(&env, low), asset.Error.None)
+		testing.expect_value(t, environments.set_daylight(&env, low), asset.Error.None)
 		changed := !slice.equal(env.irradiance.texels, photographed)
 		testing.expectf(t, changed, "outdoors %v: the glow moved", outdoors)
 		if outdoors {
@@ -305,12 +316,12 @@ test_daylight_follows_the_sun_in_an_open_sky :: proc(t: ^testing.T) {
 				testing.expectf(t, dimmer, "%v of %v", texel, photographed[i])
 			}
 		} else {
-			testing.expect_value(t, seen(&env, aside), sky)
+			testing.expect_value(t, environments.seen(&env, aside), sky)
 		}
 
-		testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+		testing.expect_value(t, environments.set_daylight(&env, {}), asset.Error.None)
 		testing.expect(t, slice.equal(env.irradiance.texels, photographed), "light restored")
-		testing.expect_value(t, seen(&env, aside), sky)
+		testing.expect_value(t, environments.seen(&env, aside), sky)
 	}
 }
 
@@ -326,8 +337,8 @@ test_daylight_survives_running_out_of_memory :: proc(t: ^testing.T) {
 		}
 	}
 
-	env, sun, _, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-	defer destroy_ibl(&env)
+	env, sun, _, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+	defer environments.destroy_ibl(&env)
 	testing.expect_value(t, err, asset.Error.None)
 	photographed := slice.clone(env.specular.texels)
 	defer delete(photographed)
@@ -349,12 +360,12 @@ test_daylight_survives_running_out_of_memory :: proc(t: ^testing.T) {
 			return nil, .Out_Of_Memory
 		},
 	}
-	testing.expect_value(t, set_daylight(&env, low), asset.Error.AllocationFailed)
+	testing.expect_value(t, environments.set_daylight(&env, low), asset.Error.AllocationFailed)
 	env.specular.allocator = allocator
 
-	testing.expect_value(t, set_daylight(&env, low), asset.Error.None)
+	testing.expect_value(t, environments.set_daylight(&env, low), asset.Error.None)
 	testing.expect(t, !slice.equal(env.specular.texels, photographed), "the sun moved")
-	testing.expect_value(t, set_daylight(&env, {}), asset.Error.None)
+	testing.expect_value(t, environments.set_daylight(&env, {}), asset.Error.None)
 	testing.expect(t, slice.equal(env.specular.texels, photographed), "light restored")
 }
 
@@ -369,8 +380,8 @@ test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
 		}{{2, 2000, false}, {12, 40, true}}) {
 		pixels := patch_panorama(c.width, c.brightness)
 		defer delete(pixels)
-		env, sun, has_sun, err := from_panorama(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
-		defer destroy_ibl(&env)
+		env, sun, has_sun, err := build(pixels, PANORAMA_WIDTH, PANORAMA_HEIGHT, 1)
+		defer environments.destroy_ibl(&env)
 		testing.expect_value(t, err, asset.Error.None)
 		testing.expect(t, has_sun, "a sun")
 		testing.expectf(t, sun.reflected == c.reflected, "%d: size %v", c.width, sun.size)
@@ -378,7 +389,7 @@ test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
 
 		// The picture's exposure shows in how bright the patch is seen.
 		u, v := vmath.octahedral_uv({0, 0, -1})
-		scale := look(&env.backdrop, {f32(u), f32(v)}).x / c.brightness
+		scale := environments.look(&env.backdrop, {f32(u), f32(v)}).x / c.brightness
 		side := math.TAU / f32(PANORAMA_WIDTH) * f32(c.width)
 		want := c.brightness * scale * side * side
 		testing.expectf(
@@ -391,10 +402,10 @@ test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
 		)
 		testing.expectf(t, abs(sun.radiance.b / sun.radiance.r - 0.25) < 0.01, "%v", sun.radiance)
 
-		shown := sample(&env.specular, f32(u), f32(v), 0).x
+		shown := environments.sample(&env.specular, f32(u), f32(v), 0).x
 		testing.expectf(t, (shown > 5) == c.reflected, "%d: reflection %v", c.width, shown)
 		// Facing it, the sky alone must not light like the lamp did.
-		rest := sample(&env.irradiance, f32(u), f32(v), 0).x
+		rest := environments.sample(&env.irradiance, f32(u), f32(v), 0).x
 		testing.expectf(t, rest < sun.radiance.r / math.PI, "%d: %v left", c.width, rest)
 	}
 }

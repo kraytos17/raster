@@ -1,4 +1,4 @@
-package environment
+package panorama
 
 // Lighting and backdrop maps made from an equirectangular 360 degree picture:
 // its middle column looks along -Z, its right half turns toward +X and its top
@@ -7,6 +7,7 @@ package environment
 import "core:math"
 import "core:time"
 import "src:asset"
+import environments "src:environment"
 import "src:logs"
 import "src:vmath"
 
@@ -55,16 +56,6 @@ SUN_COMPACT :: 0.1
 @(private = "file")
 SUN_SHARE :: 0.05
 
-// The strongest light of a panorama, which is no longer part of its maps.
-Sun :: struct {
-	toward:    vmath.Vec3, // unit
-	radiance:  vmath.Vec3, // of a directional light
-	size:      f32, // radians from its middle to its edge
-	// A lamp or window too large for a highlight: the reflections still show it.
-	reflected: bool,
-}
-
-@(private)
 Panorama :: struct {
 	pixels:        [][3]f32,
 	width, height: int,
@@ -73,14 +64,14 @@ Panorama :: struct {
 
 // Builds the maps for `pixels`, linear R,G,B of a `width` x `height` panorama.
 // Its brightest spot, if that stands out, becomes `sun`.
-from_panorama :: proc(
+build :: proc(
 	pixels: [][3]f32,
 	width, height: int,
 	exposure: f32,
 	allocator := context.allocator,
 ) -> (
-	env: Ibl,
-	sun: Sun,
+	env: environments.Ibl,
+	sun: environments.Sun,
 	has_sun: bool,
 	err: asset.Error,
 ) {
@@ -100,11 +91,11 @@ from_panorama :: proc(
 	defer delete(without.texels)
 	for &texel, i in without.texels {
 		texel.rgb = without_sun(source.texels[i].rgb, i, &sun)
-		sky += min(luminance(texel.rgb), LIGHT_MAX)
+		sky += min(environments.luminance(texel.rgb), LIGHT_MAX)
 	}
 
 	sky /= f32(len(without.texels))
-	direct := luminance({sun.radiance.r, sun.radiance.g, sun.radiance.b}) / math.PI
+	direct := environments.luminance({sun.radiance.r, sun.radiance.g, sun.radiance.b}) / math.PI
 	has_sun = direct > SUN_SHARE * sky
 	if !has_sun {
 		sun = {}
@@ -114,7 +105,7 @@ from_panorama :: proc(
 	scale := exposure * min(1, WHITE_MAX / (direct + sky))
 	panorama.scale *= scale
 	sun.radiance *= scale
-	for image in ([]Float_Image{source, without}) {
+	for image in ([]environments.Float_Image{source, without}) {
 		for &texel in image.texels {
 			for c in 0 ..< 3 {
 				texel[c] = min(texel[c] * scale, LIGHT_MAX)
@@ -122,7 +113,7 @@ from_panorama :: proc(
 		}
 	}
 	defer if err != .None {
-		destroy_ibl(&env)
+		environments.destroy_ibl(&env)
 	}
 
 	env.backdrop = picture_init(&panorama, allocator) or_return
@@ -148,8 +139,8 @@ from_panorama :: proc(
 		return env, sun, has_sun, .None
 	}
 
-	env.glow = measure_glow(&env.backdrop, &sun)
-	env.glow.open_sky = is_open_sky(&env)
+	env.glow = environments.measure_glow(&env.backdrop, &sun)
+	env.glow.open_sky = environments.is_open_sky(&env)
 	if !env.glow.open_sky {
 		logs.debug(.Environment, "no open sky around the sun, its colors stay when the sun moves")
 	}
@@ -157,8 +148,8 @@ from_panorama :: proc(
 	for &texel, i in without.texels {
 		d := texel_direction(i, SOURCE_SIZE)
 		direction := vmath.Vec3{f32(d.x), f32(d.y), f32(d.z)}
-		if in_glow(&env.glow, direction) {
-			sky := without_glow(&env, direction)
+		if environments.in_glow(&env.glow, direction) {
+			sky := environments.without_glow(&env, direction)
 			for c in 0 ..< 3 {
 				texel[c] = min(texel[c], sky[c])
 			}
@@ -167,7 +158,7 @@ from_panorama :: proc(
 
 	day := &env.daylight
 	day.plain_irradiance, day.plain_specular = light_maps(without, without, allocator) or_return
-	measure_halo(&env)
+	environments.measure_halo(&env)
 	return env, sun, has_sun, .None
 }
 
@@ -175,10 +166,10 @@ from_panorama :: proc(
 // `reflected` over the lobes of rising roughness. Both are octahedral, SOURCE_SIZE
 // texels a side.
 light_maps :: proc(
-	diffuse, reflected: Float_Image,
+	diffuse, reflected: environments.Float_Image,
 	allocator := context.allocator,
 ) -> (
-	irradiance_map, specular_map: Map,
+	irradiance_map, specular_map: environments.Map,
 	err: asset.Error,
 ) {
 	filtered := source_map(diffuse) or_return
@@ -192,7 +183,7 @@ light_maps :: proc(
 		filtered = source_map(reflected) or_return
 	}
 
-	specular: [8]Float_Image // 128 down to 1
+	specular: [8]environments.Float_Image // 128 down to 1
 	defer for level in specular {
 		delete(level.texels)
 	}
@@ -214,18 +205,23 @@ light_maps :: proc(
 		}
 	}
 
-	irradiance_map = init_floats({irradiance}, allocator) or_return
-	specular_map, err = init_floats(specular[:], allocator)
+	irradiance_map = environments.init_floats({irradiance}, allocator) or_return
+	specular_map, err = environments.init_floats(specular[:], allocator)
 	if err != .None {
-		destroy(&irradiance_map)
+		environments.destroy(&irradiance_map)
 	}
 	return irradiance_map, specular_map, err
 }
 
 // The mip chain of a source image, in the temporary allocator.
 @(private = "file")
-source_map :: proc(source: Float_Image) -> (result: Map, err: asset.Error) {
-	mips: [9]Float_Image // 256 down to 1
+source_map :: proc(
+	source: environments.Float_Image,
+) -> (
+	result: environments.Map,
+	err: asset.Error,
+) {
+	mips: [9]environments.Float_Image // 256 down to 1
 	mips[0] = source
 	defer for mip in mips[1:] {
 		delete(mip.texels)
@@ -233,7 +229,7 @@ source_map :: proc(source: Float_Image) -> (result: Map, err: asset.Error) {
 	for i in 1 ..< len(mips) {
 		mips[i] = halve_image(mips[i - 1]) or_return
 	}
-	return init_floats(mips[:], context.temp_allocator)
+	return environments.init_floats(mips[:], context.temp_allocator)
 }
 
 // Geometric mean of the brightness over the sphere.
@@ -246,7 +242,7 @@ log_average :: proc(pixels: [][3]f32, width: int) -> f32 {
 		area := math.sin((f64(y) + 0.5) / f64(height) * math.PI)
 		row: f64
 		for x in 0 ..< width {
-			row += math.ln(f64(max(luminance(pixels[y * width + x]), 1e-4)))
+			row += math.ln(f64(max(environments.luminance(pixels[y * width + x]), 1e-4)))
 		}
 
 		sum += row * area
@@ -255,13 +251,7 @@ log_average :: proc(pixels: [][3]f32, width: int) -> f32 {
 	return f32(math.exp(sum / weight))
 }
 
-@(private)
-luminance :: proc(c: [3]f32) -> f32 {
-	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-}
-
 // The exposed panorama along `direction`, bilinear.
-@(private)
 sample_panorama :: proc(p: ^Panorama, direction: [3]f64) -> [3]f32 {
 	u := math.atan2(direction.x, -direction.z) / math.TAU + 0.5
 	v := math.acos(clamp(direction.y, -1, 1)) / math.PI
@@ -277,7 +267,7 @@ sample_panorama :: proc(p: ^Panorama, direction: [3]f64) -> [3]f32 {
 }
 
 @(private = "file")
-alloc_image :: proc(size: int) -> (image: Float_Image, err: asset.Error) {
+alloc_image :: proc(size: int) -> (image: environments.Float_Image, err: asset.Error) {
 	texels, alloc_err := make([][4]f32, size * size)
 	if alloc_err != nil {
 		return {}, asset.fail(.Environment, .AllocationFailed, "no memory for a %dx%d light image, %d KB: %v", size, size, size * size * size_of([4]f32) / 1024, alloc_err)
@@ -300,7 +290,13 @@ texel_from :: proc(c: [3]f64) -> [4]f32 {
 // The panorama as an octahedral map, each texel the mean of `taps` x `taps`
 // samples, so that a small sun is not missed.
 @(private = "file")
-octahedral_image :: proc(p: ^Panorama, size, taps: int) -> (image: Float_Image, err: asset.Error) {
+octahedral_image :: proc(
+	p: ^Panorama,
+	size, taps: int,
+) -> (
+	image: environments.Float_Image,
+	err: asset.Error,
+) {
 	image = alloc_image(size) or_return
 	for &texel, i in image.texels {
 		sum: [3]f32
@@ -319,7 +315,12 @@ octahedral_image :: proc(p: ^Panorama, size, taps: int) -> (image: Float_Image, 
 }
 
 @(private = "file")
-halve_image :: proc(image: Float_Image) -> (half: Float_Image, err: asset.Error) {
+halve_image :: proc(
+	image: environments.Float_Image,
+) -> (
+	half: environments.Float_Image,
+	err: asset.Error,
+) {
 	half = alloc_image(image.width / 2) or_return
 	for &texel, i in half.texels {
 		x, y := i % half.width * 2, i / half.width * 2
@@ -340,13 +341,13 @@ filtered_radiance :: proc(data: rawptr, direction: [3]f64, cone: f64) -> [3]f64 
 	texel := 4 * math.PI / f64(SOURCE_SIZE * SOURCE_SIZE)
 	lod := 0.5 * math.log2(max(cone / texel, 1))
 	u, v := vmath.octahedral_uv(direction)
-	c := sample((^Map)(data), f32(u), f32(v), f32(lod))
+	c := environments.sample((^environments.Map)(data), f32(u), f32(v), f32(lod))
 	return {f64(c.r), f64(c.g), f64(c.b)}
 }
 
 // The direction of the brightest 4x4 block of the source, when it stands out.
 @(private = "file")
-find_sun :: proc(source: Float_Image) -> (direction: vmath.Vec3, found: bool) {
+find_sun :: proc(source: environments.Float_Image) -> (direction: vmath.Vec3, found: bool) {
 	BLOCK :: 4
 	size := source.width
 	total, best: f32
@@ -357,7 +358,7 @@ find_sun :: proc(source: Float_Image) -> (direction: vmath.Vec3, found: bool) {
 			for dy in 0 ..< BLOCK {
 				for dx in 0 ..< BLOCK {
 					texel := source.texels[(y + dy) * size + x + dx]
-					sum += luminance(texel.rgb)
+					sum += environments.luminance(texel.rgb)
 				}
 			}
 
@@ -381,7 +382,7 @@ find_sun :: proc(source: Float_Image) -> (direction: vmath.Vec3, found: bool) {
 
 // The light around the brightest spot of a panorama that has no exposure yet.
 @(private = "file")
-measure_sun :: proc(p: ^Panorama, brightest: vmath.Vec3) -> (sun: Sun) {
+measure_sun :: proc(p: ^Panorama, brightest: vmath.Vec3) -> (sun: environments.Sun) {
 	sun.toward = brightest
 	// Again around the middle found first: the brightest spot may be off it.
 	for _ in 0 ..< 2 {
@@ -398,7 +399,7 @@ measure_sun :: proc(p: ^Panorama, brightest: vmath.Vec3) -> (sun: Sun) {
 			area := sine * (math.PI / f64(p.height)) * (math.TAU / f64(p.width))
 			for x in 0 ..< p.width {
 				light := p.pixels[y * p.width + x] * p.scale
-				bright := luminance(light)
+				bright := environments.luminance(light)
 				if bright <= SUN_FLOOR {
 					continue
 				}
@@ -438,8 +439,8 @@ measure_sun :: proc(p: ^Panorama, brightest: vmath.Vec3) -> (sun: Sun) {
 
 // The light of texel `index` of a source image that is not the sun's.
 @(private = "file")
-without_sun :: proc(light: [3]f32, index: int, sun: ^Sun) -> [3]f32 {
-	bright := luminance(light)
+without_sun :: proc(light: [3]f32, index: int, sun: ^environments.Sun) -> [3]f32 {
+	bright := environments.luminance(light)
 	if bright <= SUN_FLOOR || sun.radiance == {} {
 		return light
 	}

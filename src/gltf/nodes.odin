@@ -3,6 +3,7 @@ package gltf
 import "core:encoding/json"
 import "core:slice"
 import "src:asset"
+import "src:gltf/document"
 import "src:logs"
 import "src:vmath"
 
@@ -12,7 +13,7 @@ state_nodes :: proc(state: ^Build_State) -> (json.Array, asset.Error) {
 	if state.nodes != nil {
 		return state.nodes, .None
 	}
-	return array_field(state.doc.root, "nodes")
+	return document.array_field(state.doc.root, "nodes")
 }
 
 @(private)
@@ -68,7 +69,7 @@ visit_node_inner :: proc(
 ) -> asset.Error {
 	nodes := state_nodes(state) or_return
 
-	node, node_err := object_at(nodes, node_index)
+	node, node_err := document.object_at(nodes, node_index)
 	if node_err != .None {
 		logs.debug(.Gltf, "in node %d", node_index)
 		return node_err
@@ -85,7 +86,7 @@ visit_node_inner :: proc(
 		state.node_worlds[node_index] = world
 	}
 	if mesh_value, present := node["mesh"]; present && !state.skip_meshes {
-		mesh_index, mesh_ok := gltf_int(mesh_value)
+		mesh_index, mesh_ok := document.gltf_int(mesh_value)
 		if !mesh_ok {
 			return asset.fail(
 				.Gltf,
@@ -98,7 +99,7 @@ visit_node_inner :: proc(
 
 		skin_index := -1
 		if skin_value, skin_present := node["skin"]; skin_present {
-			si, si_ok := gltf_int(skin_value)
+			si, si_ok := document.gltf_int(skin_value)
 			if !si_ok {
 				return asset.fail(
 					.Gltf,
@@ -111,9 +112,9 @@ visit_node_inner :: proc(
 			skin_index = si
 		}
 
-		meshes := array_field(state.doc.root, "meshes") or_return
+		meshes := document.array_field(state.doc.root, "meshes") or_return
 
-		gltf_mesh, mesh_obj_err := object_at(meshes, mesh_index)
+		gltf_mesh, mesh_obj_err := document.object_at(meshes, mesh_index)
 		if mesh_obj_err != .None {
 			logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)
 			return mesh_obj_err
@@ -133,7 +134,7 @@ visit_node_inner :: proc(
 			morph_weights = mesh_weights
 		}
 
-		primitives, prim_err := array_field(gltf_mesh, "primitives")
+		primitives, prim_err := document.array_field(gltf_mesh, "primitives")
 		if prim_err != .None {
 			logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)
 			return prim_err
@@ -199,7 +200,7 @@ visit_node_inner :: proc(
 			)
 		}
 		for child_value in children {
-			child_index, child_ok := gltf_int(child_value)
+			child_index, child_ok := document.gltf_int(child_value)
 			if !child_ok {
 				return asset.fail(
 					.Gltf,

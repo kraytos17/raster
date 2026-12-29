@@ -1,7 +1,8 @@
-package tiled
+package post
 
 import "core:slice"
 import "core:testing"
+import "src:executor"
 import "src:framebuffer"
 
 @(private = "file")
@@ -17,9 +18,12 @@ noise :: proc(pixels: []u32, seed: u32) {
 // band that is cut short, and reuse their buffers across sizes.
 @(test)
 test_threaded_presentation_matches_one_pass :: proc(t: ^testing.T) {
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 4), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 4), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	acc: framebuffer.Accumulator
 	want_acc: framebuffer.Accumulator
 	defer framebuffer.accumulator_destroy(&acc)
@@ -39,7 +43,7 @@ test_threaded_presentation_matches_one_pass :: proc(t: ^testing.T) {
 		framebuffer.tonemap_rows(&fb, 0, size.y)
 		copy(want, fb.color)
 		slice.zero(fb.color)
-		tonemap(&fb, &renderer)
+		tonemap(&fb, &workers)
 		testing.expectf(t, slice.equal(fb.color, want), "%v: tonemap", size)
 
 		half := make([]u32, count / 4)
@@ -47,7 +51,7 @@ test_threaded_presentation_matches_one_pass :: proc(t: ^testing.T) {
 		want_half := make([]u32, count / 4)
 		defer delete(want_half)
 		framebuffer.supersample_rows(&fb, want_half, 0, size.y / 2)
-		supersample(&fb, half, &renderer)
+		supersample(&fb, half, &workers)
 		testing.expectf(t, slice.equal(half, want_half), "%v: supersample", size)
 
 		noise(fb.color, 7)
@@ -56,7 +60,7 @@ test_threaded_presentation_matches_one_pass :: proc(t: ^testing.T) {
 		lumas := make([]u8, framebuffer.luma_strip_length(size.x, size.y))
 		defer delete(lumas)
 		framebuffer.antialias_rows(&fb, lumas, want, 0, size.y)
-		pixels, ok := antialias(&fb, &renderer)
+		pixels, ok := antialias(&fb, &buffers, &workers)
 		testing.expect(t, ok, "filter runs")
 		testing.expectf(t, slice.equal(pixels, want), "%v: antialias", size)
 		testing.expectf(t, slice.equal(fb.color, original), "%v: source changed", size)
@@ -68,7 +72,7 @@ test_threaded_presentation_matches_one_pass :: proc(t: ^testing.T) {
 			copy(want, fb.color)
 			framebuffer.accumulate_rows(&want_acc, want, 0, size.y)
 			want_acc.count += 1
-			accumulate(&acc, fb.color, &renderer)
+			accumulate(&acc, fb.color, &workers)
 			testing.expectf(t, slice.equal(fb.color, want), "%v: accumulate %d", size, seed)
 		}
 		testing.expect_value(t, acc.count, 3)

@@ -1,7 +1,8 @@
-package tiled
+package post
 
 import "core:slice"
 import "core:testing"
+import "src:executor"
 import "src:framebuffer"
 import "src:texture"
 
@@ -9,9 +10,12 @@ import "src:texture"
 // previous capture is reused and when the size changes.
 @(test)
 test_capture_frame_matches_a_fresh_texture :: proc(t: ^testing.T) {
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 4), "renderer")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 4), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 
 	sizes := [][2]int{{1, 1}, {37, 23}, {37, 23}, {200, 131}}
 	for size, round in sizes {
@@ -36,7 +40,7 @@ test_capture_frame_matches_a_fresh_texture :: proc(t: ^testing.T) {
 			testing.expect_value(t, reference_err, texture.Error.None)
 			defer texture.destroy(&reference)
 
-			got, ok := capture_frame(&renderer, &fb)
+			got, ok := capture_frame(&fb, &buffers, &workers)
 			testing.expect(t, ok, "captured")
 			if !testing.expect_value(t, len(got.levels), len(reference.levels)) {
 				continue

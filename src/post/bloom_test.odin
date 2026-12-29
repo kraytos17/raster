@@ -1,8 +1,9 @@
-package tiled
+package post
 
 import "core:math"
 import "core:slice"
 import "core:testing"
+import "src:executor"
 import "src:framebuffer"
 
 @(private = "file")
@@ -22,9 +23,12 @@ red_at :: proc(fb: framebuffer.Framebuffer, x, y: int) -> f32 {
 @(test)
 test_bloom_spreads_bright_light_only :: proc(t: ^testing.T) {
 	SIZE :: 64
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 2), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	fb, err := framebuffer.init_ex(SIZE, SIZE, true)
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&fb)
@@ -35,13 +39,13 @@ test_bloom_spreads_bright_light_only :: proc(t: ^testing.T) {
 	}
 	before := slice.clone(fb.hdr)
 	defer delete(before)
-	bloom(&fb, &renderer)
+	bloom(&fb, &buffers, &workers)
 	testing.expect(t, slice.equal(before, fb.hdr), "dim light bloomed")
 
 	// A bright spot in the middle of black glows evenly to all sides.
 	slice.zero(fb.hdr)
 	set_block(&fb, SIZE / 2 - 2, SIZE / 2 - 2, 4, 20)
-	bloom(&fb, &renderer)
+	bloom(&fb, &buffers, &workers)
 	for d in ([]int{3, 6, 12}) {
 		left := red_at(fb, SIZE / 2 - 1 - d, SIZE / 2)
 		right := red_at(fb, SIZE / 2 + d, SIZE / 2)
@@ -57,9 +61,12 @@ test_bloom_spreads_bright_light_only :: proc(t: ^testing.T) {
 // The glow starts below white and grows with brightness, keeping the colour.
 @(test)
 test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 2), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	fb, err := framebuffer.init_ex(32, 32, true)
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&fb)
@@ -67,7 +74,7 @@ test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
 	added: [4]f32
 	for level, i in ([4]f32{0.5, 0.9, 1.5, 8}) {
 		slice.fill(fb.hdr, [3]f32{level, level, level})
-		bloom(&fb, &renderer)
+		bloom(&fb, &buffers, &workers)
 		added[i] = red_at(fb, 16, 16) - level
 	}
 	testing.expect_value(t, added[0], f32(0))
@@ -76,7 +83,7 @@ test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
 	for i in 0 ..< 32 * 32 {
 		fb.hdr[i] = {4, 2, 0}
 	}
-	bloom(&fb, &renderer)
+	bloom(&fb, &buffers, &workers)
 	color := fb.hdr[16 * 32 + 16]
 	testing.expectf(t, color[0] > 4 && color[1] > 2 && color[2] == 0, "tinted: %v", color)
 	testing.expectf(t, abs((color[0] - 4) - 2 * (color[1] - 2)) < 1e-3, "hue moved: %v", color)
@@ -85,16 +92,19 @@ test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
 // Infinite and NaN pixels do not spread beyond themselves, at odd frame sizes too.
 @(test)
 test_bloom_contains_non_finite_pixels :: proc(t: ^testing.T) {
-	renderer: Renderer
-	testing.expect(t, renderer_init(&renderer, 2), "renderer init")
-	defer renderer_destroy(&renderer)
+	workers: executor.Executor
+	testing.expect(t, executor.init(&workers, 2), "workers")
+	defer executor.destroy(&workers)
+	buffers: Buffers
+	init(&buffers)
+	defer destroy(&buffers)
 	for value in ([]f32{math.inf_f32(1), math.nan_f32()}) {
 		fb, err := framebuffer.init_ex(33, 17, true)
 		testing.expect_value(t, err, framebuffer.Error.None)
 		defer framebuffer.destroy(&fb)
 		set_block(&fb, 32, 16, 1, value)
 		set_block(&fb, 0, 0, 1, 20)
-		bloom(&fb, &renderer)
+		bloom(&fb, &buffers, &workers)
 		for pixel, i in fb.hdr[:len(fb.hdr) - 1] {
 			for c in 0 ..< 3 {
 				channel := pixel[c]

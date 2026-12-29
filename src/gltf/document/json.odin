@@ -1,4 +1,4 @@
-package gltf
+package document
 
 import "base:intrinsics"
 import "base:runtime"
@@ -12,7 +12,6 @@ import "src:asset"
 import "src:logs"
 
 // What a JSON value is, for messages.
-@(private)
 kind_name :: proc(value: json.Value) -> string {
 	switch _ in value {
 	case json.Null:
@@ -31,7 +30,6 @@ kind_name :: proc(value: json.Value) -> string {
 	return "nothing"
 }
 
-@(private)
 float :: proc(value: json.Value) -> (f64, bool) {
 	#partial switch entry in value {
 	case json.Float:
@@ -40,7 +38,6 @@ float :: proc(value: json.Value) -> (f64, bool) {
 	return 0, false
 }
 
-@(private)
 gltf_int :: proc(value: json.Value) -> (int, bool) {
 	#partial switch entry in value {
 	case json.Float:
@@ -52,7 +49,6 @@ gltf_int :: proc(value: json.Value) -> (int, bool) {
 	return 0, false
 }
 
-@(private)
 int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, asset.Error) {
 	value, present := obj[key]
 	if !present {
@@ -73,7 +69,6 @@ int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, asset.E
 	return parsed, .None
 }
 
-@(private)
 array_field :: proc(obj: json.Object, key: string) -> (json.Array, asset.Error) {
 	value, present := obj[key]
 	if !present {
@@ -87,7 +82,6 @@ array_field :: proc(obj: json.Object, key: string) -> (json.Array, asset.Error) 
 	return arr, .None
 }
 
-@(private)
 object_at :: proc(arr: json.Array, index: int) -> (json.Object, asset.Error) {
 	if index < 0 || index >= len(arr) {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "index %d is outside its array of %d entries", index, len(arr))
@@ -101,14 +95,12 @@ object_at :: proc(arr: json.Array, index: int) -> (json.Object, asset.Error) {
 }
 
 // Malformed glTF input in the .Gltf area.
-@(private)
 malformed :: proc(format: string, args: ..any, loc := #caller_location) -> asset.Error {
 	return asset.fail(.Gltf, .MalformedGltf, format, ..args, loc = loc)
 }
 
 // Reads a required-shape member: absent is (zero, false, none); present
 // with the wrong kind is an error.
-@(private)
 member :: proc(
 	obj: json.Object,
 	key: string,
@@ -132,7 +124,6 @@ member :: proc(
 
 // Reads len(out) numbers (or at most that many) into out. Absent leaves
 // out untouched and counts 0; present fills the leading entries.
-@(private)
 numbers :: proc(
 	obj: json.Object,
 	key: string,
@@ -168,8 +159,14 @@ numbers :: proc(
 }
 
 // A factor clamped to 0..1, with a debug note when clamped.
-@(private)
-unit_factor :: proc(obj: json.Object, key: string, fallback: f32) -> (value: f32, err: asset.Error) {
+unit_factor :: proc(
+	obj: json.Object,
+	key: string,
+	fallback: f32,
+) -> (
+	value: f32,
+	err: asset.Error,
+) {
 	number := factor_number(obj, key, f64(fallback)) or_return
 	if number < 0 || number > 1 {
 		logs.debug(.Gltf, "%q is %v, clamped to 0 to 1", key, number)
@@ -178,28 +175,23 @@ unit_factor :: proc(obj: json.Object, key: string, fallback: f32) -> (value: f32
 }
 
 // Index of name in names, or false.
-@(private)
 name_value :: proc(names: []string, name: string) -> (int, bool) {
 	index, found := slice.linear_search(names, name)
 	return index, found
 }
 
-@(private)
 read_u16 :: proc(data: []byte, offset: int) -> u16 {
 	return endian.unchecked_get_u16le(data[offset:][:2])
 }
 
-@(private)
 read_u32 :: proc(data: []byte, offset: int) -> u32 {
 	return endian.unchecked_get_u32le(data[offset:][:4])
 }
 
-@(private)
 read_f32 :: proc(data: []byte, offset: int) -> f32 {
 	return transmute(f32)read_u32(data, offset)
 }
 
-@(private)
 decode_data_uri :: proc(uri: string, allocator: runtime.Allocator) -> ([]byte, asset.Error) {
 	comma := strings.index_byte(uri, ',')
 	if comma < 0 {
@@ -235,7 +227,6 @@ decode_data_uri :: proc(uri: string, allocator: runtime.Allocator) -> ([]byte, a
 	return decoded, .None
 }
 
-@(private)
 join_relative :: proc(doc: ^Doc, relative: string) -> (path: string, err: asset.Error) {
 	if strings.contains(relative, "://") || strings.has_prefix(relative, "/") {
 		return "", asset.fail(
@@ -258,4 +249,23 @@ join_relative :: proc(doc: ^Doc, relative: string) -> (path: string, err: asset.
 		)
 	}
 	return joined, .None
+}
+
+factor_number :: proc(obj: json.Object, key: string, fallback: f64) -> (f64, asset.Error) {
+	value, present := obj[key]
+	if !present {
+		return fallback, .None
+	}
+
+	number, ok := float(value)
+	if !ok {
+		return 0, asset.fail(
+			.Gltf,
+			.MalformedGltf,
+			"field %q is %s, it must be a number",
+			key,
+			kind_name(value),
+		)
+	}
+	return number, .None
 }

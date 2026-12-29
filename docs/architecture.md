@@ -195,7 +195,9 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `app/machine/` | CPU clock rate, temperature and throttling |
 | `app/tty/` | Terminal loop, raw mode, protocol probing, output |
 | `render/` | Frame orchestration for glTF and OBJ scenes |
-| `tiled/` | Tile renderer, binning, deferred and coarse shading, reuse, shadow passes, ambient occlusion, bloom, debug views |
+| `render/anchor/` | The fixed scene and variants whose pixels are pinned |
+| `tiled/` | Tile renderer, binning, deferred and coarse shading, reuse, shadow passes, debug views |
+| `post/` | Ambient occlusion, bloom, tone mapping, anti-aliasing, accumulation, transmission capture |
 | `executor/` | Persistent worker threads |
 | `meshprep/` | Vertex stage, early discard and triangle preparation |
 | `raster/` | Clipping, triangle setup, coverage, hierarchical depth |
@@ -203,7 +205,10 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `pbr/` | BRDF and material math |
 | `shadow/` | Shadow maps and soft filtering |
 | `texture/` | Texture storage, mip chains, filtering |
-| `environment/` | Lighting environments, panoramas, daylight |
+| `environment/` | Lighting environments, their lookups, daylight |
+| `environment/panorama/` | Lighting and backdrop maps made from a panorama |
+| `environment/atmosphere/` | Model of a clear sky |
+| `environment/radiance/` | `.hdr` decoder |
 | `openness/` | Where a model blocks reflections of its surroundings |
 | `framebuffer/` | Colour, depth and float planes; tone mapping, anti-aliasing, accumulation, PNG |
 | `backdrop/` | Window scenery and floor |
@@ -214,12 +219,15 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `logs/` | The log, to the terminal and a file |
 | `catalogue/` | Lists of sample models and panoramas |
 | `gltf/` | glTF loader and animation |
-| `gltf/draco/`, `gltf/ktx2/`, `gltf/webp/` | Bindings of the decoders |
+| `gltf/document/` | The parsed file: JSON, buffers, accessors, compressed views |
+| `gltf/surface/` | Materials, their extensions and textures |
+| `gltf/meshopt/` | Decoder of compressed buffer views |
+| `gltf/draco/` | Binding of the Draco decoder |
 | `mesh/` | Meshes, OBJ, grids, chunk bounds |
 | `material/` | `.rmat` material files |
-| `images/` | Image files as pixels |
+| `images/` | Image files as pixels, TGA included |
+| `images/ktx2/`, `images/webp/` | Bindings of the decoders |
 | `manifest/` | Text manifest parsing |
-| `targa/` | TGA images |
 | `asset/` | Load error type |
 | `term/cells/` | Character output with frame diffing |
 | `term/kitty/` | Kitty graphics, including shared memory |
@@ -227,7 +235,7 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `term/sixel/` | Sixel encoder |
 | `term/input/` | Incremental key and mouse parser |
 | `term/caps/` | Protocol detection |
-| `term/sgr/` | Escape sequence writing |
+| `term/escape/` | Escape sequence writing |
 | `vmath/` | Vectors, matrices, fixed point |
 | `wide/` | SIMD lane math |
 | `bench/` | Benchmarks and framebuffer checksums |
@@ -237,6 +245,7 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `tools/decode/` | Decoder of captured terminal output |
 | `tools/termcheck/` | Terminal regression check |
 | `tools/output/` | File writing for the tools |
+| `tools/tables/` | Sample tables of the docs |
 
 Outside `src/`, `native/` holds the C++ wrappers for the Draco and Basis Universal
 libraries and the meshoptimizer simplifier. See [assets.md](assets.md) for `assets/`.

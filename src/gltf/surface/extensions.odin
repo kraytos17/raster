@@ -1,14 +1,14 @@
-package gltf
+package surface
 
 import "core:encoding/json"
 import "src:asset"
+import "src:gltf/document"
 import "src:logs"
 import materials "src:material"
 import "src:vmath"
 
-@(private)
 decode_ext_clearcoat :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -19,17 +19,17 @@ decode_ext_clearcoat :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_clearcoat is %s, it must be an object",
-				kind_name(coat_value),
+				document.kind_name(coat_value),
 			)
 		}
 
-		coat_factor := factor_number(coat, "clearcoatFactor", 0) or_return
+		coat_factor := document.factor_number(coat, "clearcoatFactor", 0) or_return
 
 		if coat_factor < 0 || coat_factor > 1 {
 			logs.debug(.Gltf, "clearcoatFactor is %v, clamped to 0 to 1", coat_factor)
 		}
 		material.factors.clearcoat = vmath.saturate(f32(coat_factor))
-		coat_rough := factor_number(coat, "clearcoatRoughnessFactor", 0) or_return
+		coat_rough := document.factor_number(coat, "clearcoatRoughnessFactor", 0) or_return
 
 		if coat_rough < 0 || coat_rough > 1 {
 			logs.debug(.Gltf, "clearcoatRoughnessFactor is %v, clamped to 0 to 1", coat_rough)
@@ -39,9 +39,8 @@ decode_ext_clearcoat :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_specular :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -52,11 +51,11 @@ decode_ext_specular :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_specular is %s, it must be an object",
-				kind_name(spec_value),
+				document.kind_name(spec_value),
 			)
 		}
 
-		spec_factor := factor_number(spec, "specularFactor", 1) or_return
+		spec_factor := document.factor_number(spec, "specularFactor", 1) or_return
 
 		if spec_factor < 0 || spec_factor > 1 {
 			logs.debug(.Gltf, "specularFactor is %v, clamped to 0 to 1", spec_factor)
@@ -69,21 +68,21 @@ decode_ext_specular :: proc(
 					.Gltf,
 					.MalformedGltf,
 					"specularColorFactor is %s with %d entries, it must be an array of 3 numbers",
-					kind_name(color_value),
+					document.kind_name(color_value),
 					len(color_factor),
 				)
 			}
 
 			channels: [3]f64
 			for index in 0 ..< 3 {
-				number, num_ok := float(color_factor[index])
+				number, num_ok := document.float(color_factor[index])
 				if !num_ok {
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"specularColorFactor: entry %d is %s, it must be a number",
 						index,
-						kind_name(color_factor[index]),
+						document.kind_name(color_factor[index]),
 					)
 				}
 				// Above 1 is allowed: the reflectance it gives is what stops at 1.
@@ -107,9 +106,8 @@ decode_ext_specular :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_retroreflection :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -120,11 +118,11 @@ decode_ext_retroreflection :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_retroreflection is %s, it must be an object",
-				kind_name(value),
+				document.kind_name(value),
 			)
 		}
 
-		factor := factor_number(retro, "retroreflectionFactor", 0) or_return
+		factor := document.factor_number(retro, "retroreflectionFactor", 0) or_return
 		if factor < 0 || factor > 1 {
 			logs.debug(.Gltf, "retroreflectionFactor is %v, clamped to 0 to 1", factor)
 		}
@@ -134,9 +132,8 @@ decode_ext_retroreflection :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_sheen :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -147,7 +144,7 @@ decode_ext_sheen :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_sheen is %s, it must be an object",
-				kind_name(sheen_value),
+				document.kind_name(sheen_value),
 			)
 		}
 		if color_value, has_color := sheen["sheenColorFactor"]; has_color {
@@ -157,21 +154,21 @@ decode_ext_sheen :: proc(
 					.Gltf,
 					.MalformedGltf,
 					"sheenColorFactor is %s with %d entries, it must be an array of 3 numbers",
-					kind_name(color_value),
+					document.kind_name(color_value),
 					len(color_factor),
 				)
 			}
 
 			channels: [3]f64
 			for index in 0 ..< 3 {
-				number, num_ok := float(color_factor[index])
+				number, num_ok := document.float(color_factor[index])
 				if !num_ok {
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"sheenColorFactor: entry %d is %s, it must be a number",
 						index,
-						kind_name(color_factor[index]),
+						document.kind_name(color_factor[index]),
 					)
 				}
 				if number < 0 || number > 1 {
@@ -191,7 +188,7 @@ decode_ext_sheen :: proc(
 			}
 		}
 
-		sheen_rough := factor_number(sheen, "sheenRoughnessFactor", 0) or_return
+		sheen_rough := document.factor_number(sheen, "sheenRoughnessFactor", 0) or_return
 
 		if sheen_rough < 0 || sheen_rough > 1 {
 			logs.debug(.Gltf, "sheenRoughnessFactor is %v, clamped to 0 to 1", sheen_rough)
@@ -201,9 +198,8 @@ decode_ext_sheen :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_anisotropy :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -214,26 +210,25 @@ decode_ext_anisotropy :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_anisotropy is %s, it must be an object",
-				kind_name(aniso_value),
+				document.kind_name(aniso_value),
 			)
 		}
 
-		strength := factor_number(aniso, "anisotropyStrength", 0) or_return
+		strength := document.factor_number(aniso, "anisotropyStrength", 0) or_return
 
 		if strength < 0 || strength > 1 {
 			logs.debug(.Gltf, "anisotropyStrength is %v, clamped to 0 to 1", strength)
 		}
 		material.factors.anisotropy = vmath.saturate(f32(strength))
-		rotation := factor_number(aniso, "anisotropyRotation", 0) or_return
+		rotation := document.factor_number(aniso, "anisotropyRotation", 0) or_return
 
 		material.factors.anisotropy_rotation = f32(rotation)
 	}
 	return .None
 }
 
-@(private)
 decode_ext_iridescence :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -244,17 +239,17 @@ decode_ext_iridescence :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_iridescence is %s, it must be an object",
-				kind_name(irid_value),
+				document.kind_name(irid_value),
 			)
 		}
 
-		factor := factor_number(irid, "iridescenceFactor", 0) or_return
+		factor := document.factor_number(irid, "iridescenceFactor", 0) or_return
 
 		if factor < 0 || factor > 1 {
 			logs.debug(.Gltf, "iridescenceFactor is %v, clamped to 0 to 1", factor)
 		}
 		material.factors.iridescence = vmath.saturate(f32(factor))
-		ior := factor_number(irid, "iridescenceIor", 1.3) or_return
+		ior := document.factor_number(irid, "iridescenceIor", 1.3) or_return
 		if ior < 1 || ior > 3 {
 			return asset.fail(
 				.Gltf,
@@ -265,7 +260,7 @@ decode_ext_iridescence :: proc(
 		}
 
 		material.factors.iridescence_ior = f32(ior)
-		thickness_min := factor_number(irid, "iridescenceThicknessMinimum", 100) or_return
+		thickness_min := document.factor_number(irid, "iridescenceThicknessMinimum", 100) or_return
 		if thickness_min < 0 {
 			return asset.fail(
 				.Gltf,
@@ -276,7 +271,7 @@ decode_ext_iridescence :: proc(
 		}
 
 		material.factors.iridescence_thickness_minimum = f32(thickness_min)
-		thickness_max := factor_number(irid, "iridescenceThicknessMaximum", 400) or_return
+		thickness_max := document.factor_number(irid, "iridescenceThicknessMaximum", 400) or_return
 		if thickness_max < 0 {
 			return asset.fail(
 				.Gltf,
@@ -291,9 +286,8 @@ decode_ext_iridescence :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_transmission :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -304,11 +298,11 @@ decode_ext_transmission :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_transmission is %s, it must be an object",
-				kind_name(trans_value),
+				document.kind_name(trans_value),
 			)
 		}
 
-		trans_factor := factor_number(trans, "transmissionFactor", 0) or_return
+		trans_factor := document.factor_number(trans, "transmissionFactor", 0) or_return
 
 		if trans_factor < 0 || trans_factor > 1 {
 			logs.debug(.Gltf, "transmissionFactor is %v, clamped to 0 to 1", trans_factor)
@@ -318,9 +312,8 @@ decode_ext_transmission :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_volume :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -331,7 +324,7 @@ decode_ext_volume :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_volume is %s, it must be an object",
-				kind_name(vol_value),
+				document.kind_name(vol_value),
 			)
 		}
 
@@ -343,21 +336,21 @@ decode_ext_volume :: proc(
 					.Gltf,
 					.MalformedGltf,
 					"attenuationColor is %s with %d entries, it must be an array of 3 numbers",
-					kind_name(color_value),
+					document.kind_name(color_value),
 					len(color_factor),
 				)
 			}
 
 			channels: [3]f64
 			for index in 0 ..< 3 {
-				number, num_ok := float(color_factor[index])
+				number, num_ok := document.float(color_factor[index])
 				if !num_ok {
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"attenuationColor: entry %d is %s, it must be a number",
 						index,
-						kind_name(color_factor[index]),
+						document.kind_name(color_factor[index]),
 					)
 				}
 				if number < 0 || number > 1 {
@@ -377,20 +370,20 @@ decode_ext_volume :: proc(
 			}
 		}
 		if dist_value, has_dist := vol["attenuationDistance"]; has_dist {
-			dist_number, dist_ok := float(dist_value)
+			dist_number, dist_ok := document.float(dist_value)
 			if !dist_ok || dist_number <= 0 {
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
 					"attenuationDistance is %s (numeric value %v), it must be a number above 0",
-					kind_name(dist_value),
+					document.kind_name(dist_value),
 					dist_number,
 				)
 			}
 			material.factors.attenuation_distance = f32(dist_number)
 		}
 
-		thickness, thickness_err := factor_number(vol, "thicknessFactor", 0)
+		thickness, thickness_err := document.factor_number(vol, "thicknessFactor", 0)
 		if thickness_err != .None || thickness < 0 {
 			return asset.fail(
 				.Gltf,
@@ -406,9 +399,8 @@ decode_ext_volume :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_ior :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -419,11 +411,11 @@ decode_ext_ior :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_ior is %s, it must be an object",
-				kind_name(ior_value),
+				document.kind_name(ior_value),
 			)
 		}
 
-		ior := factor_number(ior_obj, "ior", 1.5) or_return
+		ior := document.factor_number(ior_obj, "ior", 1.5) or_return
 		if ior < 1 {
 			return asset.fail(
 				.Gltf,
@@ -437,9 +429,8 @@ decode_ext_ior :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_emissive_strength :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -450,11 +441,11 @@ decode_ext_emissive_strength :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_emissive_strength is %s, it must be an object",
-				kind_name(es_value),
+				document.kind_name(es_value),
 			)
 		}
 
-		strength := factor_number(es_obj, "emissiveStrength", 1) or_return
+		strength := document.factor_number(es_obj, "emissiveStrength", 1) or_return
 		if strength < 0 {
 			return asset.fail(
 				.Gltf,
@@ -471,9 +462,8 @@ decode_ext_emissive_strength :: proc(
 	return .None
 }
 
-@(private)
 decode_ext_unlit :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	extensions: json.Object,
 	material: ^materials.Loaded,
 ) -> asset.Error {
@@ -483,7 +473,7 @@ decode_ext_unlit :: proc(
 				.Gltf,
 				.MalformedGltf,
 				"KHR_materials_unlit is %s, it must be an object",
-				kind_name(unlit_value),
+				document.kind_name(unlit_value),
 			)
 		}
 		material.factors.unlit = true

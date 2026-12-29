@@ -4,12 +4,13 @@ package gltf
 import "base:runtime"
 import "core:encoding/json"
 import "src:asset"
+import "src:gltf/document"
 import "src:logs"
 
 @(private)
 emit_primitive_indices :: proc(
 	state: ^Build_State,
-	doc: ^Doc,
+	doc: ^document.Doc,
 	primitive: json.Object,
 	prim_mode: Primitive_Mode,
 	vertex_count: int,
@@ -23,7 +24,7 @@ emit_primitive_indices :: proc(
 	seq: []u32
 	seq_vals: []u32
 	if indices_value, has_indices := primitive["indices"]; has_indices {
-		indices_index, indices_ok := gltf_int(indices_value)
+		indices_index, indices_ok := document.gltf_int(indices_value)
 		if !indices_ok {
 			return 0, asset.fail(
 				.Gltf,
@@ -33,7 +34,7 @@ emit_primitive_indices :: proc(
 			)
 		}
 
-		vals, indices_err := accessor_indices(doc, indices_index, allocator)
+		vals, indices_err := document.accessor_indices(doc, indices_index, allocator)
 		if indices_err != .None {
 			logs.debug(.Gltf, "in the primitive indices, accessor %d", indices_index)
 			return 0, indices_err

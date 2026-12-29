@@ -1,4 +1,4 @@
-package gltf
+package document
 
 import "core:encoding/json"
 import "core:time"
@@ -8,7 +8,6 @@ import "src:logs"
 
 // Decompresses every EXT_meshopt_compression bufferView into a buffer of its
 // own, recorded in doc.decoded_views for view_source.
-@(private)
 decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 	views_value, has_views := doc.root["bufferViews"]
 	if !has_views {

@@ -2,6 +2,7 @@ package window
 
 import "src:app/window/content"
 import "src:app/window/prefs"
+import "src:post"
 // What the window shows: the model list, the loaded model with its lights and
 // floor, and how one frame of it is drawn.
 
@@ -281,7 +282,7 @@ render_frame :: proc(
 		failure = scene.present(d.tiles, &frame, &d.samples, supersample, antialias, bloom)
 	} else if antialias {
 		// Already display pixels: only the edges need smoothing.
-		pixels, ok := tiled.antialias(&frame, d.tiles)
+		pixels, ok := post.antialias(&frame, &d.tiles.post, &d.tiles.state.executor)
 		if !ok {
 			return frame, {.Antialias, .None}
 		}

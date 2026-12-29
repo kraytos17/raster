@@ -1,4 +1,4 @@
-package tiled
+package post
 
 import "src:executor"
 import "src:framebuffer"
@@ -16,14 +16,14 @@ tonemap_band_worker :: proc(ctx: ^Tonemap_Ctx, first, last: int) {
 	framebuffer.tonemap_rows(ctx.fb, first, last)
 }
 
-// `framebuffer.tonemap` split into row bands across the renderer's workers.
-tonemap :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
+// `framebuffer.tonemap` split into row bands across the workers.
+tonemap :: proc(fb: ^framebuffer.Framebuffer, workers: ^executor.Executor) {
 	ctx := Tonemap_Ctx {
 		fb = fb,
 	}
 	executor.execute_rows(
 		Tonemap_Ctx,
-		&renderer.state.executor,
+		workers,
 		fb.height,
 		PRESENT_BAND_ROWS,
 		&ctx,
@@ -42,16 +42,15 @@ supersample_band_worker :: proc(ctx: ^Supersample_Ctx, first, last: int) {
 	framebuffer.supersample_rows(ctx.fb, ctx.out, first, last)
 }
 
-// `framebuffer.supersample_rows` split into row bands across the renderer's
-// workers.
-supersample :: proc(fb: ^framebuffer.Framebuffer, out: []u32, renderer: ^Renderer) {
+// `framebuffer.supersample_rows` split into row bands across the workers.
+supersample :: proc(fb: ^framebuffer.Framebuffer, out: []u32, workers: ^executor.Executor) {
 	ctx := Supersample_Ctx {
 		fb  = fb,
 		out = out,
 	}
 	executor.execute_rows(
 		Supersample_Ctx,
-		&renderer.state.executor,
+		workers,
 		fb.height / 2,
 		PRESENT_BAND_ROWS,
 		&ctx,
@@ -71,15 +70,15 @@ accumulate_band_worker :: proc(ctx: ^Accumulate_Ctx, first, last: int) {
 }
 
 // Adds one display image of the accumulator's size to it and replaces the image
-// with the average, in row bands across the renderer's workers.
-accumulate :: proc(acc: ^framebuffer.Accumulator, pixels: []u32, renderer: ^Renderer) {
+// with the average, in row bands across the workers.
+accumulate :: proc(acc: ^framebuffer.Accumulator, pixels: []u32, workers: ^executor.Executor) {
 	ctx := Accumulate_Ctx {
 		acc    = acc,
 		pixels = pixels,
 	}
 	executor.execute_rows(
 		Accumulate_Ctx,
-		&renderer.state.executor,
+		workers,
 		acc.height,
 		PRESENT_BAND_ROWS,
 		&ctx,
@@ -102,27 +101,34 @@ antialias_band_worker :: proc(ctx: ^Antialias_Ctx, first, last: int) {
 	framebuffer.antialias_rows(ctx.fb, ctx.lumas[strip * length:][:length], ctx.out, first, last)
 }
 
-// Smooths the edges of the tonemapped image. The result belongs to `renderer`
+// Smooths the edges of the tonemapped image. The result belongs to `buffers`
 // and is valid until the next call; `fb` is unchanged. False if out of memory.
-antialias :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) -> (pixels: []u32, ok: bool) {
+antialias :: proc(
+	fb: ^framebuffer.Framebuffer,
+	buffers: ^Buffers,
+	workers: ^executor.Executor,
+) -> (
+	pixels: []u32,
+	ok: bool,
+) {
 	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
 	strips := bands * framebuffer.luma_strip_length(fb.width, PRESENT_BAND_ROWS)
-	if resize(&renderer.antialiased, fb.width * fb.height) != nil ||
-	   resize(&renderer.lumas, strips) != nil {
+	if resize(&buffers.antialiased, fb.width * fb.height) != nil ||
+	   resize(&buffers.lumas, strips) != nil {
 		return nil, false
 	}
 	ctx := Antialias_Ctx {
 		fb    = fb,
-		lumas = renderer.lumas[:],
-		out   = renderer.antialiased[:],
+		lumas = buffers.lumas[:],
+		out   = buffers.antialiased[:],
 	}
 	executor.execute_rows(
 		Antialias_Ctx,
-		&renderer.state.executor,
+		workers,
 		fb.height,
 		PRESENT_BAND_ROWS,
 		&ctx,
 		antialias_band_worker,
 	)
-	return renderer.antialiased[:], true
+	return buffers.antialiased[:], true
 }

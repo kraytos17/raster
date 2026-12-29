@@ -1,4 +1,4 @@
-package tiled
+package post
 
 // Screen-space ambient occlusion: darkens what nearby surfaces enclose. It reads
 // only the depth plane, works on every second pixel of each axis, smooths that,
@@ -33,6 +33,7 @@ Occlusion_Buffers :: struct {
 	raw, soft: [dynamic]f32, // occlusion, 0 to 1
 }
 
+@(private)
 occlusion_destroy :: proc(buffers: ^Occlusion_Buffers) {
 	delete(buffers.depth)
 	delete(buffers.raw)
@@ -66,18 +67,19 @@ Occlusion_Ctx :: struct {
 ambient_occlusion :: proc(
 	fb: ^framebuffer.Framebuffer,
 	cam: camera.Camera,
-	renderer: ^Renderer,
+	buffers: ^Buffers,
+	workers: ^executor.Executor,
 	radius: f32,
 ) {
 	if fb.hdr == nil || !(radius > 0) {
 		return
 	}
 
-	buffers := &renderer.occlusion
+	planes := &buffers.occlusion
 	width, height := (fb.width + 1) / 2, (fb.height + 1) / 2
-	if resize(&buffers.depth, width * height) != nil ||
-	   resize(&buffers.raw, width * height) != nil ||
-	   resize(&buffers.soft, width * height) != nil {
+	if resize(&planes.depth, width * height) != nil ||
+	   resize(&planes.raw, width * height) != nil ||
+	   resize(&planes.soft, width * height) != nil {
 		logs.warn(
 			.Render,
 			"ambient occlusion is left out: no memory at %dx%d",
@@ -91,7 +93,7 @@ ambient_occlusion :: proc(
 	tan_y := math.tan(fov_y / 2)
 	ctx := Occlusion_Ctx {
 		fb      = fb,
-		buffers = buffers,
+		buffers = planes,
 		width   = width,
 		height  = height,
 		offset  = near * far / (far - near),
@@ -114,14 +116,7 @@ ambient_occlusion :: proc(
 	}
 	for stage in Stage {
 		ctx.stage = stage
-		executor.execute_rows(
-			Occlusion_Ctx,
-			&renderer.state.executor,
-			height,
-			BAND_ROWS,
-			&ctx,
-			occlusion_band,
-		)
+		executor.execute_rows(Occlusion_Ctx, workers, height, BAND_ROWS, &ctx, occlusion_band)
 	}
 }
 

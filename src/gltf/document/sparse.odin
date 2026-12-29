@@ -1,10 +1,9 @@
-package gltf
+package document
 
 import "core:encoding/json"
 import "src:asset"
 import "src:logs"
 
-@(private)
 sparse_override_data :: proc(
 	doc: ^Doc,
 	accessor_index: int,

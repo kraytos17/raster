@@ -26,6 +26,7 @@ import environments "src:environment"
 import "src:framebuffer"
 import "src:logs"
 import materials "src:material"
+import "src:post"
 import "src:resolution"
 import "src:texture"
 import "src:tiled"
@@ -957,7 +958,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 	}
 
 	resolution.estimate(&d.scaler, elapsed_ms(start))
-	tiled.accumulate(&d.rest.sum, frame.color, d.tiles)
+	post.accumulate(&d.rest.sum, frame.color, &d.tiles.state.executor)
 	if d.rest.sum.count < min(SHOW_SAMPLES, target) {
 		return {}
 	}

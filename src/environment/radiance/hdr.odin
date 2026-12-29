@@ -1,4 +1,4 @@
-package environment
+package radiance
 
 // Reader for Radiance .hdr pictures: RGBE pixels, run-length encoded or flat,
 // stored from the top row down and left to right.
@@ -16,7 +16,7 @@ MAX_WIDTH :: 8192
 MAX_HEIGHT :: 4096
 
 // Linear R, G, B of every pixel, row by row from the top.
-load_hdr :: proc(
+load :: proc(
 	data: []byte,
 	allocator := context.allocator,
 ) -> (

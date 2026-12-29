@@ -3,6 +3,7 @@ package gltf
 import "core:encoding/json"
 import cm "core:math"
 import "src:asset"
+import "src:gltf/document"
 import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
@@ -27,7 +28,7 @@ weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: a
 
 	values = make([]f32, len(arr), context.temp_allocator)
 	for i in 0 ..< len(arr) {
-		number, num_ok := float(arr[i])
+		number, num_ok := document.float(arr[i])
 		if !num_ok {
 			return nil, true, asset.fail(
 				.Gltf,
@@ -67,14 +68,21 @@ quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 // The translation, rotation and scale of a node; a "matrix" key is ignored
 // here (node_matrix handles it).
 @(private)
-node_trs :: proc(node: json.Object) -> (t: vmath.Vec3, r: vmath.Vec4, s: vmath.Vec3, err: asset.Error) {
+node_trs :: proc(
+	node: json.Object,
+) -> (
+	t: vmath.Vec3,
+	r: vmath.Vec4,
+	s: vmath.Vec3,
+	err: asset.Error,
+) {
 	translation: [3]f64 = {0, 0, 0}
-	if _, t_err := numbers(node, "translation", translation[:]); t_err != .None {
+	if _, t_err := document.numbers(node, "translation", translation[:]); t_err != .None {
 		return {}, {}, {}, t_err
 	}
 
 	rotation: [4]f64 = {0, 0, 0, 1}
-	if _, r_err := numbers(node, "rotation", rotation[:]); r_err != .None {
+	if _, r_err := document.numbers(node, "rotation", rotation[:]); r_err != .None {
 		return {}, {}, {}, r_err
 	}
 	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 && rotation[3] == 0 {
@@ -82,7 +90,7 @@ node_trs :: proc(node: json.Object) -> (t: vmath.Vec3, r: vmath.Vec4, s: vmath.V
 	}
 
 	scale: [3]f64 = {1, 1, 1}
-	if _, s_err := numbers(node, "scale", scale[:]); s_err != .None {
+	if _, s_err := document.numbers(node, "scale", scale[:]); s_err != .None {
 		return {}, {}, {}, s_err
 	}
 	t = vmath.Vec3{f32(translation[0]), f32(translation[1]), f32(translation[2])}
@@ -101,7 +109,7 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 		result: vmath.Mat4
 		for column in 0 ..< 4 {
 			for row in 0 ..< 4 {
-				number, num_ok := float(arr[column * 4 + row])
+				number, num_ok := document.float(arr[column * 4 + row])
 				if !num_ok {
 					return {}, asset.fail(.Gltf, .MalformedGltf, "node \"matrix\": entry %d is %v, must be a number", column * 4 + row, arr[column * 4 + row])
 				}
@@ -179,7 +187,7 @@ Vertex_Attribute :: enum u8 {
 	Color,
 }
 
-Vertex_Attributes :: bit_set[Vertex_Attribute; u8]
+Vertex_Attributes :: bit_set[Vertex_Attribute;u8]
 
 // A vertex range of a submesh that animation rewrites.
 Anim_Part :: struct {
@@ -277,7 +285,7 @@ Prim_Record :: struct {
 }
 
 Build_State :: struct {
-	doc:                 ^Doc,
+	doc:                 ^document.Doc,
 	mesh:                meshes.Mesh,
 	records:             [dynamic]Prim_Record,
 	needs_normals:       [dynamic][2]int,
@@ -328,12 +336,12 @@ read_morph_delta_vals :: proc(
 	present: bool,
 	err: asset.Error,
 ) {
-	index := int_field(target, key, -1) or_return
+	index := document.int_field(target, key, -1) or_return
 	if index < 0 {
 		return nil, false, .None
 	}
 
-	v, count, comps, read_err := accessor_f32(state.doc, index, true, allocator)
+	v, count, comps, read_err := document.accessor_f32(state.doc, index, true, allocator)
 	if read_err != .None {
 		logs.debug(.Gltf, "in morph target attribute %s, accessor %d", key, index)
 		return nil, false, read_err

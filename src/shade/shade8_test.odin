@@ -1,7 +1,5 @@
 package shade
 
-import "core:fmt"
-import "core:hash/xxhash"
 import "core:slice"
 import "core:testing"
 import environments "src:environment"
@@ -128,8 +126,6 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 		return &set[int(unit(r) * 4)] if unit(r) < chance else nil
 	}
 	differing, changed := 0, 0
-	// Temporary refactor fingerprint: folds both results of every draw.
-	shade_hash: u64
 	for draw in 0 ..< 6000 {
 		shader := Shader {
 			eye_position = direction(r) * 3,
@@ -277,11 +273,11 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			append(
 				&shader.punctual,
 				Punctual_Light {
-					kind         = pbr.Light_Kind(int(unit(r) * 3)),
-					position     = direction(r) * 2,
-					direction    = vmath.normalize(direction(r)),
-					radiance     = color(r) * 4,
-					range        = 0 if unit(r) < 0.25 else unit(r) * 5,
+					kind = pbr.Light_Kind(int(unit(r) * 3)),
+					position = direction(r) * 2,
+					direction = vmath.normalize(direction(r)),
+					radiance = color(r) * 4,
+					range = 0 if unit(r) < 0.25 else unit(r) * 5,
 					inner_cosine = outer if unit(r) < 0.25 else outer + (1 - outer) * unit(r),
 					outer_cosine = outer,
 				},
@@ -360,11 +356,8 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			if color[1] != before || hdr[1] != hdr_before {
 				changed += 1
 			}
-			shade_hash = xxhash.XXH3_64_with_seed(slice.to_bytes(color[0][:]), shade_hash)
-			shade_hash = xxhash.XXH3_64_with_seed(slice.to_bytes(hdr[0][:]), shade_hash)
 		}
 	}
 	testing.expect_value(t, differing, 0)
 	testing.expect(t, changed > 6000, "most draws store something")
-	fmt.printfln("SHADE %016x", shade_hash)
 }

@@ -4,6 +4,7 @@ import "core:testing"
 import "src:app/window/content"
 import "src:asset"
 import environments "src:environment"
+import equirect "src:environment/panorama"
 
 // The sun in a panorama's picture is where the light comes from, however it was
 // moved, and goes home with it.
@@ -23,7 +24,7 @@ test_the_pictured_sun_follows_the_light :: proc(t: ^testing.T) {
 	d := new(State, context.temp_allocator)
 	d.content.model = new(content.Model, context.temp_allocator)
 	defer delete(d.content.model.lights)
-	environment, light, has_sun, err := environments.from_panorama(pixels, WIDTH, HEIGHT, 1)
+	environment, light, has_sun, err := equirect.build(pixels, WIDTH, HEIGHT, 1)
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect(t, has_sun, "a sun")
 	d.content.panorama = Panorama_Light {

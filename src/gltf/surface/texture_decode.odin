@@ -1,39 +1,47 @@
-package gltf
+package surface
 
 import "core:encoding/json"
 import "core:os"
 import "core:strings"
 import "core:time"
 import "src:asset"
+import "src:gltf/document"
 import "src:images"
 import "src:logs"
 import "src:texture"
 
 @(private = "file")
-image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, err: asset.Error) {
-	images := array_field(doc.root, "images") or_return
+image_bytes :: proc(
+	doc: ^Source,
+	image_index: int,
+) -> (
+	data: []byte,
+	owned: bool,
+	err: asset.Error,
+) {
+	images := document.array_field(doc.root, "images") or_return
 
-	image_obj := object_at(images, image_index) or_return
+	image_obj := document.object_at(images, image_index) or_return
 	if view_value, present := image_obj["bufferView"]; present {
-		view_index, view_ok := gltf_int(view_value)
+		view_index, view_ok := document.gltf_int(view_value)
 		if !view_ok {
 			return nil, false, asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"image %d: bufferView is %s (numeric value %v), it must be a whole number",
 				image_index,
-				kind_name(view_value),
-				float(view_value) or_else 0,
+				document.kind_name(view_value),
+				document.float(view_value) or_else 0,
 			)
 		}
 
-		views := array_field(doc.root, "bufferViews") or_return
+		views := document.array_field(doc.root, "bufferViews") or_return
 
-		view := object_at(views, view_index) or_return
+		view := document.object_at(views, view_index) or_return
 
-		buffer_index, offset := view_source(doc, view_index, view) or_return
+		buffer_index, offset := document.view_source(doc, view_index, view) or_return
 
-		length, length_err := int_field(view, "byteLength", -1)
+		length, length_err := document.int_field(view, "byteLength", -1)
 		if length_err != .None || length < 0 {
 			return nil, false, asset.fail(
 				.Gltf,
@@ -80,15 +88,15 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 			.MalformedGltf,
 			"image %d: uri is %s, it must be a string",
 			image_index,
-			kind_name(uri_value),
+			document.kind_name(uri_value),
 		)
 	}
 	if strings.has_prefix(string(uri), "data:") {
-		decoded := decode_data_uri(string(uri), doc.allocator) or_return
+		decoded := document.decode_data_uri(string(uri), doc.allocator) or_return
 		return decoded, true, .None
 	}
 
-	path := join_relative(doc, string(uri)) or_return
+	path := document.join_relative(doc, string(uri)) or_return
 
 	defer delete(path, doc.allocator)
 	contents, read_err := os.read_entire_file(path, doc.allocator)
@@ -105,9 +113,8 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 	return contents, true, .None
 }
 
-@(private)
 resolve_texture_sampler :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	texture_obj: json.Object,
 ) -> (
 	state: texture.Sampler,
@@ -121,14 +128,14 @@ resolve_texture_sampler :: proc(
 		anisotropy = 1,
 	}
 
-	sampler_index := int_field(texture_obj, "sampler", -1) or_return
+	sampler_index := document.int_field(texture_obj, "sampler", -1) or_return
 	if sampler_index >= 0 {
 		defer if err != .None {
 			logs.debug(.Gltf, "in sampler %d", sampler_index)
 		}
-		samplers := array_field(doc.root, "samplers") or_return
+		samplers := document.array_field(doc.root, "samplers") or_return
 
-		sampler_obj := object_at(samplers, sampler_index) or_return
+		sampler_obj := document.object_at(samplers, sampler_index) or_return
 
 		s_err, t_err: asset.Error
 		state.wrap_s, s_err = sampler_wrap(sampler_obj, "wrapS")
@@ -141,7 +148,7 @@ resolve_texture_sampler :: proc(
 			return {}, t_err
 		}
 
-		mag_value := int_field(sampler_obj, "magFilter", 9729) or_return
+		mag_value := document.int_field(sampler_obj, "magFilter", 9729) or_return
 		switch mag_value {
 		case 9728:
 			state.mag_filter = .Nearest
@@ -151,7 +158,7 @@ resolve_texture_sampler :: proc(
 			return {}, asset.fail(.Gltf, .MalformedGltf, "sampler %d: magFilter is %d, allowed are 9728 and 9729", sampler_index, mag_value)
 		}
 
-		min_value := int_field(sampler_obj, "minFilter", 9987) or_return
+		min_value := document.int_field(sampler_obj, "minFilter", 9987) or_return
 		switch min_value {
 		case 9728:
 			state.min_filter = .Nearest
@@ -169,7 +176,7 @@ resolve_texture_sampler :: proc(
 			return {}, asset.fail(.Gltf, .MalformedGltf, "sampler %d: minFilter is %d, allowed are 9728, 9729 and 9984 to 9987", sampler_index, min_value)
 		}
 
-		aniso_value := int_field(sampler_obj, "anisotropy", 1) or_return
+		aniso_value := document.int_field(sampler_obj, "anisotropy", 1) or_return
 		if aniso_value < 1 || aniso_value > 16 {
 			logs.debug(
 				.Gltf,
@@ -183,23 +190,22 @@ resolve_texture_sampler :: proc(
 	return state, .None
 }
 
-@(private)
 load_texture :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	texture_info: json.Object,
 	color_space: texture.Color_Space,
 ) -> (
 	result_tex: texture.Texture,
 	result_err: asset.Error,
 ) {
-	texture_index, index_err := int_field(texture_info, "index", -1)
+	texture_index, index_err := document.int_field(texture_info, "index", -1)
 	if index_err != .None || texture_index < 0 {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "texture info: index is %d or missing (read error: %v), it must be 0 or more", texture_index, index_err)
 	}
 
-	textures := array_field(doc.root, "textures") or_return
+	textures := document.array_field(doc.root, "textures") or_return
 
-	texture_obj, tex_obj_err := object_at(textures, texture_index)
+	texture_obj, tex_obj_err := document.object_at(textures, texture_index)
 	if tex_obj_err != .None {
 		logs.debug(.Gltf, "in texture %d of %d", texture_index, len(textures))
 		return {}, tex_obj_err
@@ -237,9 +243,8 @@ load_texture :: proc(
 
 // Decodes and mip-builds one entry of `images`, with the default sampler. Only
 // reads `doc`, so calls may run at the same time.
-@(private)
 build_texture :: proc(
-	doc: ^Doc,
+	doc: ^Source,
 	source_index: int,
 	color_space: texture.Color_Space,
 ) -> (
@@ -282,7 +287,6 @@ build_texture :: proc(
 }
 
 // EXT_texture_webp's source replaces the plain one when present.
-@(private)
 texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 	source_obj := texture_obj
 	if extensions_value, has_extensions := texture_obj["extensions"]; has_extensions {
@@ -292,7 +296,7 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 				.Gltf,
 				.MalformedGltf,
 				"texture: extensions is %s, it must be an object",
-				kind_name(extensions_value),
+				document.kind_name(extensions_value),
 			)
 		}
 		// Each of these names another image in place of the plain source.
@@ -305,14 +309,14 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 					.MalformedGltf,
 					"texture: extension %q is %s, it must be an object",
 					name,
-					kind_name(value),
+					document.kind_name(value),
 				)
 			}
 			source_obj = replacement
 		}
 	}
 
-	index, err := int_field(source_obj, "source", -1)
+	index, err := document.int_field(source_obj, "source", -1)
 	if err != .None || index < 0 {
 		return 0, asset.fail(
 			.Gltf,
@@ -334,7 +338,7 @@ Wrap_Code :: enum u32 {
 
 @(private = "file")
 sampler_wrap :: proc(sampler: json.Object, key: string) -> (texture.Wrap, asset.Error) {
-	mode, err := int_field(sampler, key, int(Wrap_Code.Repeat))
+	mode, err := document.int_field(sampler, key, int(Wrap_Code.Repeat))
 	if err != .None {
 		return .Repeat, err
 	}

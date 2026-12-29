@@ -9,7 +9,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "src:catalogue"
-import environments "src:environment"
+import rgbe "src:environment/radiance"
 import "src:gltf"
 import materials "src:material"
 
@@ -118,7 +118,7 @@ check_file :: proc(path, digest: string, tally: ^Tally) -> bool {
 		return false
 	}
 	if strings.has_suffix(path, ".hdr") {
-		pixels, _, _, hdr_err := environments.load_hdr(data)
+		pixels, _, _, hdr_err := rgbe.load(data)
 		delete(pixels)
 		tally.panoramas += 1
 		if hdr_err != .None {

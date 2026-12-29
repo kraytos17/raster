@@ -1,4 +1,4 @@
-package gltf
+package document
 
 // Scoped glTF subset: .glb/.gltf static geometry into the existing
 // mesh.Mesh + material.Loaded types. Anything outside the subset is
@@ -13,13 +13,11 @@ import "core:strings"
 import "src:asset"
 import "src:logs"
 
-@(private)
 Buffer_Data :: struct {
 	data:  []byte,
 	owned: bool,
 }
 
-@(private)
 Doc :: struct {
 	arena:             vmem.Arena,
 	root:              json.Object,
@@ -28,25 +26,23 @@ Doc :: struct {
 	decoded_views:     map[int]int,
 	// Accessor index to the `buffers` entry holding its Draco decoded elements.
 	decoded_accessors: map[int]int,
-	// Textures built ahead of material decoding.
-	prebuilt:          []Texture_Job,
 	base_directory:    string,
 	allocator:         runtime.Allocator,
 	is_glb:            bool,
 	variant_count:     int,
-	declared:          bit_set[Extension; u32],
+	declared:          bit_set[Extension;u32],
 }
 
 // Number of declared material variants; a non-array "variants" warns once
 // here and counts as none, so later walks read the stored count.
-@(private)
 count_variants :: proc(root: json.Object) -> int {
 	if root_ext_value, has_root_ext := root["extensions"]; has_root_ext {
 		if root_ext_obj, root_ext_ok := (root_ext_value).(json.Object); root_ext_ok {
 			if root_pl_value, has_root_pl := root_ext_obj["KHR_materials_variants"]; has_root_pl {
 				if root_pl_obj, root_pl_ok := (root_pl_value).(json.Object); root_pl_ok {
 					if variants_value, has_variants := root_pl_obj["variants"]; has_variants {
-						if variants_arr, variants_ok := (variants_value).(json.Array); variants_ok {
+						if variants_arr, variants_ok := (variants_value).(json.Array);
+						   variants_ok {
 							return len(variants_arr)
 						}
 						logs.warn(
@@ -64,7 +60,6 @@ count_variants :: proc(root: json.Object) -> int {
 // Scratch allocator for doc-internal parse allocations (buffers, sparse
 // temp indices/values, image decode storage). Freed wholesale by
 // doc_destroy; escaping allocations keep using doc.allocator.
-@(private)
 doc_scratch_allocator :: proc(doc: ^Doc) -> mem.Allocator {
 	return vmem.arena_allocator(&doc.arena)
 }
@@ -76,7 +71,6 @@ doc_destroy :: proc(doc: ^Doc) {
 
 // Where a bufferView's bytes live: its own buffer range, or the decompressed
 // copy made by decode_meshopt_views.
-@(private)
 view_source :: proc(
 	doc: ^Doc,
 	view_index: int,
@@ -113,7 +107,6 @@ view_source :: proc(
 	return buffer_index, byte_offset, .None
 }
 
-@(private)
 resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 	arr := array_field(doc.root, "buffers") or_return
 

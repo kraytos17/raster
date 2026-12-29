@@ -5,6 +5,8 @@ import "core:encoding/json"
 import "core:slice"
 import "core:time"
 import "src:asset"
+import "src:gltf/document"
+import "src:gltf/surface"
 import "src:logs"
 import meshes "src:mesh"
 import "src:vmath"
@@ -108,19 +110,19 @@ append_record :: proc(
 	}
 	if rig_index >= 0 {
 		part := Anim_Part {
-			first_vertex         = new_base,
-			vertex_count         = record.vert_count,
-			first_index          = len(mesh.indices),
-			index_count          = record.index_count,
-			rig                  = state.rigs[rig_index],
-			rig_owned            = !rig_taken[rig_index],
-			node                 = -1 if record.skinned else record.node_index,
-			mirrored             = record.mirrored,
-			authored             = record.authored,
-			morph_node           = record.node_index,
-			morph_start          = len(sub.morph),
-			morph_count          = record.morph_count,
-			morphed              = record.morphed,
+			first_vertex = new_base,
+			vertex_count = record.vert_count,
+			first_index  = len(mesh.indices),
+			index_count  = record.index_count,
+			rig          = state.rigs[rig_index],
+			rig_owned    = !rig_taken[rig_index],
+			node         = -1 if record.skinned else record.node_index,
+			mirrored     = record.mirrored,
+			authored     = record.authored,
+			morph_node   = record.node_index,
+			morph_start  = len(sub.morph),
+			morph_count  = record.morph_count,
+			morphed      = record.morphed,
 		}
 		if record.morph_count > 0 {
 			part.morph_weights_static = make([]f32, len(record.morph_weights), allocator)
@@ -141,13 +143,13 @@ append_record :: proc(
 
 // Whether any of the materials a primitive can be drawn with is a volume.
 @(private = "file")
-has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
+has_volume :: proc(doc: ^document.Doc, material: int, variants: []int) -> bool {
 	volume :: proc(materials: json.Array, index: int) -> bool {
 		// None is a normal answer.
 		if index < 0 || index >= len(materials) {
 			return false
 		}
-		entry, entry_err := object_at(materials, index)
+		entry, entry_err := document.object_at(materials, index)
 		if entry_err != .None {
 			return false
 		}
@@ -158,7 +160,7 @@ has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
 		return found
 	}
 
-	materials, err := array_field(doc.root, "materials")
+	materials, err := document.array_field(doc.root, "materials")
 	if err != .None {
 		return false
 	}
@@ -176,7 +178,7 @@ has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
 @(private)
 bucket_records :: proc(
 	state: ^Build_State,
-	doc: ^Doc,
+	doc: ^document.Doc,
 	allocator := context.allocator,
 ) -> (
 	result: Bucket_Result,
@@ -202,7 +204,9 @@ bucket_records :: proc(
 		bucket := -1
 		for bi in 0 ..< len(result.keys) {
 			if result.keys[bi] == key {
-				sig_match := result.variant_count == 0 || slice.equal(result.variant_sigs[bi], record.variant_materials)
+				sig_match :=
+					result.variant_count == 0 ||
+					slice.equal(result.variant_sigs[bi], record.variant_materials)
 				if sig_match {
 					bucket = bi
 					break
@@ -273,12 +277,12 @@ trim_submesh :: proc(sub: ^Submesh) {
 // an error leaves behind.
 @(private = "file")
 decode_submesh_materials :: proc(
-	doc: ^Doc,
+	doc: ^surface.Source,
 	sub: ^Submesh,
 	key: Bucket_Key,
 	variant_sig: []int,
 ) -> asset.Error {
-	sub.material = decode_material(doc, key.material) or_return
+	sub.material = surface.decode_material(doc, key.material) or_return
 	sub.material.factors.unlit ||= key.unlit
 	sub.material.factors.thickness *= key.scale
 	for v in 0 ..< len(sub.variants) {
@@ -286,7 +290,7 @@ decode_submesh_materials :: proc(
 			continue
 		}
 
-		loaded, variant_err := decode_material(doc, variant_sig[v])
+		loaded, variant_err := surface.decode_material(doc, variant_sig[v])
 		if variant_err != .None {
 			logs.debug(.Gltf, "in material %d of material variant %d", variant_sig[v], v)
 			return variant_err
@@ -303,7 +307,7 @@ decode_submesh_materials :: proc(
 @(private)
 build_submeshes :: proc(
 	state: ^Build_State,
-	doc: ^Doc,
+	doc: ^document.Doc,
 	allocator := context.allocator,
 ) -> (
 	[dynamic]Submesh,
@@ -331,13 +335,16 @@ build_submeshes :: proc(
 		}
 	}
 
-	prebuild_textures(doc, decoded_materials[:])
-	defer destroy_prebuilt(doc)
+	source := surface.Source {
+		file = doc,
+	}
+	surface.prebuild_textures(&source, decoded_materials[:])
+	defer surface.destroy_prebuilt(&source)
 
 	err: asset.Error
 	for bi in 0 ..< len(result.subs) {
 		sub, key := &result.subs[bi], result.keys[bi]
-		err = decode_submesh_materials(doc, sub, key, result.variant_sigs[bi])
+		err = decode_submesh_materials(&source, sub, key, result.variant_sigs[bi])
 		if err != .None {
 			logs.debug(.Gltf, "in submesh %d, base material %d", bi, key.material)
 			destroy(&result.subs)

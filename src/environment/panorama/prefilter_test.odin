@@ -1,9 +1,10 @@
-package environment
+package panorama
 
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
 import "src:asset"
+import environments "src:environment"
 import "src:vmath"
 
 @(private = "file")
@@ -74,15 +75,24 @@ test_convolutions_weigh_the_hemisphere :: proc(t: ^testing.T) {
 test_float_maps_keep_their_range :: proc(t: ^testing.T) {
 	texels := [4][4]f32{{100, 0, 0, 0}, {0, 200, 0, 0}, {0, 0, 300, 0}, {5, 5, 5, 0}}
 	coarse := [1][4]f32{{7, 8, 9, 0}}
-	environment, err := init_floats({{2, 2, texels[:]}, {1, 1, coarse[:]}})
+	environment, err := environments.init_floats({{2, 2, texels[:]}, {1, 1, coarse[:]}})
 	testing.expect_value(t, err, asset.Error.None)
-	defer destroy(&environment)
+	defer environments.destroy(&environment)
 
 	for texel, i in texels {
-		got := sample(&environment, 0.25 + 0.5 * f32(i % 2), 0.25 + 0.5 * f32(i / 2), 0)
+		got := environments.sample(
+			&environment,
+			0.25 + 0.5 * f32(i % 2),
+			0.25 + 0.5 * f32(i / 2),
+			0,
+		)
 		testing.expect_value(t, got, vmath.Vec3{texel.r, texel.g, texel.b})
 	}
-	testing.expect_value(t, sample(&environment, 0.3, 0.8, 1), vmath.Vec3{7, 8, 9})
+	testing.expect_value(t, environments.sample(&environment, 0.3, 0.8, 1), vmath.Vec3{7, 8, 9})
 	// An edge is shared with its mirror image.
-	testing.expect_value(t, sample(&environment, 0, 0.25, 0), sample(&environment, 0, 0.75, 0))
+	testing.expect_value(
+		t,
+		environments.sample(&environment, 0, 0.25, 0),
+		environments.sample(&environment, 0, 0.75, 0),
+	)
 }

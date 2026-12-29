@@ -11,11 +11,12 @@ import environments "src:environment"
 import executors "src:executor"
 import "src:framebuffer"
 import "src:gltf"
+import "src:images"
 import meshes "src:mesh"
 import "src:openness"
+import "src:post"
 import "src:render"
 import "src:render/anchor"
-import "src:images"
 import "src:term/cells"
 import "src:term/iterm2"
 import "src:term/kitty"
@@ -216,15 +217,15 @@ run_frame :: proc(args: []string) {
 		app_scene_draw(&scene, target, f32(index) / 60, &timings)
 		tonemap_start := time.tick_now()
 		if supersample {
-			tiled.supersample(target, fb.color, &scene.renderer)
+			post.supersample(target, fb.color, &scene.renderer.state.executor)
 		} else {
-			tiled.tonemap(&fb, &scene.renderer)
+			post.tonemap(&fb, &scene.renderer.state.executor)
 		}
 
 		tonemap_ms := time.duration_milliseconds(time.tick_since(tonemap_start))
 		antialias_start := time.tick_now()
 		if antialias {
-			pixels, ok := tiled.antialias(&fb, &scene.renderer)
+			pixels, ok := post.antialias(&fb, &scene.renderer.post, &scene.renderer.state.executor)
 			if !ok {
 				bench_fail("anti-aliasing failed")
 			}

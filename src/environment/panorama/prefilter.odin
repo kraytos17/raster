@@ -1,4 +1,4 @@
-package environment
+package panorama
 
 import "base:intrinsics"
 import "core:math"
