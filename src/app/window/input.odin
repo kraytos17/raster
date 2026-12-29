@@ -214,14 +214,17 @@ handle_key :: proc(d: ^State, key: sdl3.Keycode) {
 		if !d.has_sky {
 			return
 		}
+		// Presses add up while the last change is still being made. A pending
+		// picture or material is not that change, and is left alone.
+		if d.wanted_image.path != "" && d.wanted_image.kind != .Panorama {
+			return
+		}
 
-		// Presses add up while the last change is still being made.
-		exposure := d.wanted_image.exposure
-		if d.wanted_image.path == "" {
-			exposure = d.exposure
-			if d.loader.thread != nil && d.loader.request.kind == .Panorama {
-				exposure = d.loader.request.exposure
-			}
+		exposure := d.wanted_image.exposure if d.wanted_image.path != "" else d.exposure
+		if d.wanted_image.path == "" &&
+		   d.loader.thread != nil &&
+		   d.loader.request.kind == .Panorama {
+			exposure = d.loader.request.exposure
 		}
 
 		exposure *= 1.25 if key == sdl3.K_EQUALS else 0.8
