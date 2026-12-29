@@ -52,6 +52,7 @@ picture_init :: proc(
 			2 * LARGEST_SIZE,
 		)
 	}
+
 	stride := size + 2
 	texels, alloc_err := make([][4]f16, stride * stride, allocator)
 	if alloc_err != nil {

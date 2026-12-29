@@ -133,8 +133,8 @@ run_moving :: proc(args: []string) {
 	if !motion_found {
 		bench_usage_error(USAGE)
 	}
-	motion := Motion(motion_index)
 
+	motion := Motion(motion_index)
 	width := parse_extent(args, 2, 1280)
 	height := parse_extent(args, 3, 720)
 	frames := parse_extent(args, 4, 24, 3)
@@ -161,6 +161,7 @@ run_moving :: proc(args: []string) {
 	if !given {
 		start = scene.camera
 	}
+
 	pictures: [2][]u32
 	samples: [2][dynamic]f64
 	for &picture in pictures {

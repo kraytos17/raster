@@ -245,6 +245,7 @@ pace :: proc(d: ^State) -> (result: Pace, found: bool) {
 			sum += ms
 		}
 	}
+
 	count := len(kept)
 	if count == 0 {
 		return {}, false
@@ -402,7 +403,6 @@ draw_pace_panel :: proc(hud: ^ui.Canvas, d: ^State) {
 	if !hud.roomy {
 		return
 	}
-
 	draw_stages(hud, d.stats.average, left, right, bottom + ui.GROUP_GAP * s, row)
 }
 
@@ -477,6 +477,7 @@ draw_hints :: proc(hud: ^ui.Canvas, flying: bool) {
 			4 * s,
 			ui.KEYCAP,
 		)
+
 		ui.draw_text(hud.fonts, .Small, at + cap, line, hint[0], ui.TEXT)
 		at += key + 2 * cap + gap
 		ui.draw_text(hud.fonts, .Small, at, line, hint[1], ui.DIM)
@@ -534,10 +535,10 @@ draw_overlay :: proc(d: ^State) {
 		if cache.texture == nil {
 			return
 		}
+
 		sdl3.SetTextureBlendMode(cache.texture, sdl3.BLENDMODE_BLEND_PREMULTIPLIED)
 		cache.size, cache.drawn_ns = size, 0
 	}
-
 	inputs := Hud_Inputs {
 		settings    = d.settings,
 		quality     = d.quality,

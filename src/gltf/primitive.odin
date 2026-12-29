@@ -44,7 +44,6 @@ build_skin_data :: proc(
 ) {
 	doc := state.doc
 	joints_index := document.int_field(attributes, "JOINTS_0", -1) or_return
-
 	weights_index := document.int_field(attributes, "WEIGHTS_0", -1) or_return
 	if (joints_index >= 0) != (weights_index >= 0) {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "JOINTS_0 is accessor %d and WEIGHTS_0 is accessor %d (-1 is missing), a primitive needs both or neither", joints_index, weights_index)
@@ -86,8 +85,8 @@ build_skin_data :: proc(
 			}
 			return {}, asset.fail(.Gltf, .MalformedGltf, "attribute JOINTS_0: accessor %d has %d elements, must match the %d of POSITION", joints_index, jc, vertex_count)
 		}
-		skin.joints = jv
 
+		skin.joints = jv
 		wv, wc, w_comps, w_read_err := document.accessor_f32(doc, weights_index, false, allocator)
 		if w_read_err != .None || w_comps != 4 || wc != vertex_count {
 			delete(skin.matrices, allocator)
@@ -210,6 +209,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 			transform,
 			{ctx.positions[src], ctx.positions[src + 1], ctx.positions[src + 2], 1},
 		)
+
 		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
 		if .Uv0 in ctx.authored {
 			append(&state.mesh.uvs, vmath.Vec2{ctx.uvs[vertex * 2], ctx.uvs[vertex * 2 + 1]})
@@ -236,6 +236,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 					vmath.dot(ctx.normal_rows[2], n),
 				}
 			}
+
 			append(&state.mesh.normals, vmath.normalize(transformed))
 			bind_normal = {
 				ctx.bind_norm_src[src],
@@ -368,7 +369,6 @@ primitive_variant_materials :: proc(
 						}
 
 						mat_idx := document.int_field(mapping, "material", -1) or_return
-
 						indices := document.array_field(mapping, "variants") or_return
 						if mat_idx < 0 || mat_idx >= materials_count || len(indices) == 0 {
 							return nil, asset.fail(
@@ -824,7 +824,6 @@ append_primitive :: proc(
 	}
 
 	material_index := document.int_field(primitive, "material", -1) or_return
-
 	variant_materials := primitive_variant_materials(state, primitive) or_return
 	append(
 		&state.records,

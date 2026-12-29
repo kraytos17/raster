@@ -140,11 +140,13 @@ parse_node_rests :: proc(
 		defer if err != .None {
 			logs.debug(.Gltf, "in node %d", i)
 		}
+
 		node := document.object_at(nodes, i) or_return
 		shared.rest_t[i], shared.rest_r[i], shared.rest_s[i], err = node_trs(node)
 		if err != .None {
 			return err
 		}
+
 		shared.rest_local[i] = node_matrix(node) or_return
 		if children_value, present := node["children"]; present {
 			children, children_ok := (children_value).(json.Array)
@@ -206,6 +208,7 @@ parse_animations :: proc(
 			logs.debug(.Gltf, "in animation %d", ai)
 			return anim_err
 		}
+
 		samplers_value, has_samplers := anim_obj["samplers"]
 		channels_value, has_channels := anim_obj["channels"]
 		if !has_samplers && !has_channels {
@@ -356,6 +359,7 @@ parse_anim_channel :: proc(
 	if !path_found {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: path %q is not translation, rotation, scale or weights", node_index, path_name)
 	}
+
 	path := Anim_Path(path_index)
 	expected_comps := 3
 	if path == .Rotation {

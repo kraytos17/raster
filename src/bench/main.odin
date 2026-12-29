@@ -277,6 +277,7 @@ main :: proc() {
 			return
 		}
 	}
+
 	fmt.eprintf("bench: unknown mode '%s'\n", args[1])
 	usage()
 	os.exit(2)

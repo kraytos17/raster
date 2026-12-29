@@ -48,12 +48,16 @@ run :: proc(options: cli.Options, mode: cli.Terminal_Mode, renderer: ^tiled.Rend
 		logs.error(.App, "no framebuffer of %dx%d: %v", cli.WIDTH, cli.HEIGHT, fb_err)
 		return false
 	}
-	defer framebuffer.destroy(&fb)
 
+	defer framebuffer.destroy(&fb)
 	builtin: Maybe(scenes.Builtin)
 	if options.gltf_path == "" {
-		builtin = scenes.Builtin{mesh = &loaded.mesh, tex = &loaded.tex}
+		builtin = scenes.Builtin {
+			mesh = &loaded.mesh,
+			tex  = &loaded.tex,
+		}
 	}
+
 	scene := scenes.scene_of(loaded, renderer, !options.hard_shadows, builtin)
 	camera := scenes.camera_for_aspect(&scene, f32(cli.WIDTH) / f32(cli.HEIGHT))
 	return loop(&fb, &scene, camera, options, mode)
@@ -120,6 +124,7 @@ loop :: proc(
 		raw_mode.active &&
 		cterm.is_terminal(os.stdin) &&
 		kitty_shm_supported()
+
 	output_init(&output, protocol, use_shm)
 	defer output_destroy(&output)
 	output.sync_output, output.wrap_tmux = sync_output, wrap_tmux

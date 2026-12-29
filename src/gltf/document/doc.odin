@@ -109,7 +109,6 @@ view_source :: proc(
 
 resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 	arr := array_field(doc.root, "buffers") or_return
-
 	doc.buffers = make([dynamic]Buffer_Data, 0, len(arr), doc_scratch_allocator(doc))
 	for index in 0 ..< len(arr) {
 		entry, obj_err := object_at(arr, index)
@@ -138,6 +137,7 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 					"buffer %d has no data, taken as a meshopt fallback buffer",
 					index,
 				)
+
 				append(&doc.buffers, Buffer_Data{})
 				continue
 			}
@@ -218,10 +218,12 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 		}
 		append(&doc.buffers, buffer_data)
 	}
+
 	total := 0
 	for buffer in doc.buffers {
 		total += len(buffer.data)
 	}
+
 	logs.debug(.Gltf, "%d buffers, %.2f MB", len(doc.buffers), f64(total) / (1 << 20))
 	return .None
 }

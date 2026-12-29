@@ -50,11 +50,13 @@ run_shade_only :: proc(args: []string) {
 		shadow   = &shadow,
 		prepared = &prepared,
 	}
+
 	times := make([]f64, repetitions, context.temp_allocator)
 	median, sampled := sample_ms(Diffuse_Task, 2, times, &task, diffuse_task_once)
 	if !sampled {
 		bench_fail("shade-only render failed")
 	}
+
 	checksum := framebuffer.checksum(fb.color)
 	fmt.printf(
 		"shade-only serial: %d triangles at %dx%d, median %.3f ms/frame (%d runs, 2 warmups), checksum=%016x\n",
@@ -85,6 +87,7 @@ run_raster_stage :: proc(
 		clear_depth:   bool,
 		counters:      ^Raster_Stage_Counters,
 	}
+
 	task := Stage_Task{tri, width, height, depth, kind, clear_depth, counters}
 	// Clearing is left out of the time.
 	prepare :: proc(task: ^Stage_Task) {
@@ -92,18 +95,22 @@ run_raster_stage :: proc(
 			slice.fill(task.depth, 0)
 		}
 	}
+
 	frame :: proc(task: ^Stage_Task) -> bool {
-		raster_stage_render(task.tri, task.width, task.height, task.depth, task.kind, task.counters)
+		raster_stage_render(
+			task.tri,
+			task.width,
+			task.height,
+			task.depth,
+			task.kind,
+			task.counters,
+		)
 		return true
 	}
+
 	times := make([]f64, repetitions, context.temp_allocator)
 	median := sample_ms(Stage_Task, 2, times, &task, frame, prepare)
-	fmt.printf(
-		"raster-stages %s: median %.3f ms / %d runs\n",
-		label,
-		median,
-		repetitions,
-	)
+	fmt.printf("raster-stages %s: median %.3f ms / %d runs\n", label, median, repetitions)
 }
 
 run_raster_stages :: proc(args: []string) {

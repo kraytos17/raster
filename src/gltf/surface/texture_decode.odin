@@ -20,7 +20,6 @@ image_bytes :: proc(
 	err: asset.Error,
 ) {
 	images := document.array_field(doc.root, "images") or_return
-
 	image_obj := document.object_at(images, image_index) or_return
 	if view_value, present := image_obj["bufferView"]; present {
 		view_index, view_ok := document.gltf_int(view_value)
@@ -36,11 +35,8 @@ image_bytes :: proc(
 		}
 
 		views := document.array_field(doc.root, "bufferViews") or_return
-
 		view := document.object_at(views, view_index) or_return
-
 		buffer_index, offset := document.view_source(doc, view_index, view) or_return
-
 		length, length_err := document.int_field(view, "byteLength", -1)
 		if length_err != .None || length < 0 {
 			return nil, false, asset.fail(
@@ -97,7 +93,6 @@ image_bytes :: proc(
 	}
 
 	path := document.join_relative(doc, string(uri)) or_return
-
 	defer delete(path, doc.allocator)
 	contents, read_err := os.read_entire_file(path, doc.allocator)
 	if read_err != nil {
@@ -133,10 +128,9 @@ resolve_texture_sampler :: proc(
 		defer if err != .None {
 			logs.debug(.Gltf, "in sampler %d", sampler_index)
 		}
+
 		samplers := document.array_field(doc.root, "samplers") or_return
-
 		sampler_obj := document.object_at(samplers, sampler_index) or_return
-
 		s_err, t_err: asset.Error
 		state.wrap_s, s_err = sampler_wrap(sampler_obj, "wrapS")
 		if s_err != .None {
@@ -204,7 +198,6 @@ load_texture :: proc(
 	}
 
 	textures := document.array_field(doc.root, "textures") or_return
-
 	texture_obj, tex_obj_err := document.object_at(textures, texture_index)
 	if tex_obj_err != .None {
 		logs.debug(.Gltf, "in texture %d of %d", texture_index, len(textures))

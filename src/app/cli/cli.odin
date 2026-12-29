@@ -14,9 +14,9 @@ Window_Mode :: struct {
 }
 
 Terminal_Mode :: struct {
-	glyphs:     cells.Mode,
-	protocol:   Maybe(caps.Protocol), // nil = detect
-	fps:        int, // frame cap, 0 = uncapped
+	glyphs:      cells.Mode,
+	protocol:    Maybe(caps.Protocol), // nil = detect
+	fps:         int, // frame cap, 0 = uncapped
 	supersample: bool, // four samples per pixel while the view is still
 }
 
@@ -26,16 +26,16 @@ Mode :: union #no_nil {
 }
 
 Options :: struct {
-	mode:          Mode,
-	gltf_path:     string,
-	variant_arg:   string,
-	frame_limit:   int,
-	fixed_size:    bool, // never render below the output size
-	no_antialias:  bool, // leave edges jagged
-	hard_shadows:  bool, // single-sample shadows on a fixed-size map
-	log_console:   string, // levels as logs.parse_filter reads them, "" = not given
-	log_file:      string,
-	log_path:      string,
+	mode:         Mode,
+	gltf_path:    string,
+	variant_arg:  string,
+	frame_limit:  int,
+	fixed_size:   bool, // never render below the output size
+	no_antialias: bool, // leave edges jagged
+	hard_shadows: bool, // single-sample shadows on a fixed-size map
+	log_console:  string, // levels as logs.parse_filter reads them, "" = not given
+	log_file:     string,
+	log_path:     string,
 }
 
 defaults :: proc() -> Options {
@@ -78,13 +78,7 @@ LOG_LEVELS ::
 // RASTER_LOG_PATH, where empty counts as unset. The terminal gets warnings unless told
 // otherwise, the file debug messages and whatever the terminal gets. False, with the
 // reason printed, if a variable cannot be read.
-log_config :: proc(
-	options: Options,
-	lookup: caps.Env_Lookup,
-) -> (
-	config: logs.Config,
-	ok: bool,
-) {
+log_config :: proc(options: Options, lookup: caps.Env_Lookup) -> (config: logs.Config, ok: bool) {
 	chosen :: proc(option, name: string, lookup: caps.Env_Lookup) -> string {
 		if option != "" {
 			return option
@@ -187,7 +181,6 @@ REQUIRES: [Option]string = #partial {
 
 parse :: proc(args: []string) -> (Options, bool) {
 	options := defaults()
-
 	term_mode := false
 	glyphs := cells.Mode.Quadrant
 	protocol: Maybe(caps.Protocol)
@@ -204,6 +197,7 @@ parse :: proc(args: []string) -> (Options, bool) {
 			// `just run -- --frames 2` passes the separator through.
 			continue
 		}
+
 		found_at, known := slice.linear_search(slice.enumerated_array(&NAMES), args[index])
 		if !known {
 			if unknown == "" {
@@ -231,7 +225,8 @@ parse :: proc(args: []string) -> (Options, bool) {
 			}
 			index += 1
 		case .Glyphs:
-			if at, ok := slice.linear_search(slice.enumerated_array(&cells.MODE_NAMES), value); ok {
+			if at, ok := slice.linear_search(slice.enumerated_array(&cells.MODE_NAMES), value);
+			   ok {
 				glyphs = cells.Mode(at)
 			} else {
 				bad += {.Glyphs}
@@ -318,9 +313,16 @@ parse :: proc(args: []string) -> (Options, bool) {
 	options.no_antialias = no_antialias
 	options.hard_shadows = hard_shadows
 	if term_mode {
-		options.mode = Terminal_Mode{glyphs = glyphs, protocol = protocol, fps = fps, supersample = supersample}
+		options.mode = Terminal_Mode {
+			glyphs      = glyphs,
+			protocol    = protocol,
+			fps         = fps,
+			supersample = supersample,
+		}
 	} else {
-		options.mode = Window_Mode{size = size}
+		options.mode = Window_Mode {
+			size = size,
+		}
 	}
 	return options, true
 }

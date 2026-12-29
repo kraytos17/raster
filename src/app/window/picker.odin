@@ -41,7 +41,6 @@ picker_open :: proc(d: ^State, kind: Picker_Kind) {
 	if is_flying(d) {
 		capture_mouse(d, false)
 	}
-
 	if !sdl3.StartTextInput(d.display.window) {
 		logs.warn(.Input, "letters cannot be typed, the list has no filter: %s", sdl3.GetError())
 	}
@@ -80,6 +79,7 @@ list_entries :: proc(d: ^State, kind: Picker_Kind) {
 				ui.Entry{path = owned, name = content.model_name(owned), note = listed.note},
 			)
 		}
+
 		panorama, _ := d.content.panorama.?
 		picker.current = find_path(picker, panorama.path)
 	case .Materials:

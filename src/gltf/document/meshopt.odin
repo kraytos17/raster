@@ -27,6 +27,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 		defer if err != .None {
 			logs.debug(.Gltf, "in the meshopt data of bufferView %d", index)
 		}
+
 		view := object_at(views, index) or_return
 		extensions_value := view["extensions"] or_continue
 		extensions, extensions_ok := (extensions_value).(json.Object)

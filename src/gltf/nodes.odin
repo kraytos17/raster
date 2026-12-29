@@ -68,7 +68,6 @@ visit_node_inner :: proc(
 	depth: int,
 ) -> asset.Error {
 	nodes := state_nodes(state) or_return
-
 	node, node_err := document.object_at(nodes, node_index)
 	if node_err != .None {
 		logs.debug(.Gltf, "in node %d", node_index)
@@ -113,7 +112,6 @@ visit_node_inner :: proc(
 		}
 
 		meshes := document.array_field(state.doc.root, "meshes") or_return
-
 		gltf_mesh, mesh_obj_err := document.object_at(meshes, mesh_index)
 		if mesh_obj_err != .None {
 			logs.debug(.Gltf, "in node %d, mesh %d", node_index, mesh_index)

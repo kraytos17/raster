@@ -194,7 +194,6 @@ march :: proc(
 		to := reach * share * share
 		middle, length := (from + to) * 0.5, to - from
 		from = to
-
 		up := start + direction.y * middle
 		radius := math.sqrt(up * up + middle * middle * (1 - direction.y * direction.y))
 		air := air_at(radius - GROUND_RADIUS)
@@ -213,6 +212,7 @@ march :: proc(
 					),
 				) *
 				(SHELLS - 1)
+
 			shell := min(int(at), SHELLS - 2)
 			source += scattered * math.lerp(haze[shell], haze[shell + 1], at - f32(shell))
 		}

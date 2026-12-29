@@ -93,6 +93,7 @@ node_trs :: proc(
 	if _, s_err := document.numbers(node, "scale", scale[:]); s_err != .None {
 		return {}, {}, {}, s_err
 	}
+
 	t = vmath.Vec3{f32(translation[0]), f32(translation[1]), f32(translation[2])}
 	r = vmath.Vec4{f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
 	s = vmath.Vec3{f32(scale[0]), f32(scale[1]), f32(scale[2])}

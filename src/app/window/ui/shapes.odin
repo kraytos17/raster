@@ -27,7 +27,6 @@ fill :: proc(renderer: ^sdl3.Renderer, x, y, w, h: f32, color: Color) {
 rounded_rect :: proc(renderer: ^sdl3.Renderer, x, y, w, h, radius: f32, color: Color) {
 	r := clamp(radius, 0.5, min(w, h) / 2)
 	solid := fcolor(color, f32(color.a) / 255)
-
 	clear := solid
 	clear.a = 0
 

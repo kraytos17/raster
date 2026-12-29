@@ -137,6 +137,7 @@ load :: proc(
 			}
 		}
 	}
+
 	logs.debug(.Image, "hdr %dx%d from %d KB", wide, high, len(data) / 1024)
 	return out, wide, high, .None
 }

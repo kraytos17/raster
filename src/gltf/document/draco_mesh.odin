@@ -60,7 +60,6 @@ decode_draco_primitives :: proc(doc: ^Doc) -> asset.Error {
 					at,
 				)
 			}
-
 			if draco_err := decode_primitive(doc, primitive, compression); draco_err != .None {
 				logs.debug(.Gltf, "in the Draco data of mesh %d, primitive %d", index, at)
 				return draco_err
@@ -196,6 +195,7 @@ decode_indices :: proc(doc: ^Doc, mesh: ^draco.Mesh, accessor: int) -> asset.Err
 		logs.debug(.Gltf, "in the Draco indices, accessor %d (-1 is missing)", accessor)
 		return declared_err
 	}
+
 	count := int(draco.faces(mesh)) * 3
 	if declared.count != count || declared.components != 1 {
 		return asset.fail(
@@ -307,12 +307,13 @@ declared_accessor :: proc(doc: ^Doc, index: int) -> (declared: Declared, err: as
 	if !has_type || !is_string {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: \"type\" must be a string (present: %v)", index, has_type)
 	}
+
 	type_index, type_found := name_value(ACCESSOR_TYPE_NAMES[:], string(type_name))
 	if !type_found {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: type %q is not one of SCALAR, VEC2, VEC3, VEC4", index, type_name)
 	}
-	declared.components = type_index + 1
 
+	declared.components = type_index + 1
 	declared.count = int_field(accessor, "count", -1) or_return
 	return declared, .None
 }

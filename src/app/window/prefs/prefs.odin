@@ -50,6 +50,7 @@ text :: proc(preferences: Preferences) -> string {
 	for info, toggle in TOGGLES {
 		fmt.sbprintfln(&b, "%s %s", info.key, "on" if toggle in p.toggles else "off")
 	}
+
 	fmt.sbprintfln(&b, "maximized %s", "on" if p.maximized else "off")
 	return strings.to_string(b)
 }

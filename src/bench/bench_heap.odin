@@ -6,8 +6,8 @@ import "core:slice"
 import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
-import "src:render/anchor"
 import meshes "src:mesh"
+import "src:render/anchor"
 import tex "src:texture"
 import "src:tiled"
 
@@ -233,7 +233,6 @@ run_heap_aging :: proc(args: []string) {
 	)
 
 	mesh := load_sphere()
-
 	defer meshes.destroy(&mesh)
 	camera := anchor.CAMERA
 	textures := tiled.Pbr_Scene_Textures {

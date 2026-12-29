@@ -266,6 +266,7 @@ draw :: proc(
 		behind   = behind,
 		kind     = kind_of(backdrop),
 	}
+
 	panorama := ctx.kind == .Panorama
 	if backdrop.ground != nil {
 		ctx.floor = floor_strength(cam.position, world_up, backdrop.ground)

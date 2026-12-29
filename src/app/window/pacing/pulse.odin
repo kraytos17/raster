@@ -101,7 +101,6 @@ report_hitch :: proc(stats: ^Stats, ms, usual: f32, now: u64) {
 
 	longest := longest_stage(stats.last)
 	second := longest_stage(stats.last, {longest})
-
 	more := ""
 	if pulse.hitches_skipped > 0 {
 		more = fmt.tprintf(" (%d more since the last)", pulse.hitches_skipped)
@@ -254,6 +253,7 @@ report_slow :: proc(pulse: ^Pulse, report: Report, fps: f32, stages: [Stage]f32,
 	for ms in stages {
 		total += ms
 	}
+
 	longest := longest_stage(stages)
 	logs.info(
 		.Render,

@@ -330,6 +330,7 @@ release :: proc(l: ^Logger) {
 			l.held_lost,
 		)
 	}
+
 	clear(&l.held)
 	l.held_lost = 0
 }

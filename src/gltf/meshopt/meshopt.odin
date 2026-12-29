@@ -20,10 +20,19 @@ Filter :: enum {
 }
 
 @(rodata)
-MODE_NAMES := [Mode]string{.Attributes = "ATTRIBUTES", .Triangles = "TRIANGLES", .Indices = "INDICES"}
+MODE_NAMES := [Mode]string {
+	.Attributes = "ATTRIBUTES",
+	.Triangles  = "TRIANGLES",
+	.Indices    = "INDICES",
+}
 
 @(rodata)
-FILTER_NAMES := [Filter]string{.None = "NONE", .Octahedral = "OCTAHEDRAL", .Quaternion = "QUATERNION", .Exponential = "EXPONENTIAL"}
+FILTER_NAMES := [Filter]string {
+	.None        = "NONE",
+	.Octahedral  = "OCTAHEDRAL",
+	.Quaternion  = "QUATERNION",
+	.Exponential = "EXPONENTIAL",
+}
 
 mode_from_name :: proc(name: string) -> (Mode, bool) {
 	index, found := slice.linear_search(slice.enumerated_array(&MODE_NAMES), name)
@@ -37,12 +46,7 @@ filter_from_name :: proc(name: string) -> (Filter, bool) {
 
 // Decodes `src` into `dst`, which holds exactly count*stride bytes. Returns
 // false on any malformed input. Does not allocate.
-Decode :: proc(
-	dst, src: []byte,
-	count, stride: int,
-	mode: Mode,
-	filter: Filter,
-) -> bool {
+Decode :: proc(dst, src: []byte, count, stride: int, mode: Mode, filter: Filter) -> bool {
 	if count < 0 || stride <= 0 || len(dst) != count * stride {
 		return false
 	}

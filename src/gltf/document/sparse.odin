@@ -14,9 +14,7 @@ sparse_override_data :: proc(
 	err: asset.Error,
 ) {
 	accessors := array_field(doc.root, "accessors") or_return
-
 	accessor := object_at(accessors, accessor_index) or_return
-
 	sparse_value, has_sparse := accessor["sparse"]
 	if !has_sparse {
 		return nil, nil, .None
@@ -64,7 +62,6 @@ sparse_override_data :: proc(
 	}
 
 	idx_type := int_field(indices_obj, "componentType", -1) or_return
-
 	idx_size: int
 	switch idx_type {
 	case 5121:
@@ -106,9 +103,7 @@ sparse_override_data :: proc(
 		}
 
 		view := object_at(views, view_index) or_return
-
 		buffer_index, view_offset := view_source(doc, view_index, view) or_return
-
 		byte_offset, offset_err := int_field(obj, "byteOffset", 0)
 		if offset_err != .None {
 			logs.warn(
@@ -117,6 +112,7 @@ sparse_override_data :: proc(
 				view_index,
 			)
 		}
+
 		offset = view_offset + byte_offset
 		if offset < 0 {
 			return nil, 0, asset.fail(

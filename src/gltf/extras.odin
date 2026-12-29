@@ -94,11 +94,10 @@ visit_camera :: proc(
 		defer if err != .None {
 			logs.debug(.Gltf, "in camera %d of node %d", camera_index, node_index)
 		}
+
 		doc := state.doc
 		cameras := document.array_field(doc.root, "cameras") or_return
-
 		cam_obj := document.object_at(cameras, camera_index) or_return
-
 		type_value, has_type := cam_obj["type"]
 		type_name, type_ok := type_value.(json.String)
 		if !has_type || !type_ok {
@@ -241,7 +240,6 @@ visit_light :: proc(
 	err: asset.Error,
 ) {
 	search := (^Light_Search)(ctx)
-
 	if ext_value, has_ext := node["extensions"]; has_ext {
 		ext_obj, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
@@ -270,8 +268,8 @@ visit_light :: proc(
 				defer if err != .None {
 					logs.debug(.Gltf, "in light %d of node %d", light_index, node_index)
 				}
-				light_obj := document.object_at(search.array, light_index) or_return
 
+				light_obj := document.object_at(search.array, light_index) or_return
 				type_value, has_type := light_obj["type"]
 				type_name, type_ok := type_value.(json.String)
 				if !has_type || !type_ok {
@@ -387,7 +385,6 @@ visit_light :: proc(
 						}
 
 						inner := document.factor_number(spot_obj, "innerConeAngle", 0) or_return
-
 						outer := document.factor_number(
 							spot_obj,
 							"outerConeAngle",
@@ -437,7 +434,6 @@ collect_lights :: proc(
 	out: ^[dynamic]Light,
 ) -> asset.Error {
 	nodes := state_nodes(state) or_return
-
 	lights_array: json.Array
 	if ext_value, has_ext := state.doc.root["extensions"]; has_ext {
 		ext_obj, ext_ok := (ext_value).(json.Object)
@@ -494,6 +490,7 @@ collect_lights :: proc(
 			return search_err
 		}
 	}
+
 	logs.debug(.Gltf, "%d lights placed, %d defined in the file", len(out), len(lights_array))
 	return .None
 }

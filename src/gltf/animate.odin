@@ -25,10 +25,19 @@ Anim_Interpolation :: enum {
 }
 
 @(private, rodata)
-ANIM_PATH_NAMES := [Anim_Path]string{.Translation = "translation", .Rotation = "rotation", .Scale = "scale", .Weights = "weights"}
+ANIM_PATH_NAMES := [Anim_Path]string {
+	.Translation = "translation",
+	.Rotation    = "rotation",
+	.Scale       = "scale",
+	.Weights     = "weights",
+}
 
 @(private, rodata)
-ANIM_INTERPOLATION_NAMES := [Anim_Interpolation]string{.Linear = "LINEAR", .Step = "STEP", .CubicSpline = "CUBICSPLINE"}
+ANIM_INTERPOLATION_NAMES := [Anim_Interpolation]string {
+	.Linear      = "LINEAR",
+	.Step        = "STEP",
+	.CubicSpline = "CUBICSPLINE",
+}
 
 Sampler :: struct {
 	times:              []f32,
@@ -112,6 +121,7 @@ skin_rig_destroy :: proc(rig: ^Skin_Rig) {
 				delete(anim.samplers)
 				delete(anim.channels)
 			}
+
 			delete(rig.anims)
 			free(rig.shared)
 		}
@@ -372,9 +382,7 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 				uv := sub.bind.uv0[vertex]
 				sub.mesh.uvs[vertex] = morphed(uv, sub.morph.uv0[:], active, block, stride)
 			}
-			if .Uv1 in part.morphed &&
-			   vertex < len(sub.mesh.uv1s) &&
-			   vertex < len(sub.bind.uv1) {
+			if .Uv1 in part.morphed && vertex < len(sub.mesh.uv1s) && vertex < len(sub.bind.uv1) {
 				uv := sub.bind.uv1[vertex]
 				sub.mesh.uv1s[vertex] = morphed(uv, sub.morph.uv1[:], active, block, stride)
 			}
@@ -382,13 +390,7 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			   vertex < len(sub.mesh.colors) &&
 			   vertex < len(sub.bind.color) {
 				color := sub.bind.color[vertex]
-				sub.mesh.colors[vertex] = morphed(
-					color,
-					sub.morph.color[:],
-					active,
-					block,
-					stride,
-				)
+				sub.mesh.colors[vertex] = morphed(color, sub.morph.color[:], active, block, stride)
 			}
 		}
 	}

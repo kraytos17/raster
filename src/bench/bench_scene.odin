@@ -74,6 +74,7 @@ run_scene_layout :: proc(
 		shadow   = &shadow,
 		prepared = &prepared,
 	}
+
 	times: [3]f64
 	median, ok := sample_ms(Diffuse_Task, 1, times[:], &task, diffuse_task_once)
 	if !ok {
@@ -97,12 +98,17 @@ run_scene :: proc(args: []string) {
 
 	defer meshes.destroy(&mesh)
 	checker := make_checker_4k(context.temp_allocator)
-	times := [tex.Layout]f64{.Row_Major = -1, .Tiled_4x4 = -1, .Morton = -1}
+	times := [tex.Layout]f64 {
+		.Row_Major = -1,
+		.Tiled_4x4 = -1,
+		.Morton    = -1,
+	}
 	for layout in tex.Layout {
 		key := LAYOUT_KEYS[layout]
 		if filter != "" && filter != key {
 			continue
 		}
+
 		label := fmt.tprintf("%s scene", key)
 		if layout == .Morton {
 			label = "Morton scene"
@@ -148,6 +154,7 @@ run_thread_scaling :: proc(
 		texture = texture,
 		camera  = cam,
 	}
+
 	times := make([]f64, measured, context.temp_allocator)
 	serial_median, serial_ok := sample_ms(Diffuse_Task, warmups, times, &baseline, serial_render)
 	if !serial_ok {
@@ -191,8 +198,15 @@ run_thread_scaling :: proc(
 			workers         = concurrency,
 			shading         = .Diffuse,
 		}
+
 		tiled_times := make([]f64, measured, context.temp_allocator)
-		threaded_median, ok := sample_ms(Render_Task, warmups, tiled_times, &task, render_task_once)
+		threaded_median, ok := sample_ms(
+			Render_Task,
+			warmups,
+			tiled_times,
+			&task,
+			render_task_once,
+		)
 		if !ok {
 			bench_fail("threaded render failed")
 		}
@@ -209,8 +223,8 @@ run_thread_scaling :: proc(
 run_scene_threads :: proc(args: []string) {
 	_ = args
 	mesh := load_sphere()
-
 	defer meshes.destroy(&mesh)
+
 	checker := make_checker_4k(context.temp_allocator)
 	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {

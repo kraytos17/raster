@@ -83,6 +83,7 @@ decode_webp :: proc(
 			len(data),
 		)
 	}
+
 	logs.debug(.Image, "WebP %dx%d decoded from %d KB", width, height, len(data) / 1024)
 	return pixels, width, height, .None
 }

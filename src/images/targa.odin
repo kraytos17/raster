@@ -9,7 +9,6 @@ import "core:os"
 import "src:asset"
 import "src:logs"
 
-
 parse_tga :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	HEADER_SIZE :: 18
 	if len(data) < HEADER_SIZE {

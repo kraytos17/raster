@@ -151,6 +151,7 @@ loader_release :: proc(loader: ^Loader) {
 	case Sky:
 		environments.destroy_ibl(&result.environment)
 	}
+
 	delete(loader.request.path)
 	loader^ = {}
 }

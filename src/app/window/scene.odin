@@ -1,22 +1,19 @@
 package window
 
-import "src:app/window/content"
-import "src:app/window/prefs"
-import "src:post"
-// What the window shows: the model list, the loaded model with its lights and
-// floor, and how one frame of it is drawn.
-
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:time"
 import "src:app/scene"
+import "src:app/window/content"
 import "src:app/window/pacing"
+import "src:app/window/prefs"
 import "src:backdrop"
 import cameras "src:camera"
 import environments "src:environment"
 import "src:framebuffer"
 import "src:logs"
+import "src:post"
 import "src:render"
 import "src:texture"
 import "src:tiled"
@@ -80,6 +77,7 @@ view_environment :: proc(d: ^State) -> (environment: ^environments.Ibl, vantage:
 	if panorama, lit := &d.content.panorama.?; lit {
 		return &panorama.sky.environment, panorama.vantage
 	}
+
 	assets := &d.content.model.assets
 	if assets.has_environment {
 		environment = &assets.sky if d.settings.backdrop == .Sky else &assets.environment
@@ -216,6 +214,7 @@ draw_scene :: proc(
 		timings.anim_ms + timings.shadow_ms,
 		!d.frame.supersampled,
 	)
+
 	pacing.add_stage(&d.stats, .Surfaces, timings.draw_ms, !d.frame.supersampled)
 	pacing.add_stage(&d.stats, .Glass, timings.transmissive_ms, !d.frame.supersampled)
 	d.playback.clips = anim_count
@@ -223,7 +222,6 @@ draw_scene :: proc(
 		log_draw_failure(d, target^, camera, moving)
 		return {.Render, .None}
 	}
-
 	logs.trace(
 		.Render,
 		"%dx%d drawn in %.2f ms: camera at %.3f %.3f %.3f, yaw %.3f, pitch %.3f",

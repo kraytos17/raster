@@ -23,6 +23,7 @@ median_mad :: proc(times: []f64) -> (median, mad: f64) {
 	for value, i in sorted {
 		deviations[i] = abs(value - median)
 	}
+
 	slice.sort(deviations)
 	return median, deviations[len(deviations) / 2]
 }
@@ -56,12 +57,14 @@ sample_ms :: proc(
 		if prepare != nil {
 			prepare(data)
 		}
+
 		start := time.tick_now()
 		if !frame(data) {
 			return 0, false
 		}
 		times[i] = tick_ms(start)
 	}
+
 	median_ms, _ = median_mad(times)
 	return median_ms, true
 }
@@ -71,6 +74,7 @@ bench_renderer_init :: proc(renderer: ^tiled.Renderer, workers: int) -> bool {
 	if !tiled.renderer_init(renderer, workers) {
 		return false
 	}
+
 	renderer.state.use_hierarchical_z = env_set("RASTER_HIZ")
 	renderer.state.use_deferred_shading = !env_set("RASTER_NO_DEFERRED")
 	return true

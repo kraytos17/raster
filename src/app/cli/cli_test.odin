@@ -12,18 +12,22 @@ test_switches_set_only_their_own_option :: proc(t: ^testing.T) {
 		args:  []string,
 		apply: proc(options: ^Options),
 	}
-	terminal := proc(o: ^Options) { o.mode = Terminal_Mode{glyphs = .Quadrant, fps = DEFAULT_FPS} }
+	terminal := proc(o: ^Options) {o.mode = Terminal_Mode {
+			glyphs = .Quadrant,
+			fps    = DEFAULT_FPS,
+		}}
 	cases := []Case {
 		{{"--fixed-resolution"}, proc(o: ^Options) { o.fixed_size = true }},
 		{{"--no-antialias"}, proc(o: ^Options) { o.no_antialias = true }},
 		{{"--hard-shadows"}, proc(o: ^Options) { o.hard_shadows = true }},
-		{{"--supersample"}, proc(o: ^Options) { }},
-		{
-			{"--terminal", "--supersample"},
-			proc(o: ^Options) {
-				o.mode = Terminal_Mode{glyphs = .Quadrant, fps = DEFAULT_FPS, supersample = true}
-			},
-		},
+		{{"--supersample"}, proc(o: ^Options) {  }},
+		{{"--terminal", "--supersample"}, proc(o: ^Options) {
+				o.mode = Terminal_Mode {
+					glyphs      = .Quadrant,
+					fps         = DEFAULT_FPS,
+					supersample = true,
+				}
+			}},
 		// The terminal has no window to size.
 		{{"--terminal"}, terminal},
 		{{"--"}, proc(o: ^Options) {  }},
@@ -232,6 +236,10 @@ test_term_protocol_env_is_checked_where_used :: proc(t: ^testing.T) {
 	testing.expect(t, check_term_protocol_env(terminal, empty), "empty counts as unset")
 	testing.expect(t, check_term_protocol_env(terminal, unset), "unset is fine")
 	testing.expect(t, check_term_protocol_env({}, typo), "the window does not use it")
-	terminal.mode = Terminal_Mode{glyphs = .Quadrant, protocol = .Kitty, fps = DEFAULT_FPS}
+	terminal.mode = Terminal_Mode {
+		glyphs   = .Quadrant,
+		protocol = .Kitty,
+		fps      = DEFAULT_FPS,
+	}
 	testing.expect(t, check_term_protocol_env(terminal, typo), "the flag overrides it")
 }

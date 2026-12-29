@@ -24,13 +24,12 @@ decode_ext_clearcoat :: proc(
 		}
 
 		coat_factor := document.factor_number(coat, "clearcoatFactor", 0) or_return
-
 		if coat_factor < 0 || coat_factor > 1 {
 			logs.debug(.Gltf, "clearcoatFactor is %v, clamped to 0 to 1", coat_factor)
 		}
+
 		material.factors.clearcoat = vmath.saturate(f32(coat_factor))
 		coat_rough := document.factor_number(coat, "clearcoatRoughnessFactor", 0) or_return
-
 		if coat_rough < 0 || coat_rough > 1 {
 			logs.debug(.Gltf, "clearcoatRoughnessFactor is %v, clamped to 0 to 1", coat_rough)
 		}
@@ -56,10 +55,10 @@ decode_ext_specular :: proc(
 		}
 
 		spec_factor := document.factor_number(spec, "specularFactor", 1) or_return
-
 		if spec_factor < 0 || spec_factor > 1 {
 			logs.debug(.Gltf, "specularFactor is %v, clamped to 0 to 1", spec_factor)
 		}
+
 		material.factors.specular_factor = vmath.saturate(f32(spec_factor))
 		if color_value, has_color := spec["specularColorFactor"]; has_color {
 			color_factor, color_ok := (color_value).(json.Array)
@@ -126,7 +125,6 @@ decode_ext_retroreflection :: proc(
 		if factor < 0 || factor > 1 {
 			logs.debug(.Gltf, "retroreflectionFactor is %v, clamped to 0 to 1", factor)
 		}
-
 		material.factors.retroreflection = vmath.saturate(f32(factor))
 	}
 	return .None
@@ -189,7 +187,6 @@ decode_ext_sheen :: proc(
 		}
 
 		sheen_rough := document.factor_number(sheen, "sheenRoughnessFactor", 0) or_return
-
 		if sheen_rough < 0 || sheen_rough > 1 {
 			logs.debug(.Gltf, "sheenRoughnessFactor is %v, clamped to 0 to 1", sheen_rough)
 		}
@@ -215,13 +212,12 @@ decode_ext_anisotropy :: proc(
 		}
 
 		strength := document.factor_number(aniso, "anisotropyStrength", 0) or_return
-
 		if strength < 0 || strength > 1 {
 			logs.debug(.Gltf, "anisotropyStrength is %v, clamped to 0 to 1", strength)
 		}
+
 		material.factors.anisotropy = vmath.saturate(f32(strength))
 		rotation := document.factor_number(aniso, "anisotropyRotation", 0) or_return
-
 		material.factors.anisotropy_rotation = f32(rotation)
 	}
 	return .None
@@ -244,10 +240,10 @@ decode_ext_iridescence :: proc(
 		}
 
 		factor := document.factor_number(irid, "iridescenceFactor", 0) or_return
-
 		if factor < 0 || factor > 1 {
 			logs.debug(.Gltf, "iridescenceFactor is %v, clamped to 0 to 1", factor)
 		}
+
 		material.factors.iridescence = vmath.saturate(f32(factor))
 		ior := document.factor_number(irid, "iridescenceIor", 1.3) or_return
 		if ior < 1 || ior > 3 {
@@ -280,7 +276,6 @@ decode_ext_iridescence :: proc(
 				thickness_max,
 			)
 		}
-
 		material.factors.iridescence_thickness_maximum = f32(thickness_max)
 	}
 	return .None
@@ -303,7 +298,6 @@ decode_ext_transmission :: proc(
 		}
 
 		trans_factor := document.factor_number(trans, "transmissionFactor", 0) or_return
-
 		if trans_factor < 0 || trans_factor > 1 {
 			logs.debug(.Gltf, "transmissionFactor is %v, clamped to 0 to 1", trans_factor)
 		}
@@ -393,7 +387,6 @@ decode_ext_volume :: proc(
 				thickness_err,
 			)
 		}
-
 		material.factors.thickness = f32(thickness)
 	}
 	return .None

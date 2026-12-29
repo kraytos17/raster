@@ -9,9 +9,9 @@ import "src:vmath"
 
 @(private)
 Morph_Result :: struct {
-	count:                                  int,
-	start:                                  int,
-	morphed:                                Vertex_Attributes,
+	count:                                                        int,
+	start:                                                        int,
+	morphed:                                                      Vertex_Attributes,
 	bind_pos, bind_norm, bind_tan, bind_uv, bind_uv1, bind_color: []f32,
 }
 
@@ -144,21 +144,72 @@ apply_morph_targets :: proc(
 				defer if err != .None {
 					logs.debug(.Gltf, "in morph target %d", ti)
 				}
+
 				target, target_ok := (targets[ti]).(json.Object)
 				if !target_ok {
 					return {}, asset.fail(.Gltf, .MalformedGltf, "morph target %d is not a JSON object", ti)
 				}
 
 				weight := morph_weights[ti]
-				pos_vals, pos_present, _ := morph_read(state, target, "POSITION", vertex_count, 3, positions, 3, weight, allocator) or_return
+				pos_vals, pos_present, _ := morph_read(
+					state,
+					target,
+					"POSITION",
+					vertex_count,
+					3,
+					positions,
+					3,
+					weight,
+					allocator,
+				) or_return
 				defer if pos_vals != nil { delete(pos_vals, allocator) }
-				norm_vals, norm_present, norm_complete := morph_read(state, target, "NORMAL", vertex_count, 3, normals if has_normals else nil, 3, weight, allocator) or_return
+				norm_vals, norm_present, norm_complete := morph_read(
+					state,
+					target,
+					"NORMAL",
+					vertex_count,
+					3,
+					normals if has_normals else nil,
+					3,
+					weight,
+					allocator,
+				) or_return
 				defer if norm_vals != nil { delete(norm_vals, allocator) }
-				tan_vals, tan_present, tan_complete := morph_read(state, target, "TANGENT", vertex_count, 3, tangents if has_tangents else nil, 4, weight, allocator) or_return
+				tan_vals, tan_present, tan_complete := morph_read(
+					state,
+					target,
+					"TANGENT",
+					vertex_count,
+					3,
+					tangents if has_tangents else nil,
+					4,
+					weight,
+					allocator,
+				) or_return
 				defer if tan_vals != nil { delete(tan_vals, allocator) }
-				uv_vals, uv_present, uv_complete := morph_read(state, target, "TEXCOORD_0", vertex_count, 2, uvs if has_uvs else nil, 2, weight, allocator) or_return
+				uv_vals, uv_present, uv_complete := morph_read(
+					state,
+					target,
+					"TEXCOORD_0",
+					vertex_count,
+					2,
+					uvs if has_uvs else nil,
+					2,
+					weight,
+					allocator,
+				) or_return
 				defer if uv_vals != nil { delete(uv_vals, allocator) }
-				uv1_vals, uv1_present, uv1_complete := morph_read(state, target, "TEXCOORD_1", vertex_count, 2, uv1s if has_uv1s else nil, 2, weight, allocator) or_return
+				uv1_vals, uv1_present, uv1_complete := morph_read(
+					state,
+					target,
+					"TEXCOORD_1",
+					vertex_count,
+					2,
+					uv1s if has_uv1s else nil,
+					2,
+					weight,
+					allocator,
+				) or_return
 				defer if uv1_vals != nil { delete(uv1_vals, allocator) }
 				if !norm_complete {
 					result.morphed -= {.Normal}
@@ -187,7 +238,17 @@ apply_morph_targets :: proc(
 					}
 					result.morphed -= {.Color}
 				} else {
-					color_vals, color_present, color_complete = morph_read(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, allocator) or_return
+					color_vals, color_present, color_complete = morph_read(
+						state,
+						target,
+						"COLOR_0",
+						vertex_count,
+						color_components,
+						colors,
+						color_components,
+						weight,
+						allocator,
+					) or_return
 					defer if color_vals != nil { delete(color_vals, allocator) }
 					if !color_complete {
 						result.morphed -= {.Color}

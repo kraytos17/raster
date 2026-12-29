@@ -114,11 +114,15 @@ output_init :: proc(out: ^Output, protocol: caps.Protocol, use_shm := false) {
 	out.pres = cells.init()
 	switch protocol {
 	case .Kitty:
-		out.image = Kitty_Output{use_shm = use_shm}
+		out.image = Kitty_Output {
+			use_shm = use_shm,
+		}
 	case .ITerm2:
 		out.image = ITerm2_Output{}
 	case .Sixel:
-		out.image = Sixel_Output{state = sixels.init()}
+		out.image = Sixel_Output {
+			state = sixels.init(),
+		}
 	case .Unicode:
 	}
 }
@@ -163,16 +167,7 @@ encode_frame :: proc(
 		return
 	}
 
-	rect := cells.fit(
-		full_width,
-		full_height,
-		grid.cols,
-		grid.rows,
-		grid.aspect,
-		1,
-		1,
-	)
-
+	rect := cells.fit(full_width, full_height, grid.cols, grid.rows, grid.aspect, 1, 1)
 	encoded_image := false
 	switch &variant in &out.image {
 	case Kitty_Output:
@@ -209,7 +204,6 @@ encode_frame :: proc(
 			}
 
 			kitty.encode_frame(&out.builder, png_bytes[:], 1, frame.width, frame.height, rect)
-
 			delete(png_bytes)
 			variant.image_sent = true
 			encoded_image = true
@@ -218,7 +212,6 @@ encode_frame :: proc(
 		png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
 		if png_ok {
 			iterm2.encode_frame(&out.builder, png_bytes[:], rect)
-
 			delete(png_bytes)
 			encoded_image = true
 		}

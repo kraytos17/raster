@@ -199,7 +199,6 @@ antialias_edge :: proc(color: []u32, lumas: [^]u8, width, height, x, y: int) -> 
 		thin := f32(stands_out) / f32(8 * contrast)
 		blend = max(blend, min(thin, 1) * ANTIALIAS_THIN_BLEND)
 	}
-
 	if blend <= 0 {
 		return color[i] | 0xFF000000
 	}

@@ -149,6 +149,7 @@ has_volume :: proc(doc: ^document.Doc, material: int, variants: []int) -> bool {
 		if index < 0 || index >= len(materials) {
 			return false
 		}
+
 		entry, entry_err := document.object_at(materials, index)
 		if entry_err != .None {
 			return false
@@ -186,7 +187,6 @@ bucket_records :: proc(
 	result.subs = make([dynamic]Submesh, 0, 4, allocator)
 	result.keys = make([dynamic]Bucket_Key, 0, 4, allocator)
 	result.variant_count = doc.variant_count
-
 	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
 	result.rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
 	for record in state.records {
@@ -334,13 +334,12 @@ build_submeshes :: proc(
 			}
 		}
 	}
-
 	source := surface.Source {
 		file = doc,
 	}
+
 	surface.prebuild_textures(&source, decoded_materials[:])
 	defer surface.destroy_prebuilt(&source)
-
 	err: asset.Error
 	for bi in 0 ..< len(result.subs) {
 		sub, key := &result.subs[bi], result.keys[bi]
@@ -351,10 +350,10 @@ build_submeshes :: proc(
 			break
 		}
 	}
-
 	if err != .None {
 		return nil, err
 	}
+
 	vertex_total, index_total := 0, 0
 	for &sub in result.subs {
 		vertex_total += len(sub.mesh.positions)

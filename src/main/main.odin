@@ -37,8 +37,8 @@ run :: proc(options: cli.Options) -> bool {
 		logs.error(.App, "the renderer could not start its threads")
 		return false
 	}
-	defer tiled.renderer_destroy(&tile_renderer)
 
+	defer tiled.renderer_destroy(&tile_renderer)
 	switch mode in options.mode {
 	case cli.Window_Mode:
 		return window.run(options, &tile_renderer)

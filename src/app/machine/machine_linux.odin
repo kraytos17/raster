@@ -110,11 +110,13 @@ read_text :: proc(path: string, buffer: []u8) -> (text: string, ok: bool) {
 	if len(path) >= len(name) {
 		return "", false
 	}
+
 	copy(name[:], path)
 	fd, open_err := linux.open((cstring)(raw_data(name[:])), {})
 	if open_err != .NONE {
 		return "", false
 	}
+
 	defer linux.close(fd)
 	length, read_err := linux.read(fd, buffer)
 	if read_err != .NONE || length < 0 {

@@ -60,6 +60,7 @@ emit_primitive_indices :: proc(
 			)
 		}
 	}
+
 	index_count := len(seq) if seq != nil else vertex_count
 	incomplete: bool
 	switch prim_mode {

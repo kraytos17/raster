@@ -145,10 +145,10 @@ parse_container :: proc(
 			arena_err,
 		)
 	}
+
 	doc.allocator = allocator
 	doc.base_directory = base_directory
 	doc.is_glb = is_glb
-
 	root_value, parse_err := json.parse_bytes(
 		json_data,
 		.JSON,
@@ -176,6 +176,7 @@ parse_container :: proc(
 			len(json_data),
 		)
 	}
+
 	doc.root = root
 	doc.variant_count = document.count_variants(root)
 	doc.declared = document.declared_extensions(root)
@@ -219,6 +220,7 @@ check_required_extensions :: proc(root: json.Object) -> asset.Error {
 	}
 	return .None
 }
+
 // Extensions a file uses but does not require: it loads, but may look different.
 @(private = "file")
 warn_unsupported_extensions :: proc(root: json.Object) {
@@ -315,15 +317,14 @@ parse :: proc(
 	// Helpers here and below allocate and free with context.allocator.
 	context.allocator = allocator
 	doc, bin_data := parse_container(data, base_directory, allocator) or_return
-
 	defer document.doc_destroy(doc)
 	root := doc.root
 	if ext_err := check_required_extensions(root); ext_err != .None {
 		return {}, ext_err
 	}
+
 	warn_unsupported_extensions(root)
 	warn_ignored_normal_scale(root)
-
 	buffers_err := document.resolve_buffers(doc, bin_data)
 	if buffers_err != .None {
 		return {}, buffers_err
@@ -391,6 +392,7 @@ load :: proc(
 	if len(directory) == 0 {
 		directory = "."
 	}
+
 	submeshes, err = parse(data, directory, allocator, authored_camera, lights, variant_names)
 	if err != .None {
 		logs.debug(.Gltf, "while loading %q, %.2f MB", path, f64(len(data)) / (1 << 20))
@@ -427,8 +429,8 @@ build_scene :: proc(
 	defer if err != .None {
 		build_destroy(state)
 	}
-	nodes_array := document.array_field(state.doc.root, "nodes") or_return
 
+	nodes_array := document.array_field(state.doc.root, "nodes") or_return
 	state.nodes = nodes_array
 	state.visited = make([dynamic]bool, len(nodes_array), allocator)
 	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
@@ -440,6 +442,7 @@ build_scene :: proc(
 	if skins_err != .None {
 		logs.warn(.Gltf, "skins cannot be read, the model loads without skins and animations")
 	}
+
 	has_anims_field := false
 	if anims_value, has_anims := state.doc.root["animations"]; has_anims {
 		_, anims_is_array := (anims_value).(json.Array)

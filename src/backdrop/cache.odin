@@ -69,7 +69,6 @@ draw_kept :: proc(
 		all := ctx^
 		all.fb, all.behind, all.jitter = &plane, false, {}
 		executor.execute_rows(Backdrop_Ctx, workers, fb.height, BAND_ROWS, &all, draw_band, true)
-
 		cache.width, cache.height = fb.width, fb.height
 		cache.kept = !workers.stopped
 	}

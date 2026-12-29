@@ -186,9 +186,9 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 		)
 		return {}, fail_load(&irradiance, texture.asset_error(specular_err))
 	}
+
 	defer texture.destroy(&irradiance)
 	defer texture.destroy(&specular)
-
 	map_err: texture.Error
 	env.irradiance, map_err = init(&irradiance)
 	if map_err == .None {

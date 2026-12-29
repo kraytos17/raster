@@ -80,7 +80,6 @@ set_quality :: proc(d: ^State, chosen: prefs.Quality) {
 		d.scaler.fixed = quality.scale
 		logs.info(.Scaler, "quality %q: fixed at %.0f%%", quality.name, 100 * quality.scale)
 	}
-
 	pacing.reset(&d.stats)
 }
 
@@ -328,7 +327,6 @@ start_wanted :: proc(d: ^State) {
 	if d.loading.loader.thread != nil {
 		return
 	}
-
 	if wish, ok := d.loading.model.?; ok {
 		request := content.Request{.Model, d.content.paths[wish.index], wish.dropped, 0}
 		content.loader_start(
@@ -559,7 +557,6 @@ adopt_image :: proc(d: ^State) -> bool {
 		toast(d, "could not load %s: %s", content.model_name(request.path), reason)
 		return false
 	}
-
 	if !strings.equal_fold(os.ext(request.path), ".hdr") {
 		path := strings.clone(request.path)
 		delete(d.content.image_path)
@@ -606,7 +603,6 @@ adopt_panorama :: proc(d: ^State, image: ^content.Sky) -> bool {
 	if picture, shown := d.content.picture.?; shown && picture.path == request.path {
 		remove_picture(d)
 	}
-
 	next := Panorama_Light {
 		sky             = image^,
 		path            = strings.clone(request.path),
@@ -614,6 +610,7 @@ adopt_panorama :: proc(d: ^State, image: ^content.Sky) -> bool {
 		vantage         = former.vantage,
 		former_backdrop = former.former_backdrop if lit else d.settings.backdrop,
 	}
+
 	d.loading.loader.result = nil
 	if current, was_lit := &d.content.panorama.?; was_lit {
 		environments.destroy_ibl(&current.sky.environment)
@@ -625,7 +622,6 @@ adopt_panorama :: proc(d: ^State, image: ^content.Sky) -> bool {
 		height := math.to_degrees(math.asin(clamp(next.sky.sun.toward.y, -1, 1)))
 		sun_text = fmt.tprintf("sun %.0f° high", height)
 	}
-
 	logs.info(
 		.Load,
 		"panorama %q ready in %.0f ms, exposure %.2f, %s",
@@ -647,6 +643,7 @@ adopt_panorama :: proc(d: ^State, image: ^content.Sky) -> bool {
 	} else {
 		toast(d, "exposure %.2f", next.exposure)
 	}
+
 	d.content.panorama = next
 	relight(d)
 	return true
@@ -694,7 +691,6 @@ install_model :: proc(d: ^State, model: ^content.Model, index: int) {
 	); listed {
 		view = entry.view
 	}
-
 	d.view.orbit = nav.orbit_init(
 		d.content.model.assets.submeshes[:],
 		ground.center,
@@ -702,6 +698,7 @@ install_model :: proc(d: ^State, model: ^content.Model, index: int) {
 		aspect,
 		view,
 	)
+
 	title := fmt.ctprintf("raster-odin — %s", content.model_name(d.content.paths[index]))
 	sdl3.SetWindowTitle(d.display.window, title)
 	d.playback.clips = d.content.model.clips
@@ -719,7 +716,6 @@ install_model :: proc(d: ^State, model: ^content.Model, index: int) {
 	if d.content.model.draws > 0 {
 		update_shadows(d.content.model, d.tiles, .Soft_Shadows in d.settings.toggles)
 	}
-
 	logs.info(
 		.Load,
 		"%s loaded in %.0f ms: %d triangles in %d meshes, %d animations, %d variants, radius %.3f",
@@ -773,6 +769,7 @@ load_first :: proc(d: ^State) -> bool {
 		d.loading.model = Model_Wish {
 			index = (first + offset) % len(d.content.paths),
 		}
+
 		start_wanted(d)
 		// Say what is happening: loading can take a moment.
 		present(d)
@@ -1152,6 +1149,7 @@ compose :: proc(d: ^State) {
 		BACKGROUND & 0xFF,
 		0xFF,
 	)
+
 	sdl3.RenderClear(d.display.renderer)
 	if d.display.picture.handle != nil {
 		sdl3.RenderTexture(d.display.renderer, d.display.picture.handle, nil, nil)
@@ -1207,6 +1205,7 @@ set_flying :: proc(d: ^State, flying: bool) {
 			camera = nav.orbit_camera(d.view.orbit),
 		}
 	}
+
 	capture_mouse(d, flying)
 	eye := view_camera(d).position
 	logs.debug(.Input, "free camera %v at %.3f %.3f %.3f", flying, eye.x, eye.y, eye.z)
@@ -1350,6 +1349,7 @@ state_destroy :: proc(d: ^State) {
 		environments.destroy_ibl(&panorama.sky.environment)
 		delete(panorama.path)
 	}
+
 	delete(d.content.image_path)
 	content.model_destroy(d.content.model)
 	free(d.content.model)
@@ -1405,6 +1405,7 @@ list_wanted :: proc(d: ^State) {
 		d.content.index = index
 		return
 	}
+
 	d.content.index = len(d.content.paths)
 	append(&d.content.paths, strings.clone(wanted))
 }
@@ -1429,8 +1430,8 @@ frame_step :: proc(d: ^State, loop: ^Loop) -> bool {
 	for sdl3.PollEvent(&event) {
 		handle_event(d, event)
 	}
-	follow_resize(d) or_return
 
+	follow_resize(d) or_return
 	start_wanted(d)
 	if content.loader_poll(&d.loading.loader) {
 		adopt(d)
@@ -1550,15 +1551,15 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		options = options,
 		running = true,
 	}
-	defer state_destroy(d)
 
+	defer state_destroy(d)
 	// Not the temporary string: that is freed with every frame.
 	kept := "" if options.frame_limit > 0 else strings.clone(prefs.path())
 	defer delete(kept)
 	preferences_apply(d, prefs.load(kept) if kept != "" else prefs.DEFAULT)
 	size, flags := window_request(options.mode.(cli.Window_Mode), d.kept)
-	list_wanted(d)
 
+	list_wanted(d)
 	desktop.prepare()
 	log_sdl()
 	if !sdl3.Init({.VIDEO}) {
@@ -1615,7 +1616,6 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	d.fb = fb
 	d.scaler = resolution.init(prefs.QUALITIES[.Sharp_30].fps, !options.fixed_size)
 	set_quality(d, d.kept.quality)
-
 	d.content.panoramas, _ = catalogue.load_panoramas()
 	d.frame.now_ns = sdl3.GetTicksNS()
 	if !load_first(d) {

@@ -80,6 +80,7 @@ decode :: proc(
 			len(data),
 		)
 	}
+
 	logs.debug(.Image, "KTX2 %dx%d decoded from %d KB", wide, high, len(data) / 1024)
 	return out, int(wide), int(high), .None
 }

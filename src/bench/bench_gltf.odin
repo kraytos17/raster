@@ -7,13 +7,13 @@ import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:gltf"
+import "src:images"
 import materials "src:material"
 import meshes "src:mesh"
 import "src:render"
 import "src:render/anchor"
 import "src:shade"
 import shadows "src:shadow"
-import "src:images"
 import "src:texture"
 import "src:tiled"
 
@@ -52,7 +52,6 @@ run_gltf :: proc(args: []string) {
 	)
 
 	view := render.frame_gltf(&submeshes, f32(640) / f32(480))
-
 	fb, fb_err := framebuffer.init(640, 480)
 	if fb_err != .None {
 		bench_fail("gltf framebuffer build failed")
@@ -65,7 +64,11 @@ run_gltf :: proc(args: []string) {
 	}
 
 	defer tiled.renderer_destroy(&renderer)
-	if !tiled.shadow_map_draws(&renderer.state, shadows.light_view_projection(), tiled.submesh_casters(&submeshes)) {
+	if !tiled.shadow_map_draws(
+		&renderer.state,
+		shadows.light_view_projection(),
+		tiled.submesh_casters(&submeshes),
+	) {
 		bench_fail("gltf render failed")
 	}
 
@@ -132,6 +135,7 @@ run_pbr_profile :: proc(args: []string) {
 	if wait_for_profiler && args[5] != "wait" {
 		bench_usage_error(fmt.tprintf("unknown argument '%s': expected wait", args[5]))
 	}
+
 	variant_known := key == "all"
 	for id in anchor.Variant_Id {
 		variant_known ||= anchor.VARIANTS[id].key == key
@@ -147,7 +151,6 @@ run_pbr_profile :: proc(args: []string) {
 	}
 
 	mesh := load_sphere()
-
 	defer meshes.destroy(&mesh)
 	loaded, load_err := materials.load("assets/materials/pbr_demo.rmat")
 	if load_err != .None {
@@ -179,7 +182,6 @@ run_pbr_profile :: proc(args: []string) {
 	}
 
 	camera := anchor.CAMERA
-
 	fb, fb_err := framebuffer.init_ex(width, height, env_set("RASTER_HDR"))
 	if fb_err != .None {
 		fmt.eprintln("could not allocate framebuffer")
@@ -277,11 +279,11 @@ run_pbr_profile :: proc(args: []string) {
 					os.exit(1)
 				}
 			}
-
 			fmt.eprintf(
 				"pbr-profile ready: variant=%s (attach perf to this process, then send newline)\n",
 				key,
 			)
+
 			pause: [1]u8
 			_, _ = os.read(os.stdin, pause[:])
 		} else {
@@ -299,6 +301,7 @@ run_pbr_profile :: proc(args: []string) {
 			fmt.eprintln("PBR stage render failed")
 			os.exit(1)
 		}
+
 		framebuffer.tonemap(&fb)
 		checksum := framebuffer.checksum(fb.color)
 		fmt.printf(

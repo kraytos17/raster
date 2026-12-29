@@ -128,6 +128,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 			index,
 		)
 	}
+
 	info.offset = view_offset + accessor_offset
 	stride_value, has_stride := view["byteStride"]
 	if has_stride {
@@ -249,6 +250,7 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 		if component_type != 5126 {
 			return {}, asset.fail(.Gltf, .MalformedGltf, "matrix accessor %d: componentType %d and type %q must be 5126 (float) and MAT4", index, component_type, type_name)
 		}
+
 		count_value := int_field(accessor, "count", -1) or_return
 		a.count = count_value
 		a.type = .Mat4
@@ -261,9 +263,11 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 			if count_value > MAX_UNBACKED_COUNT {
 				return {}, asset.fail(.Gltf, .UnsupportedGltf, "matrix accessor %d: count %d without a bufferView is above the limit of %d", index, count_value, MAX_UNBACKED_COUNT)
 			}
+
 			a.stride = 64
 			return a, .None
 		}
+
 		views := array_field(doc.root, "bufferViews") or_return
 		view := object_at(views, view_index) or_return
 		buffer_index, view_offset := view_source(doc, view_index, view) or_return
@@ -275,6 +279,7 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 				index,
 			)
 		}
+
 		a.data = doc.buffers[buffer_index].data
 		a.offset = view_offset + accessor_offset
 		a.stride = 64
@@ -446,6 +451,7 @@ accessor_f32 :: proc(
 	if a.type == .Mat4 {
 		return nil, 0, 0, matrix_accessor_error()
 	}
+
 	raw_ok := raw_integers && a.component >= .I8 && a.component <= .U16
 	if a.component != .F32 && !a.normalized && !raw_ok {
 		return nil, 0, 0, asset.fail(
@@ -576,6 +582,7 @@ accessor_joints :: proc(
 			a.normalized,
 		)
 	}
+
 	comps := accessor_components(a)
 	packed := component_type_size(a.component) * comps
 	values, err = decode_accessor(
@@ -756,6 +763,7 @@ accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -
 	end := u64(offset) + u64(count - 1) * u64(stride) + u64(packed)
 	return end <= u64(len(buffer))
 }
+
 accessor_optional :: proc(
 	doc: ^Doc,
 	attributes: json.Object,

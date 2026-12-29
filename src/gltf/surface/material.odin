@@ -34,6 +34,7 @@ texture_info_extras :: proc(
 			if !tf_ok {
 				return 0, {}, false, asset.fail(.Gltf, .MalformedGltf, "texture info: KHR_texture_transform is %s, it must be an object", document.kind_name(tf_value))
 			}
+
 			tf = tf_obj
 			has_tf = true
 			if coord_value, coord_present := tf["texCoord"]; coord_present {
@@ -44,6 +45,7 @@ texture_info_extras :: proc(
 				if parsed < 0 {
 					return 0, {}, false, asset.fail(.Gltf, .MalformedGltf, "KHR_texture_transform: texCoord is %d, allowed is 0 or more", parsed)
 				}
+
 				coord = parsed
 				coord_found = true
 			}
@@ -186,10 +188,8 @@ decode_pbr_factors :: proc(mat_obj: json.Object, material: ^mats.Loaded) -> asse
 	}
 
 	metallic := document.unit_factor(pbr_obj, "metallicFactor", 1) or_return
-
 	material.factors.metallic = metallic
 	roughness := document.unit_factor(pbr_obj, "roughnessFactor", 1) or_return
-
 	material.factors.perceptual_roughness = roughness
 	return .None
 }
@@ -305,6 +305,7 @@ resolve_slot_parent :: proc(
 		if !has_value {
 			return {}, false, .None
 		}
+
 		obj, obj_ok := (value).(json.Object)
 		if !obj_ok {
 			return {}, false, asset.fail(.Gltf, .MalformedGltf, "pbrMetallicRoughness is %s, it must be an object", document.kind_name(value))
@@ -321,11 +322,13 @@ resolve_slot_parent :: proc(
 		if !has_extensions {
 			return {}, false, .None
 		}
+
 		key := PARENT_KEYS[kind]
 		value, has_value := extensions[key]
 		if !has_value {
 			return {}, false, .None
 		}
+
 		obj, obj_ok := (value).(json.Object)
 		if !obj_ok {
 			return {}, false, asset.fail(.Gltf, .MalformedGltf, "%s is %s, it must be an object", key, document.kind_name(value))
@@ -538,6 +541,7 @@ decode_material_into :: proc(
 		}
 		material.factors.alpha_cutoff = vmath.saturate(f32(cutoff))
 	}
+
 	extensions: json.Object
 	has_extensions := false
 	if ext_value, present := mat_obj["extensions"]; present {
@@ -551,6 +555,7 @@ decode_material_into :: proc(
 				document.kind_name(ext_value),
 			)
 		}
+
 		extensions = ext_obj
 		has_extensions = true
 		if ext_err := decode_ext_clearcoat(doc, extensions, &material); ext_err != .None {
@@ -594,6 +599,7 @@ decode_material_into :: proc(
 		if slot == .Occlusion {
 			continue
 		}
+
 		source := SLOT_SOURCES[slot]
 		parent, has_parent, parent_err := resolve_slot_parent(
 			mat_obj,

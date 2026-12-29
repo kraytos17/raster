@@ -55,6 +55,7 @@ collect_jobs :: proc(doc: ^document.Doc, material_indices: []int) -> []Texture_J
 		if material_err != .None {
 			continue
 		}
+
 		ext_obj, ext_ok := material["extensions"].(json.Object)
 		_, has_ext_field := material["extensions"]
 		for slot in pbr.Texture_Slot {
@@ -68,13 +69,14 @@ collect_jobs :: proc(doc: ^document.Doc, material_indices: []int) -> []Texture_J
 			if !has_parent {
 				continue
 			}
+
 			value := parent[source.key] or_continue
 			info := (value).(json.Object) or_continue
 			if slot == .Occlusion && occlusion_is_packed(doc, material) {
 				continue
 			}
-			color_space := mats.slot_space[slot]
 
+			color_space := mats.slot_space[slot]
 			index, index_err := document.int_field(info, "index", -1)
 			if index_err != .None || index < 0 {
 				continue
@@ -172,6 +174,7 @@ prebuild_textures :: proc(doc: ^Source, material_indices: []int, pack_above := P
 	if sync.atomic_load(&queue.bytes) > pack_above {
 		run_queue(&queue)
 	}
+
 	bytes := sync.atomic_load(&queue.bytes)
 	logs.debug(
 		.Gltf,

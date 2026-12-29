@@ -28,7 +28,6 @@ step_model :: proc(d: ^State, step: int) {
 		} else if d.loading.loader.thread != nil && d.loading.loader.request.kind == .Model {
 			from, _ = slice.linear_search(d.content.paths[:], d.loading.loader.request.path)
 		}
-
 		d.loading.model = Model_Wish {
 			index = (from + step) %% len(d.content.paths),
 		}
