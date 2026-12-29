@@ -66,10 +66,7 @@ visit_node_inner :: proc(
 	parent_world: vmath.Mat4,
 	depth: int,
 ) -> asset.Error {
-	nodes, nodes_err := state_nodes(state)
-	if nodes_err != .None {
-		return nodes_err
-	}
+	nodes := state_nodes(state) or_return
 
 	node, node_err := object_at(nodes, node_index)
 	if node_err != .None {
@@ -87,7 +84,7 @@ visit_node_inner :: proc(
 	if node_index >= 0 && node_index < len(state.node_worlds) {
 		state.node_worlds[node_index] = world
 	}
-	if mesh_value, present := field(node, "mesh"); present && !state.skip_meshes {
+	if mesh_value, present := node["mesh"]; present && !state.skip_meshes {
 		mesh_index, mesh_ok := gltf_int(mesh_value)
 		if !mesh_ok {
 			return asset.fail(
@@ -100,7 +97,7 @@ visit_node_inner :: proc(
 		}
 
 		skin_index := -1
-		if skin_value, skin_present := field(node, "skin"); skin_present {
+		if skin_value, skin_present := node["skin"]; skin_present {
 			si, si_ok := gltf_int(skin_value)
 			if !si_ok {
 				return asset.fail(
@@ -114,10 +111,7 @@ visit_node_inner :: proc(
 			skin_index = si
 		}
 
-		meshes, meshes_err := array_field(state.doc.root, "meshes")
-		if meshes_err != .None {
-			return meshes_err
-		}
+		meshes := array_field(state.doc.root, "meshes") or_return
 
 		gltf_mesh, mesh_obj_err := object_at(meshes, mesh_index)
 		if mesh_obj_err != .None {
@@ -146,9 +140,9 @@ visit_node_inner :: proc(
 		}
 		// Targets without default weights start at zero, and still animate.
 		if len(morph_weights) == 0 && len(primitives) > 0 {
-			if first, is_object := as_object(primitives[0]); is_object {
-				if value, has_targets := field(first, "targets"); has_targets {
-					if targets, is_array := as_array(value); is_array {
+			if first, is_object := (primitives[0]).(json.Object); is_object {
+				if value, has_targets := first["targets"]; has_targets {
+					if targets, is_array := (value).(json.Array); is_array {
 						morph_weights = make([]f32, len(targets), context.temp_allocator)
 					} else {
 						logs.warn(
@@ -162,7 +156,7 @@ visit_node_inner :: proc(
 			}
 		}
 		for primitive_value, primitive_index in primitives {
-			primitive, prim_ok := as_object(primitive_value)
+			primitive, prim_ok := (primitive_value).(json.Object)
 			if !prim_ok {
 				return asset.fail(
 					.Gltf,
@@ -194,8 +188,8 @@ visit_node_inner :: proc(
 			}
 		}
 	}
-	if children_value, present := field(node, "children"); present {
-		children, children_ok := as_array(children_value)
+	if children_value, present := node["children"]; present {
+		children, children_ok := (children_value).(json.Array)
 		if !children_ok {
 			return asset.fail(
 				.Gltf,

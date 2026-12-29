@@ -1,50 +1,92 @@
 package gltf
 
 import "core:encoding/json"
+import "core:slice"
 import "src:asset"
 import "src:logs"
+import "src:pbr"
 import "src:vmath"
 
+@(private, rodata)
+LIGHT_KIND_NAMES := [pbr.Light_Kind]string{.Directional = "directional", .Point = "point", .Spot = "spot"}
+
 @(private)
-camera_node_search :: proc(
+walk_nodes :: proc(
 	state: ^Build_State,
 	nodes: json.Array,
 	node_index: int,
 	depth: int,
-	out: ^Authored_Camera,
+	visit: proc(state: ^Build_State, node: json.Object, node_index: int, ctx: rawptr) -> (stop: bool, err: asset.Error),
+	ctx: rawptr,
 ) -> (
-	found: bool,
+	stop: bool,
 	err: asset.Error,
 ) {
 	if depth > 128 {
 		return false, .None
 	}
 
-	node, node_err := object_at(nodes, node_index)
-	if node_err != .None {
-		return false, node_err
+	node := object_at(nodes, node_index) or_return
+	stop, err = visit(state, node, node_index, ctx)
+	if err != .None || stop {
+		return stop, err
 	}
+	if children_value, present := node["children"]; present {
+		children, children_ok := (children_value).(json.Array)
+		if !children_ok {
+			return false, asset.fail(
+				.Gltf,
+				.MalformedGltf,
+				"node %d: children is %s, it must be an array",
+				node_index,
+				kind_name(children_value),
+			)
+		}
+		for child_value in children {
+			child_index, child_ok := gltf_int(child_value)
+			if !child_ok {
+				return false, asset.fail(
+					.Gltf,
+					.MalformedGltf,
+					"node %d: a child is %s (numeric value %v), it must be a whole node index",
+					node_index,
+					kind_name(child_value),
+					float(child_value) or_else 0,
+				)
+			}
 
-	camera_index, cam_err := int_field(node, "camera", -1)
-	if cam_err != .None {
-		return false, cam_err
+			stop, err = walk_nodes(state, nodes, child_index, depth + 1, visit, ctx)
+			if err != .None || stop {
+				return stop, err
+			}
+		}
 	}
+	return false, .None
+}
+
+@(private)
+visit_camera :: proc(
+	state: ^Build_State,
+	node: json.Object,
+	node_index: int,
+	ctx: rawptr,
+) -> (
+	stop: bool,
+	err: asset.Error,
+) {
+	out := (^Authored_Camera)(ctx)
+
+	camera_index := int_field(node, "camera", -1) or_return
 	if camera_index >= 0 {
 		defer if err != .None {
 			logs.debug(.Gltf, "in camera %d of node %d", camera_index, node_index)
 		}
 		doc := state.doc
-		cameras, cameras_err := array_field(doc.root, "cameras")
-		if cameras_err != .None {
-			return false, cameras_err
-		}
+		cameras := array_field(doc.root, "cameras") or_return
 
-		cam_obj, cam_obj_err := object_at(cameras, camera_index)
-		if cam_obj_err != .None {
-			return false, cam_obj_err
-		}
+		cam_obj := object_at(cameras, camera_index) or_return
 
-		type_value, has_type := field(cam_obj, "type")
+		type_value, has_type := cam_obj["type"]
 		type_name, type_ok := type_value.(json.String)
 		if !has_type || !type_ok {
 			return false, asset.fail(
@@ -73,8 +115,8 @@ camera_node_search :: proc(
 			)
 		}
 
-		persp_value, has_persp := field(cam_obj, "perspective")
-		persp_obj, persp_ok := as_object(persp_value)
+		persp_value, has_persp := cam_obj["perspective"]
+		persp_obj, persp_ok := (persp_value).(json.Object)
 		if !has_persp || !persp_ok {
 			return false, asset.fail(
 				.Gltf,
@@ -85,10 +127,7 @@ camera_node_search :: proc(
 			)
 		}
 
-		yfov, yfov_err := factor_number(persp_obj, "yfov", 0)
-		if yfov_err != .None {
-			return false, yfov_err
-		}
+		yfov := factor_number(persp_obj, "yfov", 0) or_return
 		if yfov <= 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -99,10 +138,7 @@ camera_node_search :: proc(
 			)
 		}
 
-		znear, znear_err := factor_number(persp_obj, "znear", 0)
-		if znear_err != .None {
-			return false, znear_err
-		}
+		znear := factor_number(persp_obj, "znear", 0) or_return
 		if znear < 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -113,10 +149,7 @@ camera_node_search :: proc(
 			)
 		}
 
-		zfar, zfar_err := factor_number(persp_obj, "zfar", 0)
-		if zfar_err != .None {
-			return false, zfar_err
-		}
+		zfar := factor_number(persp_obj, "zfar", 0) or_return
 		if zfar < 0 {
 			return false, asset.fail(
 				.Gltf,
@@ -146,39 +179,6 @@ camera_node_search :: proc(
 		out.far = f32(zfar)
 		return true, .None
 	}
-	if children_value, present := field(node, "children"); present {
-		children, children_ok := as_array(children_value)
-		if !children_ok {
-			return false, asset.fail(
-				.Gltf,
-				.MalformedGltf,
-				"node %d: children is %s, it must be an array",
-				node_index,
-				kind_name(children_value),
-			)
-		}
-		for child_value in children {
-			child_index, child_ok := gltf_int(child_value)
-			if !child_ok {
-				return false, asset.fail(
-					.Gltf,
-					.MalformedGltf,
-					"node %d: a child is %s (numeric value %v), it must be a whole node index",
-					node_index,
-					kind_name(child_value),
-					float(child_value) or_else 0,
-				)
-			}
-
-			child_found, child_err := camera_node_search(state, nodes, child_index, depth + 1, out)
-			if child_err != .None {
-				return false, child_err
-			}
-			if child_found {
-				return true, .None
-			}
-		}
-	}
 	return false, .None
 }
 
@@ -188,10 +188,7 @@ extract_authored_camera :: proc(
 	roots: json.Array,
 	out: ^Authored_Camera,
 ) -> asset.Error {
-	nodes, nodes_err := state_nodes(state)
-	if nodes_err != .None {
-		return nodes_err
-	}
+	nodes := state_nodes(state) or_return
 	for root_value in roots {
 		root_index, root_ok := gltf_int(root_value)
 		if !root_ok {
@@ -204,10 +201,7 @@ extract_authored_camera :: proc(
 			)
 		}
 
-		found, search_err := camera_node_search(state, nodes, root_index, 0, out)
-		if search_err != .None {
-			return search_err
-		}
+		found := walk_nodes(state, nodes, root_index, 0, visit_camera, out) or_return
 		if found {
 			logs.debug(.Gltf, "found a camera under root node %d", root_index)
 			return .None
@@ -216,29 +210,29 @@ extract_authored_camera :: proc(
 	return .None
 }
 
+
 @(private)
-light_node_search :: proc(
+Light_Search :: struct {
+	array: json.Array,
+	out:   ^[dynamic]Light,
+}
+
+@(private)
+visit_light :: proc(
 	state: ^Build_State,
-	nodes: json.Array,
-	lights_array: json.Array,
+	node: json.Object,
 	node_index: int,
-	depth: int,
-	out: ^[dynamic]Light,
+	ctx: rawptr,
 ) -> (
+	stop: bool,
 	err: asset.Error,
 ) {
-	if depth > 128 {
-		return .None
-	}
+	search := (^Light_Search)(ctx)
 
-	node, node_err := object_at(nodes, node_index)
-	if node_err != .None {
-		return node_err
-	}
-	if ext_value, has_ext := field(node, "extensions"); has_ext {
-		ext_obj, ext_ok := as_object(ext_value)
+	if ext_value, has_ext := node["extensions"]; has_ext {
+		ext_obj, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
-			return asset.fail(
+			return false, asset.fail(
 				.Gltf,
 				.MalformedGltf,
 				"node %d: extensions is %s, it must be an object",
@@ -246,10 +240,10 @@ light_node_search :: proc(
 				kind_name(ext_value),
 			)
 		}
-		if pl_value, has_pl := field(ext_obj, "KHR_lights_punctual"); has_pl {
-			pl_obj, pl_ok := as_object(pl_value)
+		if pl_value, has_pl := ext_obj["KHR_lights_punctual"]; has_pl {
+			pl_obj, pl_ok := (pl_value).(json.Object)
 			if !pl_ok {
-				return asset.fail(
+				return false, asset.fail(
 					.Gltf,
 					.MalformedGltf,
 					"node %d: KHR_lights_punctual is %s, it must be an object",
@@ -258,23 +252,17 @@ light_node_search :: proc(
 				)
 			}
 
-			light_index, light_err := int_field(pl_obj, "light", -1)
-			if light_err != .None {
-				return light_err
-			}
+			light_index := int_field(pl_obj, "light", -1) or_return
 			if light_index >= 0 {
 				defer if err != .None {
 					logs.debug(.Gltf, "in light %d of node %d", light_index, node_index)
 				}
-				light_obj, light_obj_err := object_at(lights_array, light_index)
-				if light_obj_err != .None {
-					return light_obj_err
-				}
+				light_obj := object_at(search.array, light_index) or_return
 
-				type_value, has_type := field(light_obj, "type")
+				type_value, has_type := light_obj["type"]
 				type_name, type_ok := type_value.(json.String)
 				if !has_type || !type_ok {
-					return asset.fail(
+					return false, asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"light %d: type is %s, it must be a string",
@@ -284,15 +272,10 @@ light_node_search :: proc(
 				}
 
 				light: Light
-				switch type_name {
-				case "directional":
-					light.kind = .Directional
-				case "point":
-					light.kind = .Point
-				case "spot":
-					light.kind = .Spot
-				case:
-					return asset.fail(
+				if kind_index, kind_found := name_value(slice.enumerated_array(&LIGHT_KIND_NAMES), string(type_name)); kind_found {
+					light.kind = pbr.Light_Kind(kind_index)
+				} else {
+					return false, asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"light %d: type is %q, allowed are directional, point and spot",
@@ -302,10 +285,10 @@ light_node_search :: proc(
 				}
 
 				light.color = {1, 1, 1}
-				if color_value, has_color := field(light_obj, "color"); has_color {
-					color_factor, color_ok := as_array(color_value)
+				if color_value, has_color := light_obj["color"]; has_color {
+					color_factor, color_ok := (color_value).(json.Array)
 					if !color_ok || len(color_factor) != 3 {
-						return asset.fail(
+						return false, asset.fail(
 							.Gltf,
 							.MalformedGltf,
 							"light %d: color is %s with %d entries, it must be an array of 3 numbers",
@@ -319,7 +302,7 @@ light_node_search :: proc(
 					for index in 0 ..< 3 {
 						number, num_ok := float(color_factor[index])
 						if !num_ok {
-							return asset.fail(
+							return false, asset.fail(
 								.Gltf,
 								.MalformedGltf,
 								"light %d: color entry %d is %s, it must be a number",
@@ -346,12 +329,9 @@ light_node_search :: proc(
 					}
 				}
 
-				intensity, intensity_err := factor_number(light_obj, "intensity", 1)
-				if intensity_err != .None {
-					return intensity_err
-				}
+				intensity := factor_number(light_obj, "intensity", 1) or_return
 				if intensity < 0 {
-					return asset.fail(
+					return false, asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"light %d: intensity is %v, allowed is 0 or more",
@@ -361,12 +341,9 @@ light_node_search :: proc(
 				}
 
 				light.intensity = f32(intensity)
-				range_value, range_err := factor_number(light_obj, "range", 0)
-				if range_err != .None {
-					return range_err
-				}
+				range_value := factor_number(light_obj, "range", 0) or_return
 				if range_value < 0 {
-					return asset.fail(
+					return false, asset.fail(
 						.Gltf,
 						.MalformedGltf,
 						"light %d: range is %v, allowed is 0 or more",
@@ -381,10 +358,10 @@ light_node_search :: proc(
 					// The extension's defaults: no inner cone, 45 degrees outer.
 					light.inner_cone = 0
 					light.outer_cone = 0.7853982
-					if spot_value, has_spot := field(light_obj, "spot"); has_spot {
-						spot_obj, spot_ok := as_object(spot_value)
+					if spot_value, has_spot := light_obj["spot"]; has_spot {
+						spot_obj, spot_ok := (spot_value).(json.Object)
 						if !spot_ok {
-							return asset.fail(
+							return false, asset.fail(
 								.Gltf,
 								.MalformedGltf,
 								"light %d: spot is %s, it must be an object",
@@ -393,17 +370,11 @@ light_node_search :: proc(
 							)
 						}
 
-						inner, inner_err := factor_number(spot_obj, "innerConeAngle", 0)
-						if inner_err != .None {
-							return inner_err
-						}
+						inner := factor_number(spot_obj, "innerConeAngle", 0) or_return
 
-						outer, outer_err := factor_number(spot_obj, "outerConeAngle", 0.7853982)
-						if outer_err != .None {
-							return outer_err
-						}
+						outer := factor_number(spot_obj, "outerConeAngle", 0.7853982) or_return
 						if inner < 0 || outer < inner || outer > 1.5707963 {
-							return asset.fail(
+							return false, asset.fail(
 								.Gltf,
 								.MalformedGltf,
 								"light %d: cone angles inner %v, outer %v radians; allowed is 0 <= inner <= outer <= 1.5708",
@@ -432,41 +403,11 @@ light_node_search :: proc(
 						node_index,
 					)
 				}
-				append(out, light)
+				append(search.out, light)
 			}
 		}
-	}
-	if children_value, present := field(node, "children"); present {
-		children, children_ok := as_array(children_value)
-		if !children_ok {
-			return asset.fail(
-				.Gltf,
-				.MalformedGltf,
-				"node %d: children is %s, it must be an array",
-				node_index,
-				kind_name(children_value),
-			)
-		}
-		for child_value in children {
-			child_index, child_ok := gltf_int(child_value)
-			if !child_ok {
-				return asset.fail(
-					.Gltf,
-					.MalformedGltf,
-					"node %d: a child is %s (numeric value %v), it must be a whole node index",
-					node_index,
-					kind_name(child_value),
-					float(child_value) or_else 0,
-				)
-			}
-
-			child_err := light_node_search(state, nodes, lights_array, child_index, depth + 1, out)
-			if child_err != .None {
-				return child_err
-			}
-		}
-	}
-	return .None
+}
+	return false, .None
 }
 
 @(private)
@@ -475,14 +416,11 @@ collect_lights :: proc(
 	roots: json.Array,
 	out: ^[dynamic]Light,
 ) -> asset.Error {
-	nodes, nodes_err := state_nodes(state)
-	if nodes_err != .None {
-		return nodes_err
-	}
+	nodes := state_nodes(state) or_return
 
 	lights_array: json.Array
-	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
-		ext_obj, ext_ok := as_object(ext_value)
+	if ext_value, has_ext := state.doc.root["extensions"]; has_ext {
+		ext_obj, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
 			return asset.fail(
 				.Gltf,
@@ -491,8 +429,8 @@ collect_lights :: proc(
 				kind_name(ext_value),
 			)
 		}
-		if pl_value, has_pl := field(ext_obj, "KHR_lights_punctual"); has_pl {
-			pl_obj, pl_ok := as_object(pl_value)
+		if pl_value, has_pl := ext_obj["KHR_lights_punctual"]; has_pl {
+			pl_obj, pl_ok := (pl_value).(json.Object)
 			if !pl_ok {
 				return asset.fail(
 					.Gltf,
@@ -501,8 +439,8 @@ collect_lights :: proc(
 					kind_name(pl_value),
 				)
 			}
-			if lights_value, has_lights := field(pl_obj, "lights"); has_lights {
-				arr, arr_ok := as_array(lights_value)
+			if lights_value, has_lights := pl_obj["lights"]; has_lights {
+				arr, arr_ok := (lights_value).(json.Array)
 				if !arr_ok {
 					return asset.fail(
 						.Gltf,
@@ -515,6 +453,7 @@ collect_lights :: proc(
 			}
 		}
 	}
+	search_ctx := Light_Search{array = lights_array, out = out}
 	for root_value in roots {
 		root_index, root_ok := gltf_int(root_value)
 		if !root_ok {
@@ -527,7 +466,7 @@ collect_lights :: proc(
 			)
 		}
 
-		search_err := light_node_search(state, nodes, lights_array, root_index, 0, out)
+		_, search_err := walk_nodes(state, nodes, root_index, 0, visit_light, &search_ctx)
 		if search_err != .None {
 			return search_err
 		}

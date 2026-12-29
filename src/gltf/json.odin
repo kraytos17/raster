@@ -11,29 +11,6 @@ import "core:strings"
 import "src:asset"
 import "src:logs"
 
-@(private)
-field :: proc(obj: json.Object, key: string) -> (json.Value, bool) {
-	value, ok := obj[key]
-	return value, ok
-}
-
-@(private)
-as_object :: proc(value: json.Value) -> (json.Object, bool) {
-	#partial switch entry in value {
-	case json.Object:
-		return entry, true
-	}
-	return {}, false
-}
-
-@(private)
-as_array :: proc(value: json.Value) -> (json.Array, bool) {
-	#partial switch entry in value {
-	case json.Array:
-		return entry, true
-	}
-	return {}, false
-}
 // What a JSON value is, for messages.
 @(private)
 kind_name :: proc(value: json.Value) -> string {
@@ -77,7 +54,7 @@ gltf_int :: proc(value: json.Value) -> (int, bool) {
 
 @(private)
 int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, asset.Error) {
-	value, present := field(obj, key)
+	value, present := obj[key]
 	if !present {
 		return fallback, .None
 	}
@@ -98,12 +75,12 @@ int_field :: proc(obj: json.Object, key: string, fallback: int) -> (int, asset.E
 
 @(private)
 array_field :: proc(obj: json.Object, key: string) -> (json.Array, asset.Error) {
-	value, present := field(obj, key)
+	value, present := obj[key]
 	if !present {
 		return {}, .None
 	}
 
-	arr, ok := as_array(value)
+	arr, ok := (value).(json.Array)
 	if !ok {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "field %q is %s, it must be an array", key, kind_name(value))
 	}
@@ -116,7 +93,7 @@ object_at :: proc(arr: json.Array, index: int) -> (json.Object, asset.Error) {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "index %d is outside its array of %d entries", index, len(arr))
 	}
 
-	obj, ok := as_object(arr[index])
+	obj, ok := (arr[index]).(json.Object)
 	if !ok {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "array entry %d of %d is %s, it must be an object", index, len(arr), kind_name(arr[index]))
 	}
@@ -165,12 +142,12 @@ numbers :: proc(
 	count: int,
 	err: asset.Error,
 ) {
-	value, present := field(obj, key)
+	value, present := obj[key]
 	if !present {
 		return 0, .None
 	}
 
-	arr, ok := as_array(value)
+	arr, ok := (value).(json.Array)
 	if !ok || (exact && len(arr) != len(out)) || (!exact && len(arr) > len(out)) {
 		return 0, malformed(
 			"%q must be an array of %d numbers (is an array: %v, entries: %d)",
@@ -192,11 +169,8 @@ numbers :: proc(
 
 // A factor clamped to 0..1, with a debug note when clamped.
 @(private)
-unit_factor :: proc(obj: json.Object, key: string, fallback: f32) -> (f32, asset.Error) {
-	number, num_err := factor_number(obj, key, f64(fallback))
-	if num_err != .None {
-		return 0, num_err
-	}
+unit_factor :: proc(obj: json.Object, key: string, fallback: f32) -> (value: f32, err: asset.Error) {
+	number := factor_number(obj, key, f64(fallback)) or_return
 	if number < 0 || number > 1 {
 		logs.debug(.Gltf, "%q is %v, clamped to 0 to 1", key, number)
 	}

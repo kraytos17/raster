@@ -1,7 +1,7 @@
 package gltf
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
+// Scoped glTF subset: .glb/.gltf static geometry into the existing
+// mesh.Mesh + material.Loaded types. Anything outside the subset is
 // a typed assets.Asset_Error, never a partial mesh.
 
 import "base:runtime"
@@ -34,18 +34,19 @@ Doc :: struct {
 	allocator:         runtime.Allocator,
 	is_glb:            bool,
 	variant_count:     int,
+	declared:          bit_set[Extension; u32],
 }
 
 // Number of declared material variants; a non-array "variants" warns once
 // here and counts as none, so later walks read the stored count.
 @(private)
 count_variants :: proc(root: json.Object) -> int {
-	if root_ext_value, has_root_ext := field(root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants"); has_root_pl {
-				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := field(root_pl_obj, "variants"); has_variants {
-						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
+	if root_ext_value, has_root_ext := root["extensions"]; has_root_ext {
+		if root_ext_obj, root_ext_ok := (root_ext_value).(json.Object); root_ext_ok {
+			if root_pl_value, has_root_pl := root_ext_obj["KHR_materials_variants"]; has_root_pl {
+				if root_pl_obj, root_pl_ok := (root_pl_value).(json.Object); root_pl_ok {
+					if variants_value, has_variants := root_pl_obj["variants"]; has_variants {
+						if variants_arr, variants_ok := (variants_value).(json.Array); variants_ok {
 							return len(variants_arr)
 						}
 						logs.warn(
@@ -112,27 +113,9 @@ view_source :: proc(
 	return buffer_index, byte_offset, .None
 }
 
-// Whether the document declares `name` in extensionsUsed or -Required.
-@(private)
-declares_extension :: proc(root: json.Object, name: string) -> bool {
-	for key in ([2]string{"extensionsUsed", "extensionsRequired"}) {
-		value := field(root, key) or_continue
-		list := as_array(value) or_continue
-		for entry in list {
-			if text, is_string := entry.(json.String); is_string && string(text) == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 @(private)
 resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
-	arr, arr_err := array_field(doc.root, "buffers")
-	if arr_err != .None {
-		return arr_err
-	}
+	arr := array_field(doc.root, "buffers") or_return
 
 	doc.buffers = make([dynamic]Buffer_Data, 0, len(arr), doc_scratch_allocator(doc))
 	for index in 0 ..< len(arr) {
@@ -143,12 +126,12 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 		}
 
 		buffer_data: Buffer_Data
-		uri_value, has_uri := field(entry, "uri")
+		uri_value, has_uri := entry["uri"]
 		if !has_uri {
 			if !doc.is_glb || index != 0 {
 				// A meshopt fallback buffer: no bytes, only views whose
 				// data lives compressed elsewhere point into it.
-				if !declares_extension(doc.root, "EXT_meshopt_compression") {
+				if .Meshopt not_in doc.declared {
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,

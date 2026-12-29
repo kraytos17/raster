@@ -57,8 +57,8 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 			if !has_parent {
 				continue
 			}
-			value := field(parent, source.key) or_continue
-			info := as_object(value) or_continue
+			value := parent[source.key] or_continue
+			info := (value).(json.Object) or_continue
 			if slot == .Occlusion && occlusion_is_packed(doc, material) {
 				continue
 			}

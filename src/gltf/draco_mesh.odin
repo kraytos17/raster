@@ -19,12 +19,12 @@ Declared :: struct {
 // Records in doc.decoded_accessors the buffer of every compressed accessor.
 @(private)
 decode_draco_primitives :: proc(doc: ^Doc) -> asset.Error {
-	meshes_value, has_meshes := field(doc.root, "meshes")
+	meshes_value, has_meshes := doc.root["meshes"]
 	if !has_meshes {
 		return .None
 	}
 
-	meshes, is_array := as_array(meshes_value)
+	meshes, is_array := (meshes_value).(json.Array)
 	if !is_array {
 		return asset.fail(.Gltf, .MalformedGltf, "top level \"meshes\" is not an array")
 	}
@@ -38,8 +38,8 @@ decode_draco_primitives :: proc(doc: ^Doc) -> asset.Error {
 		primitives := array_field(gltf_mesh, "primitives") or_return
 		for at in 0 ..< len(primitives) {
 			primitive := object_at(primitives, at) or_return
-			extensions_value := field(primitive, "extensions") or_continue
-			extensions, extensions_ok := as_object(extensions_value)
+			extensions_value := primitive["extensions"] or_continue
+			extensions, extensions_ok := (extensions_value).(json.Object)
 			if !extensions_ok {
 				return asset.fail(
 					.Gltf,
@@ -50,8 +50,8 @@ decode_draco_primitives :: proc(doc: ^Doc) -> asset.Error {
 				)
 			}
 
-			compression_value := field(extensions, "KHR_draco_mesh_compression") or_continue
-			compression, compression_ok := as_object(compression_value)
+			compression_value := extensions["KHR_draco_mesh_compression"] or_continue
+			compression, compression_ok := (compression_value).(json.Object)
 			if !compression_ok {
 				return asset.fail(
 					.Gltf,
@@ -111,8 +111,8 @@ decode_primitive :: proc(doc: ^Doc, primitive, compression: json.Object) -> asse
 
 	defer draco.free(mesh)
 	points := int(draco.points(mesh))
-	ids_value, has_ids := field(compression, "attributes")
-	attributes_value, has_attributes := field(primitive, "attributes")
+	ids_value, has_ids := compression["attributes"]
+	attributes_value, has_attributes := primitive["attributes"]
 	if !has_ids || !has_attributes {
 		return asset.fail(
 			.Gltf,
@@ -123,8 +123,8 @@ decode_primitive :: proc(doc: ^Doc, primitive, compression: json.Object) -> asse
 		)
 	}
 
-	ids, ids_ok := as_object(ids_value)
-	attributes, attributes_ok := as_object(attributes_value)
+	ids, ids_ok := (ids_value).(json.Object)
+	attributes, attributes_ok := (attributes_value).(json.Object)
 	if !ids_ok || !attributes_ok {
 		return asset.fail(
 			.Gltf,
@@ -303,7 +303,7 @@ declared_accessor :: proc(doc: ^Doc, index: int) -> (declared: Declared, err: as
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: componentType %d is not one of 5120 to 5123, 5125, 5126 (-1 is missing)", index, declared.component_type)
 	}
 
-	type_value, has_type := field(accessor, "type")
+	type_value, has_type := accessor["type"]
 	type_name, is_string := type_value.(json.String)
 	if !has_type || !is_string {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "Draco accessor %d: \"type\" must be a string (present: %v)", index, has_type)

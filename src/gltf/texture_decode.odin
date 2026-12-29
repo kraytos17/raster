@@ -9,20 +9,12 @@ import "src:images"
 import "src:logs"
 import "src:texture"
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 @(private = "file")
 image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, err: asset.Error) {
-	images, images_err := array_field(doc.root, "images")
-	if images_err != .None {
-		return nil, false, images_err
-	}
+	images := array_field(doc.root, "images") or_return
 
-	image_obj, obj_err := object_at(images, image_index)
-	if obj_err != .None {
-		return nil, false, obj_err
-	}
-	if view_value, present := field(image_obj, "bufferView"); present {
+	image_obj := object_at(images, image_index) or_return
+	if view_value, present := image_obj["bufferView"]; present {
 		view_index, view_ok := gltf_int(view_value)
 		if !view_ok {
 			return nil, false, asset.fail(
@@ -35,20 +27,11 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 			)
 		}
 
-		views, views_err := array_field(doc.root, "bufferViews")
-		if views_err != .None {
-			return nil, false, views_err
-		}
+		views := array_field(doc.root, "bufferViews") or_return
 
-		view, view_obj_err := object_at(views, view_index)
-		if view_obj_err != .None {
-			return nil, false, view_obj_err
-		}
+		view := object_at(views, view_index) or_return
 
-		buffer_index, offset, source_err := view_source(doc, view_index, view)
-		if source_err != .None {
-			return nil, false, source_err
-		}
+		buffer_index, offset := view_source(doc, view_index, view) or_return
 
 		length, length_err := int_field(view, "byteLength", -1)
 		if length_err != .None || length < 0 {
@@ -80,7 +63,7 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 		return buffer[offset:offset + length], false, .None
 	}
 
-	uri_value, has_uri := field(image_obj, "uri")
+	uri_value, has_uri := image_obj["uri"]
 	if !has_uri {
 		return nil, false, asset.fail(
 			.Gltf,
@@ -101,17 +84,11 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 		)
 	}
 	if strings.has_prefix(string(uri), "data:") {
-		decoded, dec_err := decode_data_uri(string(uri), doc.allocator)
-		if dec_err != .None {
-			return nil, false, dec_err
-		}
+		decoded := decode_data_uri(string(uri), doc.allocator) or_return
 		return decoded, true, .None
 	}
 
-	path, path_err := join_relative(doc, string(uri))
-	if path_err != .None {
-		return nil, false, path_err
-	}
+	path := join_relative(doc, string(uri)) or_return
 
 	defer delete(path, doc.allocator)
 	contents, read_err := os.read_entire_file(path, doc.allocator)
@@ -144,23 +121,14 @@ resolve_texture_sampler :: proc(
 		anisotropy = 1,
 	}
 
-	sampler_index, sampler_err := int_field(texture_obj, "sampler", -1)
-	if sampler_err != .None {
-		return {}, sampler_err
-	}
+	sampler_index := int_field(texture_obj, "sampler", -1) or_return
 	if sampler_index >= 0 {
 		defer if err != .None {
 			logs.debug(.Gltf, "in sampler %d", sampler_index)
 		}
-		samplers, samplers_err := array_field(doc.root, "samplers")
-		if samplers_err != .None {
-			return {}, samplers_err
-		}
+		samplers := array_field(doc.root, "samplers") or_return
 
-		sampler_obj, sampler_obj_err := object_at(samplers, sampler_index)
-		if sampler_obj_err != .None {
-			return {}, sampler_obj_err
-		}
+		sampler_obj := object_at(samplers, sampler_index) or_return
 
 		s_err, t_err: asset.Error
 		state.wrap_s, s_err = sampler_wrap(sampler_obj, "wrapS")
@@ -173,10 +141,7 @@ resolve_texture_sampler :: proc(
 			return {}, t_err
 		}
 
-		mag_value, mag_err := int_field(sampler_obj, "magFilter", 9729)
-		if mag_err != .None {
-			return {}, mag_err
-		}
+		mag_value := int_field(sampler_obj, "magFilter", 9729) or_return
 		switch mag_value {
 		case 9728:
 			state.mag_filter = .Nearest
@@ -186,10 +151,7 @@ resolve_texture_sampler :: proc(
 			return {}, asset.fail(.Gltf, .MalformedGltf, "sampler %d: magFilter is %d, allowed are 9728 and 9729", sampler_index, mag_value)
 		}
 
-		min_value, min_err := int_field(sampler_obj, "minFilter", 9987)
-		if min_err != .None {
-			return {}, min_err
-		}
+		min_value := int_field(sampler_obj, "minFilter", 9987) or_return
 		switch min_value {
 		case 9728:
 			state.min_filter = .Nearest
@@ -207,10 +169,7 @@ resolve_texture_sampler :: proc(
 			return {}, asset.fail(.Gltf, .MalformedGltf, "sampler %d: minFilter is %d, allowed are 9728, 9729 and 9984 to 9987", sampler_index, min_value)
 		}
 
-		aniso_value, aniso_err := int_field(sampler_obj, "anisotropy", 1)
-		if aniso_err != .None {
-			return {}, aniso_err
-		}
+		aniso_value := int_field(sampler_obj, "anisotropy", 1) or_return
 		if aniso_value < 1 || aniso_value > 16 {
 			logs.debug(
 				.Gltf,
@@ -230,18 +189,15 @@ load_texture :: proc(
 	texture_info: json.Object,
 	color_space: texture.Color_Space,
 ) -> (
-	texture.Texture,
-	asset.Error,
+	result_tex: texture.Texture,
+	result_err: asset.Error,
 ) {
 	texture_index, index_err := int_field(texture_info, "index", -1)
 	if index_err != .None || texture_index < 0 {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "texture info: index is %d or missing (read error: %v), it must be 0 or more", texture_index, index_err)
 	}
 
-	textures, textures_err := array_field(doc.root, "textures")
-	if textures_err != .None {
-		return {}, textures_err
-	}
+	textures := array_field(doc.root, "textures") or_return
 
 	texture_obj, tex_obj_err := object_at(textures, texture_index)
 	if tex_obj_err != .None {
@@ -329,8 +285,8 @@ build_texture :: proc(
 @(private)
 texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 	source_obj := texture_obj
-	if extensions_value, has_extensions := field(texture_obj, "extensions"); has_extensions {
-		extensions, extensions_ok := as_object(extensions_value)
+	if extensions_value, has_extensions := texture_obj["extensions"]; has_extensions {
+		extensions, extensions_ok := (extensions_value).(json.Object)
 		if !extensions_ok {
 			return 0, asset.fail(
 				.Gltf,
@@ -341,8 +297,8 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 		}
 		// Each of these names another image in place of the plain source.
 		for name in ([]string{"EXT_texture_webp", "KHR_texture_basisu"}) {
-			value := field(extensions, name) or_continue
-			replacement, is_object := as_object(value)
+			value := extensions[name] or_continue
+			replacement, is_object := (value).(json.Object)
 			if !is_object {
 				return 0, asset.fail(
 					.Gltf,
@@ -370,17 +326,26 @@ texture_source_index :: proc(texture_obj: json.Object) -> (int, asset.Error) {
 }
 
 @(private = "file")
+Wrap_Code :: enum u32 {
+	Repeat          = 10497,
+	Clamp_To_Edge   = 33071,
+	Mirrored_Repeat = 33648,
+}
+
+@(private = "file")
 sampler_wrap :: proc(sampler: json.Object, key: string) -> (texture.Wrap, asset.Error) {
-	mode, err := int_field(sampler, key, 10497)
+	mode, err := int_field(sampler, key, int(Wrap_Code.Repeat))
 	if err != .None {
 		return .Repeat, err
 	}
-	switch mode {
-	case 10497:
+	code := Wrap_Code(mode)
+	if code == .Repeat {
 		return .Repeat, .None
-	case 33071:
+	}
+	if code == .Clamp_To_Edge {
 		return .Clamp_To_Edge, .None
-	case 33648:
+	}
+	if code == .Mirrored_Repeat {
 		return .Mirrored_Repeat, .None
 	}
 	return .Repeat, asset.fail(

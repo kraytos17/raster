@@ -1,7 +1,5 @@
 package gltf
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 
 import "base:runtime"
 import "core:encoding/json"
@@ -24,7 +22,7 @@ emit_primitive_indices :: proc(
 	index_start = len(state.mesh.indices)
 	seq: []u32
 	seq_vals: []u32
-	if indices_value, has_indices := field(primitive, "indices"); has_indices {
+	if indices_value, has_indices := primitive["indices"]; has_indices {
 		indices_index, indices_ok := gltf_int(indices_value)
 		if !indices_ok {
 			return 0, asset.fail(

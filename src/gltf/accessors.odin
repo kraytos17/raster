@@ -8,8 +8,6 @@ import "src:asset"
 import "src:logs"
 import "src:vmath"
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 @(private = "file")
 component_size :: proc(component_type: int) -> (int, bool) {
 	switch component_type {
@@ -64,7 +62,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 
 	info.component_type = component_type
 	info.component_size = component_size
-	type_value, has_type := field(accessor, "type")
+	type_value, has_type := accessor["type"]
 	if !has_type {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: \"type\" is missing, must be SCALAR, VEC2, VEC3 or VEC4", index)
 	}
@@ -85,7 +83,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	if buffer, decoded := doc.decoded_accessors[index]; decoded {
 		info.buffer_index = buffer
 		info.stride = component_size * components
-		if normalized_value, present := field(accessor, "normalized"); present {
+		if normalized_value, present := accessor["normalized"]; present {
 			normalized, is_bool := normalized_value.(json.Boolean)
 			if !is_bool {
 				return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d (Draco decoded): \"normalized\" is %v, must be true or false", index, normalized_value)
@@ -101,14 +99,14 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 		if count > MAX_UNBACKED_COUNT {
 			return {}, asset.fail(.Gltf, .UnsupportedGltf, "accessor %d: count %d without a bufferView is above the limit of %d", index, count, MAX_UNBACKED_COUNT)
 		}
-		if _, has_sparse := field(accessor, "sparse"); !has_sparse {
+		if _, has_sparse := accessor["sparse"]; !has_sparse {
 			return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: has neither a bufferView nor sparse data for its %d elements", index, count)
 		}
 
 		info.buffer_index = -1
 		info.offset = 0
 		info.stride = component_size * components
-		if normalized_value, present := field(accessor, "normalized"); present {
+		if normalized_value, present := accessor["normalized"]; present {
 			normalized, is_bool := normalized_value.(json.Boolean)
 			if !is_bool {
 				return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d (no bufferView): \"normalized\" is %v, must be true or false", index, normalized_value)
@@ -131,7 +129,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 		)
 	}
 	info.offset = view_offset + accessor_offset
-	stride_value, has_stride := field(view, "byteStride")
+	stride_value, has_stride := view["byteStride"]
 	if has_stride {
 		stride, stride_ok := gltf_int(stride_value)
 		if !stride_ok || stride <= 0 {
@@ -141,7 +139,7 @@ accessor_info :: proc(doc: ^Doc, index: int) -> (info: Accessor_Info, err: asset
 	} else {
 		info.stride = component_size * components
 	}
-	if normalized_value, present := field(accessor, "normalized"); present {
+	if normalized_value, present := accessor["normalized"]; present {
 		normalized, is_bool := normalized_value.(json.Boolean)
 		if !is_bool {
 			return {}, asset.fail(.Gltf, .MalformedGltf, "accessor %d: \"normalized\" is %v, must be true or false", index, normalized_value)
@@ -244,7 +242,7 @@ read_component_f32 :: proc(data: []byte, offset: int, a: Accessor) -> f32 {
 accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) {
 	arr := array_field(doc.root, "accessors") or_return
 	accessor := object_at(arr, index) or_return
-	type_value, has_type := field(accessor, "type")
+	type_value, has_type := accessor["type"]
 	type_name, type_ok := type_value.(json.String)
 	if has_type && type_ok && type_name == "MAT4" {
 		component_type := int_field(accessor, "componentType", -1) or_return
@@ -257,7 +255,7 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 		a.component = .F32
 		view_index := int_field(accessor, "bufferView", -1) or_return
 		if view_index < 0 {
-			if _, has_sparse := field(accessor, "sparse"); !has_sparse {
+			if _, has_sparse := accessor["sparse"]; !has_sparse {
 				return {}, asset.fail(.Gltf, .MalformedGltf, "matrix accessor %d: has neither a bufferView nor sparse data for its %d matrices", index, count_value)
 			}
 			if count_value > MAX_UNBACKED_COUNT {
@@ -276,7 +274,7 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 		a.data = doc.buffers[buffer_index].data
 		a.offset = view_offset + accessor_offset
 		a.stride = 64
-		if stride_value, has_stride := field(view, "byteStride"); has_stride {
+		if stride_value, has_stride := view["byteStride"]; has_stride {
 			stride_int, stride_ok := gltf_int(stride_value)
 			if !stride_ok || stride_int <= 0 {
 				return {}, asset.fail(.Gltf, .MalformedGltf, "matrix accessor %d: byteStride of bufferView %d is %v, must be a whole number of bytes above 0", index, view_index, stride_value)
@@ -562,7 +560,7 @@ accessor_mat4s :: proc(
 	accessors := array_field(doc.root, "accessors") or_return
 	accessor := object_at(accessors, index) or_return
 	component_type := int_field(accessor, "componentType", -1) or_return
-	type_value, has_type := field(accessor, "type")
+	type_value, has_type := accessor["type"]
 	type_name, type_ok := type_value.(json.String)
 	if component_type != 5126 || !has_type || !type_ok || type_name != "MAT4" {
 		return nil, 0, asset.fail(
@@ -718,10 +716,7 @@ accessor_optional :: proc(
 	present: bool,
 	err: asset.Error,
 ) {
-	index, index_err := int_field(attributes, name, -1)
-	if index_err != .None {
-		return nil, false, index_err
-	}
+	index := int_field(attributes, name, -1) or_return
 	if index < 0 {
 		return nil, false, .None
 	}

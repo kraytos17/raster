@@ -10,13 +10,13 @@ import "src:vmath"
 
 @(private)
 extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> asset.Error {
-	if ext_value, has_ext := field(state.doc.root, "extensions"); has_ext {
-		ext_obj, ext_ok := as_object(ext_value)
+	if ext_value, has_ext := state.doc.root["extensions"]; has_ext {
+		ext_obj, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
 			return asset.fail(.Gltf, .MalformedGltf, "top level \"extensions\" is not an object")
 		}
-		if pl_value, has_pl := field(ext_obj, "KHR_materials_variants"); has_pl {
-			pl_obj, pl_ok := as_object(pl_value)
+		if pl_value, has_pl := ext_obj["KHR_materials_variants"]; has_pl {
+			pl_obj, pl_ok := (pl_value).(json.Object)
 			if !pl_ok {
 				return asset.fail(
 					.Gltf,
@@ -24,8 +24,8 @@ extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> ass
 					"top level KHR_materials_variants is not an object",
 				)
 			}
-			if variants_value, has_variants := field(pl_obj, "variants"); has_variants {
-				variants_arr, variants_ok := as_array(variants_value)
+			if variants_value, has_variants := pl_obj["variants"]; has_variants {
+				variants_arr, variants_ok := (variants_value).(json.Array)
 				if !variants_ok {
 					return asset.fail(
 						.Gltf,
@@ -34,7 +34,7 @@ extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> ass
 					)
 				}
 				for entry_value in variants_arr {
-					entry, entry_ok := as_object(entry_value)
+					entry, entry_ok := (entry_value).(json.Object)
 					if !entry_ok {
 						return asset.fail(
 							.Gltf,
@@ -45,7 +45,7 @@ extract_variant_names :: proc(state: ^Build_State, out: ^[dynamic]string) -> ass
 						)
 					}
 
-					name_value, has_name := field(entry, "name")
+					name_value, has_name := entry["name"]
 					name_str, name_ok := name_value.(json.String)
 					if !has_name || !name_ok {
 						return asset.fail(
@@ -151,24 +151,24 @@ solid_meshes :: proc(submeshes: []Submesh) -> []^mesh.Mesh {
 // were given.
 destroy :: proc(submeshes: ^[dynamic]Submesh, allocator := context.allocator) {
 	context.allocator = allocator
-	for i in 0 ..< len(submeshes^) {
-		mesh.destroy(&submeshes^[i].mesh)
-		materials.destroy(&submeshes^[i].material)
-		for &variant in submeshes^[i].variants {
+	for &sub in submeshes^ {
+		mesh.destroy(&sub.mesh)
+		materials.destroy(&sub.material)
+		for &variant in sub.variants {
 			materials.destroy(&variant.material)
 		}
 
-		delete(submeshes^[i].variants)
-		delete_soa(submeshes^[i].bind)
-		delete_soa(submeshes^[i].skin)
-		delete_soa(submeshes^[i].morph)
-		for part in submeshes^[i].parts {
+		delete(sub.variants)
+		delete_soa(sub.bind)
+		delete_soa(sub.skin)
+		delete_soa(sub.morph)
+		for part in sub.parts {
 			delete(part.morph_weights_static)
 			if part.rig_owned {
 				skin_rig_destroy(part.rig)
 			}
 		}
-		delete(submeshes^[i].parts)
+		delete(sub.parts)
 	}
 	delete(submeshes^)
 }

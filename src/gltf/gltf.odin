@@ -12,7 +12,6 @@ import "src:logs"
 import "src:mesh"
 import "src:vmath"
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 @(private)
 Accessor_Info :: struct {
 	buffer_index:   int,
@@ -23,6 +22,25 @@ Accessor_Info :: struct {
 	components:     int,
 	count:          int,
 	normalized:     bool,
+}
+
+@(private)
+GLB_Header :: struct #packed {
+	magic:   [4]u8,
+	version: u32le,
+	length:  u32le,
+}
+
+@(private)
+Chunk_Type :: enum u32le {
+	JSON = 0x4E4F534A,
+	BIN  = 0x004E4942,
+}
+
+@(private)
+GLB_Chunk_Header :: struct #packed {
+	length: u32le,
+	type:   Chunk_Type,
 }
 
 @(private)
@@ -38,14 +56,15 @@ parse_container :: proc(
 	json_data := data
 	bin_data: []byte
 	is_glb := false
-	if len(data) >= 4 && data[0] == 'g' && data[1] == 'l' && data[2] == 'T' && data[3] == 'F' {
+	if len(data) >= 4 && string(data[:4]) == "glTF" {
 		is_glb = true
 		if len(data) < 12 {
 			return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: file is %d bytes, at least 12 are needed", len(data))
 		}
 
-		version := read_u32(data, 4)
-		length := read_u32(data, 8)
+		header := (^GLB_Header)(raw_data(data))
+		version := u32(header.version)
+		length := u32(header.length)
 		if version != 2 || length < 12 || int(length) > len(data) {
 			return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB header: version %d, length %d bytes in a file of %d; allowed is version 2, length from 12 to the file size", version, length, len(data))
 		}
@@ -58,28 +77,29 @@ parse_container :: proc(
 				return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: its 8 byte header runs past the end at byte %d", offset, end)
 			}
 
-			chunk_length := int(read_u32(data, offset))
-			chunk_type := read_u32(data, offset + 4)
-			if chunk_length < 0 || offset + 8 + chunk_length > end {
+			chunk_header := (^GLB_Chunk_Header)(raw_data(data[offset:]))
+			chunk_length := int(chunk_header.length)
+			chunk_type := chunk_header.type
+			if offset + 8 + chunk_length > end {
 				return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: %d bytes of data run past the end at byte %d", offset, chunk_length, end)
 			}
 
 			chunk := data[offset + 8:offset + 8 + chunk_length]
 			if !seen_json {
-				if chunk_type != 0x4E4F534A {
-					return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: first chunk has type 0x%08x, it must be JSON (0x4e4f534a)", offset, chunk_type)
+				if chunk_type != .JSON {
+					return nil, nil, asset.fail(.Gltf, .MalformedGltf, "GLB chunk at byte %d: first chunk has type 0x%08x, it must be JSON (0x4e4f534a)", offset, u32(chunk_type))
 				}
 
 				json_data = chunk
 				seen_json = true
-			} else if chunk_type == 0x004E4942 && bin_data == nil {
+			} else if chunk_type == .BIN && bin_data == nil {
 				bin_data = chunk
 			} else {
 				logs.debug(
 					.Gltf,
 					"GLB chunk at byte %d: type 0x%08x, %d bytes, skipped",
 					offset,
-					chunk_type,
+					u32(chunk_type),
 					chunk_length,
 				)
 			}
@@ -105,51 +125,100 @@ parse_container :: proc(
 		return nil, nil, asset.fail(.Gltf, .MalformedGltf, "JSON of %d bytes does not parse: %v", len(json_data), parse_err)
 	}
 
-	root, root_ok := as_object(root_value)
+	root, root_ok := (root_value).(json.Object)
 	if !root_ok {
 		doc_destroy(doc)
 		return nil, nil, asset.fail(.Gltf, .MalformedGltf, "JSON root of %d bytes is not an object", len(json_data))
 	}
 	doc.root = root
 	doc.variant_count = count_variants(root)
+	doc.declared = declared_extensions(root)
 	return doc, bin_data, .None
 }
 
-// Extensions a document may require and still load.
-@(private = "file", rodata)
-SUPPORTED_EXTENSIONS := [?]string {
-	"KHR_materials_clearcoat",
-	"KHR_texture_transform",
-	"KHR_materials_specular",
-	"KHR_materials_retroreflection",
-	"KHR_materials_unlit",
-	"KHR_materials_sheen",
-	"KHR_materials_anisotropy",
-	"KHR_materials_iridescence",
-	"KHR_materials_transmission",
-	"KHR_materials_volume",
-	"KHR_lights_punctual",
-	"KHR_materials_variants",
-	"KHR_materials_ior",
-	"KHR_materials_emissive_strength",
-	"KHR_mesh_quantization",
-	"EXT_meshopt_compression",
-	"EXT_texture_webp",
-	"KHR_draco_mesh_compression",
-	"KHR_texture_basisu",
+// Extensions this loader supports; a document may require or use any of them.
+Extension :: enum u8 {
+	Clearcoat,
+	Texture_Transform,
+	Specular,
+	Retroreflection,
+	Unlit,
+	Sheen,
+	Anisotropy,
+	Iridescence,
+	Transmission,
+	Volume,
+	Lights_Punctual,
+	Materials_Variants,
+	Ior,
+	Emissive_Strength,
+	Mesh_Quantization,
+	Meshopt,
+	Texture_WebP,
+	Draco,
+	Texture_Basisu,
 	// Who made the file and under what licence: nothing to draw.
-	"KHR_xmp",
-	"KHR_xmp_json_ld",
+	Xmp,
+	Xmp_Json_Ld,
+}
+
+@(private, rodata)
+EXTENSION_NAMES := [Extension]string {
+	.Clearcoat          = "KHR_materials_clearcoat",
+	.Texture_Transform  = "KHR_texture_transform",
+	.Specular           = "KHR_materials_specular",
+	.Retroreflection    = "KHR_materials_retroreflection",
+	.Unlit              = "KHR_materials_unlit",
+	.Sheen              = "KHR_materials_sheen",
+	.Anisotropy         = "KHR_materials_anisotropy",
+	.Iridescence        = "KHR_materials_iridescence",
+	.Transmission       = "KHR_materials_transmission",
+	.Volume             = "KHR_materials_volume",
+	.Lights_Punctual    = "KHR_lights_punctual",
+	.Materials_Variants = "KHR_materials_variants",
+	.Ior                = "KHR_materials_ior",
+	.Emissive_Strength  = "KHR_materials_emissive_strength",
+	.Mesh_Quantization  = "KHR_mesh_quantization",
+	.Meshopt            = "EXT_meshopt_compression",
+	.Texture_WebP       = "EXT_texture_webp",
+	.Draco              = "KHR_draco_mesh_compression",
+	.Texture_Basisu     = "KHR_texture_basisu",
+	.Xmp                = "KHR_xmp",
+	.Xmp_Json_Ld        = "KHR_xmp_json_ld",
+}
+
+@(private)
+extension_from_name :: proc(name: string) -> (Extension, bool) {
+	index, found := name_value(slice.enumerated_array(&EXTENSION_NAMES), name)
+	return Extension(index), found
+}
+
+// Extensions the document declares in extensionsUsed or -Required.
+@(private)
+declared_extensions :: proc(root: json.Object) -> bit_set[Extension; u32] {
+	declared: bit_set[Extension; u32]
+	for key in ([2]string{"extensionsUsed", "extensionsRequired"}) {
+		value := root[key] or_continue
+		list := (value).(json.Array) or_continue
+		for entry in list {
+			if text, is_string := entry.(json.String); is_string {
+				if ext, known := extension_from_name(string(text)); known {
+					declared += {ext}
+				}
+			}
+		}
+	}
+	return declared
 }
 
 @(private = "file")
 check_required_extensions :: proc(root: json.Object) -> asset.Error {
-	required_value, present := field(root, "extensionsRequired")
+	required_value, present := root["extensionsRequired"]
 	if !present {
 		return .None
 	}
 
-	required, required_ok := as_array(required_value)
+	required, required_ok := (required_value).(json.Array)
 	if !required_ok {
 		return asset.fail(
 			.Gltf,
@@ -168,7 +237,7 @@ check_required_extensions :: proc(root: json.Object) -> asset.Error {
 				kind_name(entry),
 			)
 		}
-		if !slice.contains(SUPPORTED_EXTENSIONS[:], string(name)) {
+		if _, known := extension_from_name(string(name)); !known {
 			return asset.fail(
 				.Gltf,
 				.UnsupportedGltf,
@@ -182,12 +251,12 @@ check_required_extensions :: proc(root: json.Object) -> asset.Error {
 // Extensions a file uses but does not require: it loads, but may look different.
 @(private = "file")
 warn_unsupported_extensions :: proc(root: json.Object) {
-	used_value, present := field(root, "extensionsUsed")
+	used_value, present := root["extensionsUsed"]
 	if !present {
 		return
 	}
 
-	used, used_ok := as_array(used_value)
+	used, used_ok := (used_value).(json.Array)
 	if !used_ok {
 		logs.warn(.Gltf, "extensionsUsed is %s, not an array, ignored", kind_name(used_value))
 		return
@@ -198,7 +267,7 @@ warn_unsupported_extensions :: proc(root: json.Object) {
 			logs.warn(.Gltf, "extensionsUsed has an entry that is %s, ignored", kind_name(entry))
 			continue
 		}
-		if !slice.contains(SUPPORTED_EXTENSIONS[:], string(name)) {
+		if _, known := extension_from_name(string(name)); !known {
 			logs.warn(.Gltf, "extension %q is not supported, the model may look different", name)
 		}
 	}
@@ -207,13 +276,13 @@ warn_unsupported_extensions :: proc(root: json.Object) {
 // The loader reads normal maps at full strength only.
 @(private = "file")
 warn_ignored_normal_scale :: proc(root: json.Object) {
-	materials_value, _ := field(root, "materials")
-	materials, _ := as_array(materials_value)
+	materials_value, _ := root["materials"]
+	materials, _ := (materials_value).(json.Array)
 	for value, index in materials {
-		material := as_object(value) or_continue
-		info_value := field(material, "normalTexture") or_continue
-		info := as_object(info_value) or_continue
-		scale_value := field(info, "scale") or_continue
+		material := (value).(json.Object) or_continue
+		info_value := material["normalTexture"] or_continue
+		info := (info_value).(json.Object) or_continue
+		scale_value := info["scale"] or_continue
 		scale := float(scale_value) or_continue
 		if scale != 1 {
 			logs.info(
@@ -266,10 +335,7 @@ parse :: proc(
 ) {
 	// Helpers here and below allocate and free with context.allocator.
 	context.allocator = allocator
-	doc, bin_data, container_err := parse_container(data, base_directory, allocator)
-	if container_err != .None {
-		return {}, container_err
-	}
+	doc, bin_data := parse_container(data, base_directory, allocator) or_return
 
 	defer doc_destroy(doc)
 	root := doc.root
@@ -319,10 +385,7 @@ parse :: proc(
 	delete(state.path)
 	delete(state.visited)
 	delete(state.node_worlds)
-	sub_list, bucket_err := build_submeshes(&state, doc, allocator)
-	if bucket_err != .None {
-		return {}, bucket_err
-	}
+	sub_list := build_submeshes(&state, doc, allocator) or_return
 	return sub_list, .None
 }
 
@@ -383,10 +446,7 @@ build_scene :: proc(
 	defer if err != .None {
 		build_destroy(state)
 	}
-	nodes_array, nodes_err := array_field(state.doc.root, "nodes")
-	if nodes_err != .None {
-		return nodes_err
-	}
+	nodes_array := array_field(state.doc.root, "nodes") or_return
 
 	state.nodes = nodes_array
 	state.visited = make([dynamic]bool, len(nodes_array), allocator)
@@ -400,8 +460,8 @@ build_scene :: proc(
 		logs.warn(.Gltf, "skins cannot be read, the model loads without skins and animations")
 	}
 	has_anims_field := false
-	if anims_value, has_anims := field(state.doc.root, "animations"); has_anims {
-		_, anims_is_array := as_array(anims_value)
+	if anims_value, has_anims := state.doc.root["animations"]; has_anims {
+		_, anims_is_array := (anims_value).(json.Array)
 		has_anims_field = anims_is_array
 		if !anims_is_array {
 			logs.warn(
@@ -429,15 +489,9 @@ build_scene :: proc(
 	state.mesh.indices = make([dynamic]u32, 0, 64, allocator)
 	state.path = make([dynamic]int, 0, 16, allocator)
 	state.records = make([dynamic]Prim_Record, 0, 16, allocator)
-	scene_index, scene_err := int_field(root, "scene", 0)
-	if scene_err != .None {
-		return scene_err
-	}
+	scene_index := int_field(root, "scene", 0) or_return
 
-	scenes, scenes_err := array_field(root, "scenes")
-	if scenes_err != .None {
-		return scenes_err
-	}
+	scenes := array_field(root, "scenes") or_return
 	if len(scenes) == 0 {
 		return asset.fail(.Gltf, .MalformedGltf, "scenes is missing or empty, at least one scene is needed")
 	}
@@ -448,10 +502,7 @@ build_scene :: proc(
 		return scene_obj_err
 	}
 
-	roots, roots_err := array_field(scene_obj, "nodes")
-	if roots_err != .None {
-		return roots_err
-	}
+	roots := array_field(scene_obj, "nodes") or_return
 	if visit_err := visit_scene_roots(state, roots); visit_err != .None {
 		return visit_err
 	}

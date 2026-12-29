@@ -14,22 +14,16 @@ sparse_override_data :: proc(
 	values: []byte,
 	err: asset.Error,
 ) {
-	accessors, acc_err := array_field(doc.root, "accessors")
-	if acc_err != .None {
-		return nil, nil, acc_err
-	}
+	accessors := array_field(doc.root, "accessors") or_return
 
-	accessor, obj_err := object_at(accessors, accessor_index)
-	if obj_err != .None {
-		return nil, nil, obj_err
-	}
+	accessor := object_at(accessors, accessor_index) or_return
 
-	sparse_value, has_sparse := field(accessor, "sparse")
+	sparse_value, has_sparse := accessor["sparse"]
 	if !has_sparse {
 		return nil, nil, .None
 	}
 
-	sparse, sparse_ok := as_object(sparse_value)
+	sparse, sparse_ok := (sparse_value).(json.Object)
 	if !sparse_ok {
 		return nil, nil, asset.fail(
 			.Gltf,
@@ -39,10 +33,7 @@ sparse_override_data :: proc(
 		)
 	}
 
-	count, count_err := int_field(sparse, "count", -1)
-	if count_err != .None {
-		return nil, nil, count_err
-	}
+	count := int_field(sparse, "count", -1) or_return
 	if count < 0 {
 		return nil, nil, asset.fail(
 			.Gltf,
@@ -56,10 +47,10 @@ sparse_override_data :: proc(
 		return nil, nil, .None
 	}
 
-	indices_value, has_indices := field(sparse, "indices")
-	values_value, has_values := field(sparse, "values")
-	indices_obj, indices_ok := as_object(indices_value)
-	values_obj, values_ok := as_object(values_value)
+	indices_value, has_indices := sparse["indices"]
+	values_value, has_values := sparse["values"]
+	indices_obj, indices_ok := (indices_value).(json.Object)
+	values_obj, values_ok := (values_value).(json.Object)
 	if !has_indices || !has_values || !indices_ok || !values_ok {
 		return nil, nil, asset.fail(
 			.Gltf,
@@ -73,10 +64,7 @@ sparse_override_data :: proc(
 		)
 	}
 
-	idx_type, idx_type_err := int_field(indices_obj, "componentType", -1)
-	if idx_type_err != .None {
-		return nil, nil, idx_type_err
-	}
+	idx_type := int_field(indices_obj, "componentType", -1) or_return
 
 	idx_size: int
 	switch idx_type {
@@ -96,10 +84,7 @@ sparse_override_data :: proc(
 		)
 	}
 
-	views, views_err := array_field(doc.root, "bufferViews")
-	if views_err != .None {
-		return nil, nil, views_err
-	}
+	views := array_field(doc.root, "bufferViews") or_return
 
 	resolve_view :: proc(
 		doc: ^Doc,
@@ -110,10 +95,7 @@ sparse_override_data :: proc(
 		offset: int,
 		err: asset.Error,
 	) {
-		view_index, view_err := int_field(obj, "bufferView", -1)
-		if view_err != .None {
-			return nil, 0, view_err
-		}
+		view_index := int_field(obj, "bufferView", -1) or_return
 		if view_index < 0 {
 			return nil, 0, asset.fail(
 				.Gltf,
@@ -124,15 +106,9 @@ sparse_override_data :: proc(
 			)
 		}
 
-		view, view_obj_err := object_at(views, view_index)
-		if view_obj_err != .None {
-			return nil, 0, view_obj_err
-		}
+		view := object_at(views, view_index) or_return
 
-		buffer_index, view_offset, source_err := view_source(doc, view_index, view)
-		if source_err != .None {
-			return nil, 0, source_err
-		}
+		buffer_index, view_offset := view_source(doc, view_index, view) or_return
 
 		byte_offset, offset_err := int_field(obj, "byteOffset", 0)
 		if offset_err != .None {

@@ -1,7 +1,5 @@
 package gltf
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 
 import "base:runtime"
 import "core:encoding/json"
@@ -121,8 +119,8 @@ apply_morph_targets :: proc(
 	result.bind_uv1 = uv1s
 	result.bind_color = colors
 	if len(morph_weights) > 0 {
-		if targets_value, has_targets := field(primitive, "targets"); has_targets {
-			targets, targets_ok := as_array(targets_value)
+		if targets_value, has_targets := primitive["targets"]; has_targets {
+			targets, targets_ok := (targets_value).(json.Array)
 			if !targets_ok || len(targets) != len(morph_weights) {
 				return {}, asset.fail(.Gltf, .MalformedGltf, "morph targets is an array: %v, with %d targets for %d weights, the counts must match", targets_ok, len(targets), len(morph_weights))
 			}
@@ -146,36 +144,21 @@ apply_morph_targets :: proc(
 				defer if err != .None {
 					logs.debug(.Gltf, "in morph target %d", ti)
 				}
-				target, target_ok := as_object(targets[ti])
+				target, target_ok := (targets[ti]).(json.Object)
 				if !target_ok {
 					return {}, asset.fail(.Gltf, .MalformedGltf, "morph target %d is not a JSON object", ti)
 				}
 
 				weight := morph_weights[ti]
-				pos_vals, pos_present, _, read_err := morph_read(state, target, "POSITION", vertex_count, 3, positions, 3, weight, allocator)
-				if read_err != .None {
-					return {}, read_err
-				}
+				pos_vals, pos_present, _ := morph_read(state, target, "POSITION", vertex_count, 3, positions, 3, weight, allocator) or_return
 				defer if pos_vals != nil { delete(pos_vals, allocator) }
-				norm_vals, norm_present, norm_complete, norm_err := morph_read(state, target, "NORMAL", vertex_count, 3, normals if has_normals else nil, 3, weight, allocator)
-				if norm_err != .None {
-					return {}, norm_err
-				}
+				norm_vals, norm_present, norm_complete := morph_read(state, target, "NORMAL", vertex_count, 3, normals if has_normals else nil, 3, weight, allocator) or_return
 				defer if norm_vals != nil { delete(norm_vals, allocator) }
-				tan_vals, tan_present, tan_complete, tan_err := morph_read(state, target, "TANGENT", vertex_count, 3, tangents if has_tangents else nil, 4, weight, allocator)
-				if tan_err != .None {
-					return {}, tan_err
-				}
+				tan_vals, tan_present, tan_complete := morph_read(state, target, "TANGENT", vertex_count, 3, tangents if has_tangents else nil, 4, weight, allocator) or_return
 				defer if tan_vals != nil { delete(tan_vals, allocator) }
-				uv_vals, uv_present, uv_complete, uv_err := morph_read(state, target, "TEXCOORD_0", vertex_count, 2, uvs if has_uvs else nil, 2, weight, allocator)
-				if uv_err != .None {
-					return {}, uv_err
-				}
+				uv_vals, uv_present, uv_complete := morph_read(state, target, "TEXCOORD_0", vertex_count, 2, uvs if has_uvs else nil, 2, weight, allocator) or_return
 				defer if uv_vals != nil { delete(uv_vals, allocator) }
-				uv1_vals, uv1_present, uv1_complete, uv1_err := morph_read(state, target, "TEXCOORD_1", vertex_count, 2, uv1s if has_uv1s else nil, 2, weight, allocator)
-				if uv1_err != .None {
-					return {}, uv1_err
-				}
+				uv1_vals, uv1_present, uv1_complete := morph_read(state, target, "TEXCOORD_1", vertex_count, 2, uv1s if has_uv1s else nil, 2, weight, allocator) or_return
 				defer if uv1_vals != nil { delete(uv1_vals, allocator) }
 				if !norm_complete {
 					result.morphed -= {.Normal}
@@ -193,8 +176,9 @@ apply_morph_targets :: proc(
 				// COLOR_0 deltas of a primitive without colors are not read.
 				color_vals: []f32
 				color_present := false
+				color_complete := false
 				if colors == nil {
-					if _, has_deltas := field(target, "COLOR_0"); has_deltas {
+					if _, has_deltas := target["COLOR_0"]; has_deltas {
 						logs.warn(
 							.Gltf,
 							"morph target %d: COLOR_0 ignored, the primitive has no vertex colors",
@@ -203,11 +187,7 @@ apply_morph_targets :: proc(
 					}
 					result.morphed -= {.Color}
 				} else {
-					color_complete: bool
-					color_vals, color_present, color_complete, read_err = morph_read(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, allocator)
-					if read_err != .None {
-						return {}, read_err
-					}
+					color_vals, color_present, color_complete = morph_read(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, allocator) or_return
 					defer if color_vals != nil { delete(color_vals, allocator) }
 					if !color_complete {
 						result.morphed -= {.Color}

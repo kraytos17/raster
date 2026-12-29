@@ -11,12 +11,12 @@ import "src:vmath"
 
 @(private)
 weights_field :: proc(obj: json.Object) -> (values: []f32, present: bool, err: asset.Error) {
-	value, has := field(obj, "weights")
+	value, has := obj["weights"]
 	if !has {
 		return nil, false, .None
 	}
 
-	arr, ok := as_array(value)
+	arr, ok := (value).(json.Array)
 	if !ok {
 		return nil, true, asset.fail(
 			.Gltf,
@@ -64,10 +64,36 @@ quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 	}
 }
 
+// The translation, rotation and scale of a node; a "matrix" key is ignored
+// here (node_matrix handles it).
 @(private)
+node_trs :: proc(node: json.Object) -> (t: vmath.Vec3, r: vmath.Vec4, s: vmath.Vec3, err: asset.Error) {
+	translation: [3]f64 = {0, 0, 0}
+	if _, t_err := numbers(node, "translation", translation[:]); t_err != .None {
+		return {}, {}, {}, t_err
+	}
+
+	rotation: [4]f64 = {0, 0, 0, 1}
+	if _, r_err := numbers(node, "rotation", rotation[:]); r_err != .None {
+		return {}, {}, {}, r_err
+	}
+	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 && rotation[3] == 0 {
+		logs.debug(.Gltf, "node \"rotation\" is all zeros, using no rotation")
+	}
+
+	scale: [3]f64 = {1, 1, 1}
+	if _, s_err := numbers(node, "scale", scale[:]); s_err != .None {
+		return {}, {}, {}, s_err
+	}
+	t = vmath.Vec3{f32(translation[0]), f32(translation[1]), f32(translation[2])}
+	r = vmath.Vec4{f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
+	s = vmath.Vec3{f32(scale[0]), f32(scale[1]), f32(scale[2])}
+	return t, r, s, .None
+}
+
 node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
-	if matrix_value, present := field(node, "matrix"); present {
-		arr, ok := as_array(matrix_value)
+	if matrix_value, present := node["matrix"]; present {
+		arr, ok := (matrix_value).(json.Array)
 		if !ok || len(arr) != 16 {
 			return {}, asset.fail(.Gltf, .MalformedGltf, "node \"matrix\" must be an array of 16 numbers (is an array: %v, entries: %d)", ok, len(arr))
 		}
@@ -85,29 +111,11 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 		return result, .None
 	}
 
-	translation: [3]f64 = {0, 0, 0}
-	if _, t_err := numbers(node, "translation", translation[:]); t_err != .None {
-		return {}, t_err
+	t, r, s, trs_err := node_trs(node)
+	if trs_err != .None {
+		return {}, trs_err
 	}
-
-	rotation: [4]f64 = {0, 0, 0, 1}
-	if _, r_err := numbers(node, "rotation", rotation[:]); r_err != .None {
-		return {}, r_err
-	}
-	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 && rotation[3] == 0 {
-		logs.debug(.Gltf, "node \"rotation\" is all zeros, using no rotation")
-	}
-
-	scale: [3]f64 = {1, 1, 1}
-	if _, s_err := numbers(node, "scale", scale[:]); s_err != .None {
-		return {}, s_err
-	}
-	return trs_matrix(
-			{f32(translation[0]), f32(translation[1]), f32(translation[2])},
-			{f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])},
-			{f32(scale[0]), f32(scale[1]), f32(scale[2])},
-		),
-		.None
+	return trs_matrix(t, r, s), .None
 }
 
 trs_matrix :: proc(t: vmath.Vec3, q: vmath.Vec4, s: vmath.Vec3) -> vmath.Mat4 {
@@ -320,10 +328,7 @@ read_morph_delta_vals :: proc(
 	present: bool,
 	err: asset.Error,
 ) {
-	index, idx_err := int_field(target, key, -1)
-	if idx_err != .None {
-		return nil, false, idx_err
-	}
+	index := int_field(target, key, -1) or_return
 	if index < 0 {
 		return nil, false, .None
 	}

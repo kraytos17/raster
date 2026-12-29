@@ -1,5 +1,6 @@
 package mesh
 
+import "core:slice"
 import "src:vmath"
 
 @(private = "file")
@@ -38,7 +39,9 @@ recompute_normals :: proc(mesh: ^Mesh, indices: []u32, first, count: int) {
 		first       = first,
 	}
 
-	for_each_triangle(Normal_Accum, indices, &accum, accumulate_face_normal)
+	for tri in slice.reinterpret([][3]u32, indices) {
+		accumulate_face_normal(&accum, tri[0], tri[1], tri[2])
+	}
 	for sum, i in accum.accumulated {
 		mesh.normals[first + i] = normal_from_faces(sum)
 	}
@@ -52,7 +55,9 @@ fill_missing_normals :: proc(mesh: ^Mesh, ranges: [][2]int) {
 		accumulated = accumulated,
 	}
 
-	for_each_triangle(Normal_Accum, mesh.indices[:], &accum, accumulate_face_normal)
+	for tri in slice.reinterpret([][3]u32, mesh.indices[:]) {
+		accumulate_face_normal(&accum, tri[0], tri[1], tri[2])
+	}
 	for range_pair in ranges {
 		for vertex in range_pair[0] ..< range_pair[1] {
 			mesh.normals[vertex] = normal_from_faces(accumulated[vertex])

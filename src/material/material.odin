@@ -45,7 +45,6 @@ slot_name: [pbr.Texture_Slot]string = {
 
 Loaded :: struct {
 	arena:                           ^vmem.Arena,
-	arena_owned:                     bool,
 	factors:                         pbr.Material,
 	textures:                        [pbr.Texture_Slot]texture.Texture,
 	present:                         pbr.Texture_Slots,
@@ -57,7 +56,7 @@ Loaded :: struct {
 }
 
 destroy :: proc(material: ^Loaded) {
-	if material.arena_owned {
+	if material.arena != nil {
 		if material.has_environment {
 			environments.destroy_ibl(&material.environment)
 		}
@@ -118,7 +117,6 @@ parse_buffer :: proc(
 		)
 	}
 
-	material.arena_owned = true
 	material.factors = pbr.material_default()
 	if len(source) == 0 {
 		return material, asset.fail(.Material, .MalformedMaterial, "material description is empty")

@@ -42,15 +42,9 @@ build_skin_data :: proc(
 	err: asset.Error,
 ) {
 	doc := state.doc
-	joints_index, joints_err := int_field(attributes, "JOINTS_0", -1)
-	if joints_err != .None {
-		return {}, joints_err
-	}
+	joints_index := int_field(attributes, "JOINTS_0", -1) or_return
 
-	weights_index, weights_err := int_field(attributes, "WEIGHTS_0", -1)
-	if weights_err != .None {
-		return {}, weights_err
-	}
+	weights_index := int_field(attributes, "WEIGHTS_0", -1) or_return
 	if (joints_index >= 0) != (weights_index >= 0) {
 		return {}, asset.fail(
 			.Gltf,
@@ -60,7 +54,7 @@ build_skin_data :: proc(
 			weights_index,
 		)
 	}
-	if _, has_more_joints := field(attributes, "JOINTS_1"); has_more_joints {
+	if _, has_more_joints := attributes["JOINTS_1"]; has_more_joints {
 		logs.warn(
 			.Gltf,
 			"primitive has JOINTS_1, but only the 4 joints per vertex of JOINTS_0 are used",
@@ -77,10 +71,7 @@ build_skin_data :: proc(
 			)
 		}
 		if skin_index >= state.skin_count {
-			skins, skins_err := array_field(doc.root, "skins")
-			if skins_err != .None {
-				return {}, skins_err
-			}
+			skins := array_field(doc.root, "skins") or_return
 			_, obj_err := object_at(skins, skin_index)
 			return {}, obj_err
 		}
@@ -220,10 +211,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 		transform := ctx.world
 		skin_weights: [4]f32
 		if ctx.skin_mats != nil {
-			blended, weights, blend_err := skin_blend_transform(ctx, vertex)
-			if blend_err != .None {
-				return blend_err
-			}
+			blended, weights := skin_blend_transform(ctx, vertex) or_return
 			transform, skin_weights = blended, weights
 		}
 
@@ -348,8 +336,8 @@ primitive_variant_materials :: proc(
 		if mats, mats_err := array_field(state.doc.root, "materials"); mats_err == .None {
 			materials_count = len(mats)
 		}
-		if prim_ext_value, has_prim_ext := field(primitive, "extensions"); has_prim_ext {
-			prim_ext_obj, prim_ext_ok := as_object(prim_ext_value)
+		if prim_ext_value, has_prim_ext := primitive["extensions"]; has_prim_ext {
+			prim_ext_obj, prim_ext_ok := (prim_ext_value).(json.Object)
 			if !prim_ext_ok {
 				return nil, asset.fail(
 					.Gltf,
@@ -358,9 +346,9 @@ primitive_variant_materials :: proc(
 					variant_count,
 				)
 			}
-			if prim_pl_value, has_prim_pl := field(prim_ext_obj, "KHR_materials_variants");
+			if prim_pl_value, has_prim_pl := prim_ext_obj["KHR_materials_variants"];
 			   has_prim_pl {
-				prim_pl_obj, prim_pl_ok := as_object(prim_pl_value)
+				prim_pl_obj, prim_pl_ok := (prim_pl_value).(json.Object)
 				if !prim_pl_ok {
 					return nil, asset.fail(
 						.Gltf,
@@ -369,8 +357,8 @@ primitive_variant_materials :: proc(
 						variant_count,
 					)
 				}
-				if mappings_value, has_mappings := field(prim_pl_obj, "mappings"); has_mappings {
-					mappings, mappings_ok := as_array(mappings_value)
+				if mappings_value, has_mappings := prim_pl_obj["mappings"]; has_mappings {
+					mappings, mappings_ok := (mappings_value).(json.Array)
 					if !mappings_ok {
 						return nil, asset.fail(
 							.Gltf,
@@ -380,7 +368,7 @@ primitive_variant_materials :: proc(
 						)
 					}
 					for mapping_value in mappings {
-						mapping, mapping_ok := as_object(mapping_value)
+						mapping, mapping_ok := (mapping_value).(json.Object)
 						if !mapping_ok {
 							return nil, asset.fail(
 								.Gltf,
@@ -390,10 +378,7 @@ primitive_variant_materials :: proc(
 							)
 						}
 
-						mat_idx, mat_idx_err := int_field(mapping, "material", -1)
-						if mat_idx_err != .None {
-							return nil, mat_idx_err
-						}
+						mat_idx := int_field(mapping, "material", -1) or_return
 
 						indices := array_field(mapping, "variants") or_return
 						if mat_idx < 0 || mat_idx >= materials_count || len(indices) == 0 {
@@ -484,7 +469,7 @@ fetch_optional_attributes :: proc(
 		if has_tangents { delete(tangents, allocator) }
 		return {}, tangents_err
 	}
-	if _, has_uv2s := field(attributes, "TEXCOORD_2"); has_uv2s {
+	if _, has_uv2s := attributes["TEXCOORD_2"]; has_uv2s {
 		logs.info(.Gltf, "primitive has TEXCOORD_2, but only TEXCOORD_0 and TEXCOORD_1 are read")
 	}
 
@@ -584,7 +569,7 @@ append_primitive :: proc(
 	defer vmem.arena_temp_end(temp)
 	scratch := vmem.arena_allocator(&doc.arena)
 	prim_mode := Primitive_Mode.Triangles
-	if mode_value, present := field(primitive, "mode"); present {
+	if mode_value, present := primitive["mode"]; present {
 		mode, mode_ok := gltf_int(mode_value)
 		if !mode_ok {
 			return asset.fail(
@@ -607,7 +592,7 @@ append_primitive :: proc(
 		prim_mode = Primitive_Mode(mode)
 	}
 
-	attributes_value, has_attributes := field(primitive, "attributes")
+	attributes_value, has_attributes := primitive["attributes"]
 	if !has_attributes {
 		return asset.fail(
 			.Gltf,
@@ -617,7 +602,7 @@ append_primitive :: proc(
 		)
 	}
 
-	attributes, attrs_ok := as_object(attributes_value)
+	attributes, attrs_ok := (attributes_value).(json.Object)
 	if !attrs_ok {
 		return asset.fail(
 			.Gltf,
@@ -655,14 +640,8 @@ append_primitive :: proc(
 		)
 	}
 
-	attrs, attrs_err := fetch_optional_attributes(state, attributes, vertex_count, scratch)
-	if attrs_err != .None {
-		return attrs_err
-	}
-	skin_data, skin_err := build_skin_data(state, attributes, skin_index, vertex_count, scratch)
-	if skin_err != .None {
-		return skin_err
-	}
+	attrs := fetch_optional_attributes(state, attributes, vertex_count, scratch) or_return
+	skin_data := build_skin_data(state, attributes, skin_index, vertex_count, scratch) or_return
 	skin_mats, joint_values, weight_values := skin_data.matrices, skin_data.joints, skin_data.weights
 	if .Normal in attrs.authored && len(attrs.normals) != vertex_count * 3 {
 		return asset.fail(
@@ -709,10 +688,7 @@ append_primitive :: proc(
 	// unmorphed base snapshots (bind appends read these) and per-target
 	// delta storage for weight animation. Deltas are applied before
 	// skinning/world transforms in the loop below.
-	morph_result, morph_err := apply_morph_targets(state, primitive, morph_weights, vertex_count, positions, &attrs, scratch)
-	if morph_err != .None {
-		return morph_err
-	}
+	morph_result := apply_morph_targets(state, primitive, morph_weights, vertex_count, positions, &attrs, scratch) or_return
 
 	warn_unusable_weights(state, node_index, morph_result.count)
 	prim_morph_count := morph_result.count
@@ -811,15 +787,9 @@ append_primitive :: proc(
 		turn_round(state.mesh.indices[index_start:])
 	}
 
-	material_index, material_err := int_field(primitive, "material", -1)
-	if material_err != .None {
-		return material_err
-	}
+	material_index := int_field(primitive, "material", -1) or_return
 
-	variant_materials, variant_err := primitive_variant_materials(state, primitive)
-	if variant_err != .None {
-		return variant_err
-	}
+	variant_materials := primitive_variant_materials(state, primitive) or_return
 	append(
 		&state.records,
 		Prim_Record {

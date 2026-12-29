@@ -152,9 +152,9 @@ has_volume :: proc(doc: ^Doc, material: int, variants: []int) -> bool {
 			return false
 		}
 
-		value := field(entry, "extensions") or_return
-		extensions := as_object(value) or_return
-		_, found := field(extensions, "KHR_materials_volume")
+		value := entry["extensions"] or_return
+		extensions := (value).(json.Object) or_return
+		_, found := extensions["KHR_materials_volume"]
 		return found
 	}
 

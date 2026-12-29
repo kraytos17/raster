@@ -2,12 +2,11 @@ package gltf
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:slice"
 import "src:asset"
 import "src:logs"
 import "src:vmath"
 
-// Scoped glTF subset: .glb/.gltf static geometry (single material) into the
-// existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 @(private = "file")
 rigs_cleanup :: proc(state: ^Build_State, shared: ^Rig_Shared) {
 	delete(shared.parents)
@@ -141,24 +140,13 @@ parse_node_rests :: proc(
 			logs.debug(.Gltf, "in node %d", i)
 		}
 		node := object_at(nodes, i) or_return
-		translation: [3]f64 = {0, 0, 0}
-		rotation: [4]f64 = {0, 0, 0, 1}
-		scale: [3]f64 = {1, 1, 1}
-		if _, num_err := numbers(node, "translation", translation[:]); num_err != .None {
-			return num_err
+		shared.rest_t[i], shared.rest_r[i], shared.rest_s[i], err = node_trs(node)
+		if err != .None {
+			return err
 		}
-		if _, num_err := numbers(node, "rotation", rotation[:]); num_err != .None {
-			return num_err
-		}
-		if _, num_err := numbers(node, "scale", scale[:]); num_err != .None {
-			return num_err
-		}
-		shared.rest_t[i] = {f32(translation[0]), f32(translation[1]), f32(translation[2])}
-		shared.rest_r[i] = {f32(rotation[0]), f32(rotation[1]), f32(rotation[2]), f32(rotation[3])}
-		shared.rest_s[i] = {f32(scale[0]), f32(scale[1]), f32(scale[2])}
 		shared.rest_local[i] = node_matrix(node) or_return
-		if children_value, present := field(node, "children"); present {
-			children, children_ok := as_array(children_value)
+		if children_value, present := node["children"]; present {
+			children, children_ok := (children_value).(json.Array)
 			if !children_ok {
 				return asset.fail(.Gltf, .MalformedGltf, "node %d: children is not an array", i)
 			}
@@ -197,12 +185,12 @@ parse_animations :: proc(
 	node_count: int,
 	allocator: runtime.Allocator,
 ) -> asset.Error {
-	anims_value, has_anims := field(doc.root, "animations")
+	anims_value, has_anims := doc.root["animations"]
 	if !has_anims {
 		return .None
 	}
 
-	anim_values, anims_ok := as_array(anims_value)
+	anim_values, anims_ok := (anims_value).(json.Array)
 	if !anims_ok {
 		return asset.fail(.Gltf, .MalformedGltf, "animations is not an array")
 	}
@@ -217,15 +205,15 @@ parse_animations :: proc(
 			logs.debug(.Gltf, "in animation %d", ai)
 			return anim_err
 		}
-		samplers_value, has_samplers := field(anim_obj, "samplers")
-		channels_value, has_channels := field(anim_obj, "channels")
+		samplers_value, has_samplers := anim_obj["samplers"]
+		channels_value, has_channels := anim_obj["channels"]
 		if !has_samplers && !has_channels {
 			logs.debug(.Gltf, "animation %d has neither samplers nor channels, skipped", ai)
 			continue
 		}
 
-		sampler_values, samplers_ok := as_array(samplers_value)
-		channel_values, channels_ok := as_array(channels_value)
+		sampler_values, samplers_ok := (samplers_value).(json.Array)
+		channel_values, channels_ok := (channels_value).(json.Array)
 		if !samplers_ok || !channels_ok {
 			return asset.fail(
 				.Gltf,
@@ -272,7 +260,7 @@ parse_animations :: proc(
 
 @(private = "file")
 parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, err: asset.Error) {
-	sampler_obj, sampler_ok := as_object(value)
+	sampler_obj, sampler_ok := (value).(json.Object)
 	if !sampler_ok {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler is not a JSON object")
 	}
@@ -283,15 +271,17 @@ parse_anim_sampler :: proc(doc: ^Doc, value: json.Value) -> (sampler: Sampler, e
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: input accessor %d (%v), output accessor %d (%v), both must be given and at least 0", input_index, input_err, output_index, output_err)
 	}
 
-	interp_value, has_interp := field(sampler_obj, "interpolation")
+	interp_value, has_interp := sampler_obj["interpolation"]
 	interp_name, interp_ok := interp_value.(json.String)
 	interpolation: Anim_Interpolation
-	if !has_interp || (interp_ok && interp_name == "LINEAR") {
+	if !has_interp {
 		interpolation = .Linear
-	} else if interp_ok && interp_name == "STEP" {
-		interpolation = .Step
-	} else if interp_ok && interp_name == "CUBICSPLINE" {
-		interpolation = .CubicSpline
+	} else if interp_ok {
+		if interp_index, interp_found := name_value(slice.enumerated_array(&ANIM_INTERPOLATION_NAMES), string(interp_name)); interp_found {
+			interpolation = Anim_Interpolation(interp_index)
+		} else {
+			return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: interpolation %q (is a string: %v) is not LINEAR, STEP or CUBICSPLINE", interp_name, interp_ok)
+		}
 	} else {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation sampler: interpolation %q (is a string: %v) is not LINEAR, STEP or CUBICSPLINE", interp_name, interp_ok)
 	}
@@ -325,16 +315,16 @@ parse_anim_channel :: proc(
 	channel: Channel,
 	err: asset.Error,
 ) {
-	channel_obj, channel_ok := as_object(value)
+	channel_obj, channel_ok := (value).(json.Object)
 	if !channel_ok {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel is not a JSON object")
 	}
 
-	target_value, has_target := field(channel_obj, "target")
-	target, target_ok := as_object(target_value)
+	target_value, has_target := channel_obj["target"]
+	target, target_ok := (target_value).(json.Object)
 	sampler_index, sampler_err := int_field(channel_obj, "sampler", -1)
 	node_index, node_err := int_field(target, "node", -1)
-	path_value, has_path := field(target, "path")
+	path_value, has_path := target["path"]
 	path_name, path_ok := path_value.(json.String)
 	if !has_target ||
 	   !target_ok ||
@@ -349,20 +339,14 @@ parse_anim_channel :: proc(
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel: sampler %d (%v) of %d, target node %d (%v) of %d, path %q, all must be given and in range", sampler_index, sampler_err, len(samplers), node_index, node_err, node_count, path_name)
 	}
 
-	path: Anim_Path
-	expected_comps := 3
-	switch path_name {
-	case "translation":
-		path = .Translation
-	case "rotation":
-		path = .Rotation
-		expected_comps = 4
-	case "scale":
-		path = .Scale
-	case "weights":
-		path = .Weights
-	case:
+	path_index, path_found := name_value(slice.enumerated_array(&ANIM_PATH_NAMES), string(path_name))
+	if !path_found {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: path %q is not translation, rotation, scale or weights", node_index, path_name)
+	}
+	path := Anim_Path(path_index)
+	expected_comps := 3
+	if path == .Rotation {
+		expected_comps = 4
 	}
 	if path != .Weights && samplers[sampler_index].components != expected_comps {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: %s needs %d components, sampler %d has %d", node_index, path_name, expected_comps, sampler_index, samplers[sampler_index].components)
@@ -406,8 +390,8 @@ build_skin_rig :: proc(
 		return nil, skin_err
 	}
 
-	joints_field, has_joints_field := field(skin, "joints")
-	joint_values, joints_ok := as_array(joints_field)
+	joints_field, has_joints_field := skin["joints"]
+	joint_values, joints_ok := (joints_field).(json.Array)
 	if !has_joints_field || !joints_ok || len(joint_values) == 0 {
 		return nil, asset.fail(
 			.Gltf,

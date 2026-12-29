@@ -10,12 +10,12 @@ import "src:logs"
 // own, recorded in doc.decoded_views for view_source.
 @(private)
 decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
-	views_value, has_views := field(doc.root, "bufferViews")
+	views_value, has_views := doc.root["bufferViews"]
 	if !has_views {
 		return .None
 	}
 
-	views, is_array := as_array(views_value)
+	views, is_array := (views_value).(json.Array)
 	if !is_array {
 		return asset.fail(.Gltf, .MalformedGltf, "top level \"bufferViews\" is not an array")
 	}
@@ -29,8 +29,8 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 			logs.debug(.Gltf, "in the meshopt data of bufferView %d", index)
 		}
 		view := object_at(views, index) or_return
-		extensions_value := field(view, "extensions") or_continue
-		extensions, extensions_ok := as_object(extensions_value)
+		extensions_value := view["extensions"] or_continue
+		extensions, extensions_ok := (extensions_value).(json.Object)
 		if !extensions_ok {
 			return asset.fail(
 				.Gltf,
@@ -40,8 +40,8 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 			)
 		}
 
-		compression_value := field(extensions, "EXT_meshopt_compression") or_continue
-		compression, compression_ok := as_object(compression_value)
+		compression_value := extensions["EXT_meshopt_compression"] or_continue
+		compression, compression_ok := (compression_value).(json.Object)
 		if !compression_ok {
 			return asset.fail(
 				.Gltf,
@@ -84,17 +84,10 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 			)
 		}
 
-		mode_value, _ := field(compression, "mode")
+		mode_value, _ := compression["mode"]
 		mode_name, _ := mode_value.(json.String)
-		mode: meshopt.Mode
-		switch string(mode_name) {
-		case "ATTRIBUTES":
-			mode = .Attributes
-		case "TRIANGLES":
-			mode = .Triangles
-		case "INDICES":
-			mode = .Indices
-		case:
+		mode, mode_found := meshopt.mode_from_name(string(mode_name))
+		if !mode_found {
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -105,17 +98,10 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 		}
 
 		filter := meshopt.Filter.None
-		if filter_value, has_filter := field(compression, "filter"); has_filter {
+		if filter_value, has_filter := compression["filter"]; has_filter {
 			filter_name, _ := filter_value.(json.String)
-			switch string(filter_name) {
-			case "NONE":
-			case "OCTAHEDRAL":
-				filter = .Octahedral
-			case "QUATERNION":
-				filter = .Quaternion
-			case "EXPONENTIAL":
-				filter = .Exponential
-			case:
+			parsed_filter, filter_ok := meshopt.filter_from_name(string(filter_name))
+			if !filter_ok {
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -124,6 +110,7 @@ decode_meshopt_views :: proc(doc: ^Doc) -> (err: asset.Error) {
 					filter_name,
 				)
 			}
+			filter = parsed_filter
 		}
 
 		MAX_DECODED :: 1 << 29

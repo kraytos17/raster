@@ -1,6 +1,7 @@
 package gltf
 
 import "core:encoding/json"
+import "core:slice"
 import "src:asset"
 import "src:logs"
 import mats "src:material"
@@ -22,8 +23,8 @@ texture_info_extras :: proc(
 	coord_found := false
 	tf: json.Object
 	has_tf := false
-	if ext_value, has_ext := field(info, "extensions"); has_ext {
-		extensions, ext_ok := as_object(ext_value)
+	if ext_value, has_ext := info["extensions"]; has_ext {
+		extensions, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
 			return 0, {}, false, asset.fail(
 				.Gltf,
@@ -32,8 +33,8 @@ texture_info_extras :: proc(
 				kind_name(ext_value),
 			)
 		}
-		if tf_value, present_tf := field(extensions, "KHR_texture_transform"); present_tf {
-			tf_obj, tf_ok := as_object(tf_value)
+		if tf_value, present_tf := extensions["KHR_texture_transform"]; present_tf {
+			tf_obj, tf_ok := (tf_value).(json.Object)
 			if !tf_ok {
 				return 0, {}, false, asset.fail(
 					.Gltf,
@@ -44,7 +45,7 @@ texture_info_extras :: proc(
 			}
 			tf = tf_obj
 			has_tf = true
-			if coord_value, coord_present := field(tf, "texCoord"); coord_present {
+			if coord_value, coord_present := tf["texCoord"]; coord_present {
 				parsed, coord_ok := gltf_int(coord_value)
 				if !coord_ok {
 					return 0, {}, false, asset.fail(
@@ -97,10 +98,7 @@ texture_info_extras :: proc(
 		return 0, {}, false, scale_err
 	}
 
-	rotation, rot_err := factor_number(tf, "rotation", 0)
-	if rot_err != .None {
-		return 0, {}, false, rot_err
-	}
+	rotation := factor_number(tf, "rotation", 0) or_return
 	transform = {
 		offset = {f32(offset[0]), f32(offset[1])},
 		rotation = f32(rotation),
@@ -111,7 +109,7 @@ texture_info_extras :: proc(
 
 @(private)
 factor_number :: proc(obj: json.Object, key: string, fallback: f64) -> (f64, asset.Error) {
-	value, present := field(obj, key)
+	value, present := obj[key]
 	if !present {
 		return fallback, .None
 	}
@@ -144,7 +142,7 @@ decode_material_texture :: proc(
 	transform_present: bool,
 	err: asset.Error,
 ) {
-	info, info_ok := as_object(info_value)
+	info, info_ok := (info_value).(json.Object)
 	if !info_ok {
 		return {}, 0, {}, false, asset.fail(.Gltf, .MalformedGltf, "texture info is %s, it must be an object", kind_name(info_value))
 	}
@@ -164,12 +162,12 @@ decode_material_texture :: proc(
 
 @(private)
 decode_pbr_factors :: proc(mat_obj: json.Object, material: ^mats.Loaded) -> asset.Error {
-	pbr_value, has_pbr := field(mat_obj, "pbrMetallicRoughness")
+	pbr_value, has_pbr := mat_obj["pbrMetallicRoughness"]
 	if !has_pbr {
 		return .None
 	}
 
-	pbr_obj, pbr_ok := as_object(pbr_value)
+	pbr_obj, pbr_ok := (pbr_value).(json.Object)
 	if !pbr_ok {
 		return asset.fail(
 			.Gltf,
@@ -178,8 +176,8 @@ decode_pbr_factors :: proc(mat_obj: json.Object, material: ^mats.Loaded) -> asse
 			kind_name(pbr_value),
 		)
 	}
-	if factor_value, present := field(pbr_obj, "baseColorFactor"); present {
-		factor, factor_ok := as_array(factor_value)
+	if factor_value, present := pbr_obj["baseColorFactor"]; present {
+		factor, factor_ok := (factor_value).(json.Array)
 		if !factor_ok || len(factor) > 4 {
 			return asset.fail(
 				.Gltf,
@@ -234,16 +232,10 @@ decode_pbr_factors :: proc(mat_obj: json.Object, material: ^mats.Loaded) -> asse
 		}
 	}
 
-	metallic, metallic_err := unit_factor(pbr_obj, "metallicFactor", 1)
-	if metallic_err != .None {
-		return metallic_err
-	}
+	metallic := unit_factor(pbr_obj, "metallicFactor", 1) or_return
 
 	material.factors.metallic = metallic
-	roughness, roughness_err := unit_factor(pbr_obj, "roughnessFactor", 1)
-	if roughness_err != .None {
-		return roughness_err
-	}
+	roughness := unit_factor(pbr_obj, "roughnessFactor", 1) or_return
 
 	material.factors.perceptual_roughness = roughness
 	return .None
@@ -253,11 +245,11 @@ decode_pbr_factors :: proc(mat_obj: json.Object, material: ^mats.Loaded) -> asse
 // the same way. Exporters usually pack both into one.
 @(private)
 occlusion_is_packed :: proc(doc: ^Doc, material: json.Object) -> bool {
-	pbr_value := field(material, "pbrMetallicRoughness") or_return
-	core := as_object(pbr_value) or_return
+	pbr_value := material["pbrMetallicRoughness"] or_return
+	core := (pbr_value).(json.Object) or_return
 	sources, samplers: [2]int
-	for value, i in ([2]json.Value{field(material, "occlusionTexture") or_return, field(core, "metallicRoughnessTexture") or_return}) {
-		info := as_object(value) or_return
+	for value, i in ([2]json.Value{material["occlusionTexture"] or_return, core["metallicRoughnessTexture"] or_return}) {
+		info := (value).(json.Object) or_return
 		index, index_err := int_field(info, "index", -1)
 		textures, textures_err := array_field(doc.root, "textures")
 		if index_err != .None || index < 0 || textures_err != .None {
@@ -282,6 +274,9 @@ occlusion_is_packed :: proc(doc: ^Doc, material: json.Object) -> bool {
 
 // Where a texture slot lives in the material object. The colour space of
 // each slot comes from the material package's slot_space table.
+@(private, rodata)
+ALPHA_MODE_NAMES := [pbr.Alpha_Mode]string{.Opaque = "OPAQUE", .Mask = "MASK", .Blend = "BLEND"}
+
 @(private)
 Slot_Parent :: enum u8 {
 	Material,
@@ -353,11 +348,11 @@ resolve_slot_parent :: proc(
 	case .Material:
 		return mat_obj, true, .None
 	case .Pbr:
-		value, has_value := field(mat_obj, "pbrMetallicRoughness")
+		value, has_value := mat_obj["pbrMetallicRoughness"]
 		if !has_value {
 			return {}, false, .None
 		}
-		obj, obj_ok := as_object(value)
+		obj, obj_ok := (value).(json.Object)
 		if !obj_ok {
 			return {}, false, asset.fail(
 				.Gltf,
@@ -372,11 +367,11 @@ resolve_slot_parent :: proc(
 			return {}, false, .None
 		}
 		key := PARENT_KEYS[kind]
-		value, has_value := field(extensions, key)
+		value, has_value := extensions[key]
 		if !has_value {
 			return {}, false, .None
 		}
-		obj, obj_ok := as_object(value)
+		obj, obj_ok := (value).(json.Object)
 		if !obj_ok {
 			return {}, false, asset.fail(
 				.Gltf,
@@ -400,7 +395,7 @@ decode_slot_texture :: proc(
 	key: string,
 	slot: pbr.Texture_Slot,
 ) -> asset.Error {
-	info_value, present := field(parent, key)
+	info_value, present := parent[key]
 	if !present {
 		return .None
 	}
@@ -459,8 +454,8 @@ decode_material_into :: proc(
 	if mat_obj_err != .None {
 		return material, mat_obj_err
 	}
-	if factor_value, present := field(mat_obj, "emissiveFactor"); present {
-		factor, factor_ok := as_array(factor_value)
+	if factor_value, present := mat_obj["emissiveFactor"]; present {
+		factor, factor_ok := (factor_value).(json.Array)
 		if !factor_ok || len(factor) > 3 {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: emissiveFactor is %s with %d entries, it must be an array of at most 3 numbers", material_index, kind_name(factor_value), len(factor))
 		}
@@ -476,8 +471,8 @@ decode_material_into :: proc(
 		// No saturate: emissiveFactor minimum is 0 with no maximum (HDR).
 		material.factors.emissive = {f32(channels[0]), f32(channels[1]), f32(channels[2])}
 	}
-	if info_value, present := field(mat_obj, "occlusionTexture"); present {
-		info, info_ok := as_object(info_value)
+	if info_value, present := mat_obj["occlusionTexture"]; present {
+		info, info_ok := (info_value).(json.Object)
 		if !info_ok {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: occlusionTexture is %s, it must be an object", material_index, kind_name(info_value))
 		}
@@ -512,29 +507,25 @@ decode_material_into :: proc(
 			return material, slot_err
 		}
 	}
-	if ds_value, present := field(mat_obj, "doubleSided"); present {
+	if ds_value, present := mat_obj["doubleSided"]; present {
 		ds, ds_ok := ds_value.(json.Boolean)
 		if !ds_ok {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: doubleSided is %s, it must be a boolean", material_index, kind_name(ds_value))
 		}
 		material.factors.double_sided = bool(ds)
 	}
-	if mode_value, present := field(mat_obj, "alphaMode"); present {
+	if mode_value, present := mat_obj["alphaMode"]; present {
 		mode_name, mode_ok := mode_value.(json.String)
 		if !mode_ok {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: alphaMode is %s, it must be a string", material_index, kind_name(mode_value))
 		}
-		switch mode_name {
-		case "OPAQUE":
-		case "MASK":
-			material.factors.alpha_mode = .Mask
-		case "BLEND":
-			material.factors.alpha_mode = .Blend
-		case:
+		if mode_index, mode_found := name_value(slice.enumerated_array(&ALPHA_MODE_NAMES), string(mode_name)); mode_found {
+			material.factors.alpha_mode = pbr.Alpha_Mode(mode_index)
+		} else {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: alphaMode is %q, allowed are OPAQUE, MASK and BLEND", material_index, mode_name)
 		}
 	}
-	if _, present := field(mat_obj, "alphaCutoff"); present {
+	if _, present := mat_obj["alphaCutoff"]; present {
 		cutoff, cutoff_err := factor_number(mat_obj, "alphaCutoff", 0.5)
 		if cutoff_err != .None {
 			return material, cutoff_err
@@ -551,8 +542,8 @@ decode_material_into :: proc(
 	}
 	extensions: json.Object
 	has_extensions := false
-	if ext_value, present := field(mat_obj, "extensions"); present {
-		ext_obj, ext_ok := as_object(ext_value)
+	if ext_value, present := mat_obj["extensions"]; present {
+		ext_obj, ext_ok := (ext_value).(json.Object)
 		if !ext_ok {
 			return material, asset.fail(.Gltf, .MalformedGltf, "material %d: extensions is %s, it must be an object", material_index, kind_name(ext_value))
 		}

@@ -24,6 +24,12 @@ Anim_Interpolation :: enum {
 	CubicSpline,
 }
 
+@(private, rodata)
+ANIM_PATH_NAMES := [Anim_Path]string{.Translation = "translation", .Rotation = "rotation", .Scale = "scale", .Weights = "weights"}
+
+@(private, rodata)
+ANIM_INTERPOLATION_NAMES := [Anim_Interpolation]string{.Linear = "LINEAR", .Step = "STEP", .CubicSpline = "CUBICSPLINE"}
+
 Sampler :: struct {
 	times:              []f32,
 	output:             []f32,

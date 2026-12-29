@@ -3,6 +3,7 @@ package mesh
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -22,7 +23,6 @@ Topology :: enum {
 Mesh :: struct {
 	topology:    Topology,
 	arena:       ^vmem.Arena,
-	arena_owned: bool,
 	positions:   [dynamic]vmath.Vec3,
 	normals:     [dynamic]vmath.Vec3,
 	uvs:         [dynamic]vmath.Vec2,
@@ -33,7 +33,7 @@ Mesh :: struct {
 }
 
 destroy :: proc(mesh: ^Mesh) {
-	if mesh.arena_owned {
+	if mesh.arena != nil {
 		vmem.arena_destroy(mesh.arena)
 		free(mesh.arena)
 		mesh^ = {}
@@ -165,17 +165,6 @@ fallback_tangent :: proc(normal: vmath.Vec3) -> vmath.Vec3 {
 	return vmath.normalize(vmath.cross(helper, normal))
 }
 
-for_each_triangle :: proc(
-	$Accum: typeid,
-	indices: []u32,
-	body_ctx: ^Accum,
-	f: proc(ctx: ^Accum, i0, i1, i2: u32),
-) {
-	for base := 0; base + 3 <= len(indices); base += 3 {
-		f(body_ctx, indices[base], indices[base + 1], indices[base + 2])
-	}
-}
-
 Obj_Tangent_Accum :: struct {
 	mesh:    ^Mesh,
 	acc_tan: []vmath.Vec3,
@@ -209,7 +198,9 @@ compute_tangent_frames :: proc(mesh: ^Mesh) {
 		acc_bit = acc_bit,
 	}
 
-	for_each_triangle(Obj_Tangent_Accum, mesh.indices[:], &accum, obj_accumulate_tangents)
+	for tri in slice.reinterpret([][3]u32, mesh.indices[:]) {
+		obj_accumulate_tangents(&accum, tri[0], tri[1], tri[2])
+	}
 	clear(&mesh.tangents)
 	for vertex in 0 ..< vertex_count {
 		normal := mesh.normals[vertex]
@@ -231,10 +222,7 @@ compute_tangent_frames :: proc(mesh: ^Mesh) {
 
 // Parses OBJ text into a mesh. The caller owns the returned mesh and must
 // call mesh_destroy.
-parse_obj :: proc(
-	content: string,
-	allocator := context.allocator,
-) -> (
+parse_obj :: proc(content: string) -> (
 	mesh: Mesh,
 	err: asset.Error,
 ) {
@@ -245,7 +233,6 @@ parse_obj :: proc(
 		return {}, asset.fail(.Mesh, .AllocationFailed, "no memory arena for the mesh: %v", arena_err)
 	}
 
-	built.arena_owned = true
 	err = parse_obj_into(content, &built, vmem.arena_allocator(built.arena))
 	if err != .None {
 		destroy(&built)
@@ -296,8 +283,9 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		}
 
 		key := Obj_Vertex_Key{position, uv, normal}
-		if found, ok := unified[key]; ok {
-			return found, .None
+		_, entry, inserted, _ := map_entry(unified, key)
+		if !inserted {
+			return entry^, .None
 		}
 		if len(mesh.positions) >= int(max(u32)) {
 			return 0, asset.fail(
@@ -310,7 +298,7 @@ parse_obj_into :: proc(content: string, mesh: ^Mesh, allocator: mem.Allocator) -
 		}
 
 		index := u32(len(mesh.positions))
-		unified[key] = index
+		entry^ = index
 		append(&mesh.positions, source_positions[position])
 		append(&mesh.uvs, source_uvs[uv])
 		append(&mesh.normals, source_normals[normal])
@@ -460,7 +448,7 @@ load_obj :: proc(path: string, allocator := context.allocator) -> (mesh: Mesh, e
 
 	defer delete(data, allocator)
 	start := time.tick_now()
-	mesh, err = parse_obj(string(data), allocator)
+	mesh, err = parse_obj(string(data))
 	if err != .None {
 		logs.debug(.Mesh, "in %q", path)
 		return mesh, err

@@ -4,6 +4,7 @@ package meshopt
 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/EXT_meshopt_compression
 
 import "core:math"
+import "core:slice"
 
 Mode :: enum {
 	Attributes,
@@ -16,6 +17,22 @@ Filter :: enum {
 	Octahedral,
 	Quaternion,
 	Exponential,
+}
+
+@(rodata)
+MODE_NAMES := [Mode]string{.Attributes = "ATTRIBUTES", .Triangles = "TRIANGLES", .Indices = "INDICES"}
+
+@(rodata)
+FILTER_NAMES := [Filter]string{.None = "NONE", .Octahedral = "OCTAHEDRAL", .Quaternion = "QUATERNION", .Exponential = "EXPONENTIAL"}
+
+mode_from_name :: proc(name: string) -> (Mode, bool) {
+	index, found := slice.linear_search(slice.enumerated_array(&MODE_NAMES), name)
+	return Mode(index), found
+}
+
+filter_from_name :: proc(name: string) -> (Filter, bool) {
+	index, found := slice.linear_search(slice.enumerated_array(&FILTER_NAMES), name)
+	return Filter(index), found
 }
 
 // Decodes `src` into `dst`, which holds exactly count*stride bytes. Returns
