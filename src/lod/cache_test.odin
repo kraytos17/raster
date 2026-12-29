@@ -68,7 +68,7 @@ test_cached_levels_match_and_survive_damage :: proc(t: ^testing.T) {
 
 	// Another error in the file shows that it is what the next build uses.
 	key := mesh_key(&mesh)
-	marked, found := cache_read(directory, key)
+	marked, found := cache_read(directory, key, len(mesh.positions))
 	testing.expect(t, found, "stored levels")
 	marked[0].error = 0.5
 	cache_write(directory, key, marked[:])
@@ -104,6 +104,30 @@ test_unusable_cache_directory_still_builds :: proc(t: ^testing.T) {
 	chains := build({&mesh}, "/dev/null/raster-odin")
 	defer destroy_all(chains)
 	testing.expect(t, len(chains[0].levels) >= 2, "levels without a cache")
+}
+
+// A stored file whose hash is right but whose indices reach past the mesh is
+// made again instead of being used.
+@(test)
+test_crafted_cache_with_bad_indices_is_made_again :: proc(t: ^testing.T) {
+	directory := temporary_directory(t)
+	defer delete(directory)
+	defer os.remove_all(directory)
+	mesh := sphere(80)
+	defer meshes.destroy(&mesh)
+	list := []^meshes.Mesh{&mesh}
+	want := build(list)
+	defer destroy_all(want)
+
+	bogus := make([dynamic]u32)
+	defer delete(bogus)
+	for i in 0 ..< 300 {
+		append(&bogus, u32(len(mesh.positions) + i))
+	}
+	cache_write(directory, mesh_key(&mesh), []Level{{bogus, 0}})
+	built := build(list, directory)
+	defer destroy_all(built)
+	expect_same(t, built, want)
 }
 
 @(test)

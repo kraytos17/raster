@@ -83,7 +83,7 @@ build_chain :: proc(mesh: ^meshes.Mesh, cache: string) -> (chain: Chain, made: b
 	key: Key
 	if cache != "" {
 		key = mesh_key(mesh)
-		if levels, stored := cache_read(cache, key); stored {
+		if levels, stored := cache_read(cache, key, count); stored {
 			chain.levels = levels
 			return chain, false
 		}

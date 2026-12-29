@@ -78,7 +78,14 @@ file_path :: proc(directory: string, key: Key) -> string {
 
 // The levels stored under `key`. False if there are none, or the file is damaged.
 @(private)
-cache_read :: proc(directory: string, key: Key) -> (levels: [dynamic]Level, ok: bool) {
+cache_read :: proc(
+	directory: string,
+	key: Key,
+	vertex_count: int,
+) -> (
+	levels: [dynamic]Level,
+	ok: bool,
+) {
 	path := file_path(directory, key)
 	defer delete(path)
 	data, err := os.read_entire_file(path, context.allocator)
@@ -116,17 +123,67 @@ cache_read :: proc(directory: string, key: Key) -> (levels: [dynamic]Level, ok: 
 
 	table: [MAX_LEVELS]Stored_Level
 	table_bytes := int(header.level_count) * size_of(Stored_Level)
+	if len(rest) < table_bytes {
+		logs.info(
+			.Lod,
+			"cache file %q is damaged (table of %d bytes in %d), the levels are made again",
+			path,
+			table_bytes,
+			len(rest),
+		)
+		return nil, false
+	}
+
 	mem.copy(&table, raw_data(rest), table_bytes)
 	rest = rest[table_bytes:]
 	for stored in table[:header.level_count] {
+		need := int(stored.index_count) * size_of(u32)
+		if stored.index_count % 3 != 0 || need < 0 || need > len(rest) {
+			logs.info(
+				.Lod,
+				"cache file %q is damaged (%d indices in %d bytes), the levels are made again",
+				path,
+				stored.index_count,
+				len(rest),
+			)
+			for &level in levels {
+				delete(level.indices)
+			}
+
+			delete(levels)
+			return nil, false
+		}
 		level := Level {
 			indices = make([dynamic]u32, stored.index_count),
 			error   = stored.error,
 		}
 
 		bytes := slice.to_bytes(level.indices[:])
-		copy(bytes, rest)
-		rest = rest[len(bytes):]
+		copy(bytes, rest[:need])
+		rest = rest[need:]
+		bad := false
+		for index in level.indices {
+			if int(index) >= vertex_count {
+				bad = true
+				break
+			}
+		}
+		if bad {
+			logs.info(
+				.Lod,
+				"cache file %q is damaged (an index reaches past %d vertices), the levels are made again",
+				path,
+				vertex_count,
+			)
+
+			delete(level.indices)
+			for &kept in levels {
+				delete(kept.indices)
+			}
+
+			delete(levels)
+			return nil, false
+		}
 		append(&levels, level)
 	}
 	return levels, true
