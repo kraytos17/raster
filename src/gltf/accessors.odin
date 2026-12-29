@@ -535,11 +535,14 @@ accessor_joints :: proc(doc: ^Doc, index: int) -> (values: []u32, count: int, er
 			}
 
 			dst := int(sidx[i]) * info.components
-			mem.copy(
-				raw_data(values[dst:][:info.components]),
-				raw_data(svals[i * packed:][:packed]),
-				packed,
-			)
+			for component in 0 ..< info.components {
+				at := i * packed + component * info.component_size
+				if info.component_type == 5121 {
+					values[dst + component] = u32(svals[at])
+				} else {
+					values[dst + component] = u32(read_u16(svals, at))
+				}
+			}
 		}
 	}
 	return values, info.count, .None

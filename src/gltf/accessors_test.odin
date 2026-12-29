@@ -149,6 +149,90 @@ sparse_positions :: proc(indices: []$T, has_base: bool, count := 1) -> []u8 {
 	)
 }
 
+// A sparse JOINTS_0 override widens each component to a u32; copying the packed
+// bytes would pack four joints into one word.
+@(test)
+test_sparse_joints_widen_each_component :: proc(t: ^testing.T) {
+	for component_type in ([]int{5121, 5123}) {
+		f2 := fixture()
+		add_accessor(&f2, []f32{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3")
+		add_accessor(&f2, []f32{0, 0, 1, 0, 0, 1, 0, 0, 1}, "VEC3")
+		base_view := add_view(&f2, []u16{0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0})
+		index_view := add_view(&f2, []u16{1})
+		value_view: int
+		if component_type == 5121 {
+			value_view = add_view(&f2, []u8{1, 0, 1, 0})
+		} else {
+			value_view = add_view(&f2, []u16{1, 0, 1, 0})
+		}
+		append(
+			&f2.accessors,
+			fmt.tprintf(
+				`{{"bufferView":%d,"componentType":%d,"count":3,"type":"VEC4",` +
+				`"sparse":{{"count":1,"indices":{{"bufferView":%d,"componentType":5123}},` +
+				`"values":{{"bufferView":%d}}}}}}`,
+				base_view,
+				component_type,
+				index_view,
+				value_view,
+			),
+		)
+		add_accessor(&f2, []f32{1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0}, "VEC4")
+		add_accessor(&f2, []u16{0, 1, 2}, "SCALAR")
+		add_accessor(
+			&f2,
+			[]f32 {
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+				0,
+				0,
+				0,
+				0,
+				1,
+			},
+			"MAT4",
+		)
+		submeshes, ok := load_ok(t, skinned_glb(&f2))
+		if !ok {
+			continue
+		}
+		defer destroy(&submeshes)
+		want: []u32 = {1, 0, 1, 0}
+		testing.expectf(
+			t,
+			slice.equal(submeshes[0].bind_joints[4:8], want),
+			"componentType %d: joints %v",
+			component_type,
+			submeshes[0].bind_joints[4:8],
+		)
+	}
+}
+
 @(test)
 test_sparse_accessor_overrides_listed_elements :: proc(t: ^testing.T) {
 	Case :: struct {
