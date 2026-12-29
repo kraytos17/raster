@@ -361,6 +361,7 @@ remove_sky :: proc(d: ^State) {
 	delete(d.sky_path)
 	d.sky_path = ""
 	d.has_sky = false
+	d.vantage = 0
 	d.settings.backdrop = d.former_backdrop
 	d.model.sun_turn, d.model.sun_lift = 0, 0
 	relight(d)
