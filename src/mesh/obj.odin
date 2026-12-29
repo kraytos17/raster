@@ -37,6 +37,7 @@ destroy :: proc(mesh: ^Mesh) {
 	if mesh.arena_owned {
 		vmem.arena_destroy(mesh.arena)
 		free(mesh.arena)
+		mesh^ = {}
 		return
 	}
 

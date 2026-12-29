@@ -70,6 +70,7 @@ destroy :: proc(material: ^Loaded) {
 
 		vmem.arena_destroy(material.arena)
 		free(material.arena)
+		material^ = {}
 		return
 	}
 	if material.has_base_color_texture {
