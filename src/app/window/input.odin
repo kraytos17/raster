@@ -380,7 +380,12 @@ open_path :: proc(d: ^State, path: string) {
 	}
 	for model, i in d.models {
 		if model == path {
-			d.wanted_model, d.dropped = i, false
+			// Dropping the model already on its way again keeps its flag: if
+			// it cannot load, it leaves the list.
+			if d.wanted_model != i {
+				d.dropped = false
+			}
+			d.wanted_model = i
 			return
 		}
 	}

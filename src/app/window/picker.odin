@@ -244,7 +244,10 @@ choose :: proc(d: ^State) {
 		at, found := slice.linear_search(d.models[:], entry.path)
 		loading := d.loader.thread != nil && d.loader.request.kind == .Model
 		if found && (at != d.index || loading || d.wanted_model >= 0) {
-			d.wanted_model, d.dropped = at, false
+			if d.wanted_model != at {
+				d.dropped = false
+			}
+			d.wanted_model = at
 		}
 	case .Panoramas:
 		show_panorama(d, entry.path)
