@@ -2,12 +2,10 @@ package main
 
 import "core:fmt"
 import "core:slice"
-import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
 import meshes "src:mesh"
 import "src:raster"
-import "src:render"
 import "src:shade"
 import shadows "src:shadow"
 import textures "src:texture"
@@ -43,40 +41,27 @@ run_shade_only :: proc(args: []string) {
 	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 
-	render_once :: proc(
-		fb: ^framebuffer.Framebuffer,
-		mesh: ^meshes.Mesh,
-		texture: ^textures.Texture,
-		cam: cameras.Camera,
-		shadow: ^shadows.Map,
-		prepared: ^[dynamic]shade.Prepared_Triangle,
-	) -> bool {
-		return render.scene_diffuse(fb, mesh, texture, cam, shadow, prepared, true)
-	}
 
-	for _ in 0 ..< 2 {
-		if !render_once(&fb, &mesh, &texture, camera, &shadow, &prepared) {
-			bench_fail("shade-only render failed")
-		}
+	task := Diffuse_Task {
+		fb       = &fb,
+		mesh     = &mesh,
+		texture  = &texture,
+		camera   = camera,
+		shadow   = &shadow,
+		prepared = &prepared,
 	}
-
 	times := make([]f64, repetitions, context.temp_allocator)
-	for i in 0 ..< repetitions {
-		start := time.now()
-		if !render_once(&fb, &mesh, &texture, camera, &shadow, &prepared) {
-			bench_fail("shade-only render failed")
-		}
-		times[i] = time.duration_milliseconds(time.since(start))
+	median, sampled := sample_ms(Diffuse_Task, 2, times, &task, diffuse_task_once)
+	if !sampled {
+		bench_fail("shade-only render failed")
 	}
-
-	slice.sort(times)
 	checksum := framebuffer.checksum(fb.color)
 	fmt.printf(
 		"shade-only serial: %d triangles at %dx%d, median %.3f ms/frame (%d runs, 2 warmups), checksum=%016x\n",
 		len(mesh.indices) / 3,
 		width,
 		height,
-		times[len(times) / 2],
+		median,
 		repetitions,
 		checksum,
 	)
@@ -92,29 +77,31 @@ run_raster_stage :: proc(
 	counters: ^Raster_Stage_Counters,
 	repetitions: int,
 ) {
-	for _ in 0 ..< 2 {
-		if clear_depth {
-			slice.fill(depth, 0)
-		}
-		raster_stage_render(tri, width, height, depth, kind, counters)
+	Stage_Task :: struct {
+		tri:           raster.Screen_Triangle,
+		width, height: int,
+		depth:         []f32,
+		kind:          Raster_Stage_Kind,
+		clear_depth:   bool,
+		counters:      ^Raster_Stage_Counters,
 	}
-
+	task := Stage_Task{tri, width, height, depth, kind, clear_depth, counters}
+	// Clearing is left out of the time.
+	prepare :: proc(task: ^Stage_Task) {
+		if task.clear_depth {
+			slice.fill(task.depth, 0)
+		}
+	}
+	frame :: proc(task: ^Stage_Task) -> bool {
+		raster_stage_render(task.tri, task.width, task.height, task.depth, task.kind, task.counters)
+		return true
+	}
 	times := make([]f64, repetitions, context.temp_allocator)
-	for i in 0 ..< repetitions {
-		if clear_depth {
-			slice.fill(depth, 0)
-		}
-
-		start := time.now()
-		raster_stage_render(tri, width, height, depth, kind, counters)
-		times[i] = time.duration_milliseconds(time.since(start))
-	}
-
-	slice.sort(times)
+	median := sample_ms(Stage_Task, 2, times, &task, frame, prepare)
 	fmt.printf(
 		"raster-stages %s: median %.3f ms / %d runs\n",
 		label,
-		times[len(times) / 2],
+		median,
 		repetitions,
 	)
 }

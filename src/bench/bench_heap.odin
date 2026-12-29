@@ -119,64 +119,44 @@ Heap_Scan_Ctx :: struct {
 	reps:          int,
 }
 
-heap_scan_user :: proc(user: rawptr) -> u64 {
-	ctx := (^Heap_Scan_Ctx)(user)
+heap_scan :: proc(ctx: ^Heap_Scan_Ctx) -> u64 {
 	if ctx.use_scattered {
 		return scan_heap_chain_scattered(ctx.scattered, ctx.reps)
 	}
 	return scan_heap_chain_compact(ctx.compact, ctx.reps)
 }
 
-median_timing_9 :: proc(sample: proc(user: rawptr) -> u64, user: rawptr) {
+median_timing_9 :: proc(sample: proc(data: ^$T) -> u64, data: ^T) {
 	for _ in 0 ..< HEAP_WARMUPS {
-		_ = sample(user)
+		_ = sample(data)
 	}
 
-	times: [HEAP_SAMPLES]u64
+	times: [HEAP_SAMPLES]f64
 	checksum: u64
-	for index in 0 ..< HEAP_SAMPLES {
-		start := time.now()
-		checksum ~= sample(user)
-		times[index] = u64(time.since(start))
+	for &elapsed in times {
+		start := time.tick_now()
+		checksum ~= sample(data)
+		elapsed = tick_ms(start)
 	}
 
-	slice.sort(times[:])
-	median := times[HEAP_SAMPLES / 2]
-	deviations: [HEAP_SAMPLES]u64
-	for index in 0 ..< HEAP_SAMPLES {
-		deviations[index] =
-			times[index] - median if times[index] > median else median - times[index]
-	}
-
-	slice.sort(deviations[:])
-	mad := deviations[HEAP_SAMPLES / 2]
+	median, mad := median_mad(times[:])
 	fmt.printf(
 		"median %.3f ms, MAD %.3f ms (%d runs), checksum=%d\n",
-		f64(median) / 1e6,
-		f64(mad) / 1e6,
+		median,
+		mad,
 		HEAP_SAMPLES,
 		checksum,
 	)
 }
 
-report_heap_paired :: proc(label: string, times_in: [HEAP_SAMPLES]u64) -> u64 {
-	times := times_in
-	slice.sort(times[:])
-	median := times[HEAP_SAMPLES / 2]
-	deviations: [HEAP_SAMPLES]u64
-	for index in 0 ..< HEAP_SAMPLES {
-		deviations[index] =
-			times[index] - median if times[index] > median else median - times[index]
-	}
-
-	slice.sort(deviations[:])
-	mad := deviations[HEAP_SAMPLES / 2]
+report_heap_paired :: proc(label: string, times: []f64) -> f64 {
+	median, mad := median_mad(times)
 	fmt.printf(
 		"%s: median %.3f ms, MAD %.3f ms (%d alternating pairs)\n",
 		label,
-		f64(median) / 1e6,
-		f64(mad) / 1e6,
-		HEAP_SAMPLES,
+		median,
+		mad,
+		len(times),
 	)
 	return median
 }
@@ -269,7 +249,7 @@ run_heap_aging :: proc(args: []string) {
 
 	compact_checksum := scan_heap_chain_compact(compact, HEAP_SCAN_REPS)
 	fmt.println("contiguous chain before churn:")
-	median_timing_9(heap_scan_user, &compact_ctx)
+	median_timing_9(heap_scan, &compact_ctx)
 
 	fixture_before: Aging_Renderer
 	if !aging_renderer_init(&fixture_before, width, height) {
@@ -305,33 +285,33 @@ run_heap_aging :: proc(args: []string) {
 		}
 	}
 
-	before_times: [HEAP_SAMPLES]u64
-	after_times: [HEAP_SAMPLES]u64
+	before_times: [HEAP_SAMPLES]f64
+	after_times: [HEAP_SAMPLES]f64
 	for sample in 0 ..< HEAP_SAMPLES {
 		if sample & 1 == 0 {
-			start := time.now()
+			start := time.tick_now()
 			if !aging_render(&fixture_before, &mesh, &textures, camera) {
 				bench_fail("paired heap-aging render failed")
 			}
 
-			before_times[sample] = u64(time.since(start))
-			start = time.now()
+			before_times[sample] = tick_ms(start)
+			start = time.tick_now()
 			if !aging_render(&fixture_after, &mesh, &textures, camera) {
 				bench_fail("paired heap-aging render failed")
 			}
-			after_times[sample] = u64(time.since(start))
+			after_times[sample] = tick_ms(start)
 		} else {
-			start := time.now()
+			start := time.tick_now()
 			if !aging_render(&fixture_after, &mesh, &textures, camera) {
 				bench_fail("paired heap-aging render failed")
 			}
 
-			after_times[sample] = u64(time.since(start))
-			start = time.now()
+			after_times[sample] = tick_ms(start)
+			start = time.tick_now()
 			if !aging_render(&fixture_before, &mesh, &textures, camera) {
 				bench_fail("paired heap-aging render failed")
 			}
-			before_times[sample] = u64(time.since(start))
+			before_times[sample] = tick_ms(start)
 		}
 		if !slice.equal(fixture_before.fb.color, expected_color) ||
 		   !slice.equal(fixture_before.fb.depth, expected_depth) ||
@@ -341,19 +321,19 @@ run_heap_aging :: proc(args: []string) {
 		}
 	}
 
-	before_ns := report_heap_paired("renderer fixture allocated before churn", before_times)
-	after_ns := report_heap_paired("renderer fixture allocated after churn", after_times)
+	before_ns := report_heap_paired("renderer fixture allocated before churn", before_times[:])
+	after_ns := report_heap_paired("renderer fixture allocated after churn", after_times[:])
 	fmt.printf(
 		"post-churn/pre-churn fixture ratio: %.3f (paired diagnostic only)\n",
 		f64(after_ns) / f64(before_ns),
 	)
 
 	fmt.println("same contiguous chain after churn:")
-	median_timing_9(heap_scan_user, &compact_ctx)
+	median_timing_9(heap_scan, &compact_ctx)
 
 	post_churn_checksum := scan_heap_chain_compact(compact, HEAP_SCAN_REPS)
 	fmt.println("retained compact chain after mixed-size churn:")
-	median_timing_9(heap_scan_user, &compact_ctx)
+	median_timing_9(heap_scan, &compact_ctx)
 	if post_churn_checksum != compact_checksum {
 		bench_fail("compact chain checksum changed across scan phases")
 	}
@@ -372,7 +352,7 @@ run_heap_aging :: proc(args: []string) {
 	}
 
 	fmt.println("post-churn per-node chain (placement control):")
-	median_timing_9(heap_scan_user, &scattered_ctx)
+	median_timing_9(heap_scan, &scattered_ctx)
 	if !aging_render(&fixture_after, &mesh, &textures, camera) {
 		bench_fail("post-churn warmed render failed")
 	}

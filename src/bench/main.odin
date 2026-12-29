@@ -89,6 +89,34 @@ Render_Task :: struct {
 	shadows_enabled: bool,
 	workers:         int,
 	shading:         shade.Shading,
+	diagnostics:     ^shade.Stats,
+	chunks:          []meshes.Chunk,
+}
+
+// One serial diffuse render, the path the scene benchmarks measure.
+Diffuse_Task :: struct {
+	fb:          ^framebuffer.Framebuffer,
+	mesh:        ^meshes.Mesh,
+	texture:     ^texture.Texture,
+	camera:      cameras.Camera,
+	shadow:      ^shadows.Map,
+	prepared:    ^[dynamic]shade.Prepared_Triangle,
+	diagnostics: ^shade.Stats,
+	chunks:      []meshes.Chunk,
+}
+
+diffuse_task_once :: proc(task: ^Diffuse_Task) -> bool {
+	return render.scene_diffuse(
+		task.fb,
+		task.mesh,
+		task.texture,
+		task.camera,
+		task.shadow,
+		task.prepared,
+		true,
+		task.diagnostics,
+		task.chunks,
+	)
 }
 
 render_task_once :: proc(task: ^Render_Task) -> bool {
@@ -107,10 +135,10 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 	}
 	return tiled.draw_mesh(
 		task.fb,
-		{task.mesh, task.textures^, task.material, nil},
+		{task.mesh, task.textures^, task.material, task.chunks},
 		task.camera,
 		&task.renderer.state,
-		{task.shading, task.shadows_enabled, true, 0, 0, nil},
+		{task.shading, task.shadows_enabled, true, 0, 0, task.diagnostics},
 	)
 }
 

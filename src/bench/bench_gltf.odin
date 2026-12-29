@@ -111,13 +111,13 @@ run_gltf :: proc(args: []string) {
 		}
 	}
 
-	start := time.now()
+	start := time.tick_now()
 	if !render_all(&fb, &submeshes, &white, view, &renderer) {
 		bench_fail("gltf render failed")
 	}
 	fmt.printf(
 		"gltf render: %.3f ms/frame, checksum=%016x\n",
-		time.duration_milliseconds(time.since(start)),
+		tick_ms(start),
 		framebuffer.checksum(fb.color),
 	)
 }

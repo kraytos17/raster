@@ -23,7 +23,7 @@ run_fetch_pass :: proc(
 	texels: []u32,
 	checksum: ^u64,
 ) -> f64 {
-	start := time.now()
+	start := time.tick_now()
 	for quad in order {
 		x := int(quad.x)
 		y := int(quad.y)
@@ -34,7 +34,7 @@ run_fetch_pass :: proc(
 			texels[texture.layout_index(layout, FETCH_WIDTH, FETCH_HEIGHT, y + 1, x + 1)],
 		)
 	}
-	return time.duration_milliseconds(time.since(start))
+	return tick_ms(start)
 }
 
 run_fetch_layout :: proc(name: string, layout: texture.Layout, order: []Quad_Origin) {
@@ -75,7 +75,7 @@ run_fetch :: proc(args: []string) {
 		)
 	}
 	fmt.printf(
-		"mode=fetch, %dx%d RGBA texture (64 MiB), 1 warmups, 7 measured passes; time.now median\n",
+		"mode=fetch, %dx%d RGBA texture (64 MiB), 1 warmups, 7 measured passes; median\n",
 		FETCH_WIDTH,
 		FETCH_HEIGHT,
 	)

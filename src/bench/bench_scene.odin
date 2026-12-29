@@ -2,12 +2,9 @@ package main
 
 import "core:fmt"
 import "core:math"
-import "core:slice"
-import "core:time"
 import "src:camera"
 import "src:framebuffer"
 import meshes "src:mesh"
-import "src:render"
 import "src:shade"
 import shadows "src:shadow"
 import tex "src:texture"
@@ -69,33 +66,19 @@ run_scene_layout :: proc(
 	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
 
-	render_once :: proc(
-		fb: ^framebuffer.Framebuffer,
-		mesh: ^meshes.Mesh,
-		texture: ^tex.Texture,
-		cam: camera.Camera,
-		shadow: ^shadows.Map,
-		prepared: ^[dynamic]shade.Prepared_Triangle,
-	) -> bool {
-		return render.scene_diffuse(fb, mesh, texture, cam, shadow, prepared, true)
+	task := Diffuse_Task {
+		fb       = &fb,
+		mesh     = mesh,
+		texture  = &texture,
+		camera   = cam,
+		shadow   = &shadow,
+		prepared = &prepared,
 	}
-	for _ in 0 ..< 1 {
-		if !render_once(&fb, mesh, &texture, cam, &shadow, &prepared) {
-			bench_fail("scene benchmark warmup render failed")
-		}
+	times: [3]f64
+	median, ok := sample_ms(Diffuse_Task, 1, times[:], &task, diffuse_task_once)
+	if !ok {
+		bench_fail("scene benchmark render failed")
 	}
-
-	times := make([]f64, 3, context.temp_allocator)
-	for i in 0 ..< 3 {
-		start := time.now()
-		if !render_once(&fb, mesh, &texture, cam, &shadow, &prepared) {
-			bench_fail("scene benchmark render failed")
-		}
-		times[i] = time.duration_milliseconds(time.since(start))
-	}
-
-	slice.sort(times)
-	median := times[len(times) / 2]
 	fmt.printf(
 		"%s: 4K texture + %d triangles at %dx%d, median %.3f ms/frame (3 runs)\n",
 		name,
@@ -108,7 +91,7 @@ run_scene_layout :: proc(
 }
 
 run_scene :: proc(args: []string) {
-	filter := "" if len(args) < -1 else args[0]
+	filter := "" if len(args) < 1 else args[0]
 	check_layout_key(filter)
 	mesh := load_sphere()
 
@@ -142,17 +125,15 @@ run_thread_scaling :: proc(
 	cam: camera.Camera,
 	width, height, warmups, measured: int,
 ) {
-	serial_render :: proc(
-		fb: ^framebuffer.Framebuffer,
-		mesh: ^meshes.Mesh,
-		texture: ^tex.Texture,
-		cam: camera.Camera,
-	) -> bool {
+	// The baseline pays for its shadow map and triangle buffer every frame.
+	serial_render :: proc(task: ^Diffuse_Task) -> bool {
 		shadow := shadows.init()
 		defer shadows.destroy(&shadow)
 		prepared: [dynamic]shade.Prepared_Triangle
 		defer delete(prepared)
-		return render.scene_diffuse(fb, mesh, texture, cam, &shadow, &prepared, true)
+		defer task.shadow, task.prepared = nil, nil
+		task.shadow, task.prepared = &shadow, &prepared
+		return diffuse_task_once(task)
 	}
 
 	fb, fb_err := framebuffer.init(width, height)
@@ -161,23 +142,17 @@ run_thread_scaling :: proc(
 	}
 
 	defer framebuffer.destroy(&fb)
-	for _ in 0 ..< warmups {
-		if !serial_render(&fb, mesh, texture, cam) {
-			bench_fail("serial render failed")
-		}
+	baseline := Diffuse_Task {
+		fb      = &fb,
+		mesh    = mesh,
+		texture = texture,
+		camera  = cam,
 	}
-
 	times := make([]f64, measured, context.temp_allocator)
-	for i in 0 ..< measured {
-		start := time.now()
-		if !serial_render(&fb, mesh, texture, cam) {
-			bench_fail("serial render failed")
-		}
-		times[i] = time.duration_milliseconds(time.since(start))
+	serial_median, serial_ok := sample_ms(Diffuse_Task, warmups, times, &baseline, serial_render)
+	if !serial_ok {
+		bench_fail("serial render failed")
 	}
-
-	slice.sort(times)
-	serial_median := times[len(times) / 2]
 	fmt.printf(
 		"serial %s: %d triangles at %dx%d, median %.3f ms/frame (%d runs)\n",
 		label,
@@ -206,32 +181,21 @@ run_thread_scaling :: proc(
 			slots = #partial{.Base_Color = texture},
 		}
 
-		tiled_render :: proc(
-			fb: ^framebuffer.Framebuffer,
-			mesh: ^meshes.Mesh,
-			textures: ^tiled.Pbr_Scene_Textures,
-			cam: camera.Camera,
-			renderer: ^tiled.Renderer,
-		) -> bool {
-			return tiled.draw_mesh(fb, {mesh, textures^, {}, nil}, cam, &renderer.state, {.Diffuse, true, true, 0, 0, nil})
+		task := Render_Task {
+			fb              = &tiled_fb,
+			mesh            = mesh,
+			textures        = &textures,
+			camera          = cam,
+			renderer        = &renderer,
+			shadows_enabled = true,
+			workers         = concurrency,
+			shading         = .Diffuse,
 		}
-		for _ in 0 ..< warmups {
-			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {
-				bench_fail("threaded render failed")
-			}
-		}
-
 		tiled_times := make([]f64, measured, context.temp_allocator)
-		for i in 0 ..< measured {
-			start := time.now()
-			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {
-				bench_fail("threaded render failed")
-			}
-			tiled_times[i] = time.duration_milliseconds(time.since(start))
+		threaded_median, ok := sample_ms(Render_Task, warmups, tiled_times, &task, render_task_once)
+		if !ok {
+			bench_fail("threaded render failed")
 		}
-
-		slice.sort(tiled_times)
-		threaded_median := tiled_times[len(tiled_times) / 2]
 		fmt.printf(
 			"tile concurrency %d: median %.3f ms/frame, %.2fx serial (%d runs)\n",
 			concurrency,
@@ -280,111 +244,52 @@ run_scene_cull_config :: proc(
 	}
 
 	defer framebuffer.destroy(&fb)
+	times: [CULL_MEASURED]f64
+	median: f64
+	ok: bool
 	if threads == 0 {
 		shadow := shadows.init()
 		defer shadows.destroy(&shadow)
 		prepared: [dynamic]shade.Prepared_Triangle
 		defer delete(prepared)
-		run_once :: proc(
-			fb: ^framebuffer.Framebuffer,
-			mesh: ^meshes.Mesh,
-			texture: ^tex.Texture,
-			cam: camera.Camera,
-			shadow: ^shadows.Map,
-			prepared: ^[dynamic]shade.Prepared_Triangle,
-			diagnostics: ^shade.Stats,
-			chunks: []meshes.Chunk,
-		) -> bool {
-			return render.scene_diffuse(
-				fb,
-				mesh,
-				texture,
-				cam,
-				shadow,
-				prepared,
-				true,
-				diagnostics,
-				chunks,
-			)
+		task := Diffuse_Task {
+			fb          = &fb,
+			mesh        = mesh,
+			texture     = texture,
+			camera      = cam,
+			shadow      = &shadow,
+			prepared    = &prepared,
+			diagnostics = diagnostics,
+			chunks      = chunks,
 		}
-		for _ in 0 ..< warmups {
-			if !run_once(&fb, mesh, texture, cam, &shadow, &prepared, diagnostics, chunks) {
-				bench_fail("scene-cull render failed")
-			}
+		median, ok = sample_ms(Diffuse_Task, warmups, times[:], &task, diffuse_task_once)
+	} else {
+		renderer: tiled.Renderer
+		if !bench_renderer_init(&renderer, threads) {
+			bench_fail("scene-cull render failed")
 		}
 
-		times := make([]f64, CULL_MEASURED, context.temp_allocator)
-		for i in 0 ..< CULL_MEASURED {
-			start := time.now()
-			if !run_once(&fb, mesh, texture, cam, &shadow, &prepared, diagnostics, chunks) {
-				bench_fail("scene-cull render failed")
-			}
-			times[i] = time.duration_milliseconds(time.since(start))
+		defer tiled.renderer_destroy(&renderer)
+		textures := tiled.Pbr_Scene_Textures {
+			slots = #partial{.Base_Color = texture},
 		}
-
-		slice.sort(times)
-		median := times[len(times) / 2]
-		fmt.printf(
-			"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d hiz_cam=%d]\n",
-			label,
-			median,
-			CULL_MEASURED,
-			diagnostics.source_triangles,
-			diagnostics.frustum_rejected_triangles,
-			diagnostics.clipped_triangles,
-			diagnostics.prepared_triangles,
-			diagnostics.rasterized_triangle_submissions,
-			diagnostics.source_chunks,
-			diagnostics.frustum_rejected_chunks,
-			diagnostics.hiz_culled_camera_submissions,
-		)
-		return median
+		task := Render_Task {
+			fb              = &fb,
+			mesh            = mesh,
+			textures        = &textures,
+			camera          = cam,
+			renderer        = &renderer,
+			shadows_enabled = true,
+			workers         = threads,
+			shading         = .Diffuse,
+			diagnostics     = diagnostics,
+			chunks          = chunks,
+		}
+		median, ok = sample_ms(Render_Task, warmups, times[:], &task, render_task_once)
 	}
-
-	renderer: tiled.Renderer
-	if !bench_renderer_init(&renderer, threads) {
+	if !ok {
 		bench_fail("scene-cull render failed")
 	}
-
-	defer tiled.renderer_destroy(&renderer)
-	textures := tiled.Pbr_Scene_Textures {
-		slots = #partial{.Base_Color = texture},
-	}
-
-	run_once := proc(
-		fb: ^framebuffer.Framebuffer,
-		mesh: ^meshes.Mesh,
-		textures: ^tiled.Pbr_Scene_Textures,
-		cam: camera.Camera,
-		renderer: ^tiled.Renderer,
-		diagnostics: ^shade.Stats,
-		chunks: []meshes.Chunk,
-	) -> bool {
-		return tiled.draw_mesh(
-			fb,
-			{mesh, textures^, {}, chunks},
-			cam,
-			&renderer.state,
-			{.Diffuse, true, true, 0, 0, diagnostics},
-		)
-	}
-	for _ in 0 ..< warmups {
-		if !run_once(&fb, mesh, &textures, cam, &renderer, diagnostics, chunks) {
-			bench_fail("scene-cull render failed")
-		}
-	}
-
-	times := make([]f64, CULL_MEASURED, context.temp_allocator)
-	for i in 0 ..< CULL_MEASURED {
-		start := time.now()
-		if !run_once(&fb, mesh, &textures, cam, &renderer, diagnostics, chunks) {
-			bench_fail("scene-cull render failed")
-		}
-		times[i] = time.duration_milliseconds(time.since(start))
-	}
-
-	slice.sort(times)
-	median := times[len(times) / 2]
 	fmt.printf(
 		"scene-cull %s: median %.3f ms/frame (%d runs) [src=%d rej_tri=%d clipped=%d prep=%d submitted=%d src_chunks=%d rej_chunks=%d hiz_cam=%d]\n",
 		label,
