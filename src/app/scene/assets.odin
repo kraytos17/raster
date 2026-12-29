@@ -233,6 +233,7 @@ load_gltf_scene :: proc(
 		)
 		switch resolve_result {
 		case .Index_Out_Of_Range:
+			loaded.error = .UnsupportedGltf
 			logs.error(
 				.Load,
 				"variant %s is out of range: the model has %d",
@@ -241,6 +242,7 @@ load_gltf_scene :: proc(
 			)
 			return false
 		case .Unknown_Name:
+			loaded.error = .UnsupportedGltf
 			logs.error(
 				.Load,
 				"unknown variant %q, the model has %v",

@@ -93,8 +93,8 @@ test_load_failures_are_reported :: proc(t: ^testing.T) {
 	}
 	cases := []Case {
 		{"assets/models/no_such_model.glb", "", .FileNotFound},
-		{TRIANGLE, "0", .None},
-		{TRIANGLE, "Nope", .None},
+		{TRIANGLE, "0", .UnsupportedGltf},
+		{TRIANGLE, "Nope", .UnsupportedGltf},
 	}
 	for c in cases {
 		assets: Assets
