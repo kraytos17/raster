@@ -161,6 +161,7 @@ State :: struct {
 	outgoing_size:   [2]int,
 	outgoing_ns:     u64, // when it began to, 0 = none is
 	outgoing_alpha:  f64, // how far it was shown then
+	behind:          backdrops.Cache, // the scenery of the resting view
 	turning_ns:      u64, // when the turntable set off, 0 = it is not turning
 	drawn_ns:        u64, // when the last moving frame was due on screen, 0 = none just was
 	in_motion:       bool, // the last round drew a moving picture
@@ -749,6 +750,9 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if err := framebuffer.accumulator_fit(&d.refine, width, height); err != .None {
 		return {"refining failed", err}
 	}
+	if d.refine.count == 0 {
+		d.behind.kept = false
+	}
 
 	start := sdl3.GetTicksNS()
 	tiled.interrupt_when(d.tiles, input_waiting, d)
@@ -761,6 +765,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 		framebuffer.sample_offset(d.refine.count) if target > 1 else {},
 		target == 1 && d.settings.antialias,
 		is_reduced(d),
+		cache = &d.behind if target > 1 else nil,
 	)
 
 	cut_short := tiled.interrupted(d.tiles)
@@ -1157,6 +1162,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		framebuffer.destroy(&d.fb)
 		framebuffer.destroy(&d.samples)
 		framebuffer.accumulator_destroy(&d.refine)
+		backdrops.cache_destroy(&d.behind)
 		free(d)
 	}
 

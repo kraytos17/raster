@@ -105,6 +105,8 @@ Frame :: struct {
 	keep_backdrop:   bool,
 	// Drawn where no solid surface hides it, in place of clearing; nil = none.
 	scenery:         ^backdrop.Scenery,
+	// Keeps the scenery of a view that is drawn more than once; nil = drawn anew.
+	scenery_cache:   ^backdrop.Cache,
 	clay:            bool, // plain white surfaces, to show lighting on its own
 	// Shown in place of every base colour, cut-out materials aside.
 	base_override:   ^texture.Texture,
@@ -424,7 +426,7 @@ gltf_frame :: proc(
 		timings.draw_ms = lap_ms(&tick)
 	}
 	if frame.scenery != nil {
-		backdrop.draw(fb, cam, frame.renderer, frame.scenery^, true)
+		backdrop.draw(fb, cam, frame.renderer, frame.scenery^, true, frame.scenery_cache)
 	}
 	if timings != nil {
 		timings.backdrop_ms = lap_ms(&tick)

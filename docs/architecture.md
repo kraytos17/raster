@@ -130,6 +130,10 @@ on. From the fourth image on, the average fades in over the last frame. With
 supersampling off, one anti-aliased image is made instead. A newly loaded still model is
 supersampled in one go before it appears.
 
+The backdrop is too smooth to show offsets within a pixel, so the first of these images
+draws all of it into `backdrop.Cache`, and every image copies it to where no surface is.
+The cache takes as much memory as the HDR plane.
+
 A large resting image takes long, so these sharpening passes can be interrupted.
 `tiled.interrupt_when` gives the executor a predicate, which the calling thread asks
 between tiles (`execute_interruptible`, used by the tile pass and the backdrop). It

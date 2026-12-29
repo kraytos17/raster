@@ -160,7 +160,11 @@ test_a_panorama_is_only_shaded_by_the_model :: proc(t: ^testing.T) {
 		pitch    = -math.PI / 2,
 		fov_y    = 1.2,
 	}
-	scenery := Scenery{style = .Sky, environment = &environment, vantage = 2}
+	scenery := Scenery {
+		style       = .Sky,
+		environment = &environment,
+		vantage     = 2,
+	}
 	open := render(t, WIDTH, HEIGHT, 2, cam, scenery)
 	defer delete(open)
 	scenery.ground = &ground
@@ -202,7 +206,10 @@ test_a_mere_sky_gets_a_plain_ground :: proc(t: ^testing.T) {
 	cam := camera.Camera {
 		position = {0, 1, 0},
 	}
-	scenery := Scenery{style = .Sky, environment = &environment}
+	scenery := Scenery {
+		style       = .Sky,
+		environment = &environment,
+	}
 	open := render(t, SIDE, SIDE, 2, cam, scenery)
 	defer delete(open)
 	scenery.ground = &ground
@@ -240,7 +247,11 @@ test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&fb)
 	for panorama in ([]bool{false, true}) {
-		scenery := Scenery{style = .Studio, ground = &ground, vantage = 2}
+		scenery := Scenery {
+			style   = .Studio,
+			ground  = &ground,
+			vantage = 2,
+		}
 		if panorama {
 			scenery.style, scenery.environment = .Sky, &environment
 		}
@@ -266,6 +277,81 @@ test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
 				got,
 			)
 		}
+	}
+}
+
+// Kept for a view drawn several times, the scenery is laid behind whatever each
+// picture leaves open, until the caller or the size says it is another view.
+@(test)
+test_kept_scenery_is_drawn_once_per_view :: proc(t: ^testing.T) {
+	WIDTH :: 173
+	HEIGHT :: 41
+	cam := camera.Camera {
+		position = {0, 1, 0},
+	}
+	parts := [1]gltf.Submesh{square(1, 0)}
+	defer square_destroy(&parts[0])
+	ground := ground_init(parts[:])
+	defer ground_destroy(&ground)
+	renderer: tiled.Renderer
+	testing.expect(t, tiled.renderer_init(&renderer, 2), "renderer")
+	defer tiled.renderer_destroy(&renderer)
+	cache: Cache
+	defer cache_destroy(&cache)
+
+	studio := Scenery {
+		style  = .Studio,
+		ground = &ground,
+	}
+	night := Scenery {
+		style  = .Night,
+		ground = &ground,
+	}
+
+	// Draws `scenery` behind surfaces in every `every`th column, and expects `shown`
+	// in the other pixels.
+	behind :: proc(
+		t: ^testing.T,
+		fb: ^framebuffer.Framebuffer,
+		renderer: ^tiled.Renderer,
+		cache: ^Cache,
+		cam: camera.Camera,
+		scenery: Scenery,
+		every: int,
+		shown: []f32,
+		loc := #caller_location,
+	) {
+		slice.fill(fb.hdr, -1)
+		for &depth, i in fb.depth {
+			depth = 0.5 if i % fb.width % every == 0 else 0
+		}
+		draw(fb, cam, renderer, scenery, true, cache)
+		wrong := 0
+		for value, i in fb.hdr {
+			if value != (-1 if fb.depth[i / 3] != 0 else shown[i]) {
+				wrong += 1
+			}
+		}
+		testing.expectf(t, wrong == 0, "%d values", wrong, loc = loc)
+	}
+
+	for size in ([][2]int{{WIDTH, HEIGHT}, {WIDTH - 40, HEIGHT - 9}}) {
+		fb, err := framebuffer.init_ex(size.x, size.y, true)
+		testing.expect_value(t, err, framebuffer.Error.None)
+		defer framebuffer.destroy(&fb)
+		first := render(t, size.x, size.y, 2, cam, studio)
+		defer delete(first)
+		second := render(t, size.x, size.y, 2, cam, night)
+		defer delete(second)
+
+		behind(t, &fb, &renderer, &cache, cam, studio, 7, first)
+		// An offset picture opens other pixels, and still gets the kept scenery.
+		offset := cam
+		offset.jitter = {0.4, -0.3}
+		behind(t, &fb, &renderer, &cache, offset, night, 3, first)
+		cache.kept = false
+		behind(t, &fb, &renderer, &cache, cam, night, 7, second)
+		// The next size finds the cache still marked as kept, and must not use it.
 	}
 }
 

@@ -446,6 +446,7 @@ draw_scene :: proc(
 	camera: cameras.Camera,
 	moving := false,
 	reuse := false,
+	cache: ^backdrop.Cache = nil,
 ) -> scene.Failure {
 	start := time.tick_now()
 	model := d.model
@@ -517,6 +518,7 @@ draw_scene :: proc(
 			anim_index = d.anim_index,
 			keep_backdrop = true,
 			scenery = &scenery if debug == .None else nil,
+			scenery_cache = cache,
 			clay = settings.view == .Clay,
 			base_override = &d.picture if d.has_picture else nil,
 			material = d.surface,
@@ -589,6 +591,7 @@ render_frame :: proc(
 	antialias: bool,
 	moving := false, // may be drawn with simpler meshes and shading
 	reuse := false, // may take pixels from the last frame, if that was drawn so too
+	cache: ^backdrop.Cache = nil, // for the scenery of a view drawn more than once
 ) -> (
 	frame: framebuffer.Framebuffer,
 	failure: scene.Failure,
@@ -609,7 +612,7 @@ render_frame :: proc(
 		target = &d.samples
 	}
 
-	failure = draw_scene(d, target, camera, moving, reuse)
+	failure = draw_scene(d, target, camera, moving, reuse, cache)
 	if failure.what != "" || tiled.interrupted(d.tiles) {
 		return frame, failure
 	}

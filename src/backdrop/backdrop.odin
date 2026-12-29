@@ -738,7 +738,7 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 			}
 		}
 	}
-	if !ctx.behind {
+	if !ctx.behind && fb.depth != nil {
 		slice.fill(fb.depth[top * width:bottom * width], 0)
 	}
 }
@@ -827,20 +827,104 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
 			}
 		}
 	}
-	if !ctx.behind {
+	if !ctx.behind && fb.depth != nil {
 		slice.fill(fb.depth[top * width:bottom * width], 0)
 	}
 }
 
+// All the scenery of a view, kept for further pictures of it. Those are offset by
+// less than a pixel, which scenery as smooth as this does not show. Free it with
+// cache_destroy.
+Cache :: struct {
+	hdr:           [dynamic]f32, // as the HDR plane of a frame
+	width, height: int,
+	kept:          bool, // cleared by the caller when the view changes
+}
+
+cache_destroy :: proc(cache: ^Cache) {
+	delete(cache.hdr)
+	cache^ = {}
+}
+
+@(private = "file")
+Copy_Ctx :: struct {
+	fb:  ^framebuffer.Framebuffer,
+	hdr: []f32, // the kept scenery
+}
+
+// Copies the kept scenery to where the depth plane shows nothing.
+@(private = "file")
+copy_band :: proc(ctx: ^Copy_Ctx, band: int) {
+	fb := ctx.fb
+	width := fb.width
+	top := band * BAND_ROWS
+	for y in top ..< min(top + BAND_ROWS, fb.height) {
+		row := y * width
+		depth := fb.depth[row:][:width]
+		for x := 0; x < width; x += 1 {
+			start := x
+			for x < width && depth[x] == 0 {
+				x += 1
+			}
+
+			from, to := (row + start) * 3, (row + x) * 3
+			copy(fb.hdr[from:to], ctx.hdr[from:to])
+		}
+	}
+}
+
+// Draws behind the surfaces of `ctx.fb` from `cache`, filling that first if it does
+// not hold this view. False if there is no memory for it.
+@(private = "file")
+draw_kept :: proc(
+	ctx: ^Backdrop_Ctx,
+	cache: ^Cache,
+	renderer: ^tiled.Renderer,
+	bands: int,
+	draw_band: proc(ctx: ^Backdrop_Ctx, band: int),
+) -> bool {
+	fb := ctx.fb
+	if !cache.kept || cache.width != fb.width || cache.height != fb.height {
+		if resize(&cache.hdr, fb.width * fb.height * 3) != nil {
+			cache.kept = false
+			return false
+		}
+		plane := framebuffer.Framebuffer {
+			width  = fb.width,
+			height = fb.height,
+			hdr    = cache.hdr[:],
+		}
+
+		all := ctx^
+		all.fb, all.behind, all.jitter = &plane, false, {}
+		executor.execute_interruptible(
+			Backdrop_Ctx,
+			&renderer.state.executor,
+			bands,
+			&all,
+			draw_band,
+		)
+
+		cache.width, cache.height = fb.width, fb.height
+		cache.kept = !tiled.interrupted(renderer)
+	}
+
+	kept := Copy_Ctx{fb, cache.hdr[:]}
+	executor.execute_interruptible(Copy_Ctx, &renderer.state.executor, bands, &kept, copy_band)
+	return true
+}
+
 // Fills the HDR plane of `fb` with the scenery seen by `cam` and clears its
 // depth. With `behind` it goes only where that depth shows no surface, and the depth
-// stays. The floor takes the renderer's soft shadow map when that was rendered.
+// stays; it is then taken from `cache` if one is given. The floor takes the renderer's
+// soft shadow map when that was rendered.
 draw :: proc(
 	fb: ^framebuffer.Framebuffer,
 	cam: camera.Camera,
 	renderer: ^tiled.Renderer,
 	backdrop: Scenery,
 	behind := false,
+	cache: ^Cache = nil,
 ) {
 	direction, world_up := camera.direction(cam)
 	right := vmath.normalize(vmath.cross(direction, world_up))
@@ -879,5 +963,8 @@ draw :: proc(
 
 	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS
 	draw_band := panorama_band if panorama else backdrop_band
+	if behind && cache != nil && draw_kept(&ctx, cache, renderer, bands, draw_band) {
+		return
+	}
 	executor.execute_interruptible(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, draw_band)
 }
