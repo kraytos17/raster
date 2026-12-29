@@ -135,7 +135,7 @@ run :: proc(
 					break
 				}
 			}
-			if !input_state.camera_touched {
+			if !input_state.camera_touched && !scene.authored {
 				input_state.camera = scenes.camera_for_aspect(
 					scene,
 					f32(fb.width) / f32(fb.height),

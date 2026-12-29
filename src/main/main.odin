@@ -76,6 +76,7 @@ run :: proc(options: cli.Options) -> bool {
 		use_gltf      = options.gltf_path != "",
 		lights        = loaded.lights,
 		variant_index = loaded.variant_index,
+		authored      = loaded.authored_cam.fov_y > 0,
 	}
 	return tty.run(&fb, &scene, camera, options)
 }

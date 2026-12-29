@@ -26,6 +26,7 @@ Scene :: struct {
 	anim_count:    int,
 	lights:        [dynamic]gltf.Light,
 	variant_index: int,
+	authored:      bool, // the file's own camera sets the starting view
 }
 
 render_scene :: proc(scene: ^Scene, fb: ^framebuffer.Framebuffer, camera: cameras.Camera) -> bool {
