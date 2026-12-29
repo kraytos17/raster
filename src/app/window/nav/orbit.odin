@@ -1,4 +1,4 @@
-package window
+package nav
 
 // The window's camera orbits a target; input moves goals and the camera eases
 // toward them.
@@ -11,8 +11,12 @@ import "src:vmath"
 
 // Vertical field of view, narrower than the renderer's default so models are
 // not distorted up close.
-@(private)
 FOV :: 0.70
+
+// The closest the camera comes to a model framed from a distance, as a share of its
+// radius.
+@(private = "file")
+CLOSEST_SHARE :: 0.45
 
 @(private = "file")
 EASE_RATE :: 12
@@ -27,20 +31,16 @@ DRAG_EASE_RATE :: 30
 MAX_EASE_DT :: 1.0 / 30
 
 // How much of the view's height or width the model spans when it is framed.
-@(private)
 FILL :: 0.80
 
 // Azimuths the framing is fitted to, so that the turntable never clips.
-@(private)
 AZIMUTHS :: 16
 
-@(private)
 Orbit_Pose :: struct {
 	yaw, pitch, distance: f32,
 	target:               vmath.Vec3,
 }
 
-@(private)
 Orbit :: struct {
 	pose, goal: Orbit_Pose,
 	home:       Orbit_Pose, // what reset returns to
@@ -53,7 +53,6 @@ Orbit :: struct {
 
 // How far from `center` a camera looking down at `pitch` has to be for every
 // vertex to stay within FILL of the view from all sides.
-@(private)
 fit_distance :: proc(
 	submeshes: []gltf.Submesh,
 	center: vmath.Vec3,
@@ -79,7 +78,6 @@ fit_distance :: proc(
 }
 
 // Frames the model, centred on `center` within `radius`, as `view` has it.
-@(private)
 orbit_init :: proc(
 	submeshes: []gltf.Submesh,
 	center: vmath.Vec3,
@@ -96,7 +94,7 @@ orbit_init :: proc(
 	if inside {
 		home.distance = view.distance * radius
 	} else {
-		fitted := max(fit_distance(submeshes, center, view.pitch, aspect), radius * 0.45)
+		fitted := max(fit_distance(submeshes, center, view.pitch, aspect), radius * CLOSEST_SHARE)
 		home.distance = fitted / view.zoom
 	}
 	return {
@@ -111,7 +109,6 @@ orbit_init :: proc(
 
 // Eases closer or further away, to show as much of the model in a window of another
 // shape. Goes over every vertex twice.
-@(private)
 orbit_reframe :: proc(orbit: ^Orbit, submeshes: []gltf.Submesh, center: vmath.Vec3, aspect: f32) {
 	former := orbit.aspect
 	orbit.aspect = aspect
@@ -120,14 +117,13 @@ orbit_reframe :: proc(orbit: ^Orbit, submeshes: []gltf.Submesh, center: vmath.Ve
 	}
 
 	// Of the model as it is now, posed by its animation: only the ratio counts.
-	least := orbit.radius * 0.45
+	least := orbit.radius * CLOSEST_SHARE
 	before := max(fit_distance(submeshes, center, orbit.home.pitch, former), least)
 	after := max(fit_distance(submeshes, center, orbit.home.pitch, aspect), least)
 	orbit.home.distance *= after / before
 	orbit.goal.distance *= after / before
 }
 
-@(private)
 orbit_rotate :: proc(orbit: ^Orbit, yaw, pitch: f32) {
 	orbit.goal.yaw += yaw
 	orbit.goal.pitch += pitch
@@ -135,14 +131,12 @@ orbit_rotate :: proc(orbit: ^Orbit, yaw, pitch: f32) {
 
 // Call when a drag begins. It fixes which way round a sideways drag turns until
 // the next one, even if this drag takes the view upside down.
-@(private)
 orbit_grab :: proc(orbit: ^Orbit) {
 	orbit.inverted = math.cos(orbit.goal.pitch) < 0
 }
 
 // Turns the model with the pointer, which moved `right` and `down`, in radians:
 // what is under it follows it.
-@(private)
 orbit_drag :: proc(orbit: ^Orbit, right, down: f32) {
 	orbit_rotate(orbit, -right if orbit.inverted else right, -down)
 }
@@ -152,12 +146,11 @@ closest :: proc(orbit: ^Orbit) -> f32 {
 	if orbit.focused {
 		return orbit.radius * 0.05
 	}
-	return min(orbit.radius * 0.45, orbit.home.distance * 0.5)
+	return min(orbit.radius * CLOSEST_SHARE, orbit.home.distance * 0.5)
 }
 
 // Turns around `point` from now on, which is `depth` ahead of the camera: it moves to the
 // middle of the view and stays as large.
-@(private)
 orbit_focus :: proc(orbit: ^Orbit, point: vmath.Vec3, depth: f32) {
 	orbit.focused = true
 	orbit.goal.target = point
@@ -165,14 +158,12 @@ orbit_focus :: proc(orbit: ^Orbit, point: vmath.Vec3, depth: f32) {
 }
 
 // Turns around the whole model again, seen from the same side.
-@(private)
 orbit_unfocus :: proc(orbit: ^Orbit) {
 	orbit.focused = false
 	orbit.goal.target = orbit.home.target
 	orbit.goal.distance = orbit.home.distance
 }
 
-@(private)
 orbit_zoom :: proc(orbit: ^Orbit, steps: f32) {
 	orbit.goal.distance = clamp(
 		orbit.goal.distance * math.pow(0.88, steps),
@@ -182,7 +173,6 @@ orbit_zoom :: proc(orbit: ^Orbit, steps: f32) {
 }
 
 // Slides the target with the view; `dx` and `dy` are fractions of its height.
-@(private)
 orbit_pan :: proc(orbit: ^Orbit, dx, dy: f32) {
 	forward, up := orbit_basis(orbit.goal)
 	right := vmath.cross(forward, up)
@@ -190,7 +180,6 @@ orbit_pan :: proc(orbit: ^Orbit, dx, dy: f32) {
 	orbit.goal.target += (up * dy - right * dx) * extent
 }
 
-@(private)
 orbit_reset :: proc(orbit: ^Orbit) {
 	// The shortest way round.
 	yaw_turns := math.round((orbit.pose.yaw - orbit.home.yaw) / math.TAU)
@@ -201,7 +190,6 @@ orbit_reset :: proc(orbit: ^Orbit) {
 }
 
 // Eases toward the goal; false once there.
-@(private)
 orbit_step :: proc(orbit: ^Orbit, dt: f32, dragging := false) -> bool {
 	pose, goal := &orbit.pose, orbit.goal
 	offset := goal.target - pose.target
@@ -228,7 +216,6 @@ orbit_basis :: proc(pose: Orbit_Pose) -> (forward, up: vmath.Vec3) {
 	return camera.direction({yaw = pose.yaw, pitch = pose.pitch})
 }
 
-@(private)
 orbit_camera :: proc(orbit: Orbit) -> camera.Camera {
 	forward, _ := orbit_basis(orbit.pose)
 	return {

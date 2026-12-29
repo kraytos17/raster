@@ -1,4 +1,4 @@
-package window
+package content
 
 import "core:testing"
 import "src:asset"
@@ -9,8 +9,12 @@ import "src:texture"
 
 @(private = "file")
 destroy_image :: proc(image: ^Image) {
-	texture.destroy(&image.picture)
-	environments.destroy_ibl(&image.sky.environment)
+	switch &value in image {
+	case texture.Texture:
+		texture.destroy(&value)
+	case Sky:
+		environments.destroy_ibl(&value.environment)
+	}
 }
 
 @(private = "file")
@@ -60,9 +64,10 @@ test_images_are_pictures_or_panoramas_by_shape_or_request :: proc(t: ^testing.T)
 		image, err := image_load({kind = c.kind, path = c.path, exposure = 1})
 		defer destroy_image(&image)
 		testing.expect_value(t, err, asset.Error.None)
-		testing.expectf(t, image.is_sky == c.is_sky, "%s as %v", c.path, c.kind)
-		if !c.is_sky {
-			testing.expect(t, len(image.picture.levels) > 0, "picture loaded")
+		_, is_sky := image.(Sky)
+		testing.expectf(t, is_sky == c.is_sky, "%s as %v", c.path, c.kind)
+		if picture, ok := image.(texture.Texture); ok {
+			testing.expect(t, len(picture.levels) > 0, "picture loaded")
 		}
 	}
 }
@@ -81,9 +86,10 @@ test_oversized_pictures_are_halved_to_fit :: proc(t: ^testing.T) {
 	image, load_err := image_load({kind = .Picture, path = path})
 	defer destroy_image(&image)
 	testing.expect_value(t, load_err, asset.Error.None)
-	testing.expect_value(t, len(image.picture.levels) > 0, true)
-	if len(image.picture.levels) > 0 {
-		top := image.picture.levels[0]
+	picture, is_picture := image.(texture.Texture)
+	testing.expect(t, is_picture && len(picture.levels) > 0, "a picture")
+	if is_picture && len(picture.levels) > 0 {
+		top := picture.levels[0]
 		testing.expect_value(t, [2]int{top.width, top.height}, [2]int{2049, 1})
 	}
 }

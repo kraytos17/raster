@@ -2,6 +2,7 @@ package window
 
 import "core:strings"
 import "core:testing"
+import "src:app/window/ui"
 import "vendor:sdl3"
 
 @(private = "file")
@@ -25,20 +26,20 @@ type_text :: proc(d: ^State, text: cstring) {
 open_list :: proc() -> ^State {
 	d := new(State)
 	for path in ([]string{"m/Red Duck.glb", "m/Lamp.glb", "m/Blue Duck.glb"}) {
-		append(&d.models, strings.clone(path))
+		append(&d.content.paths, strings.clone(path))
 	}
-	d.index, d.wanted_model, d.running = 1, -1, true
+	d.content.index, d.running = 1, true
 	press(d, sdl3.K_RETURN)
 	return d
 }
 
 @(private = "file")
 close_list :: proc(d: ^State) {
-	picker_destroy(&d.picker)
-	for path in d.models {
+	ui.list_destroy(&d.picker.list)
+	for path in d.content.paths {
 		delete(path)
 	}
-	delete(d.models)
+	delete(d.content.paths)
 	cancel_image(d)
 	free(d)
 }
@@ -82,13 +83,13 @@ test_picker_filters_by_every_word_and_loads_the_choice :: proc(t: ^testing.T) {
 	type_text(d, "zz")
 	testing.expect_value(t, selected(d), "")
 	press(d, sdl3.K_RETURN)
-	testing.expect(t, d.picker.open && d.wanted_model < 0, "nothing to choose")
+	testing.expect(t, d.picker.open && d.loading.model == nil, "nothing to choose")
 	press(d, sdl3.K_BACKSPACE)
 	press(d, sdl3.K_BACKSPACE)
 	press(d, sdl3.K_DOWN)
 	press(d, sdl3.K_RETURN)
 	testing.expect(t, !d.picker.open, "closed")
-	testing.expect_value(t, d.wanted_model, 2)
+	testing.expect_value(t, d.loading.model.?.index, 2)
 }
 
 @(test)
@@ -101,34 +102,8 @@ test_picker_leaves_things_as_they_are :: proc(t: ^testing.T) {
 	// Choosing the model that is shown does not load it again.
 	press(d, sdl3.K_RETURN)
 	press(d, sdl3.K_RETURN)
-	testing.expect(t, !d.picker.open && d.wanted_model < 0, "nothing to load")
-	testing.expect(t, !d.dirty && d.input_ns == 0, "the view goes on")
-}
-
-@(test)
-test_picker_scrolls_to_the_selection_and_its_heading :: proc(t: ^testing.T) {
-	picker: Picker
-	defer picker_destroy(&picker)
-	for i in 0 ..< 20 {
-		append(&picker.entries, Pick{name = "x", section = "a" if i < 10 else "b"})
-	}
-	picker_filter(&picker)
-	picker.visible = 5
-	// Two headings and twenty entries.
-	testing.expect_value(t, len(picker.rows), 22)
-	picker_move(&picker, 100)
-	scroll(&picker)
-	testing.expect_value(t, picker.selected, 21)
-	testing.expect_value(t, picker.first, 17)
-	picker_move(&picker, -9)
-	scroll(&picker)
-	testing.expect_value(t, picker.selected, 12)
-	testing.expect_value(t, picker.first, 11)
-
-	// The wheel may leave it out of view.
-	picker.first = 3
-	scroll(&picker)
-	testing.expect_value(t, picker.first, 3)
+	testing.expect(t, !d.picker.open && d.loading.model == nil, "nothing to load")
+	testing.expect(t, !d.frame.dirty && d.view.input_ns == 0, "the view goes on")
 }
 
 @(test)
@@ -152,15 +127,15 @@ test_picker_takes_clicks_on_its_rows_only :: proc(t: ^testing.T) {
 		handle_event(d, event)
 	}
 
-	d.now_ns = 7
+	d.frame.now_ns = 7
 	click(d, 50, 45) // the heading
-	testing.expect(t, d.picker.open && d.picker.pressed && d.input_ns == 0, "nothing chosen")
+	testing.expect(t, d.picker.open && d.picker.pressed && d.view.input_ns == 0, "nothing chosen")
 	release(d)
 	click(d, 200, 45)
-	testing.expect(t, d.picker.open && d.input_ns == 7, "the view was grabbed")
+	testing.expect(t, d.picker.open && d.view.input_ns == 7, "the view was grabbed")
 	click(d, 50, 75)
 	testing.expect(t, !d.picker.open, "chosen")
-	testing.expect_value(t, d.wanted_model, 2)
+	testing.expect_value(t, d.loading.model.?.index, 2)
 }
 
 // The rest of a click that chose something does not turn the view.
@@ -174,13 +149,13 @@ test_picker_keeps_its_click_to_the_end :: proc(t: ^testing.T) {
 	drag.motion.state = {.LEFT}
 	drag.motion.xrel = 10
 	handle_event(d, drag)
-	testing.expect_value(t, d.orbit.goal.yaw, 0)
+	testing.expect_value(t, d.view.orbit.goal.yaw, 0)
 
 	release: sdl3.Event
 	release.type = .MOUSE_BUTTON_UP
 	handle_event(d, release)
 	handle_event(d, drag)
-	testing.expect(t, d.orbit.goal.yaw != 0, "the next drag turns it")
+	testing.expect(t, d.view.orbit.goal.yaw != 0, "the next drag turns it")
 }
 
 @(test)

@@ -1,4 +1,4 @@
-package window
+package ui
 
 // The overlay's text, drawn with SDL_ttf from fonts built into the program.
 
@@ -8,12 +8,11 @@ import "vendor:sdl3"
 import "vendor:sdl3/ttf"
 
 @(private = "file")
-REGULAR := #load("../../../assets/fonts/JetBrainsMono-Regular.ttf")
+REGULAR := #load("../../../../assets/fonts/JetBrainsMono-Regular.ttf")
 
 @(private = "file")
-BOLD := #load("../../../assets/fonts/JetBrainsMono-Bold.ttf")
+BOLD := #load("../../../../assets/fonts/JetBrainsMono-Bold.ttf")
 
-@(private)
 Role :: enum {
 	Title,
 	Body,
@@ -28,7 +27,6 @@ SIZES := [Role]f32 {
 	.Small = 12,
 }
 
-@(private)
 Fonts :: struct {
 	engine: ^ttf.TextEngine,
 	faces:  [Role]^ttf.Font,
@@ -37,7 +35,6 @@ Fonts :: struct {
 
 // ttf.Init must have succeeded. False leaves the reason in sdl3.GetError;
 // fonts_destroy frees whatever was opened either way.
-@(private)
 fonts_init :: proc(fonts: ^Fonts, renderer: ^sdl3.Renderer) -> bool {
 	fonts.engine = ttf.CreateRendererTextEngine(renderer)
 	if fonts.engine == nil {
@@ -60,7 +57,6 @@ fonts_init :: proc(fonts: ^Fonts, renderer: ^sdl3.Renderer) -> bool {
 	return true
 }
 
-@(private)
 fonts_destroy :: proc(fonts: ^Fonts) {
 	for face in fonts.faces {
 		if face != nil {
@@ -72,7 +68,6 @@ fonts_destroy :: proc(fonts: ^Fonts) {
 	}
 }
 
-@(private)
 fonts_scale :: proc(fonts: ^Fonts, scale: f32) {
 	if fonts.scale == scale {
 		return
@@ -83,7 +78,6 @@ fonts_scale :: proc(fonts: ^Fonts, scale: f32) {
 	fonts.scale = scale
 }
 
-@(private)
 text_size :: proc(fonts: ^Fonts, role: Role, value: string) -> [2]f32 {
 	face := fonts.faces[role]
 	width, height: c.int
@@ -94,7 +88,6 @@ text_size :: proc(fonts: ^Fonts, role: Role, value: string) -> [2]f32 {
 	return {f32(width), f32(height)}
 }
 
-@(private)
 draw_text :: proc(fonts: ^Fonts, role: Role, x, y: f32, value: string, color: Color) {
 	if value == "" {
 		return

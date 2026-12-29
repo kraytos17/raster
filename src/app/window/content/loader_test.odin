@@ -1,8 +1,7 @@
-package window
+package content
 
 import "base:runtime"
 import "core:testing"
-import "src:app/cli"
 import "src:app/scene"
 import "src:asset"
 
@@ -10,7 +9,6 @@ import "src:asset"
 test_loader_hands_back_a_model_or_an_error_once :: proc(t: ^testing.T) {
 	// The loading thread allocates from the heap, so free what it hands back there.
 	context.allocator = runtime.heap_allocator()
-	options, _ := cli.parse({})
 	Case :: struct {
 		path:  string,
 		error: asset.Error,
@@ -18,14 +16,15 @@ test_loader_hands_back_a_model_or_an_error_once :: proc(t: ^testing.T) {
 	for c in ([]Case{{scene.TEST_SHAPE, .None}, {"no_such_model.glb", .FileNotFound}}) {
 		loader: Loader
 		testing.expect(t, !loader_wait(&loader), "idle loader has nothing")
-		loader_start(&loader, {kind = .Model, path = c.path}, options)
+		loader_start(&loader, {kind = .Model, path = c.path})
 		testing.expect(t, loader_wait(&loader), "finishes")
 		testing.expect(t, !loader_poll(&loader), "reported once")
 		testing.expect_value(t, loader.error, c.error)
-		testing.expectf(t, (loader.result != nil) == (c.error == .None), "%s: result", c.path)
-		if loader.result != nil {
-			testing.expect(t, loader.result.triangles > 0, "triangles counted")
-			testing.expect_value(t, loader.result.draws, 1)
+		model, loaded := loader.result.(^Model)
+		testing.expectf(t, loaded == (c.error == .None), "%s: result", c.path)
+		if loaded {
+			testing.expect(t, model.triangles > 0, "triangles counted")
+			testing.expect_value(t, model.draws, 1)
 		}
 		loader_release(&loader)
 		testing.expect(t, loader.result == nil && loader.request.path == "", "left idle")

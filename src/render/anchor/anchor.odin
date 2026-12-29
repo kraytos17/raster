@@ -10,7 +10,11 @@ import "src:tiled"
 import "src:vmath"
 
 // The camera every pinned profile render uses.
-CAMERA :: camera.Camera{position = {0.1, -0.2, 3.5}, yaw = 0.07, pitch = 0.03}
+CAMERA :: camera.Camera {
+	position = {0.1, -0.2, 3.5},
+	yaw      = 0.07,
+	pitch    = 0.03,
+}
 
 // One rendered configuration: optional PBR maps plus a diffuse control.
 Variant_Id :: enum {
@@ -60,7 +64,7 @@ PUNCTUAL_LIGHTS := [4]gltf.Light {
 }
 
 VARIANTS := [Variant_Id]Variant {
-	.Direct            = {key = "direct", name = "direct only", slug = "direct-only", shading = .Pbr},
+	.Direct = {key = "direct", name = "direct only", slug = "direct-only", shading = .Pbr},
 	.Metallic_Roughness = {
 		key = "mr",
 		name = "metallic-roughness only",
@@ -68,8 +72,20 @@ VARIANTS := [Variant_Id]Variant {
 		use_mr = true,
 		shading = .Pbr,
 	},
-	.Normal_Map = {key = "normal", name = "normal map only", slug = "normal-map-only", use_normal = true, shading = .Pbr},
-	.Diffuse_Ibl = {key = "diffuse-ibl", name = "diffuse IBL only", slug = "diffuse-ibl-only", use_env = true, shading = .Pbr},
+	.Normal_Map = {
+		key = "normal",
+		name = "normal map only",
+		slug = "normal-map-only",
+		use_normal = true,
+		shading = .Pbr,
+	},
+	.Diffuse_Ibl = {
+		key = "diffuse-ibl",
+		name = "diffuse IBL only",
+		slug = "diffuse-ibl-only",
+		use_env = true,
+		shading = .Pbr,
+	},
 	.Specular_Ibl = {
 		key = "specular-ibl",
 		name = "specular IBL only",
@@ -88,8 +104,19 @@ VARIANTS := [Variant_Id]Variant {
 		env_specular_scale = 1,
 		shading = .Pbr,
 	},
-	.Diffuse = {key = "diffuse", name = "diffuse baseline", slug = "diffuse-baseline", base_encoded = true, shading = .Diffuse},
-	.Diffuse_Srgb = {key = "diffuse-srgb", name = "diffuse with sRGB base", slug = "diffuse-srgb", shading = .Diffuse},
+	.Diffuse = {
+		key = "diffuse",
+		name = "diffuse baseline",
+		slug = "diffuse-baseline",
+		base_encoded = true,
+		shading = .Diffuse,
+	},
+	.Diffuse_Srgb = {
+		key = "diffuse-srgb",
+		name = "diffuse with sRGB base",
+		slug = "diffuse-srgb",
+		shading = .Diffuse,
+	},
 	.Clearcoat = {
 		key = "clearcoat",
 		name = "clearcoat",
@@ -155,7 +182,9 @@ variant_scene :: proc(
 	if variant.base_encoded {
 		base = encoded
 	}
-	textures = tiled.Pbr_Scene_Textures{slots = #partial{.Base_Color = base}}
+	textures = tiled.Pbr_Scene_Textures {
+		slots = #partial{.Base_Color = base},
+	}
 	if variant.use_mr {
 		textures.slots[.Metallic_Roughness] = &loaded.textures[.Metallic_Roughness]
 	}

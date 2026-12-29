@@ -55,7 +55,11 @@ parse_extent :: proc(args: []string, index: int, fallback: int, minimum := 1) ->
 }
 
 @(rodata)
-LAYOUT_KEYS := [texture.Layout]string{.Row_Major = "row-major", .Tiled_4x4 = "tiled4x4", .Morton = "morton"}
+LAYOUT_KEYS := [texture.Layout]string {
+	.Row_Major = "row-major",
+	.Tiled_4x4 = "tiled4x4",
+	.Morton    = "morton",
+}
 
 check_layout_key :: proc(key: string) {
 	if key == "" {
@@ -138,9 +142,9 @@ COMMANDS := [Mode]Command {
 	.Pbr_Profile = {
 		name = "pbr-profile",
 		usage = "  pbr-profile [width height reps variant workers wait]\n" +
-			"      variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse,\n" +
-			"               diffuse-srgb, clearcoat, sheen, punctual\n" +
-			"      workers: 0 renders serially\n",
+		"      variant: all, direct, mr, normal, diffuse-ibl, specular-ibl, full, diffuse,\n" +
+		"               diffuse-srgb, clearcoat, sheen, punctual\n" +
+		"      workers: 0 renders serially\n",
 		run = run_pbr_profile,
 	},
 	.Raster_Stages = {
@@ -158,11 +162,7 @@ COMMANDS := [Mode]Command {
 		usage = "  fetch [row-major|tiled4x4|morton] [sequential|shuffled]\n",
 		run = run_fetch,
 	},
-	.Scene = {
-		name = "scene",
-		usage = "  scene [row-major|tiled4x4|morton]\n",
-		run = run_scene,
-	},
+	.Scene = {name = "scene", usage = "  scene [row-major|tiled4x4|morton]\n", run = run_scene},
 	.Scene_Threads = {
 		name = "scene-threads",
 		usage = "  scene-threads\n",
@@ -176,8 +176,8 @@ COMMANDS := [Mode]Command {
 	.Scene_Cull = {
 		name = "scene-cull",
 		usage = "  scene-cull [columns width height triangles-per-chunk only workers warmups]\n" +
-			"      only: clear-only, facing, facing-chunked, behind, behind-chunked; \"\" is all\n" +
-			"      workers: 0 renders serially\n",
+		"      only: clear-only, facing, facing-chunked, behind, behind-chunked; \"\" is all\n" +
+		"      workers: 0 renders serially\n",
 		run = run_scene_cull,
 	},
 	.Heap_Aging = {
@@ -185,22 +185,18 @@ COMMANDS := [Mode]Command {
 		usage = "  heap-aging [width height chain-nodes churn-seed]\n",
 		run = run_heap_aging,
 	},
-	.Gltf = {
-		name = "gltf",
-		usage = "  gltf <path>\n",
-		run = run_gltf,
-	},
+	.Gltf = {name = "gltf", usage = "  gltf <path>\n", run = run_gltf},
 	.Frame = {
 		name = "frame",
 		usage = "  frame <obj|path.glb> [width height frames workers dump.tga]\n" +
-			"      workers: 0 picks the default worker count\n",
+		"      workers: 0 picks the default worker count\n",
 		run = run_frame,
 	},
 	.Moving = {
 		name = "moving",
 		usage = "  moving <path.glb> <turn|strafe|fly|orbit> [width height frames workers dump-prefix]\n" +
-			"      RASTER_REUSE: how far a colour may be off to be reused, 0.1 by default\n" +
-			"      RASTER_VIEW: the first view, as \"x y z yaw pitch fov near far\"\n",
+		"      RASTER_REUSE: how far a colour may be off to be reused, 0.1 by default\n" +
+		"      RASTER_VIEW: the first view, as \"x y z yaw pitch fov near far\"\n",
 		run = run_moving,
 	},
 	.Present = {
@@ -208,11 +204,7 @@ COMMANDS := [Mode]Command {
 		usage = "  present <obj|path.glb> [cols rows reps]\n",
 		run = run_present,
 	},
-	.Compare = {
-		name = "compare",
-		usage = "  compare <a.tga> <b.tga>\n",
-		run = run_compare,
-	},
+	.Compare = {name = "compare", usage = "  compare <a.tga> <b.tga>\n", run = run_compare},
 }
 
 usage :: proc() {

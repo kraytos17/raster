@@ -1,4 +1,4 @@
-package window
+package pacing
 
 // What the frame rate did, told once a second while the picture moves, and why it
 // dropped: a frame that took much longer, a size that cannot get smaller, heat.
@@ -7,7 +7,6 @@ import "core:fmt"
 import "core:slice"
 import "src:app/machine"
 import "src:logs"
-import "vendor:sdl3"
 
 @(private = "file")
 SECOND_NS :: 1_000_000_000
@@ -35,10 +34,8 @@ SLOW_SHARE :: 0.85
 @(private = "file")
 HOT_MS :: 200
 
-@(private)
 Pulse :: struct {
-	frames:             [512]f32, // ms of each moving frame since the last report
-	count:              int,
+	frames:             [dynamic; 512]f32, // ms of each moving frame since the last report
 	stages:             [Stage]f32, // their sum
 	since_ns, hitch_ns: u64,
 	hitches_skipped:    int,
@@ -49,63 +46,61 @@ Pulse :: struct {
 }
 
 // Starts over, for another model or quality.
-@(private)
 pulse_reset :: proc(pulse: ^Pulse) {
-	pulse.count, pulse.stages = 0, {}
+	clear(&pulse.frames)
+	pulse.stages = {}
 	pulse.slow_reports, pulse.told_slow = 0, false
 }
 
-// Counts a moving frame that came `ms` after the one before.
-@(private)
-pulse_frame :: proc(d: ^State, ms: f32) {
-	pulse := &d.pulse
-	if pulse.count == len(pulse.frames) {
+// Counts a moving frame that came `ms` after the one before, at `now_ns`.
+pulse_frame :: proc(stats: ^Stats, ms: f32, now_ns: u64) {
+	pulse := &stats.pulse
+	if len(pulse.frames) == cap(pulse.frames) {
 		return
 	}
-	if pulse.count >= 8 && ms > HITCH_MS {
-		usual := median(pulse.frames[:pulse.count])
+	if len(pulse.frames) >= 8 && ms > HITCH_MS {
+		usual := median(pulse.frames)
 		if ms > HITCH_FACTOR * usual {
-			report_hitch(d, ms, usual)
+			report_hitch(stats, ms, usual, now_ns)
 		}
 	}
 
-	pulse.frames[pulse.count] = ms
-	pulse.count += 1
-	for stage_ms, stage in d.frame_stages {
+	append(&pulse.frames, ms)
+	for stage_ms, stage in stats.last {
 		pulse.stages[stage] += stage_ms
 	}
 }
 
+// The middle one of a copy of the times.
 @(private = "file")
-median :: proc(frames: []f32) -> f32 {
-	sorted: [len(Pulse{}.frames)]f32
-	copy(sorted[:], frames)
-	slice.sort(sorted[:len(frames)])
-	return sorted[len(frames) / 2]
+median :: proc(frames: [dynamic; 512]f32) -> f32 {
+	sorted := frames
+	slice.sort(sorted[:])
+	return sorted[len(sorted) / 2]
+}
+
+// The stage that took longest, of those not left out.
+@(private = "file")
+longest_stage :: proc(times: [Stage]f32, skip: bit_set[Stage] = {}) -> (longest: Stage) {
+	best: f32 = -1
+	for ms, stage in times {
+		if stage not_in skip && ms > best {
+			longest, best = stage, ms
+		}
+	}
+	return
 }
 
 @(private = "file")
-report_hitch :: proc(d: ^State, ms, usual: f32) {
-	pulse := &d.pulse
-	now := sdl3.GetTicksNS()
+report_hitch :: proc(stats: ^Stats, ms, usual: f32, now: u64) {
+	pulse := &stats.pulse
 	if pulse.hitch_ns != 0 && now - pulse.hitch_ns < SECOND_NS {
 		pulse.hitches_skipped += 1
 		return
 	}
 
-	longest := Stage.Backdrop
-	for stage_ms, stage in d.frame_stages {
-		if stage_ms > d.frame_stages[longest] {
-			longest = stage
-		}
-	}
-
-	second := Stage.Shadows if longest == .Backdrop else Stage.Backdrop
-	for stage_ms, stage in d.frame_stages {
-		if stage != longest && stage_ms > d.frame_stages[second] {
-			second = stage
-		}
-	}
+	longest := longest_stage(stats.last)
+	second := longest_stage(stats.last, {longest})
 
 	more := ""
 	if pulse.hitches_skipped > 0 {
@@ -117,29 +112,40 @@ report_hitch :: proc(d: ^State, ms, usual: f32) {
 		ms,
 		usual,
 		STAGE_NAMES[longest],
-		d.frame_stages[longest],
+		stats.last[longest],
 		STAGE_NAMES[second],
-		d.frame_stages[second],
+		stats.last[second],
 		more,
 	)
 	pulse.hitch_ns, pulse.hitches_skipped = now, 0
 }
 
+// What a report says of the run besides its frames.
+Report :: struct {
+	now_ns:      u64,
+	size:        [2]int, // of the picture
+	full_height: int, // of the window
+	quality:     string,
+	target_fps:  int, // 0 for no limit
+	at_smallest: bool, // the render size cannot get smaller
+	model:       string,
+}
+
 // Tells about the last second, if it is over. Call it once a round.
-@(private)
-pulse_report :: proc(d: ^State) {
-	pulse := &d.pulse
+pulse_report :: proc(stats: ^Stats, report: Report) {
+	pulse := &stats.pulse
 	if pulse.since_ns == 0 {
-		pulse.since_ns, pulse.throttled_ms = d.now_ns, nil
+		pulse.since_ns, pulse.throttled_ms = report.now_ns, nil
 		return
 	}
-	if d.now_ns - pulse.since_ns < SECOND_NS {
+	if report.now_ns - pulse.since_ns < SECOND_NS {
 		return
 	}
 
-	frames := pulse.frames[:pulse.count]
+	frames := pulse.frames
 	stages := pulse.stages
-	pulse.since_ns, pulse.count, pulse.stages = d.now_ns, 0, {}
+	pulse.since_ns, pulse.stages = report.now_ns, {}
+	clear(&pulse.frames)
 	if len(frames) < FEWEST_FRAMES ||
 	   !logs.wanted(.Debug, .Render) && !logs.wanted(.Warning, .Machine) {
 		pulse.throttled_ms = nil
@@ -171,10 +177,10 @@ pulse_report :: proc(d: ^State) {
 		total / 1000,
 		median(frames),
 		slowest,
-		d.texture_size.x,
-		d.texture_size.y,
-		100 * f32(d.texture_size.y) / f32(max(d.fb.height, 1)),
-		QUALITIES[d.quality].name,
+		report.size.x,
+		report.size.y,
+		100 * f32(report.size.y) / f32(max(report.full_height, 1)),
+		report.quality,
 		stages[.Backdrop] / count,
 		stages[.Shadows] / count,
 		stages[.Surfaces] / count,
@@ -184,9 +190,9 @@ pulse_report :: proc(d: ^State) {
 		describe(reading, hot_ms),
 	)
 
-	target := shown_fps(d)
+	target := report.target_fps
 	behind := fps < SLOW_SHARE * f32(target)
-	report_slow(d, fps, stages, behind)
+	report_slow(pulse, report, fps, stages, behind)
 	if behind && hot_ms >= HOT_MS && !pulse.told_hot {
 		pulse.told_hot = true
 		if celsius, known := reading.celsius.?; known {
@@ -232,9 +238,8 @@ describe :: proc(reading: machine.Reading, hot_ms: int) -> string {
 
 // Says once if the smallest size does not reach the frame rate either.
 @(private = "file")
-report_slow :: proc(d: ^State, fps: f32, stages: [Stage]f32, behind: bool) {
-	pulse := &d.pulse
-	if !behind || d.scaler.level < d.scaler.coarsest {
+report_slow :: proc(pulse: ^Pulse, report: Report, fps: f32, stages: [Stage]f32, behind: bool) {
+	if !behind || !report.at_smallest {
 		pulse.slow_reports = 0
 		return
 	}
@@ -246,21 +251,18 @@ report_slow :: proc(d: ^State, fps: f32, stages: [Stage]f32, behind: bool) {
 
 	pulse.told_slow = true
 	total: f32
-	longest := Stage.Backdrop
-	for ms, stage in stages {
+	for ms in stages {
 		total += ms
-		if ms > stages[longest] {
-			longest = stage
-		}
 	}
+	longest := longest_stage(stages)
 	logs.info(
 		.Render,
 		"%s cannot hold %d fps: %.0f fps at %dx%d, the smallest size this quality allows; %.0f%% of a frame goes to: %s",
-		model_name(d.models[d.index]),
-		shown_fps(d),
+		report.model,
+		report.target_fps,
 		fps,
-		d.texture_size.x,
-		d.texture_size.y,
+		report.size.x,
+		report.size.y,
 		100 * stages[longest] / max(total, 0.01),
 		STAGE_NAMES[longest],
 	)

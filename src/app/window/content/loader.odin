@@ -1,13 +1,11 @@
-package window
+package content
 
 // Loading off the main thread, so the window keeps drawing. The thread fills its
 // own Loader and nothing else: no SDL, no renderer, none of the window's state.
 
-import "base:intrinsics"
 import "core:c"
 import "core:strings"
 import "core:thread"
-import "src:app/cli"
 import "src:asset"
 import environments "src:environment"
 import "src:logs"
@@ -23,7 +21,6 @@ when ODIN_OS == .Linux {
 	}
 }
 
-@(private)
 Request_Kind :: enum {
 	Model,
 	Image, // a picture or a panorama, as it looks
@@ -32,7 +29,6 @@ Request_Kind :: enum {
 	Material,
 }
 
-@(private)
 Request :: struct {
 	kind:     Request_Kind,
 	path:     string, // owned by the loader
@@ -42,53 +38,69 @@ Request :: struct {
 	exposure: f32, // of a panorama
 }
 
-@(private)
+// What a finished load hands back.
+Loaded :: union {
+	^Model,
+	texture.Texture,
+	Sky,
+	^materials.Loaded,
+}
+
 Loader :: struct {
-	thread:  ^thread.Thread, // nil when idle
-	done:    bool, // set by the thread, atomic
-	request: Request,
-	options: cli.Options,
-	result:  ^Model, // nil unless a model loaded
-	image:   Image, // empty unless an image loaded
-	surface: ^materials.Loaded, // nil unless a material loaded
-	error:   asset.Error,
+	thread:       ^thread.Thread, // nil when idle
+	request:      Request,
+	variant:      string, // of a model, from the arguments
+	hard_shadows: bool,
+	result:       Loaded, // nil unless the load worked
+	error:        asset.Error,
 }
 
 // Starts loading what `request` names; its path is copied. The loader must be
 // idle.
-@(private)
-loader_start :: proc(loader: ^Loader, request: Request, options: cli.Options) {
+loader_start :: proc(loader: ^Loader, request: Request, variant := "", hard_shadows := false) {
 	loader^ = {
-		request = request,
-		options = options,
+		request      = request,
+		variant      = variant,
+		hard_shadows = hard_shadows,
 	}
 
 	loader.request.path = strings.clone(request.path)
-	loader.thread = thread.create_and_start_with_data(loader, load_worker)
+	loader.thread = thread.create_and_start_with_poly_data(loader, load_worker)
 }
 
 @(private = "file")
-load_worker :: proc(data: rawptr) {
+load_worker :: proc(loader: ^Loader) {
 	context.assertion_failure_proc = logs.failed_assertion
 	logs.name_thread("loader")
-	loader := (^Loader)(data)
 	switch loader.request.kind {
 	case .Model:
 		model := new(Model)
 		ok: bool
-		ok, loader.error = model_load(model, loader.options, loader.request.path)
+		ok, loader.error = model_load(
+			model,
+			loader.request.path,
+			loader.variant,
+			loader.hard_shadows,
+		)
 		if ok {
 			loader.result = model
 		} else {
 			free(model)
 		}
 	case .Image, .Picture, .Panorama:
-		loader.image, loader.error = image_load(loader.request)
+		image: Image
+		image, loader.error = image_load(loader.request)
+		switch value in image {
+		case texture.Texture:
+			loader.result = value
+		case Sky:
+			loader.result = value
+		}
 	case .Material:
 		surface := new(materials.Loaded)
 		surface^, loader.error = materials.load(loader.request.path)
 		if loader.error == .None {
-			loader.surface = surface
+			loader.result = surface
 		} else {
 			free(surface)
 		}
@@ -101,14 +113,12 @@ load_worker :: proc(data: rawptr) {
 	when ODIN_OS == .Linux {
 		malloc_trim(0)
 	}
-	intrinsics.atomic_store(&loader.done, true)
 }
 
 // True once, when a load has finished: its request, result and error are then
 // the caller's, until loader_release.
-@(private)
 loader_poll :: proc(loader: ^Loader) -> bool {
-	if loader.thread == nil || !intrinsics.atomic_load(&loader.done) {
+	if loader.thread == nil || !thread.is_done(loader.thread) {
 		return false
 	}
 
@@ -118,7 +128,6 @@ loader_poll :: proc(loader: ^Loader) -> bool {
 }
 
 // Blocks until the running load has finished, then as loader_poll.
-@(private)
 loader_wait :: proc(loader: ^Loader) -> bool {
 	if loader.thread == nil {
 		return false
@@ -129,25 +138,24 @@ loader_wait :: proc(loader: ^Loader) -> bool {
 }
 
 // Frees what a finished load left behind, a result nobody took included.
-@(private)
 loader_release :: proc(loader: ^Loader) {
-	if loader.result != nil {
-		model_destroy(loader.result)
-		free(loader.result)
+	switch &result in loader.result {
+	case ^Model:
+		model_destroy(result)
+		free(result)
+	case ^materials.Loaded:
+		materials.destroy(result)
+		free(result)
+	case texture.Texture:
+		texture.destroy(&result)
+	case Sky:
+		environments.destroy_ibl(&result.environment)
 	}
-	if loader.surface != nil {
-		materials.destroy(loader.surface)
-		free(loader.surface)
-	}
-
-	texture.destroy(&loader.image.picture)
-	environments.destroy_ibl(&loader.image.sky.environment)
 	delete(loader.request.path)
 	loader^ = {}
 }
 
 // Waits for a running load and throws it away.
-@(private)
 loader_destroy :: proc(loader: ^Loader) {
 	if loader_wait(loader) {
 		loader_release(loader)
@@ -155,7 +163,6 @@ loader_destroy :: proc(loader: ^Loader) {
 }
 
 // What went wrong, in words for the person who dropped the file.
-@(private)
 error_text :: proc(err: asset.Error) -> string {
 	#partial switch err {
 	case .FileNotFound:

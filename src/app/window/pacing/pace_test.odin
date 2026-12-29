@@ -1,4 +1,4 @@
-package window
+package pacing
 
 import "core:testing"
 

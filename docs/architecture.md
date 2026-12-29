@@ -185,7 +185,12 @@ Names do not repeat their package: `camera.Camera`, `framebuffer.init`, `tiled.d
 | `main/` | Entry point: parse arguments, load, run a mode |
 | `app/cli/` | Command line parsing and validation |
 | `app/scene/` | Asset loading and drawing one frame, for window and terminal |
-| `app/window/` | Orbit and free cameras, input, model list, timeline, overlay, loading, pacing |
+| `app/window/` | State, main loop, input, drawing a frame, panels, timeline |
+| `app/window/nav/` | Orbit and free cameras, picking a point under the pointer |
+| `app/window/content/` | Models, asset lists, the sun, loading off the main thread; no SDL |
+| `app/window/prefs/` | What can be chosen and the settings file |
+| `app/window/pacing/` | Stage times, frame history, reports, frame pacing |
+| `app/window/ui/` | Fonts, shapes, cards, the list, help, log and curve widgets |
 | `app/desktop/` | Window setup: locale, application id, icon |
 | `app/machine/` | CPU clock rate, temperature and throttling |
 | `app/tty/` | Terminal loop, raw mode, protocol probing, output |

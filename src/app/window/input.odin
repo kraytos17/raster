@@ -3,7 +3,9 @@ package window
 import "core:math"
 import "core:slice"
 import "core:strings"
-import "src:backdrop"
+import "src:app/window/content"
+import "src:app/window/nav"
+import "src:app/window/prefs"
 import "src:catalogue"
 import "src:logs"
 import "vendor:sdl3"
@@ -18,17 +20,18 @@ on_off :: proc(value: bool) -> string {
 
 @(private = "file")
 step_model :: proc(d: ^State, step: int) {
-	if len(d.models) > 1 {
+	if len(d.content.paths) > 1 {
 		// From what is coming, so that quick presses add up.
-		from := d.index
-		if d.wanted_model >= 0 {
-			from = d.wanted_model
-		} else if d.loader.thread != nil && d.loader.request.kind == .Model {
-			from, _ = slice.linear_search(d.models[:], d.loader.request.path)
+		from := d.content.index
+		if wish, wished := d.loading.model.?; wished {
+			from = wish.index
+		} else if d.loading.loader.thread != nil && d.loading.loader.request.kind == .Model {
+			from, _ = slice.linear_search(d.content.paths[:], d.loading.loader.request.path)
 		}
 
-		d.wanted_model = (from + step) %% len(d.models)
-		d.dropped = false
+		d.loading.model = Model_Wish {
+			index = (from + step) %% len(d.content.paths),
+		}
 	}
 }
 
@@ -36,21 +39,21 @@ step_model :: proc(d: ^State, step: int) {
 // the studio again after the last.
 @(private = "file")
 step_panorama :: proc(d: ^State) {
-	paths := list_panoramas(&d.panoramas)
+	paths := content.list_panoramas(&d.content.panoramas)
 	if len(paths) == 0 {
 		toast(d, "no panoramas: run just fetch-showcase")
 		return
 	}
 
 	// From what is coming, so that quick presses add up.
-	current := d.sky_path if d.has_sky else ""
-	if d.wanted_image.kind == .Panorama && d.wanted_image.path != "" {
-		current = d.wanted_image.path
-	} else if d.loader.thread != nil && d.loader.request.kind == .Panorama {
-		current = d.loader.request.path
+	current := ""
+	if request, found := requested(d, .Panorama); found {
+		current = request.path
+	} else if panorama, lit := d.content.panorama.?; lit {
+		current = panorama.path
 	}
 
-	path, _ := next_path(paths, current)
+	path, _ := content.next_path(paths, current)
 	show_panorama(d, path)
 }
 
@@ -58,13 +61,13 @@ step_panorama :: proc(d: ^State) {
 @(private)
 show_panorama :: proc(d: ^State, path: string) {
 	if path != "" {
-		listed, _ := catalogue.find_panorama(&d.panoramas, model_name(path))
+		listed, _ := catalogue.find_panorama(&d.content.panoramas, content.model_name(path))
 		want_image(d, .Panorama, path, true, listed.exposure)
 		return
 	}
 
 	cancel_image(d)
-	if d.has_sky {
+	if _, lit := d.content.panorama.?; lit {
 		remove_sky(d)
 		toast(d, "studio lighting")
 	}
@@ -74,24 +77,22 @@ show_panorama :: proc(d: ^State, path: string) {
 @(private = "file")
 step_material :: proc(d: ^State) {
 	// From what is coming, so that quick presses add up.
-	current := d.surface_path
-	if d.wanted_image.kind == .Material && d.wanted_image.path != "" {
-		current = d.wanted_image.path
-	} else if d.loader.thread != nil && d.loader.request.kind == .Material {
-		current = d.loader.request.path
-	} else if d.failed_surface != "" {
-		current = d.failed_surface
+	current := d.content.surface.path
+	if request, found := requested(d, .Material); found {
+		current = request.path
+	} else if d.content.failed_surface != "" {
+		current = d.content.failed_surface
 	}
 
-	path, _ := next_path(list_materials(), current)
+	path, _ := content.next_path(content.list_materials(), current)
 	show_material(d, path)
 }
 
 // Shows the model in a bundled material, or in its own for "".
 @(private)
 show_material :: proc(d: ^State, path: string) {
-	delete(d.failed_surface)
-	d.failed_surface = ""
+	delete(d.content.failed_surface)
+	d.content.failed_surface = ""
 	if path != "" {
 		want_image(d, .Material, path, true, 1)
 		return
@@ -103,9 +104,9 @@ show_material :: proc(d: ^State, path: string) {
 }
 
 @(private = "file")
-select_view :: proc(d: ^State, view: View_Mode) {
+select_view :: proc(d: ^State, view: prefs.View_Mode) {
 	d.settings.view = view
-	toast(d, "%s", VIEW_NAMES[view])
+	toast(d, "%s", prefs.VIEW_NAMES[view])
 }
 
 // The size a view at rest is drawn at, per side.
@@ -115,221 +116,360 @@ rest_scale :: proc(d: ^State) -> f32 {
 }
 
 @(private = "file")
-toggle :: proc(d: ^State, value: ^bool, name: string) {
-	value^ = !value^
-	toast(d, "%s %s", name, on_off(value^))
+toggle :: proc(d: ^State, which: prefs.Toggle) {
+	d.settings.toggles ~= {which}
+	toast(d, "%s %s", prefs.TOGGLES[which].label, on_off(which in d.settings.toggles))
 }
 
 // The camera was moved by hand: the turntable waits before it takes over again. What
 // does not move the camera leaves it turning.
 @(private)
 hold_turntable :: proc(d: ^State) {
-	d.input_ns = d.now_ns
+	d.view.input_ns = d.frame.now_ns
 }
 
-// Keys that leave the picture as it is return early: drawing it anew would throw away
-// the refined one of a resting view.
+// What a key does, apart from choosing a view or switching something on or off.
 @(private = "file")
-handle_key :: proc(d: ^State, key: sdl3.Keycode, scancode: sdl3.Scancode) {
-	s := &d.settings
+Action :: enum {
+	Back,
+	Open_List,
+	Toggle_Fly,
+	Toggle_Help,
+	Toggle_Log,
+	Cycle_Overlay,
+	Next_Model,
+	Previous_Model,
+	Zoom_In,
+	Zoom_Out,
+	Reset_View,
+	Restore,
+	Exposure_Down,
+	Exposure_Up,
+	Next_Panorama,
+	Flip_Image,
+	Pause,
+	Faster,
+	Slower,
+	Next_Animation,
+	Next_Backdrop,
+	Next_Quality,
+	Next_Material,
+	Next_Variant,
+	Sun_Left,
+	Sun_Right,
+	Sun_Lower,
+	Sun_Raise,
+	Screenshot,
+	Fullscreen,
+}
+
+@(private = "file")
+Command :: union {
+	Action,
+	prefs.View_Mode,
+	prefs.Toggle,
+}
+
+@(private = "file")
+Binding :: struct {
+	key:     sdl3.Keycode,
+	command: Command,
+	repeats: bool, // while held
+}
+
+@(private = "file", rodata)
+BINDINGS := [?]Binding {
+	{key = sdl3.K_ESCAPE, command = .Back},
+	{key = sdl3.K_RETURN, command = .Open_List},
+	{key = sdl3.K_KP_ENTER, command = .Open_List},
+	{key = sdl3.K_C, command = .Toggle_Fly},
+	{key = sdl3.K_H, command = .Toggle_Help},
+	{key = sdl3.K_F1, command = .Toggle_Help},
+	{key = sdl3.K_J, command = .Toggle_Log},
+	{key = sdl3.K_U, command = .Cycle_Overlay},
+	{key = sdl3.K_RIGHT, command = .Next_Model},
+	{key = sdl3.K_LEFT, command = .Previous_Model},
+	{key = sdl3.K_UP, command = .Zoom_In, repeats = true},
+	{key = sdl3.K_DOWN, command = .Zoom_Out, repeats = true},
+	{key = sdl3.K_1, command = prefs.View_Mode.Final},
+	{key = sdl3.K_2, command = prefs.View_Mode.Clay},
+	{key = sdl3.K_3, command = prefs.View_Mode.Albedo},
+	{key = sdl3.K_4, command = prefs.View_Mode.Normals},
+	{key = sdl3.K_5, command = prefs.View_Mode.Roughness_Metal},
+	{key = sdl3.K_6, command = prefs.View_Mode.Wireframe},
+	{key = sdl3.K_7, command = prefs.View_Mode.Depth},
+	{key = sdl3.K_R, command = .Reset_View},
+	{key = sdl3.K_T, command = prefs.Toggle.Turntable},
+	{key = sdl3.K_G, command = prefs.Toggle.Floor},
+	{key = sdl3.K_K, command = prefs.Toggle.Soft_Shadows},
+	{key = sdl3.K_E, command = prefs.Toggle.Environment},
+	{key = sdl3.K_O, command = prefs.Toggle.Occlusion},
+	{key = sdl3.K_L, command = prefs.Toggle.Bloom},
+	{key = sdl3.K_A, command = prefs.Toggle.Antialias},
+	{key = sdl3.K_X, command = prefs.Toggle.Supersample},
+	{key = sdl3.K_BACKSPACE, command = .Restore},
+	{key = sdl3.K_MINUS, command = .Exposure_Down},
+	{key = sdl3.K_EQUALS, command = .Exposure_Up},
+	{key = sdl3.K_N, command = .Next_Panorama},
+	{key = sdl3.K_I, command = .Flip_Image},
+	{key = sdl3.K_SPACE, command = .Pause},
+	{key = sdl3.K_PAGEUP, command = .Faster},
+	{key = sdl3.K_PAGEDOWN, command = .Slower},
+	{key = sdl3.K_TAB, command = .Next_Animation},
+	{key = sdl3.K_B, command = .Next_Backdrop},
+	{key = sdl3.K_M, command = .Next_Quality},
+	{key = sdl3.K_Y, command = .Next_Material},
+	{key = sdl3.K_V, command = .Next_Variant},
+	{key = sdl3.K_LEFTBRACKET, command = .Sun_Left, repeats = true},
+	{key = sdl3.K_RIGHTBRACKET, command = .Sun_Right, repeats = true},
+	{key = sdl3.K_COMMA, command = .Sun_Lower, repeats = true},
+	{key = sdl3.K_PERIOD, command = .Sun_Raise, repeats = true},
+	{key = sdl3.K_P, command = .Screenshot},
+	{key = sdl3.K_F, command = .Fullscreen},
+	{key = sdl3.K_F11, command = .Fullscreen},
+}
+
+@(private = "file")
+handle_key :: proc(d: ^State, key: sdl3.Keycode, scancode: sdl3.Scancode, repeat: bool) {
 	// These steer the free camera; the loop reads them as held keys. Matched by
 	// scancode, as the loop reads held keys by scancode: on another keyboard
 	// layout the same physical key types a different character.
-	if d.flying {
+	if is_flying(d) {
 		#partial switch scancode {
 		case .W, .A, .S, .D, .Q, .E, .UP, .DOWN:
 			return
 		}
 	}
-	switch key {
-	case sdl3.K_ESCAPE:
+	for binding in BINDINGS {
+		if binding.key == key && (!repeat || binding.repeats) {
+			// Drawing anew would throw away the refined picture of a resting view, so
+			// only what changes it asks for that.
+			if perform(d, binding.command) {
+				d.frame.dirty = true
+			}
+			return
+		}
+	}
+}
+
+// Does what a key asked for. True if the picture has to be drawn anew.
+@(private = "file")
+perform :: proc(d: ^State, command: Command) -> (redraw: bool) {
+	switch which in command {
+	case prefs.View_Mode:
+		select_view(d, which)
+		return true
+	case prefs.Toggle:
+		return switch_toggle(d, which)
+	case Action:
+		return act(d, which)
+	}
+	return false
+}
+
+@(private = "file")
+switch_toggle :: proc(d: ^State, which: prefs.Toggle) -> (redraw: bool) {
+	#partial switch which {
+	case .Soft_Shadows:
+		d.settings.toggles ~= {which}
+		soft := which in d.settings.toggles
+		update_shadows(d.content.model, d.tiles, soft)
+		toast(d, "%s shadows", "soft" if soft else "hard")
+		return true
+	case .Turntable:
+		toggle(d, which)
+		if which in d.settings.toggles {
+			// Start turning now rather than after the idle wait.
+			d.view.input_ns = 0
+		}
+		return false
+	}
+	toggle(d, which)
+	return true
+}
+
+@(private = "file")
+act :: proc(d: ^State, action: Action) -> (redraw: bool) {
+	s := &d.settings
+	switch action {
+	case .Back:
 		if s.help {
 			s.help = false
 		} else if s.log {
 			s.log = false
-		} else if d.flying {
+		} else if is_flying(d) {
 			set_flying(d, false)
 		} else {
 			d.running = false
 		}
-		return
-	case sdl3.K_RETURN, sdl3.K_KP_ENTER:
+	case .Open_List:
 		picker_open(d, .Models)
-		return
-	case sdl3.K_C:
-		set_flying(d, !d.flying)
-		toast(d, "free camera %s", on_off(d.flying))
-		return
-	case sdl3.K_H, sdl3.K_F1:
+	case .Toggle_Fly:
+		set_flying(d, !is_flying(d))
+		toast(d, "free camera %s", on_off(is_flying(d)))
+	case .Toggle_Help:
 		s.help = !s.help
-		return
-	case sdl3.K_J:
+	case .Toggle_Log:
 		s.log = !s.log
-		return
-	case sdl3.K_U:
-		s.overlay = Overlay((int(s.overlay) + 1) % len(Overlay))
-		return
-	case sdl3.K_RIGHT:
+	case .Cycle_Overlay:
+		s.overlay = cycle(s.overlay)
+	case .Next_Model:
 		step_model(d, 1)
-		return
-	case sdl3.K_LEFT:
+	case .Previous_Model:
 		step_model(d, -1)
-		return
-	case sdl3.K_UP, sdl3.K_DOWN:
-		orbit_zoom(&d.orbit, 1 if key == sdl3.K_UP else -1)
+	case .Zoom_In, .Zoom_Out:
+		nav.orbit_zoom(&d.view.orbit, 1 if action == .Zoom_In else -1)
 		hold_turntable(d)
-		return
-	case sdl3.K_1 ..= sdl3.K_7:
-		select_view(d, View_Mode(key - sdl3.K_1))
-	case sdl3.K_R:
-		orbit_reset(&d.orbit)
-		hold_turntable(d)
-		if d.flying {
-			home := d.orbit
-			home.pose = home.home
-			d.free_camera = orbit_camera(home)
-		}
-	case sdl3.K_T:
-		toggle(d, &s.turntable, "turntable")
-		if s.turntable {
-			// Start turning now rather than after the idle wait.
-			d.input_ns = 0
-		}
-		return
-	case sdl3.K_BACKSPACE:
-		cancel_image(d)
-		if !d.has_picture && !d.has_sky && d.surface == nil {
-			return
-		}
-
-		toast(d, "back to the model as it is")
-		remove_surface(d)
-		if d.has_picture {
-			remove_picture(d)
-		}
-		if d.has_sky {
-			remove_sky(d)
-		}
-	case sdl3.K_MINUS, sdl3.K_EQUALS:
-		if !d.has_sky {
-			return
-		}
-		// Presses add up while the last change is still being made. A pending
-		// picture or material is not that change, and is left alone.
-		if d.wanted_image.path != "" && d.wanted_image.kind != .Panorama {
-			return
-		}
-
-		exposure := d.wanted_image.exposure if d.wanted_image.path != "" else d.exposure
-		if d.wanted_image.path == "" &&
-		   d.loader.thread != nil &&
-		   d.loader.request.kind == .Panorama {
-			exposure = d.loader.request.exposure
-		}
-
-		exposure *= 1.25 if key == sdl3.K_EQUALS else 0.8
-		want_image(d, .Panorama, d.sky_path, false, clamp(exposure, 1.0 / 16, 16))
-		return
-	case sdl3.K_N:
+	case .Reset_View:
+		reset_view(d)
+		return true
+	case .Restore:
+		return restore(d)
+	case .Exposure_Down, .Exposure_Up:
+		step_exposure(d, 1.25 if action == .Exposure_Up else 0.8)
+	case .Next_Panorama:
 		step_panorama(d)
-		return
-	case sdl3.K_I:
-		if d.image_path == "" {
-			toast(d, "drop a picture first")
-			return
-		}
-
-		kind: Request_Kind = .Panorama
-		if d.has_sky && d.sky_path == d.image_path {
-			kind = .Picture
-		}
-
-		want_image(d, kind, d.image_path, true, 1)
-		return
-	case sdl3.K_SPACE:
+	case .Flip_Image:
+		flip_image(d)
+	case .Pause:
 		animation_pause(d)
-		return
-	case sdl3.K_PAGEUP:
+	case .Faster:
 		animation_speed(d, 1)
-		return
-	case sdl3.K_PAGEDOWN:
+	case .Slower:
 		animation_speed(d, -1)
-		return
-	case sdl3.K_TAB:
-		if d.anim_count < 2 {
-			toast(d, "this model has no other animation")
-			return
-		}
-
-		d.anim_index = (d.anim_index + 1) % d.anim_count
-		d.anim_time = 0
-		toast(d, "animation %d / %d", d.anim_index + 1, d.anim_count)
-	case sdl3.K_B:
-		s.backdrop = backdrop.Style((int(s.backdrop) + 1) % len(backdrop.Style))
+	case .Next_Animation:
+		return next_animation(d)
+	case .Next_Backdrop:
+		s.backdrop = cycle(s.backdrop)
 		toast(d, "backdrop: %v", s.backdrop)
-	case sdl3.K_G:
-		toggle(d, &s.floor, "floor")
-	case sdl3.K_K:
-		s.soft_shadows = !s.soft_shadows
-		update_shadows(d.model, d.tiles, s.soft_shadows)
-		toast(d, "%s shadows", "soft" if s.soft_shadows else "hard")
-	case sdl3.K_E:
-		toggle(d, &s.environment, "environment lighting")
-	case sdl3.K_O:
-		toggle(d, &s.occlusion, "ambient occlusion")
-	case sdl3.K_L:
-		toggle(d, &s.bloom, "bloom")
-	case sdl3.K_A:
-		toggle(d, &s.antialias, "anti-aliasing")
-	case sdl3.K_M:
+		return true
+	case .Next_Quality:
 		before := rest_scale(d)
-		set_quality(d, (d.quality + 1) % len(QUALITIES))
-		toast(d, "quality: %s", QUALITIES[d.quality].name)
+		set_quality(d, cycle(d.quality))
+		toast(d, "quality: %s", prefs.QUALITIES[d.quality].name)
 		// A resting view looks the same unless the size chosen by hand changed.
-		if !d.in_motion && rest_scale(d) == before {
-			return
-		}
-	case sdl3.K_Y:
+		return d.frame.in_motion || rest_scale(d) != before
+	case .Next_Material:
 		step_material(d)
-		return
-	case sdl3.K_X:
-		toggle(d, &s.supersample, "4x supersampling at rest")
-	case sdl3.K_V:
-		count := len(d.model.assets.variant_names)
-		if count == 0 {
-			toast(d, "this model has no material variants")
-			return
-		}
-
-		index := (d.model.assets.variant_index + 2) % (count + 1) - 1
-		d.model.assets.variant_index = index
-		update_shadows(d.model, d.tiles, s.soft_shadows)
-		toast(d, "variant: %s", "default" if index < 0 else d.model.assets.variant_names[index])
-	case sdl3.K_LEFTBRACKET, sdl3.K_RIGHTBRACKET:
-		aim_sun(d, SUN_STEP if key == sdl3.K_RIGHTBRACKET else -SUN_STEP, 0)
-		return
-	case sdl3.K_COMMA, sdl3.K_PERIOD:
-		aim_sun(d, 0, SUN_STEP if key == sdl3.K_PERIOD else -SUN_STEP)
-		return
-	case sdl3.K_P:
+	case .Next_Variant:
+		return next_variant(d)
+	case .Sun_Left, .Sun_Right:
+		aim_sun(d, content.SUN_STEP if action == .Sun_Right else -content.SUN_STEP, 0)
+	case .Sun_Lower, .Sun_Raise:
+		aim_sun(d, 0, content.SUN_STEP if action == .Sun_Raise else -content.SUN_STEP)
+	case .Screenshot:
 		d.screenshot = true
-		return
-	case sdl3.K_F, sdl3.K_F11:
-		// Asked every time: the desktop can change it too.
-		full := .FULLSCREEN in sdl3.GetWindowFlags(d.window)
-		if !sdl3.SetWindowFullscreen(d.window, !full) {
-			logs.warn(.Window, "fullscreen cannot be changed: %s", sdl3.GetError())
-		}
-		return
-	case:
+	case .Fullscreen:
+		toggle_fullscreen(d)
+	}
+	return false
+}
+
+// Back to the view the model starts in, the free camera too.
+@(private = "file")
+reset_view :: proc(d: ^State) {
+	nav.orbit_reset(&d.view.orbit)
+	hold_turntable(d)
+	if flight, aloft := &d.view.flight.?; aloft {
+		home := d.view.orbit
+		home.pose = home.home
+		flight.camera = nav.orbit_camera(home)
+	}
+}
+
+// Back to the model as its file has it.
+@(private = "file")
+restore :: proc(d: ^State) -> (redraw: bool) {
+	cancel_image(d)
+	_, pictured := d.content.picture.?
+	_, lit := d.content.panorama.?
+	if !pictured && !lit && d.content.surface.material == nil {
+		return false
+	}
+
+	toast(d, "back to the model as it is")
+	remove_surface(d)
+	remove_picture(d)
+	remove_sky(d)
+	return true
+}
+
+// Loads the panorama again at another exposure.
+@(private = "file")
+step_exposure :: proc(d: ^State, factor: f32) {
+	panorama, lit := d.content.panorama.?
+	if !lit {
 		return
 	}
-	d.dirty = true
+	// Presses add up while the last change is still being made. A pending picture or
+	// material is not that change, and is left alone.
+	if wanted, waiting := d.loading.image.?; waiting && wanted.kind != .Panorama {
+		return
+	}
+
+	exposure := panorama.exposure
+	if request, found := requested(d, .Panorama); found {
+		exposure = request.exposure
+	}
+	want_image(d, .Panorama, panorama.path, false, clamp(exposure * factor, 1.0 / 16, 16))
+}
+
+// Reads the last picture the other way: as a panorama, or on the model.
+@(private = "file")
+flip_image :: proc(d: ^State) {
+	if d.content.image_path == "" {
+		toast(d, "drop a picture first")
+		return
+	}
+
+	kind: content.Request_Kind = .Panorama
+	if panorama, lit := d.content.panorama.?; lit && panorama.path == d.content.image_path {
+		kind = .Picture
+	}
+	want_image(d, kind, d.content.image_path, true, 1)
+}
+
+@(private = "file")
+next_animation :: proc(d: ^State) -> (redraw: bool) {
+	if d.playback.clips < 2 {
+		toast(d, "this model has no other animation")
+		return false
+	}
+
+	d.playback.clip = (d.playback.clip + 1) % d.playback.clips
+	d.playback.time = 0
+	toast(d, "animation %d / %d", d.playback.clip + 1, d.playback.clips)
+	return true
+}
+
+@(private = "file")
+next_variant :: proc(d: ^State) -> (redraw: bool) {
+	assets := &d.content.model.assets
+	count := len(assets.variant_names)
+	if count == 0 {
+		toast(d, "this model has no material variants")
+		return false
+	}
+
+	index := (assets.variant_index + 2) % (count + 1) - 1
+	assets.variant_index = index
+	update_shadows(d.content.model, d.tiles, .Soft_Shadows in d.settings.toggles)
+	toast(d, "variant: %s", "default" if index < 0 else assets.variant_names[index])
+	return true
+}
+
+@(private = "file")
+toggle_fullscreen :: proc(d: ^State) {
+	// Asked every time: the desktop can change it too.
+	full := .FULLSCREEN in sdl3.GetWindowFlags(d.display.window)
+	if !sdl3.SetWindowFullscreen(d.display.window, !full) {
+		logs.warn(.Window, "fullscreen cannot be changed: %s", sdl3.GetError())
+	}
 }
 
 @(private = "file")
 aim_sun :: proc(d: ^State, turn, lift: int) {
-	sky_sun, has_sky := d.model.sky_sun.?
+	sky_sun, has_sky := d.content.model.sky_sun.?
 	sunless := has_sky && sky_sun.radiance == {}
 	if sunless && lift != 0 {
 		toast(d, "no sun stands out in this panorama")
@@ -340,36 +480,21 @@ aim_sun :: proc(d: ^State, turn, lift: int) {
 		return
 	}
 
-	d.dirty = true
+	d.frame.dirty = true
 	if sunless {
-		toast(d, "panorama turned %d°", d.model.sun_turn)
+		toast(d, "panorama turned %d°", d.content.model.sun_turn)
 		return
 	}
 
-	update_shadows(d.model, d.tiles, d.settings.soft_shadows)
-	toast(d, "sun turned %d°, raised %d°", d.model.sun_turn, d.model.sun_lift)
-}
-
-// Keys that repeat while held.
-@(private = "file")
-repeats :: proc(key: sdl3.Keycode) -> bool {
-	switch key {
-	case sdl3.K_UP,
-	     sdl3.K_DOWN,
-	     sdl3.K_LEFTBRACKET,
-	     sdl3.K_RIGHTBRACKET,
-	     sdl3.K_COMMA,
-	     sdl3.K_PERIOD:
-		return true
-	}
-	return false
+	update_shadows(d.content.model, d.tiles, .Soft_Shadows in d.settings.toggles)
+	toast(d, "sun turned %d°, raised %d°", d.content.model.sun_turn, d.content.model.sun_lift)
 }
 
 // Switches to `path`, adding it to the list unless it is there already.
 @(private = "file")
 open_path :: proc(d: ^State, path: string) {
 	lower := strings.to_lower(path, context.temp_allocator)
-	if is_image(lower) {
+	if content.is_image(lower) {
 		want_image(d, .Image, path, true, 1)
 		return
 	}
@@ -378,21 +503,24 @@ open_path :: proc(d: ^State, path: string) {
 		toast(d, "cannot open %s: drop .glb, .gltf, .hdr, .png, .jpg, .webp or .tga", name)
 		return
 	}
-	for model, i in d.models {
+	for model, i in d.content.paths {
 		if model == path {
 			// Dropping the model already on its way again keeps its flag: if
 			// it cannot load, it leaves the list.
-			if d.wanted_model != i {
-				d.dropped = false
-			}
-			d.wanted_model = i
+			want_model(d, i)
 			return
 		}
 	}
 
-	append(&d.models, strings.clone(path))
-	d.wanted_model = len(d.models) - 1
-	d.dropped = true
+	append(&d.content.paths, strings.clone(path))
+	d.loading.model = Model_Wish{len(d.content.paths) - 1, true}
+}
+
+// Asks for a model in the list, keeping whether it was added for this wish.
+@(private)
+want_model :: proc(d: ^State, index: int) {
+	wish, wished := d.loading.model.?
+	d.loading.model = Model_Wish{index, wished && wish.index == index && wish.dropped}
 }
 
 @(private)
@@ -412,30 +540,30 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		key := event.key.key
 		if event.key.mod & sdl3.KMOD_SHIFT != {} && (key == sdl3.K_LEFT || key == sdl3.K_RIGHT) {
 			animation_step(d, 1 if key == sdl3.K_RIGHT else -1)
-		} else if !event.key.repeat || repeats(key) {
-			handle_key(d, key, event.key.scancode)
+		} else {
+			handle_key(d, key, event.key.scancode, event.key.repeat)
 		}
 	case .MOUSE_MOTION:
 		motion := event.motion
-		if d.flying {
-			fly_look(&d.free_camera, motion.xrel, motion.yrel)
-			d.looked = true
+		if flight, aloft := &d.view.flight.?; aloft {
+			nav.fly_look(&flight.camera, motion.xrel, motion.yrel)
+			flight.looked = true
 			hold_turntable(d)
 		} else if .LEFT in motion.state {
-			orbit_drag(&d.orbit, motion.xrel * DRAG_SPEED, motion.yrel * DRAG_SPEED)
+			nav.orbit_drag(&d.view.orbit, motion.xrel * DRAG_SPEED, motion.yrel * DRAG_SPEED)
 			hold_turntable(d)
 		} else if .RIGHT in motion.state || .MIDDLE in motion.state {
 			// Motion is in logical units, not framebuffer pixels.
 			window_width, window_height: i32
-			sdl3.GetWindowSize(d.window, &window_width, &window_height)
+			sdl3.GetWindowSize(d.display.window, &window_width, &window_height)
 			height := f32(max(window_height, 1))
-			orbit_pan(&d.orbit, motion.xrel / height, motion.yrel / height)
+			nav.orbit_pan(&d.view.orbit, motion.xrel / height, motion.yrel / height)
 			hold_turntable(d)
 		}
 	case .MOUSE_BUTTON_DOWN:
 		logs.trace(.Input, "button %d down", event.button.button)
-		if !d.flying {
-			orbit_grab(&d.orbit)
+		if !is_flying(d) {
+			nav.orbit_grab(&d.view.orbit)
 			if event.button.button == sdl3.BUTTON_LEFT && event.button.clicks == 2 {
 				focus_at(d, event.button.x, event.button.y)
 			}
@@ -446,11 +574,11 @@ handle_event :: proc(d: ^State, event: sdl3.Event) {
 		if math.is_nan(event.wheel.y) {
 			return
 		}
-		if d.flying {
-			d.fly_speed = fly_speed(d.fly_speed, event.wheel.y)
-			toast(d, "flying speed ×%.2f", d.fly_speed)
+		if is_flying(d) {
+			d.view.fly_speed = nav.fly_speed(d.view.fly_speed, event.wheel.y)
+			toast(d, "flying speed ×%.2f", d.view.fly_speed)
 		} else {
-			orbit_zoom(&d.orbit, event.wheel.y)
+			nav.orbit_zoom(&d.view.orbit, event.wheel.y)
 			hold_turntable(d)
 		}
 	case .DROP_FILE:

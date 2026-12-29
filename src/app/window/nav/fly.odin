@@ -1,4 +1,4 @@
-package window
+package nav
 
 // The free camera: flies anywhere, into and through the model, where the orbit
 // camera circles it.
@@ -19,7 +19,6 @@ MAX_PITCH :: 1.5
 EASE_RATE :: 10
 
 // How much faster it is with Shift held.
-@(private)
 FLY_BOOST :: 4
 
 // What a step of the wheel changes the speed by.
@@ -29,7 +28,13 @@ SPEED_STEP :: 1.25
 @(private = "file")
 MOST_SPEED :: 16
 
-@(private)
+// The free camera in flight.
+Flight :: struct {
+	camera:   cameras.Camera,
+	velocity: vmath.Vec3,
+	looked:   bool, // the mouse turned it since the last frame
+}
+
 Fly_Key :: enum {
 	Forward,
 	Back,
@@ -40,14 +45,12 @@ Fly_Key :: enum {
 }
 
 // Turns with the mouse: right looks right, forward looks up.
-@(private)
 fly_look :: proc(camera: ^cameras.Camera, dx, dy: f32) {
 	camera.yaw += dx * LOOK_SPEED
 	camera.pitch = clamp(camera.pitch - dy * LOOK_SPEED, -MAX_PITCH, MAX_PITCH)
 }
 
 // `speed` after the wheel turned by `steps`.
-@(private)
 fly_speed :: proc(speed, steps: f32) -> f32 {
 	return clamp(speed * math.pow(SPEED_STEP, steps), 1.0 / MOST_SPEED, MOST_SPEED)
 }
@@ -55,7 +58,6 @@ fly_speed :: proc(speed, steps: f32) -> f32 {
 // Moves for `dt` seconds, level with the ground: looking down does not sink.
 // `velocity` eases toward `speed` in the direction of the keys, the same however the
 // time is cut into frames. False once at rest.
-@(private)
 fly_move :: proc(
 	camera: ^cameras.Camera,
 	velocity: ^vmath.Vec3,
@@ -97,7 +99,6 @@ fly_move :: proc(
 }
 
 // Clip planes that hold the whole scene from where the camera is.
-@(private)
 fly_planes :: proc(camera: ^cameras.Camera, center: vmath.Vec3, radius: f32) {
 	distance := vmath.length(camera.position - center)
 	camera.near_plane = max(distance - radius * 1.5, radius * 0.02)

@@ -38,9 +38,12 @@ sample_ms :: proc(
 	warmups: int,
 	times: []f64,
 	data: ^T,
-	frame: proc(^T) -> bool,
-	prepare: proc(^T) = nil,
-) -> (median_ms: f64, ok: bool) #optional_ok {
+	frame: proc(_: ^T) -> bool,
+	prepare: proc(_: ^T) = nil,
+) -> (
+	median_ms: f64,
+	ok: bool,
+) #optional_ok {
 	for _ in 0 ..< warmups {
 		if prepare != nil {
 			prepare(data)

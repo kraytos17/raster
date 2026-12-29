@@ -1,4 +1,4 @@
-package window
+package content
 
 // Images dropped on the window: a picture to be shown on the model, or a 360
 // degree panorama to light it. Safe on any thread.
@@ -18,38 +18,32 @@ import "src:texture"
 MAX_SIDE :: 4096
 
 // The lighting a panorama gives.
-@(private)
 Sky :: struct {
 	environment: environments.Ibl,
 	sun:         environments.Sun, // if has_sun
 	has_sun:     bool,
 }
 
-// What an image turned out to be: `sky` if is_sky, else `picture`.
-@(private)
-Image :: struct {
-	picture: texture.Texture,
-	sky:     Sky,
-	is_sky:  bool,
+// What an image turned out to be.
+Image :: union {
+	texture.Texture,
+	Sky,
 }
 
 // Whether a lower-cased path names a kind of image that can be loaded.
-@(private)
 is_image :: proc(path: string) -> bool {
-	for extension in ([]string{".hdr", ".png", ".jpg", ".jpeg", ".webp", ".tga"}) {
-		if strings.has_suffix(path, extension) {
-			return true
-		}
+	switch os.ext(path) {
+	case ".hdr", ".png", ".jpg", ".jpeg", ".webp", ".tga":
+		return true
 	}
 	return false
 }
 
 // Reads the image `request` names. Unless the request says which it is, a .hdr
 // file or a picture twice as wide as it is high is a panorama.
-@(private)
 image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 	lower := strings.to_lower(request.path, context.temp_allocator)
-	if strings.has_suffix(lower, ".hdr") {
+	if os.ext(lower) == ".hdr" {
 		data, read_err := os.read_entire_file(request.path, context.allocator)
 		if read_err != nil {
 			return {}, asset.fail(.Load, .FileNotFound, "cannot read %q: %v", request.path, read_err)
@@ -58,18 +52,16 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 		defer delete(data)
 		pixels, width, height := environments.load_hdr(data) or_return
 		defer delete(pixels)
-		image.sky, err = sky_from(pixels, width, height, request.exposure)
-		image.is_sky = err == .None
-		return image, err
+		return sky_from(pixels, width, height, request.exposure)
 	}
 
 	pixels, width, height := picture_pixels(request.path, lower) or_return
-	image.is_sky =
+	panorama :=
 		request.kind == .Panorama ||
 		request.kind == .Image && abs(f32(width) / f32(height) - 2) < 0.02
-	if !image.is_sky {
-		image.picture, err = picture_texture(pixels, width, height)
-		return image, err
+	if !panorama {
+		picture := picture_texture(pixels, width, height) or_return
+		return picture, .None
 	}
 
 	linear, alloc_err := make([][3]f32, len(pixels))
@@ -86,9 +78,7 @@ image_load :: proc(request: Request) -> (image: Image, err: asset.Error) {
 	}
 
 	delete(pixels)
-	image.sky, err = sky_from(linear, width, height, request.exposure)
-	image.is_sky = err == .None
-	return image, err
+	return sky_from(linear, width, height, request.exposure)
 }
 
 @(private = "file")
@@ -97,9 +87,10 @@ sky_from :: proc(
 	width, height: int,
 	exposure: f32,
 ) -> (
-	sky: Sky,
+	image: Image,
 	err: asset.Error,
 ) {
+	sky: Sky
 	sky.environment, sky.sun, sky.has_sun = environments.from_panorama(
 		pixels,
 		width,

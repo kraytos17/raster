@@ -1,10 +1,9 @@
-package window
+package ui
 
 import "core:c"
 import "core:math"
 import "vendor:sdl3"
 
-@(private)
 Color :: [4]u8
 
 @(private = "file")
@@ -14,7 +13,10 @@ CORNER_STEPS :: 8
 @(private = "file")
 OUTLINE :: 4 * (CORNER_STEPS + 1)
 
-@(private)
+fcolor :: proc(color: Color, alpha: f32) -> sdl3.FColor {
+	return {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, alpha}
+}
+
 fill :: proc(renderer: ^sdl3.Renderer, x, y, w, h: f32, color: Color) {
 	sdl3.SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a)
 	rect := sdl3.FRect{x, y, w, h}
@@ -22,15 +24,9 @@ fill :: proc(renderer: ^sdl3.Renderer, x, y, w, h: f32, color: Color) {
 }
 
 // A filled rectangle with round corners, its edge faded over one pixel.
-@(private)
 rounded_rect :: proc(renderer: ^sdl3.Renderer, x, y, w, h, radius: f32, color: Color) {
 	r := clamp(radius, 0.5, min(w, h) / 2)
-	solid := sdl3.FColor {
-		f32(color.r) / 255,
-		f32(color.g) / 255,
-		f32(color.b) / 255,
-		f32(color.a) / 255,
-	}
+	solid := fcolor(color, f32(color.a) / 255)
 
 	clear := solid
 	clear.a = 0

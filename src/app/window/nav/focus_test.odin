@@ -1,4 +1,4 @@
-package window
+package nav
 
 import "core:testing"
 import "src:gltf"
