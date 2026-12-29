@@ -5,6 +5,18 @@ import "core:slice"
 import "core:time"
 import "src:texture"
 
+Quad_Origin :: struct {
+	x, y: u32,
+}
+
+FETCH_WIDTH :: 4096
+
+FETCH_HEIGHT :: 4096
+
+FETCH_GRID :: 2048
+
+FETCH_QUADS :: FETCH_GRID * FETCH_GRID
+
 run_fetch_pass :: proc(
 	layout: texture.Layout,
 	order: []Quad_Origin,
@@ -70,28 +82,16 @@ run_fetch :: proc(args: []string) {
 
 	sequential_order := make_quad_order(false, context.temp_allocator)
 	shuffled_order := make_quad_order(true, context.temp_allocator)
-	if layout_key == "" || layout_key == "row-major" {
+	for layout in texture.Layout {
+		key := LAYOUT_KEYS[layout]
+		if layout_key != "" && layout_key != key {
+			continue
+		}
 		if order_key == "" || order_key == "sequential" {
-			run_fetch_layout("row-major sequential", .Row_Major, sequential_order[:])
+			run_fetch_layout(fmt.tprintf("%s sequential", key), layout, sequential_order[:])
 		}
 		if order_key == "" || order_key == "shuffled" {
-			run_fetch_layout("row-major shuffled", .Row_Major, shuffled_order[:])
-		}
-	}
-	if layout_key == "" || layout_key == "tiled4x4" {
-		if order_key == "" || order_key == "sequential" {
-			run_fetch_layout("tiled4x4 sequential", .Tiled_4x4, sequential_order[:])
-		}
-		if order_key == "" || order_key == "shuffled" {
-			run_fetch_layout("tiled4x4 shuffled", .Tiled_4x4, shuffled_order[:])
-		}
-	}
-	if layout_key == "" || layout_key == "morton" {
-		if order_key == "" || order_key == "sequential" {
-			run_fetch_layout("morton sequential", .Morton, sequential_order[:])
-		}
-		if order_key == "" || order_key == "shuffled" {
-			run_fetch_layout("morton shuffled", .Morton, shuffled_order[:])
+			run_fetch_layout(fmt.tprintf("%s shuffled", key), layout, shuffled_order[:])
 		}
 	}
 }

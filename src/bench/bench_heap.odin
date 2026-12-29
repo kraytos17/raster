@@ -6,6 +6,7 @@ import "core:slice"
 import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
+import "src:render/anchor"
 import meshes "src:mesh"
 import tex "src:texture"
 import "src:tiled"
@@ -192,13 +193,11 @@ aging_renderer_init :: proc(aging: ^Aging_Renderer, width, height: int) -> bool 
 	}
 
 	aging.fb = fb
-	if !tiled.renderer_init(&aging.renderer, 4) {
+	if !bench_renderer_init(&aging.renderer, 4) {
 		framebuffer.destroy(&aging.fb)
 		return false
 	}
 
-	aging.renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
-	aging.renderer.state.use_deferred_shading = bench_deferred_enabled()
 	return true
 }
 
@@ -236,10 +235,10 @@ run_heap_aging :: proc(args: []string) {
 	}
 
 	defer tex.destroy(&texture)
-	width := parse_extent(args, 2, 640)
-	height := parse_extent(args, 3, 480)
-	chain_nodes := parse_extent(args, 4, 65536)
-	churn_seed := parse_extent(args, 5, 681681)
+	width := parse_extent(args, 0, 640)
+	height := parse_extent(args, 1, 480)
+	chain_nodes := parse_extent(args, 2, 65536)
+	churn_seed := parse_extent(args, 3, 681681)
 	if width > 4096 || height > 4096 || chain_nodes > 1000000 {
 		bench_usage_error("heap-aging limits: width/height <= 4096, chain_nodes <= 1000000")
 	}
@@ -253,17 +252,10 @@ run_heap_aging :: proc(args: []string) {
 		HEAP_SAMPLES,
 	)
 
-	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
-	if mesh_err != .None {
-		bench_fail("could not load bundled clipping sphere OBJ")
-	}
+	mesh := load_sphere()
 
 	defer meshes.destroy(&mesh)
-	camera := cameras.Camera {
-		position = {0.1, -0.2, 3.5},
-		yaw      = 0.07,
-		pitch    = 0.03,
-	}
+	camera := anchor.CAMERA
 	textures := tiled.Pbr_Scene_Textures {
 		slots = #partial{.Base_Color = &texture},
 	}

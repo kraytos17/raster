@@ -108,30 +108,29 @@ run_scene_layout :: proc(
 }
 
 run_scene :: proc(args: []string) {
-	filter := "" if len(args) < 1 else args[0]
+	filter := "" if len(args) < -1 else args[0]
 	check_layout_key(filter)
-	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
-	if mesh_err != .None {
-		bench_fail("could not load bundled clipping sphere OBJ")
-	}
+	mesh := load_sphere()
 
 	defer meshes.destroy(&mesh)
 	checker := make_checker_4k(context.temp_allocator)
-	row_major_ms, tiled_ms, morton_ms := -1.0, -1.0, -1.0
-	if filter == "" || filter == "row-major" {
-		row_major_ms = run_scene_layout("row-major scene", .Row_Major, checker, &mesh, 640, 480)
-	}
-	if filter == "" || filter == "tiled4x4" {
-		tiled_ms = run_scene_layout("tiled4x4 scene", .Tiled_4x4, checker, &mesh, 640, 480)
-	}
-	if filter == "" || filter == "morton" {
-		morton_ms = run_scene_layout("Morton scene", .Morton, checker, &mesh, 640, 480)
+	times := [tex.Layout]f64{.Row_Major = -1, .Tiled_4x4 = -1, .Morton = -1}
+	for layout in tex.Layout {
+		key := LAYOUT_KEYS[layout]
+		if filter != "" && filter != key {
+			continue
+		}
+		label := fmt.tprintf("%s scene", key)
+		if layout == .Morton {
+			label = "Morton scene"
+		}
+		times[layout] = run_scene_layout(label, layout, checker, &mesh, 640, 480)
 	}
 	if filter == "" {
 		fmt.printf(
 			"scene relative to row-major: tiled %.2f x, Morton %.2f x\n",
-			row_major_ms / tiled_ms,
-			row_major_ms / morton_ms,
+			times[.Row_Major] / times[.Tiled_4x4],
+			times[.Row_Major] / times[.Morton],
 		)
 	}
 }
@@ -192,12 +191,10 @@ run_thread_scaling :: proc(
 	concurrency_levels := [?]int{1, 2, 4, 8}
 	for concurrency in concurrency_levels {
 		renderer: tiled.Renderer
-		if !tiled.renderer_init(&renderer, concurrency) {
+		if !bench_renderer_init(&renderer, concurrency) {
 			bench_fail("threaded render failed")
 		}
 
-		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
-		renderer.state.use_deferred_shading = bench_deferred_enabled()
 		defer tiled.renderer_destroy(&renderer)
 		tiled_fb, tiled_err := framebuffer.init(width, height)
 		if tiled_err != .None {
@@ -245,11 +242,9 @@ run_thread_scaling :: proc(
 	}
 }
 
-run_scene_threads :: proc() {
-	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
-	if mesh_err != .None {
-		bench_fail("could not load bundled clipping sphere OBJ")
-	}
+run_scene_threads :: proc(args: []string) {
+	_ = args
+	mesh := load_sphere()
 
 	defer meshes.destroy(&mesh)
 	checker := make_checker_4k(context.temp_allocator)
@@ -347,12 +342,10 @@ run_scene_cull_config :: proc(
 	}
 
 	renderer: tiled.Renderer
-	if !tiled.renderer_init(&renderer, threads) {
+	if !bench_renderer_init(&renderer, threads) {
 		bench_fail("scene-cull render failed")
 	}
 
-	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
-	renderer.state.use_deferred_shading = bench_deferred_enabled()
 	defer tiled.renderer_destroy(&renderer)
 	textures := tiled.Pbr_Scene_Textures {
 		slots = #partial{.Base_Color = texture},
@@ -410,19 +403,19 @@ run_scene_cull_config :: proc(
 }
 
 run_scene_cull :: proc(args: []string) {
-	columns := parse_extent(args, 2, 500)
-	width := parse_extent(args, 3, 1920)
-	height := parse_extent(args, 4, 1080)
-	triangles_per_chunk := parse_extent(args, 5, 128)
-	only := "" if len(args) <= 6 else args[6]
+	columns := parse_extent(args, 0, 500)
+	width := parse_extent(args, 1, 1920)
+	height := parse_extent(args, 2, 1080)
+	triangles_per_chunk := parse_extent(args, 3, 128)
+	only := "" if len(args) <= 4 else args[4]
 	switch only {
 	case "", "clear-only", "facing", "facing-chunked", "behind", "behind-chunked":
 	case:
 		bench_usage_error(fmt.tprintf("unknown scene-cull configuration '%s'", only))
 	}
 
-	threads := parse_extent(args, 7, 0, 0)
-	warmups := parse_extent(args, 8, 1)
+	threads := parse_extent(args, 5, 0, 0)
+	warmups := parse_extent(args, 6, 1)
 	checker := make_checker_4k(context.temp_allocator)
 	texture, tex_err := tex.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
@@ -562,9 +555,9 @@ run_scene_cull :: proc(args: []string) {
 }
 
 run_scene_stress :: proc(args: []string) {
-	columns := parse_extent(args, 2, 224)
-	width := parse_extent(args, 3, 1920)
-	height := parse_extent(args, 4, 1080)
+	columns := parse_extent(args, 0, 224)
+	width := parse_extent(args, 1, 1920)
+	height := parse_extent(args, 2, 1080)
 
 	mesh := meshes.make_grid(columns, columns, 30, -0.5, -90, 8)
 	defer meshes.destroy(&mesh)

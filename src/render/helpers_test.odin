@@ -7,17 +7,13 @@ import "src:camera"
 import "src:framebuffer"
 import meshes "src:mesh"
 import "src:pbr"
+import "src:render/anchor"
 import "src:shade"
 import shadows "src:shadow"
 import "src:texture"
 import "src:tiled"
 import "src:vmath"
 
-PBR_ANCHOR_CAMERA :: camera.Camera {
-	position = {0.1, -0.2, 3.5},
-	yaw      = 0.07,
-	pitch    = 0.03,
-}
 
 // Looks down at the origin from where the shadow fixture's occluder is out of view.
 face_camera :: proc() -> camera.Camera {
@@ -75,7 +71,7 @@ render_pbr :: proc(
 	mesh: ^meshes.Mesh,
 	textures: tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
-	cam := PBR_ANCHOR_CAMERA,
+	cam := anchor.CAMERA,
 	shadows_enabled := false,
 	shading := shade.Shading.Pbr,
 ) -> framebuffer.Framebuffer {
@@ -109,7 +105,7 @@ expect_tiled_matches_serial :: proc(
 	mesh: ^meshes.Mesh,
 	textures: tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
-	cam := PBR_ANCHOR_CAMERA,
+	cam := anchor.CAMERA,
 	shadows_enabled := false,
 	shading := shade.Shading.Pbr,
 	loc := #caller_location,

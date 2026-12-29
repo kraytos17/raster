@@ -14,6 +14,7 @@ import "src:gltf"
 import meshes "src:mesh"
 import "src:openness"
 import "src:render"
+import "src:render/anchor"
 import "src:images"
 import "src:term/cells"
 import "src:term/iterm2"
@@ -41,14 +42,14 @@ App_Bench_Scene :: struct {
 @(private)
 app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, workers: int) {
 	scene.use_gltf = path != "obj"
-	scene.soft_shadows = bench_soft_shadows_enabled()
-	if !tiled.renderer_init(&scene.renderer, workers) {
+	scene.soft_shadows = env_set("RASTER_SOFT_SHADOWS")
+	if !bench_renderer_init(&scene.renderer, workers) {
 		bench_fail("tile renderer setup failed")
 	}
 	if !scene.use_gltf {
-		mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
+		mesh := load_sphere()
 		image, image_err := images.load_tga("assets/textures/pbr_base.tga")
-		if mesh_err != .None || image_err != .None {
+		if image_err != .None {
 			bench_fail("could not load bundled sphere scene")
 		}
 
@@ -62,22 +63,18 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 		if !render.obj_prepare(&scene.renderer, &scene.mesh, scene.soft_shadows) {
 			bench_fail("shadow map setup failed")
 		}
-		scene.camera = {
-			position = {0.1, -0.2, 3.5},
-			yaw      = 0.07,
-			pitch    = 0.03,
-		}
+		scene.camera = anchor.CAMERA
 		return
 	}
 
 	authored: gltf.Authored_Camera
 	submeshes, load_err := gltf.load(path, authored_camera = &authored, lights = &scene.lights)
-	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	white, white_err := texture.init_white()
 	if load_err != .None || white_err != .None {
 		bench_fail(fmt.tprintf("could not load %s: %v", path, load_err))
 	}
 
-	blocking := bench_openness_enabled()
+	blocking := env_set("RASTER_OPENNESS")
 	environment_path := "assets/textures/studio.ibl" if blocking else render.ENVIRONMENT_PATH
 	environment, environment_err := environments.load(environment_path)
 	if environment_err != .None {
@@ -97,17 +94,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	) {
 		bench_fail("shadow map setup failed")
 	}
-	if authored.fov_y > 0 {
-		scene.camera = cameras.from_forward(
-			authored.position,
-			authored.forward,
-			authored.fov_y,
-			authored.near,
-			authored.far,
-		)
-	} else {
-		scene.camera = render.frame_gltf(&scene.submeshes, aspect)
-	}
+	scene.camera = render.initial_camera(&scene.submeshes, authored, aspect)
 }
 
 @(private)
@@ -174,15 +161,15 @@ FRAME_WARMUPS :: 3
 
 // frame <obj|path.glb> [width] [height] [frames] [workers] [dump.tga]
 run_frame :: proc(args: []string) {
-	if len(args) < 3 {
+	if len(args) < 1 {
 		bench_usage_error("frame <obj|path.glb> [width] [height] [frames] [workers] [dump.tga]")
 	}
 
-	path := args[2]
-	width := parse_extent(args, 3, 640)
-	height := parse_extent(args, 4, 480)
-	frames := parse_extent(args, 5, 60)
-	workers := parse_extent(args, 6, 0, 0)
+	path := args[0]
+	width := parse_extent(args, 1, 640)
+	height := parse_extent(args, 2, 480)
+	frames := parse_extent(args, 3, 60)
+	workers := parse_extent(args, 4, 0, 0)
 
 	scene: App_Bench_Scene
 	app_scene_load(&scene, path, f32(width) / f32(height), workers)
@@ -213,7 +200,7 @@ run_frame :: proc(args: []string) {
 	}
 
 	// With RASTER_SSAA the frame is drawn at twice the size and averaged down.
-	supersample := bench_supersample_enabled()
+	supersample := env_set("RASTER_SSAA")
 	samples_fb: framebuffer.Framebuffer
 	defer framebuffer.destroy(&samples_fb)
 	if supersample && framebuffer.fit_samples(&samples_fb, width, height) != .None {
@@ -221,7 +208,7 @@ run_frame :: proc(args: []string) {
 	}
 
 	target := &samples_fb if supersample else &fb
-	antialias := bench_antialias_enabled() && !supersample
+	antialias := env_set("RASTER_AA") && !supersample
 	image_pixels := fb.color
 	for index in 0 ..< frames + FRAME_WARMUPS {
 		timings: render.Frame_Timings
@@ -273,13 +260,13 @@ run_frame :: proc(args: []string) {
 		1000 / total,
 		framebuffer.checksum(image_pixels),
 	)
-	if len(args) > 7 {
+	if len(args) > 5 {
 		image := images.Image {
 			width  = width,
 			height = height,
 			pixels = image_pixels,
 		}
-		if images.write_tga(args[7], image) != .None {
+		if images.write_tga(args[5], image) != .None {
 			bench_fail("could not write frame dump")
 		}
 	}
@@ -299,17 +286,17 @@ Present_Encoder :: enum {
 // present <obj|path.glb> [cols] [rows] [reps]: full-redraw encode cost of
 // one rendered frame for every terminal encoder.
 run_present :: proc(args: []string) {
-	if len(args) < 3 {
+	if len(args) < 1 {
 		bench_usage_error("present <obj|path.glb> [cols] [rows] [reps]")
 	}
 
-	cols := parse_extent(args, 3, 200)
-	rows := parse_extent(args, 4, 50)
-	reps := parse_extent(args, 5, 20)
+	cols := parse_extent(args, 1, 200)
+	rows := parse_extent(args, 2, 50)
+	reps := parse_extent(args, 3, 20)
 	width, height := cells.render_size(cols, rows, 2)
 
 	scene: App_Bench_Scene
-	app_scene_load(&scene, args[2], f32(width) / f32(height), 0)
+	app_scene_load(&scene, args[0], f32(width) / f32(height), 0)
 	defer app_scene_destroy(&scene)
 
 	fb, fb_err := framebuffer.init_ex(width, height, true)
@@ -331,7 +318,7 @@ run_present :: proc(args: []string) {
 	samples := make([]f64, reps)
 	defer delete(samples)
 
-	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[2], cols, rows, width, height)
+	fmt.printf("present %s grid=%dx%d render=%dx%d\n", args[0], cols, rows, width, height)
 	executor := &scene.renderer.state.executor
 	shm: kitty.Shm
 	defer kitty.shm_destroy(&shm)
@@ -390,12 +377,12 @@ run_present :: proc(args: []string) {
 
 // compare <a.tga> <b.tga>: visual-difference metrics over RGB.
 run_compare :: proc(args: []string) {
-	if len(args) < 4 {
+	if len(args) < 2 {
 		bench_usage_error("compare <a.tga> <b.tga>")
 	}
 
-	a, a_err := images.load_tga(args[2])
-	b, b_err := images.load_tga(args[3])
+	a, a_err := images.load_tga(args[0])
+	b, b_err := images.load_tga(args[1])
 	if a_err != .None || b_err != .None {
 		bench_fail("could not load compare inputs")
 	}

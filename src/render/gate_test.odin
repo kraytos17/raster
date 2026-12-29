@@ -6,59 +6,23 @@ import "src:asset"
 import "src:framebuffer"
 import materials "src:material"
 import meshes "src:mesh"
-import "src:pbr"
+import "src:render/anchor"
 import "src:shade"
 import shadows "src:shadow"
 import "src:texture"
 import "src:tiled"
 
-@(private = "file")
-Pbr_Gate_Variant :: struct {
-	name:               string,
-	base_encoded:       bool, // use the re-encoded base (diffuse control)
-	use_mr:             bool,
-	use_normal:         bool,
-	use_env:            bool,
-	env_specular_scale: f32,
-	shading:            shade.Shading,
-	checksum:           u64,
-}
-
 // The pinned `pbr-profile` framebuffer checksums of docs/perf-history.md.
 @(private = "file")
-PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
-	{name = "direct only", shading = .Pbr, checksum = 0xfe23087f57cbf7ea},
-	{
-		name = "metallic-roughness only",
-		use_mr = true,
-		shading = .Pbr,
-		checksum = 0xedc7cc941a2b1a3a,
-	},
-	{name = "normal map only", use_normal = true, shading = .Pbr, checksum = 0xe236de371151c24c},
-	{name = "diffuse IBL only", use_env = true, shading = .Pbr, checksum = 0x06d88ad8d4a9f40a},
-	{
-		name = "specular IBL only",
-		use_env = true,
-		env_specular_scale = 1,
-		shading = .Pbr,
-		checksum = 0xd13085f3304027ae,
-	},
-	{
-		name = "full material",
-		use_mr = true,
-		use_normal = true,
-		use_env = true,
-		env_specular_scale = 1,
-		shading = .Pbr,
-		checksum = 0x33d387c69a034404,
-	},
-	{
-		name = "diffuse baseline",
-		base_encoded = true,
-		shading = .Diffuse,
-		checksum = 0xa67d2cd1c07d52a4,
-	},
-	{name = "diffuse with sRGB base", shading = .Diffuse, checksum = 0x7cd70c3b974807f5},
+GATE := #partial [anchor.Variant_Id]u64 {
+	.Direct = 0xfe23087f57cbf7ea,
+	.Metallic_Roughness = 0xedc7cc941a2b1a3a,
+	.Normal_Map = 0xe236de371151c24c,
+	.Diffuse_Ibl = 0x06d88ad8d4a9f40a,
+	.Specular_Ibl = 0xd13085f3304027ae,
+	.Full = 0x33d387c69a034404,
+	.Diffuse = 0xa67d2cd1c07d52a4,
+	.Diffuse_Srgb = 0x7cd70c3b974807f5,
 }
 
 // The benchmark's scene renders to the pinned pixels through both the serial and
@@ -71,22 +35,7 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 	testing.expect_value(t, load_err, asset.Error.None)
 	defer materials.destroy(&loaded)
 
-	// The sRGB base's mip 0, row-major again and read as plain bytes.
-	level := loaded.textures[.Base_Color].levels[0]
-	pixels := make([]u32, level.width * level.height, context.temp_allocator)
-	for row in 0 ..< level.height {
-		for col in 0 ..< level.width {
-			index := texture.layout_index(.Tiled_4x4, level.width, level.height, row, col)
-			pixels[row * level.width + col] = level.texels[index]
-		}
-	}
-	encoded_base, encoded_err := texture.init(
-		level.width,
-		level.height,
-		pixels,
-		.Tiled_4x4,
-		.Encoded_Bytes,
-	)
+	encoded_base, encoded_err := anchor.encoded_base(&loaded)
 	testing.expect_value(t, encoded_err, texture.Error.None)
 	defer texture.destroy(&encoded_base)
 
@@ -94,19 +43,13 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 	testing.expect(t, tiled.renderer_init(&renderer, 4))
 	defer tiled.renderer_destroy(&renderer)
 
-	for variant in PBR_GATE_VARIANTS {
-		textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = variant.base_encoded ? &encoded_base : &loaded.textures[.Base_Color]} }
-		if variant.use_mr {
-			textures.slots[.Metallic_Roughness] = &loaded.textures[.Metallic_Roughness]
+	for id in anchor.Variant_Id {
+		want := GATE[id]
+		if want == 0 {
+			continue
 		}
-		if variant.use_normal {
-			textures.slots[.Normal] = &loaded.textures[.Normal]
-		}
-		if variant.use_env {
-			textures.environment = &loaded.environment
-		}
-		material: pbr.Material = loaded.factors
-		material.env_specular_scale = variant.env_specular_scale
+		variant := anchor.VARIANTS[id]
+		textures, material := anchor.variant_scene(&loaded, &encoded_base, id)
 
 		serial, serial_err := framebuffer.init(640, 480)
 		testing.expect_value(t, serial_err, framebuffer.Error.None)
@@ -126,7 +69,7 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 				&mesh,
 				&textures,
 				material,
-				PBR_ANCHOR_CAMERA,
+				anchor.CAMERA,
 				&shadow,
 				&prepared,
 				true,
@@ -140,7 +83,7 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 			tiled.draw_mesh(
 				&tiled_fb,
 				{&mesh, textures, material, nil},
-				PBR_ANCHOR_CAMERA,
+				anchor.CAMERA,
 				&renderer.state,
 				{variant.shading, true, true, 0, 0, nil},
 			),
@@ -149,14 +92,14 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 		)
 		testing.expectf(
 			t,
-			framebuffer.checksum(serial.color) == variant.checksum,
+			framebuffer.checksum(serial.color) == want,
 			"%s: serial checksum %x",
 			variant.name,
 			framebuffer.checksum(serial.color),
 		)
 		testing.expectf(
 			t,
-			framebuffer.checksum(tiled_fb.color) == variant.checksum,
+			framebuffer.checksum(tiled_fb.color) == want,
 			"%s: tiled checksum %x",
 			variant.name,
 			framebuffer.checksum(tiled_fb.color),

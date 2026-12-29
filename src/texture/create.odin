@@ -122,6 +122,11 @@ init :: proc(
 	return tex, .None
 }
 
+// A 1x1 white texture, for scenes without a base colour map.
+init_white :: proc(allocator := context.allocator) -> (Texture, Error) {
+	return init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb, allocator)
+}
+
 // Another texture with the same levels, which are freed with the last one that
 // has them. Its sampler may differ. All of them belong to one thread at a time.
 share :: proc(tex: ^Texture) -> Texture {

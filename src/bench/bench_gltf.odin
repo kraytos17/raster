@@ -3,87 +3,26 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
-import "core:slice"
 import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:gltf"
 import materials "src:material"
 import meshes "src:mesh"
-import "src:pbr"
 import "src:render"
+import "src:render/anchor"
 import "src:shade"
 import shadows "src:shadow"
 import "src:images"
 import "src:texture"
 import "src:tiled"
 
-matches_variant :: proc(key: string, variant: Variant) -> bool {
-	switch key {
-	case "all":
-		return true
-	case "direct":
-		return variant.name == "direct only"
-	case "mr":
-		return variant.name == "metallic-roughness only"
-	case "normal":
-		return variant.name == "normal map only"
-	case "diffuse-ibl":
-		return variant.name == "diffuse IBL only"
-	case "specular-ibl":
-		return variant.name == "specular IBL only"
-	case "full":
-		return variant.name == "full material"
-	case "diffuse":
-		return variant.name == "diffuse baseline"
-	case "diffuse-srgb":
-		return variant.name == "diffuse with sRGB base"
-	case "clearcoat", "sheen", "punctual":
-		return variant.slug == key
-	}
-	return false
-}
-
-variant_textures :: proc(
-	loaded: ^materials.Loaded,
-	encoded_base: ^texture.Texture,
-	variant: Variant,
-) -> (
-	textures: tiled.Pbr_Scene_Textures,
-	material: pbr.Material,
-) {
-	base := &loaded.textures[.Base_Color]
-	if variant.base_encoded {
-		base = encoded_base
-	}
-
-	textures = tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = base} }
-	if variant.use_mr {
-		textures.slots[.Metallic_Roughness] = &loaded.textures[.Metallic_Roughness]
-	}
-	if variant.use_normal {
-		textures.slots[.Normal] = &loaded.textures[.Normal]
-	}
-	if variant.use_env {
-		textures.environment = &loaded.environment
-	}
-
-	material = loaded.factors
-	material.env_specular_scale = variant.env_specular_scale
-	material.clearcoat = variant.clearcoat
-	material.clearcoat_roughness = 0.1
-	material.sheen_color_factor = variant.sheen
-	material.sheen_roughness_factor = 0.5
-	textures.lights = variant.lights
-	return textures, material
-}
-
 run_gltf :: proc(args: []string) {
-	if len(args) < 3 {
+	if len(args) < 1 {
 		bench_usage_error("gltf path required")
 	}
 
-	path := args[2]
+	path := args[0]
 	submeshes, load_err := gltf.load(path)
 	if load_err != .None {
 		bench_fail(fmt.tprintf("gltf load failed: %v", load_err))
@@ -121,18 +60,16 @@ run_gltf :: proc(args: []string) {
 
 	defer framebuffer.destroy(&fb)
 	renderer: tiled.Renderer
-	if !tiled.renderer_init(&renderer, 4) {
+	if !bench_renderer_init(&renderer, 4) {
 		bench_fail("gltf render failed")
 	}
 
 	defer tiled.renderer_destroy(&renderer)
-	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
-	renderer.state.use_deferred_shading = bench_deferred_enabled()
 	if !tiled.shadow_map_draws(&renderer.state, shadows.light_view_projection(), tiled.submesh_casters(&submeshes)) {
 		bench_fail("gltf render failed")
 	}
 
-	white_tex, tex_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	white_tex, tex_err := texture.init_white()
 	if tex_err != .None {
 		bench_fail("gltf texture build failed")
 	}
@@ -186,16 +123,20 @@ run_gltf :: proc(args: []string) {
 }
 
 run_pbr_profile :: proc(args: []string) {
-	width := parse_extent(args, 2, 640)
-	height := parse_extent(args, 3, 480)
-	repetitions := max(parse_extent(args, 4, 11), 3)
-	key := "all" if len(args) <= 5 else args[5]
-	workers := parse_extent(args, 6, 0, 0)
-	wait_for_profiler := len(args) > 7
-	if wait_for_profiler && args[7] != "wait" {
-		bench_usage_error(fmt.tprintf("unknown argument '%s': expected wait", args[7]))
+	width := parse_extent(args, 0, 640)
+	height := parse_extent(args, 1, 480)
+	repetitions := max(parse_extent(args, 2, 11), 3)
+	key := "all" if len(args) <= 3 else args[3]
+	workers := parse_extent(args, 4, 0, 0)
+	wait_for_profiler := len(args) > 5
+	if wait_for_profiler && args[5] != "wait" {
+		bench_usage_error(fmt.tprintf("unknown argument '%s': expected wait", args[5]))
 	}
-	if !slice.contains(VARIANT_KEYS[:], key) {
+	variant_known := key == "all"
+	for id in anchor.Variant_Id {
+		variant_known ||= anchor.VARIANTS[id].key == key
+	}
+	if !variant_known {
 		bench_usage_error(
 			fmt.tprintf(
 				"unknown variant '%s': expected all, direct, mr, normal, diffuse-ibl, " +
@@ -205,11 +146,7 @@ run_pbr_profile :: proc(args: []string) {
 		)
 	}
 
-	mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
-	if mesh_err != .None {
-		fmt.eprintln("could not load bundled clipping sphere OBJ")
-		os.exit(1)
-	}
+	mesh := load_sphere()
 
 	defer meshes.destroy(&mesh)
 	loaded, load_err := materials.load("assets/materials/pbr_demo.rmat")
@@ -224,26 +161,7 @@ run_pbr_profile :: proc(args: []string) {
 		os.exit(1)
 	}
 
-	// Encoded base: mip-0 texels of the sRGB base rearranged to row-major,
-	// re-encoded as byte-domain.
-	base_level := loaded.textures[.Base_Color].levels[0]
-	pixels := make([]u32, base_level.width * base_level.height, context.temp_allocator)
-	for row in 0 ..< base_level.height {
-		for col in 0 ..< base_level.width {
-			pixels[row * base_level.width + col] = texture.texel(
-				&base_level,
-				texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col),
-			)
-		}
-	}
-
-	encoded_base, encoded_err := texture.init(
-		base_level.width,
-		base_level.height,
-		pixels,
-		.Tiled_4x4,
-		.Encoded_Bytes,
-	)
+	encoded_base, encoded_err := anchor.encoded_base(&loaded)
 	if encoded_err != .None {
 		fmt.eprintln("could not re-encode base texture")
 		os.exit(1)
@@ -260,13 +178,9 @@ run_pbr_profile :: proc(args: []string) {
 		}
 	}
 
-	camera := cameras.Camera {
-		position = {0.1, -0.2, 3.5},
-		yaw      = 0.07,
-		pitch    = 0.03,
-	}
+	camera := anchor.CAMERA
 
-	fb, fb_err := framebuffer.init_ex(width, height, bench_hdr_enabled())
+	fb, fb_err := framebuffer.init_ex(width, height, env_set("RASTER_HDR"))
 	if fb_err != .None {
 		fmt.eprintln("could not allocate framebuffer")
 		os.exit(1)
@@ -286,13 +200,11 @@ run_pbr_profile :: proc(args: []string) {
 	renderer: tiled.Renderer
 	renderer_active := false
 	if workers > 0 {
-		if !tiled.renderer_init(&renderer, workers) {
+		if !bench_renderer_init(&renderer, workers) {
 			fmt.eprintln("could not start tile renderer")
 			os.exit(1)
 		}
 
-		renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
-		renderer.state.use_deferred_shading = bench_deferred_enabled()
 		renderer_active = true
 	}
 	defer if renderer_active {
@@ -301,12 +213,15 @@ run_pbr_profile :: proc(args: []string) {
 	if renderer_active {
 		// Warm the shared pool once up front so early variants don't
 		// absorb thread ramp-up.
-		for variant in VARIANTS {
-			if !matches_variant(key, variant) {
+		for id in anchor.Variant_Id {
+			variant := anchor.VARIANTS[id]
+			if key != "all" && variant.key != key {
 				continue
 			}
 
-			textures, material := variant_textures(&loaded, &encoded_base, variant)
+			textures, material := anchor.variant_scene(&loaded, &encoded_base, id)
+			material.clearcoat_roughness = 0.1
+			material.sheen_roughness_factor = 0.5
 			task := Render_Task {
 				fb              = &fb,
 				mesh            = &mesh,
@@ -333,12 +248,15 @@ run_pbr_profile :: proc(args: []string) {
 
 	prepared: [dynamic]shade.Prepared_Triangle
 	defer delete(prepared)
-	for variant in VARIANTS {
-		if !matches_variant(key, variant) {
+	for id in anchor.Variant_Id {
+		variant := anchor.VARIANTS[id]
+		if key != "all" && variant.key != key {
 			continue
 		}
 
-		textures, material := variant_textures(&loaded, &encoded_base, variant)
+		textures, material := anchor.variant_scene(&loaded, &encoded_base, id)
+		material.clearcoat_roughness = 0.1
+		material.sheen_roughness_factor = 0.5
 		task := Render_Task {
 			fb              = &fb,
 			mesh            = &mesh,
@@ -376,22 +294,17 @@ run_pbr_profile :: proc(args: []string) {
 		}
 
 		times := make([]f64, repetitions, context.temp_allocator)
-		for i in 0 ..< repetitions {
-			start := time.now()
-			if !render_task_once(&task) {
-				fmt.eprintln("PBR stage render failed")
-				os.exit(1)
-			}
-			times[i] = time.duration_milliseconds(time.since(start))
+		median_ms, sampled := sample_ms(Render_Task, 0, times, &task, render_task_once)
+		if !sampled {
+			fmt.eprintln("PBR stage render failed")
+			os.exit(1)
 		}
-
-		slice.sort(times)
 		framebuffer.tonemap(&fb)
 		checksum := framebuffer.checksum(fb.color)
 		fmt.printf(
 			"pbr-profile %s: median %.3f ms/frame, checksum=%016x\n",
 			variant.name,
-			times[len(times) / 2],
+			median_ms,
 			checksum,
 		)
 		if dump_frames {

@@ -13,10 +13,10 @@ import shadows "src:shadow"
 import textures "src:texture"
 
 run_shade_only :: proc(args: []string) {
-	columns := parse_extent(args, 2, 224)
-	width := parse_extent(args, 3, 640)
-	height := parse_extent(args, 4, 480)
-	repetitions := max(parse_extent(args, 5, 11), 3)
+	columns := parse_extent(args, 0, 224)
+	width := parse_extent(args, 1, 640)
+	height := parse_extent(args, 2, 480)
+	repetitions := max(parse_extent(args, 3, 11), 3)
 	checker := make_checker_4k(context.temp_allocator)
 	texture, tex_err := textures.init(4096, 4096, checker, .Tiled_4x4, .Encoded_Bytes)
 	if tex_err != .None {
@@ -120,9 +120,9 @@ run_raster_stage :: proc(
 }
 
 run_raster_stages :: proc(args: []string) {
-	width := parse_extent(args, 2, 1920)
-	height := parse_extent(args, 3, 1080)
-	repetitions := max(parse_extent(args, 4, 7), 3)
+	width := parse_extent(args, 0, 1920)
+	height := parse_extent(args, 1, 1080)
+	repetitions := max(parse_extent(args, 2, 7), 3)
 	if width < 4 || height < 4 {
 		bench_fail("raster-stages requires width and height >= 4")
 	}

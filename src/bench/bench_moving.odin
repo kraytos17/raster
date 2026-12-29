@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -20,6 +21,9 @@ Motion :: enum {
 	Fly,
 	Orbit,
 }
+
+@(private = "file", rodata)
+MOTION_KEYS := [Motion]string{.Turn = "turn", .Strafe = "strafe", .Fly = "fly", .Orbit = "orbit"}
 
 // Frames of a camera at 30 per second, turning by half a radian in each.
 @(private = "file")
@@ -112,28 +116,20 @@ flicker :: proc(before, now, after: []u32) -> f64 {
 // pictures are apart.
 run_moving :: proc(args: []string) {
 	USAGE :: "moving <path.glb> <turn|strafe|fly|orbit> [width height frames workers dump-prefix]"
-	if len(args) < 4 || args[2] == "obj" {
+	if len(args) < 2 || args[0] == "obj" {
 		bench_usage_error(USAGE)
 	}
 
-	motion: Motion
-	switch args[3] {
-	case "turn":
-		motion = .Turn
-	case "strafe":
-		motion = .Strafe
-	case "fly":
-		motion = .Fly
-	case "orbit":
-		motion = .Orbit
-	case:
+	motion_index, motion_found := slice.linear_search(slice.enumerated_array(&MOTION_KEYS), args[1])
+	if !motion_found {
 		bench_usage_error(USAGE)
 	}
+	motion := Motion(motion_index)
 
-	width := parse_extent(args, 4, 1280)
-	height := parse_extent(args, 5, 720)
-	frames := parse_extent(args, 6, 24, 3)
-	workers := parse_extent(args, 7, 0, 0)
+	width := parse_extent(args, 2, 1280)
+	height := parse_extent(args, 3, 720)
+	frames := parse_extent(args, 4, 24, 3)
+	workers := parse_extent(args, 5, 0, 0)
 	contrast: f32 = REUSE_CONTRAST
 	if text := os.get_env_alloc("RASTER_REUSE", context.temp_allocator); text != "" {
 		ok: bool
@@ -144,7 +140,7 @@ run_moving :: proc(args: []string) {
 	}
 
 	scene: App_Bench_Scene
-	app_scene_load(&scene, args[2], f32(width) / f32(height), workers)
+	app_scene_load(&scene, args[0], f32(width) / f32(height), workers)
 	defer app_scene_destroy(&scene)
 	fb, fb_err := framebuffer.init_ex(width, height, true)
 	if fb_err != .None {
@@ -216,8 +212,8 @@ run_moving :: proc(args: []string) {
 	full, reused := median(samples[0][:]), median(samples[1][:])
 	fmt.printf(
 		"moving %s %s %dx%d contrast=%.2f full=%.2f reused=%.2f saved=%.1f%% worst-psnr=%.2f flicker=%.3f of %.3f\n",
-		args[2],
-		args[3],
+		args[0],
+		args[1],
 		width,
 		height,
 		contrast,
@@ -228,14 +224,14 @@ run_moving :: proc(args: []string) {
 		math.sqrt(changes[1] / f64(frames - 2)),
 		math.sqrt(changes[0] / f64(frames - 2)),
 	)
-	if len(args) > 8 {
+	if len(args) > 6 {
 		for name, i in ([2]string{"full", "reused"}) {
 			image := images.Image {
 				width  = width,
 				height = height,
 				pixels = pictures[i][(frames - 1) * area:],
 			}
-			if images.write_tga(fmt.tprintf("%s-%s.tga", args[8], name), image) != .None {
+			if images.write_tga(fmt.tprintf("%s-%s.tga", args[6], name), image) != .None {
 				bench_fail("could not write frame dump")
 			}
 		}

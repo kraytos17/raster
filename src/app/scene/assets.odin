@@ -233,13 +233,7 @@ load_gltf_scene :: proc(
 		return load_err
 	}
 	if authored_cam.fov_y > 0 {
-		loaded.authored = cameras.from_forward(
-			authored_cam.position,
-			authored_cam.forward,
-			authored_cam.fov_y,
-			authored_cam.near,
-			authored_cam.far,
-		)
+		loaded.authored = render.authored_camera(authored_cam)
 	}
 
 	loaded.submeshes = submeshes
@@ -272,7 +266,7 @@ load_gltf_scene :: proc(
 		}
 	}
 
-	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
+	white, white_err := texture.init_white()
 	if white_err != .None {
 		logs.error(.Load, "no texture for untextured surfaces: %v", white_err)
 		return asset.Error.AllocationFailed

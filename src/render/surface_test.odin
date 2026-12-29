@@ -4,6 +4,7 @@ import "core:testing"
 import "src:framebuffer"
 import meshes "src:mesh"
 import "src:pbr"
+import "src:render/anchor"
 import "src:shade"
 import "src:texture"
 import "src:tiled"
@@ -180,7 +181,7 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 		ok := tiled.draw_mesh(
 			&hdr,
 			{mesh, textures, half, nil},
-			PBR_ANCHOR_CAMERA,
+			anchor.CAMERA,
 			&renderer.state,
 			{.Pbr, false, true, 0, 0, nil},
 		)
