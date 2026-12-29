@@ -111,7 +111,7 @@ select_view :: proc(d: ^State, view: View_Mode) {
 // The size a view at rest is drawn at, per side.
 @(private = "file")
 rest_scale :: proc(d: ^State) -> f32 {
-	return d.scaler.fixed if d.scaler.fixed != 0 else 1
+	return d.scaler.fixed.? or_else 1
 }
 
 @(private = "file")

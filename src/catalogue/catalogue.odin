@@ -111,27 +111,24 @@ parse :: proc(source: string, allocator := context.allocator) -> (list: Catalogu
 	return list, 0
 }
 
-@(private = "file")
-parse_entry :: proc(line: string) -> (entry: Entry, ok: bool) {
+// The `|`-separated fields of `line`, trimmed, filling `fields`. True when
+// there are exactly `len(fields)` of them; a trailing `|` adds none.
+split_fields :: proc(line: string, fields: []string) -> bool {
 	rest, count := line, 0
-	fields: [5]string
 	for field in strings.split_iterator(&rest, "|") {
-		if count == len(fields) {
-			logs.debug(.Load, "entry has more than %d fields", len(fields))
-			return {}, false
+		if count < len(fields) {
+			fields[count] = strings.trim_space(field)
 		}
-
-		fields[count] = strings.trim_space(field)
 		count += 1
 	}
-	if count != len(fields) || fields[0] == "" {
-		logs.debug(
-			.Load,
-			"entry has %d fields and the name %q, %d fields and a name are needed",
-			count,
-			fields[0],
-			len(fields),
-		)
+	return count == len(fields)
+}
+
+@(private = "file")
+parse_entry :: proc(line: string) -> (entry: Entry, ok: bool) {
+	fields: [5]string
+	if !split_fields(line, fields[:]) || fields[0] == "" {
+		logs.debug(.Load, "entry %q does not have %d fields and a name", line, len(fields))
 		return {}, false
 	}
 
@@ -237,62 +234,4 @@ rank :: proc(list: ^Catalogue, name: string) -> int {
 		}
 	}
 	return 2 * first_of_last
-}
-
-// The tables of the documentation, in Markdown.
-write_tables :: proc(list: ^Catalogue, to: ^strings.Builder) {
-	for section, i in list.sections {
-		strings.write_string(to, "\n### ")
-		strings.write_string(to, section.title)
-		strings.write_string(to, "\n\n")
-		if section.text != "" {
-			strings.write_string(to, section.text)
-			strings.write_string(to, "\n\n")
-		}
-
-		strings.write_string(to, "| Model | What to look at | Triangles | Licence |\n")
-		strings.write_string(to, "|---|---|---|---|\n")
-		for entry in list.entries {
-			if entry.section != i {
-				continue
-			}
-			for field in ([]string{entry.name, entry.note, entry.triangles, entry.licence}) {
-				strings.write_string(to, "| ")
-				strings.write_string(to, field)
-				strings.write_string(to, " ")
-			}
-			strings.write_string(to, "|\n")
-		}
-	}
-	strings.write_string(to, "\n")
-}
-
-BEGIN :: "<!-- Made from assets/models/catalogue.txt by `just catalogue`. -->\n"
-END :: "<!-- End of the catalogue. -->\n"
-
-// `document` with the tables between its two marks made anew. False without them.
-update_document :: proc(
-	list: ^Catalogue,
-	document: string,
-	allocator := context.allocator,
-) -> (
-	updated: string,
-	ok: bool,
-) {
-	begin, end := strings.index(document, BEGIN), strings.index(document, END)
-	if begin < 0 || end < begin {
-		logs.debug(
-			.Load,
-			"the document lacks the marks of the catalogue, begin at %d, end at %d",
-			begin,
-			end,
-		)
-		return "", false
-	}
-
-	builder := strings.builder_make(allocator)
-	strings.write_string(&builder, document[:begin + len(BEGIN)])
-	write_tables(list, &builder)
-	strings.write_string(&builder, document[end:])
-	return strings.to_string(builder), true
 }

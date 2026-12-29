@@ -113,14 +113,11 @@ load_buffer :: proc(
 
 	rest := source
 	for line, ok := manifest.next_line(&rest); ok; line, ok = manifest.next_line(&rest) {
-		separator := strings.index_any(line, " \t")
-		if separator < 0 {
+		key, payload, entry_ok := manifest.next_entry(line)
+		if !entry_ok {
 			destroy(&material)
 			return {}, asset.fail(.Material, .MalformedMaterial, "line %q has no value after its key", line)
 		}
-
-		key := line[:separator]
-		payload := manifest.trim_line(line[separator + 1:])
 		switch key {
 		case "base_color":
 			channels: [3]f32
@@ -155,7 +152,7 @@ load_buffer :: proc(
 			}
 			material.factors.base_color = {channels[0], channels[1], channels[2]}
 		case "metallic", "roughness", "env_specular", "clearcoat", "clearcoat_roughness", "tiling":
-			if len(payload) == 0 || manifest.has_material_separator(payload) {
+			if len(payload) == 0 || manifest.has_space(payload) {
 				destroy(&material)
 				return {}, asset.fail(.Material, .MalformedMaterial, "%s takes exactly one number, found %q", key, payload)
 			}
@@ -192,7 +189,7 @@ load_buffer :: proc(
 		     "arm_texture",
 		     "normal_map_texture",
 		     "ibl_manifest":
-			if len(payload) == 0 || manifest.has_material_separator(payload) {
+			if len(payload) == 0 || manifest.has_space(payload) {
 				destroy(&material)
 				return {}, asset.fail(.Material, .MalformedMaterial, "%s takes exactly one path without spaces, found %q", key, payload)
 			}
@@ -247,7 +244,7 @@ load_buffer :: proc(
 					image.width,
 					image.height,
 				)
-				return {}, manifest.map_authored_error(tex_err)
+				return {}, texture.asset_error(tex_err)
 			}
 			if !strings.has_suffix(path, ".tga") {
 				tex.mag_filter, tex.min_filter = .Linear, .Linear_Mipmap_Linear

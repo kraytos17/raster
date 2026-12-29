@@ -27,7 +27,7 @@ read :: proc() -> Reading {
 		find_sources()
 	}
 
-	reading := UNKNOWN
+	reading: Reading
 	total, count := 0, 0
 	buffer: [96]u8
 	for cpu in 0 ..< sources.cpus {

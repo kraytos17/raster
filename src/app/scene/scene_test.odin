@@ -2,9 +2,7 @@ package scene
 
 import "core:slice"
 import "core:testing"
-import "src:app/cli"
 import "src:asset"
-import cameras "src:camera"
 import "src:framebuffer"
 import "src:tiled"
 
@@ -12,27 +10,19 @@ import "src:tiled"
 @(private = "file")
 TRIANGLE :: "assets/models/triangle.gltf"
 
-@(private = "file")
-options_for :: proc(path: string, variant := "") -> cli.Options {
-	options, _ := cli.parse({})
-	options.gltf_path = path
-	options.variant_arg = variant
-	return options
-}
-
 @(test)
 test_variant_is_picked_by_index_or_name :: proc(t: ^testing.T) {
 	Case :: struct {
 		arg:    string,
 		index:  int,
-		result: Variant_Resolve,
+		result: Variant_Error,
 	}
 	names := []string{"Alpha", "Beta", "7"}
 	cases := []Case {
-		{"", -1, .Ok},
-		{"0", 0, .Ok},
-		{"2", 2, .Ok},
-		{"Beta", 1, .Ok},
+		{"", -1, .None},
+		{"0", 0, .None},
+		{"2", 2, .None},
+		{"Beta", 1, .None},
 		{"3", -1, .Index_Out_Of_Range},
 		{"-1", -1, .Index_Out_Of_Range},
 		// A number is an index even when a name matches it.
@@ -53,7 +43,7 @@ test_variant_is_picked_by_index_or_name :: proc(t: ^testing.T) {
 	}
 
 	_, result := resolve_variant("0", nil)
-	testing.expect_value(t, result, Variant_Resolve.Index_Out_Of_Range)
+	testing.expect_value(t, result, Variant_Error.Index_Out_Of_Range)
 }
 
 @(test)
@@ -61,13 +51,12 @@ test_load_gltf_without_a_renderer :: proc(t: ^testing.T) {
 	for path in ([]string{TRIANGLE, TEST_SHAPE}) {
 		assets: Assets
 		defer destroy(&assets)
-		camera: cameras.Camera
-		ok := load(options_for(path), &assets, nil, &camera)
-		testing.expectf(t, ok, "%s loads", path)
+		err := load(path, "", false, &assets, nil)
+		testing.expectf(t, err == nil, "%s loads: %v", path, err)
 		testing.expectf(t, len(assets.submeshes) == 1, "%s: one submesh", path)
 		testing.expect(t, assets.has_environment, "environment lighting")
 		testing.expect_value(t, assets.variant_index, -1)
-		testing.expectf(t, camera.position != {}, "%s: camera framed", path)
+		testing.expect(t, assets.authored == nil, "%s: no authored camera", path)
 	}
 }
 
@@ -77,8 +66,7 @@ test_one_sided_models_get_back_faces :: proc(t: ^testing.T) {
 	for path in ([]string{TRIANGLE, TEST_SHAPE}) {
 		assets: Assets
 		defer destroy(&assets)
-		camera: cameras.Camera
-		testing.expectf(t, load(options_for(path), &assets, nil, &camera), "%s loads", path)
+		testing.expectf(t, load(path, "", false, &assets, nil) == nil, "%s loads", path)
 		both := assets.submeshes[0].material.factors.double_sided
 		testing.expectf(t, both == (path == TRIANGLE), "%s: both sides %v", path, both)
 	}
@@ -89,20 +77,19 @@ test_one_sided_models_get_back_faces :: proc(t: ^testing.T) {
 test_load_failures_are_reported :: proc(t: ^testing.T) {
 	Case :: struct {
 		path, variant: string,
-		error:         asset.Error,
+		error:         Load_Error,
 	}
 	cases := []Case {
-		{"assets/models/no_such_model.glb", "", .FileNotFound},
-		{TRIANGLE, "0", .UnsupportedGltf},
-		{TRIANGLE, "Nope", .UnsupportedGltf},
+		{"assets/models/no_such_model.glb", "", asset.Error.FileNotFound},
+		{TRIANGLE, "0", Variant_Error.Index_Out_Of_Range},
+		{TRIANGLE, "Nope", Variant_Error.Unknown_Name},
 	}
 	for c in cases {
 		assets: Assets
 		defer destroy(&assets)
-		camera: cameras.Camera
-		ok := load(options_for(c.path, c.variant), &assets, nil, &camera)
-		testing.expectf(t, !ok, "%s %q fails", c.path, c.variant)
-		testing.expectf(t, assets.error == c.error, "%s: got %v", c.path, assets.error)
+		err := load(c.path, c.variant, false, &assets, nil)
+		testing.expectf(t, err != nil, "%s %q fails", c.path, c.variant)
+		testing.expectf(t, err == c.error, "%s: got %v", c.path, err)
 	}
 }
 
@@ -114,8 +101,7 @@ test_load_the_default_scene :: proc(t: ^testing.T) {
 	defer tiled.renderer_destroy(&renderer)
 	assets: Assets
 	defer destroy(&assets)
-	camera: cameras.Camera
-	testing.expect(t, load(options_for(""), &assets, &renderer, &camera), "loads")
+	testing.expect(t, load("", "", false, &assets, &renderer) == nil, "loads")
 	testing.expect(t, len(assets.mesh.indices) > 0, "mesh")
 	testing.expect(t, len(assets.tex.levels) > 0, "texture")
 }
@@ -131,8 +117,7 @@ draw_shape :: proc(t: ^testing.T, supersample, antialias: bool) -> []u32 {
 	defer tiled.renderer_destroy(&renderer)
 	assets: Assets
 	defer destroy(&assets)
-	camera: cameras.Camera
-	testing.expect(t, load(options_for(TEST_SHAPE), &assets, nil, &camera), "loads")
+	testing.expect(t, load(TEST_SHAPE, "", false, &assets, nil) == nil, "loads")
 	frame, err := framebuffer.init_ex(SIZE, SIZE, true)
 	testing.expect_value(t, err, framebuffer.Error.None)
 	// Anti-aliasing points `color` at the renderer's buffer.
@@ -144,13 +129,9 @@ draw_shape :: proc(t: ^testing.T, supersample, antialias: bool) -> []u32 {
 	samples: framebuffer.Framebuffer
 	defer framebuffer.destroy(&samples)
 
-	scene := Scene {
-		submeshes     = &assets.submeshes,
-		white         = &assets.white,
-		tile_renderer = &renderer,
-		use_gltf      = true,
-		variant_index = -1,
-	}
+	scene := scene_of(&assets, &renderer, false, nil)
+	scene.environment = nil
+	camera := camera_for_aspect(&scene, 1)
 	failure := draw(&scene, &frame, &samples, camera, supersample, antialias)
 	testing.expect_value(t, failure, Failure{})
 	return slice.clone(frame.color, context.temp_allocator)

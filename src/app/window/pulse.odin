@@ -45,7 +45,7 @@ Pulse :: struct {
 	slow_reports:       int,
 	told_slow:          bool, // for this model and quality
 	told_hot:           bool,
-	throttled_ms:       int, // at the last report, -1 if the one before had no frames
+	throttled_ms:       Maybe(int), // at the last report, nil if the one before had no frames
 }
 
 // Starts over, for another model or quality.
@@ -130,7 +130,7 @@ report_hitch :: proc(d: ^State, ms, usual: f32) {
 pulse_report :: proc(d: ^State) {
 	pulse := &d.pulse
 	if pulse.since_ns == 0 {
-		pulse.since_ns, pulse.throttled_ms = d.now_ns, -1
+		pulse.since_ns, pulse.throttled_ms = d.now_ns, nil
 		return
 	}
 	if d.now_ns - pulse.since_ns < SECOND_NS {
@@ -142,15 +142,17 @@ pulse_report :: proc(d: ^State) {
 	pulse.since_ns, pulse.count, pulse.stages = d.now_ns, 0, {}
 	if len(frames) < FEWEST_FRAMES ||
 	   !logs.wanted(.Debug, .Render) && !logs.wanted(.Warning, .Machine) {
-		pulse.throttled_ms = -1
+		pulse.throttled_ms = nil
 		return
 	}
 
 	// The time the heat took is only known from one report to the next.
 	reading := machine.read()
 	hot_ms := -1
-	if pulse.throttled_ms >= 0 && reading.throttled_ms >= 0 {
-		hot_ms = reading.throttled_ms - pulse.throttled_ms
+	if before, was := pulse.throttled_ms.?; was {
+		if now, is := reading.throttled_ms.?; is {
+			hot_ms = now - before
+		}
 	}
 
 	pulse.throttled_ms = reading.throttled_ms
@@ -187,30 +189,40 @@ pulse_report :: proc(d: ^State) {
 	report_slow(d, fps, stages, behind)
 	if behind && hot_ms >= HOT_MS && !pulse.told_hot {
 		pulse.told_hot = true
-		logs.warn(
-			.Machine,
-			"the CPU was slowed by heat for %d ms of the last second, at %d °C: %.0f fps instead of %d; better cooling helps, or another quality (M)",
-			hot_ms,
-			reading.celsius,
-			fps,
-			target,
-		)
+		if celsius, known := reading.celsius.?; known {
+			logs.warn(
+				.Machine,
+				"the CPU was slowed by heat for %d ms of the last second, at %d °C: %.0f fps instead of %d; better cooling helps, or another quality (M)",
+				hot_ms,
+				celsius,
+				fps,
+				target,
+			)
+		} else {
+			logs.warn(
+				.Machine,
+				"the CPU was slowed by heat for %d ms of the last second: %.0f fps instead of %d; better cooling helps, or another quality (M)",
+				hot_ms,
+				fps,
+				target,
+			)
+		}
 	}
 }
 
 // What is known of `reading`, as the end of a line.
 @(private = "file")
 describe :: proc(reading: machine.Reading, hot_ms: int) -> string {
-	if reading.mhz < 0 && reading.celsius < 0 {
+	if reading.mhz == nil && reading.celsius == nil {
 		return ""
 	}
 
 	text := "; CPU"
-	if reading.mhz >= 0 {
-		text = fmt.tprintf("%s %d MHz", text, reading.mhz)
+	if mhz, ok := reading.mhz.?; ok {
+		text = fmt.tprintf("%s %d MHz", text, mhz)
 	}
-	if reading.celsius >= 0 {
-		text = fmt.tprintf("%s %d °C", text, reading.celsius)
+	if celsius, ok := reading.celsius.?; ok {
+		text = fmt.tprintf("%s %d °C", text, celsius)
 	}
 	if hot_ms >= 0 {
 		text = fmt.tprintf("%s, slowed by heat for %d ms", text, hot_ms)

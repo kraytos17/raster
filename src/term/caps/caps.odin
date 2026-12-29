@@ -4,6 +4,8 @@ import "core:strings"
 
 // Image display protocols a terminal may support. Unicode is the universal
 // glyph fallback (term/cells).
+Env_Lookup :: #type proc(name: string) -> (string, bool)
+
 Protocol :: enum {
 	Unicode,
 	Kitty,

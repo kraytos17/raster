@@ -2,8 +2,6 @@
 package desktop
 
 import "core:os"
-import "core:strings"
-import "core:sys/posix"
 import "src:logs"
 
 // Gives the character type locale a UTF-8 codeset when it has none.
@@ -18,7 +16,7 @@ repair_locale :: proc() {
 			// LANG is left alone: it also sets the other categories.
 			target := name if name == "LC_ALL" else "LC_CTYPE"
 			logs.debug(.App, "%s has no character set, using %s for this process", value, fixed)
-			posix.setenv(target, strings.clone_to_cstring(fixed, context.temp_allocator), true)
+			os.set_env(string(target), fixed)
 		}
 		return
 	}

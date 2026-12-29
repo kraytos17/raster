@@ -10,6 +10,7 @@ import "core:path/filepath"
 import "core:reflect"
 import "core:strconv"
 import "core:strings"
+import "src:app/cli"
 import "src:app/desktop"
 import backdrops "src:backdrop"
 import "src:logs"
@@ -252,7 +253,7 @@ preferences_now :: proc(d: ^State) -> Preferences {
 
 	flags := sdl3.GetWindowFlags(d.window)
 	width, height: i32
-	if .FULLSCREEN in flags || d.options.size_given {
+	if .FULLSCREEN in flags || d.options.mode.(cli.Window_Mode).size != nil {
 		return p
 	}
 

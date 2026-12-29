@@ -38,16 +38,14 @@ Logger :: struct {
 	color:            bool, // on the console
 	console:          ^os.File,
 	holding:          bool,
-	held:             [16384]u8, // for the console once it is released
-	held_length:      int,
+	held:             [dynamic; 16384]u8, // for the console once it is released
 	held_lost:        int, // lines that did not fit
 	ring:             [256]Record,
 	count:            int, // of records ever put into the ring
 	alert:            Record,
 	warnings, errors: int,
-	last:             [TEXT_BYTES]u8, // the last message, not written again when repeated
-	last_length:      int,
-	last_level:       Level,
+	last:             [dynamic; TEXT_BYTES]u8, // the last message, not written again when repeated
+	last_level:       Level, // .Off = nothing yet
 	last_area:        Area,
 	repeats:          int,
 }
@@ -59,7 +57,7 @@ start :: proc(l: ^Logger, config: Config, directory: string) {
 	l.config.path = ""
 	l.started = time.tick_now()
 	l.limit = FILE_BYTES
-	l.last_length = -1
+	l.last_level = .Off
 	l.allocator = context.allocator
 	if l.console == nil {
 		l.console = os.stderr
@@ -194,16 +192,17 @@ emit :: proc(
 	case .Error, .Fatal:
 		l.errors += 1
 	}
-	if level == l.last_level &&
+	if l.last_level != .Off &&
+	   level == l.last_level &&
 	   area == l.last_area &&
-	   text == string(l.last[:max(l.last_length, 0)]) &&
-	   l.last_length >= 0 {
+	   text == string(l.last[:]) {
 		l.repeats += 1
 		return
 	}
 
 	flush_repeats(l)
-	l.last_length = copy(l.last[:], text)
+	clear(&l.last)
+	append(&l.last, ..transmute([]u8)text)
 	l.last_level, l.last_area = level, area
 	if level >= .Info {
 		remember(l, level, area, text)
@@ -238,8 +237,9 @@ remember :: proc(l: ^Logger, level: Level, area: Area, text: string) {
 	record.frame = intrinsics.atomic_load_explicit(&frame, .Relaxed)
 	record.number = l.count
 	record.level, record.area = level, area
-	record.length = whole_runes(transmute([]u8)text, len(record.text))
-	copy(record.text[:], text[:record.length])
+	kept := whole_runes(transmute([]u8)text, cap(record.text))
+	clear(&record.text)
+	append(&record.text, ..transmute([]u8)text[:kept])
 	// SDL's own complaints are not worth interrupting anyone for.
 	if level >= .Warning && area != .Sdl {
 		l.alert = record^
@@ -310,18 +310,18 @@ write_console :: proc(l: ^Logger, level: Level, area: Area, text: string) {
 		os.write(l.console, transmute([]u8)line)
 		return
 	}
-	if l.held_length + len(line) > len(l.held) {
+	if len(l.held) + len(line) > cap(l.held) {
 		l.held_lost += 1
 		return
 	}
-	l.held_length += copy(l.held[l.held_length:], line)
+	append(&l.held, ..transmute([]u8)line)
 }
 
 @(private)
 release :: proc(l: ^Logger) {
 	l.holding = false
-	if l.held_length > 0 {
-		os.write(l.console, l.held[:l.held_length])
+	if len(l.held) > 0 {
+		os.write(l.console, l.held[:])
 	}
 	if l.held_lost > 0 {
 		fmt.fprintfln(
@@ -330,7 +330,8 @@ release :: proc(l: ^Logger) {
 			l.held_lost,
 		)
 	}
-	l.held_length, l.held_lost = 0, 0
+	clear(&l.held)
+	l.held_lost = 0
 }
 
 @(private = "file")

@@ -4,9 +4,7 @@ package machine
 
 // -1 for what the system does not tell.
 Reading :: struct {
-	mhz:          int, // mean of all CPUs
-	celsius:      int, // of the processor package
-	throttled_ms: int, // since the computer started, how long heat has slowed it down
+	mhz:          Maybe(int), // mean of all CPUs
+	celsius:      Maybe(int), // of the processor package
+	throttled_ms: Maybe(int), // since the computer started, how long heat has slowed it down
 }
-
-UNKNOWN :: Reading{-1, -1, -1}

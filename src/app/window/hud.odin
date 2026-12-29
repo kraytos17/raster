@@ -773,7 +773,7 @@ draw_log :: proc(hud: ^Hud) -> f32 {
 			color = ALARM
 		}
 
-		text := string(record.text[:record.length])
+		text := string(record.text[:])
 		column := left
 		draw_text(hud.fonts, .Small, column, at, fmt.tprintf("%7.1f", record.seconds), DIM)
 		column += SECONDS * letter.x

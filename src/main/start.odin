@@ -5,7 +5,7 @@ import "core:os"
 import "core:strings"
 import sysinfo "core:sys/info"
 import "core:time"
-import "src:app/tty"
+import "src:app/cli"
 import "src:logs"
 
 // The variables that change what the program does. No others are logged: they can hold
@@ -64,7 +64,7 @@ log_start :: proc() {
 		logs.path(),
 	)
 	for name in VARIABLES {
-		if value, found := tty.env_lookup_adapter(name); found {
+		if value, found := cli.os_env(name); found {
 			logs.debug(.App, "%s=%s", name, value)
 		}
 	}

@@ -639,7 +639,7 @@ upload :: proc(
 		texture^ = sdl3.CreateTexture(d.renderer, .ARGB8888, .STREAMING, i32(width), i32(height))
 		if texture^ == nil {
 			logs.error(.Sdl, "no texture of %dx%d: %s", width, height, sdl3.GetError())
-			return {what = "texture creation failed"}
+			return {.Texture, .None}
 		}
 
 		sdl3.SetTextureScaleMode(texture^, .LINEAR)
@@ -659,7 +659,8 @@ upload :: proc(
 // Whether less than full quality was asked for, moving or not.
 @(private = "file")
 is_reduced :: proc(d: ^State) -> bool {
-	return d.scaler.fixed != 0 && d.scaler.fixed < 1
+	fixed, ok := d.scaler.fixed.?
+	return ok && fixed < 1
 }
 
 // Whether the user did something that the window should answer before going on with a
@@ -767,7 +768,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 
 	width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, true)
 	if err := framebuffer.accumulator_fit(&d.refine, width, height); err != .None {
-		return {"refining failed", err}
+		return {.Refine, err}
 	}
 	if d.refine.count == 0 {
 		d.behind.kept = false
@@ -790,7 +791,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 	cut_short := tiled.interrupted(d.tiles)
 	tiled.interrupt_when(d.tiles, nil, nil)
 	// Half an image is left out of the average and drawn again.
-	if failure.what != "" || cut_short {
+	if failure.step != .None || cut_short {
 		return failure
 	}
 
@@ -799,7 +800,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 	if d.refine.count < min(SHOW_SAMPLES, target) {
 		return {}
 	}
-	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.what != "" {
+	if failure = upload(d, &d.refined, &d.refined_size, frame); failure.step != .None {
 		return failure
 	}
 	if d.refined_ns == 0 {
@@ -850,11 +851,11 @@ settle :: proc(d: ^State) -> scene.Failure {
 		width, height := resolution.extent(&d.scaler, d.fb.width, d.fb.height, false)
 		start := sdl3.GetTicksNS()
 		frame, failure := render_frame(d, width, height, false, {}, d.settings.antialias, true)
-		if failure.what == "" {
+		if failure.step == .None {
 			// Timed like a shown frame, upload included.
 			failure = upload(d, &d.texture, &d.texture_size, frame)
 		}
-		if failure.what != "" {
+		if failure.step != .None {
 			return failure
 		}
 
@@ -875,8 +876,8 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	}
 
 	shaded := d.settings.view == .Final || d.settings.view == .Clay
-	if d.fresh && animating && shaded && d.scaler.fixed == 0 {
-		if failure := settle(d); failure.what != "" {
+	if d.fresh && animating && shaded && d.scaler.fixed == nil {
+		if failure := settle(d); failure.step != .None {
 			return failure
 		}
 	}
@@ -919,10 +920,10 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 		!resting || is_reduced(d),
 		reuse,
 	)
-	if failure.what == "" {
+	if failure.step == .None {
 		failure = upload(d, &d.texture, &d.texture_size, frame)
 	}
-	if failure.what != "" {
+	if failure.step != .None {
 		return failure
 	}
 
@@ -1189,9 +1190,10 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 	kept := "" if options.frame_limit > 0 else strings.clone(preferences_path())
 	defer delete(kept)
 	preferences_apply(d, preferences_load(kept) if kept != "" else DEFAULT_PREFERENCES)
-	size := [2]int{options.width, options.height}
+	window_mode := options.mode.(cli.Window_Mode)
+	size := window_mode.size.? or_else [2]int{cli.WINDOW_WIDTH, cli.WINDOW_HEIGHT}
 	flags := sdl3.WindowFlags{.RESIZABLE, .HIGH_PIXEL_DENSITY}
-	if !options.size_given {
+	if window_mode.size == nil {
 		if d.preferences.size != {} {
 			size = d.preferences.size
 		}
@@ -1381,7 +1383,7 @@ run :: proc(options: cli.Options, tiles: ^tiled.Renderer) -> bool {
 		}
 
 		show_alert(d)
-		if failure := update_frame(d, moving); failure.what != "" {
+		if failure := update_frame(d, moving); failure.step != .None {
 			scene.report(failure)
 			return false
 		}

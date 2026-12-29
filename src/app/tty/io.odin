@@ -5,6 +5,7 @@ import "core:strings"
 import "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
+import "src:app/cli"
 import scenes "src:app/scene"
 import cameras "src:camera"
 import "src:logs"
@@ -41,15 +42,6 @@ write_all_stdout :: proc(input: []byte) {
 
 write_all_string :: proc(text: string) {
 	write_all_stdout(transmute([]byte)text)
-}
-
-// Interactive terminal pres: renders the scene to stdout as ANSI
-// quadrant-block cells. The render resolution tracks the terminal size and
-// true cell aspect, so the image fills the window and refits on resize.
-// Keys mirror SDL bindings (WASD/arrows move, E/Q vertical); the mouse
-// wheel dollies; ESC or Ctrl-C quits. `--frames N` bounds the loop.
-env_lookup_adapter :: proc(name: string) -> (string, bool) {
-	return os.lookup_env_alloc(name, context.temp_allocator)
 }
 
 // Asks the terminal whether it supports the Kitty graphics protocol and
@@ -168,21 +160,19 @@ raw_leave :: proc(mode: ^Raw_Mode, protocol: caps.Protocol, held_keys: bool) {
 
 @(private)
 select_term_protocol :: proc(
-	protocol_override: string,
+	protocol_override: Maybe(caps.Protocol),
 ) -> (
 	protocol: caps.Protocol,
 	proto_forced: bool,
 	sync_output: bool,
 	wrap_tmux: bool,
 ) {
-	protocol, proto_forced = caps.from_env(env_lookup_adapter)
-	if protocol_override != "" {
-		if p2, f2 := caps.from_override(protocol_override); f2 {
-			protocol, proto_forced = p2, true
-		}
+	protocol, proto_forced = caps.from_env(cli.os_env)
+	if p2, forced := protocol_override.?; forced {
+		protocol, proto_forced = p2, true
 	}
 
-	sync_output = caps.sync_supported(env_lookup_adapter)
+	sync_output = caps.sync_supported(cli.os_env)
 	_, wrap_tmux = os.lookup_env_alloc("TMUX", context.temp_allocator)
 	return protocol, proto_forced, sync_output, wrap_tmux
 }

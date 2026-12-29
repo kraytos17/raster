@@ -14,6 +14,7 @@ import "src:resolution"
 import "src:term/caps"
 import "src:term/cells"
 import "src:term/input"
+import "src:tiled"
 
 // Asks the loop to stop, from a signal handler: `user_data` is its running flag.
 @(private = "file")
@@ -22,15 +23,52 @@ stop_on_signal :: proc "contextless" (user_data: rawptr) -> bool {
 	return true
 }
 
-run :: proc(
+// Interactive terminal pres: renders the scene to stdout as ANSI
+// quadrant-block cells. The render resolution tracks the terminal size and
+// true cell aspect, so the image fills the window and refits on resize.
+// Keys mirror SDL bindings (WASD/arrows move, E/Q vertical); the mouse
+// wheel dollies; ESC or Ctrl-C quits. `--frames N` bounds the loop.
+run :: proc(options: cli.Options, mode: cli.Terminal_Mode, renderer: ^tiled.Renderer) -> bool {
+	loaded := new(scenes.Assets)
+	defer free(loaded)
+	defer scenes.destroy(loaded)
+	if err := scenes.load(
+		options.gltf_path,
+		options.variant_arg,
+		!options.hard_shadows,
+		loaded,
+		renderer,
+	); err != nil {
+		return false
+	}
+
+	fb, fb_err := framebuffer.init_ex(cli.WIDTH, cli.HEIGHT, true)
+	if fb_err != .None {
+		logs.error(.App, "no framebuffer of %dx%d: %v", cli.WIDTH, cli.HEIGHT, fb_err)
+		return false
+	}
+	defer framebuffer.destroy(&fb)
+
+	builtin: Maybe(scenes.Builtin)
+	if options.gltf_path == "" {
+		builtin = scenes.Builtin{mesh = &loaded.mesh, tex = &loaded.tex}
+	}
+	scene := scenes.scene_of(loaded, renderer, !options.hard_shadows, builtin)
+	camera := scenes.camera_for_aspect(&scene, f32(cli.WIDTH) / f32(cli.HEIGHT))
+	return loop(&fb, &scene, camera, options, mode)
+}
+
+@(private = "file")
+loop :: proc(
 	fb: ^framebuffer.Framebuffer,
 	scene: ^scenes.Scene,
 	initial_camera: cameras.Camera,
 	options: cli.Options,
+	mode: cli.Terminal_Mode,
 ) -> bool {
 	input_state := Input_State {
 		camera  = initial_camera,
-		glyphs  = options.glyphs,
+		glyphs  = mode.glyphs,
 		dirty   = true,
 		running = true,
 	}
@@ -51,7 +89,7 @@ run :: proc(
 	// would take the messages with it.
 	failure: scenes.Failure
 	summary: Summary
-	defer report_run(failure, summary, options.supersample)
+	defer report_run(failure, summary, mode.supersample)
 
 	// Not even a message may be printed over the picture.
 	logs.hold_console()
@@ -59,8 +97,8 @@ run :: proc(
 	held_keys := false
 	defer raw_leave(&raw_mode, output.protocol, held_keys)
 
-	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(options.term_protocol)
-	fps := options.fps
+	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(mode.protocol)
+	fps := mode.fps
 	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
 	write_all_string(ENTER)
 	if raw_mode.active {
@@ -146,11 +184,11 @@ run :: proc(
 			width, height := render_size(output.protocol, grid)
 			if width != fb.width || height != fb.height {
 				if resize_err := framebuffer.set_size(fb, width, height); resize_err != .None {
-					failure = {"framebuffer resize failed", resize_err}
+					failure = {.Resize, resize_err}
 					break
 				}
 			}
-			if !input_state.camera_touched && !scene.authored {
+			if !input_state.camera_touched && scene.authored == nil {
 				input_state.camera = scenes.camera_for_aspect(
 					scene,
 					f32(fb.width) / f32(fb.height),
@@ -166,7 +204,7 @@ run :: proc(
 			)
 
 			input_state.dirty = true
-			scaler.sample_count = 0
+			clear(&scaler.samples)
 			if grid_changed {
 				cells.reset(&output.pres)
 				write_all_string("\x1b[2J")
@@ -179,7 +217,7 @@ run :: proc(
 			time.tick_since(moved_at) >= resolution.STILL_DELAY
 		// Cells average several pixels each, which already smooths edges.
 		sharpen :=
-			options.supersample &&
+			mode.supersample &&
 			protocol != .Unicode &&
 			fb.width * fb.height <= framebuffer.SUPERSAMPLE_MAX_PIXELS
 
@@ -214,7 +252,7 @@ run :: proc(
 		antialias := !options.no_antialias && output.protocol != .Unicode
 		camera := input_state.camera
 		failure = scenes.draw(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias)
-		if failure.what != "" {
+		if failure.step != .None {
 			break
 		}
 		if drawn_supersampled {
@@ -232,7 +270,7 @@ run :: proc(
 			&frame,
 			grid,
 			input_state.glyphs,
-			&scene.tile_renderer.state.executor,
+			&scene.renderer.state.executor,
 			fb.width,
 			fb.height,
 		)
@@ -272,7 +310,7 @@ run :: proc(
 		seconds      = time.duration_seconds(time.tick_since(loop_start)),
 		lowest       = lowest,
 	}
-	return failure.what == ""
+	return failure.step == .None
 }
 
 // What a terminal run did, kept until it can be printed.

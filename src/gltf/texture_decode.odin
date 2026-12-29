@@ -7,7 +7,6 @@ import "core:time"
 import "src:asset"
 import "src:images"
 import "src:logs"
-import "src:manifest"
 import "src:texture"
 
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
@@ -310,7 +309,7 @@ build_texture :: proc(
 	defer delete(pixels, doc.allocator)
 	tex, tex_err := texture.init(width, height, pixels, .Tiled_4x4, color_space, doc.allocator)
 	if tex_err != .None {
-		return {}, asset.fail(.Gltf, manifest.map_authored_error(tex_err), "image %d: cannot make a texture of %dx%d pixels: %v", source_index, width, height, tex_err)
+		return {}, asset.fail(.Gltf, texture.asset_error(tex_err), "image %d: cannot make a texture of %dx%d pixels: %v", source_index, width, height, tex_err)
 	}
 	logs.debug(
 		.Gltf,

@@ -13,6 +13,7 @@ import "src:tools/envmap"
 import "src:tools/inspect"
 import "src:tools/normalmap"
 import "src:tools/output"
+import "src:tools/tables"
 import "src:tools/termcheck"
 
 USAGE :: `usage: tools COMMAND [ARGS]
@@ -46,7 +47,7 @@ write_catalogue :: proc(path: string) -> bool {
 		return false
 	}
 
-	updated, marked := catalogue.update_document(&list, string(document), context.temp_allocator)
+	updated, marked := tables.update_document(&list, string(document), context.temp_allocator)
 	if !marked {
 		fmt.eprintfln("tools: %s has no marks for the tables", path)
 		return false

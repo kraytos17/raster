@@ -44,14 +44,12 @@ load_buffer :: proc(source: string, base_directory: string) -> (env: Ibl, err: a
 
 	rest := source
 	for line, ok := manifest.next_line(&rest); ok; line, ok = manifest.next_line(&rest) {
-		separator := strings.index_any(line, " \t")
-		if separator < 0 {
+		key, relative, entry_ok := manifest.next_entry(line)
+		if !entry_ok {
 			return {}, asset.fail(.Environment, .MalformedMaterial, "line %q has no path after its key", line)
 		}
 
-		key := line[:separator]
-		relative := manifest.trim_line(line[separator + 1:])
-		if len(relative) == 0 || manifest.has_material_separator(relative) {
+		if len(relative) == 0 || manifest.has_space(relative) {
 			return {}, asset.fail(.Environment, .MalformedMaterial, "%s takes exactly one path without spaces, found %q", key, relative)
 		}
 
@@ -123,10 +121,18 @@ load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 }
 
 @(private = "file")
+release_images :: proc(images: ^[dynamic]targa.Image) {
+	for image in images^ {
+		delete(image.pixels)
+	}
+	delete(images^)
+}
+
+@(private = "file")
 load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 	irradiance: texture.Texture
 	images: [dynamic]targa.Image
-	defer manifest.release_images(&images)
+	defer release_images(&images)
 	for path, i in paths {
 		image, image_err := targa.load(path)
 		if image_err != .None {
@@ -154,7 +160,7 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 				image.width,
 				image.height,
 			)
-			return {}, manifest.map_authored_error(tex_err)
+			return {}, texture.asset_error(tex_err)
 		}
 		irradiance = tex
 	}
@@ -177,7 +183,7 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 			len(images),
 			paths[1],
 		)
-		return {}, fail_load(&irradiance, manifest.map_authored_error(specular_err))
+		return {}, fail_load(&irradiance, texture.asset_error(specular_err))
 	}
 	defer texture.destroy(&irradiance)
 	defer texture.destroy(&specular)
@@ -189,7 +195,7 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 	}
 	if map_err != .None {
 		destroy_ibl(&env)
-		return {}, manifest.map_authored_error(map_err)
+		return {}, texture.asset_error(map_err)
 	}
 	return env, .None
 }

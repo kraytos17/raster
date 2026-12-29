@@ -51,12 +51,11 @@ MAX_FPS :: 60
 // Picks a render size that keeps the frame cost within the frame budget.
 Scaler :: struct {
 	enabled:      bool,
-	fixed:        f32, // a scale chosen by hand, 0 = found from the cost
+	fixed:        Maybe(f32), // a scale chosen by hand; nil = found from the cost
 	budget_ms:    f64,
 	level:        int,
 	coarsest:     int, // the highest level it may drop to for the full frame rate
-	samples:      [WINDOW]f64,
-	sample_count: int,
+	samples:      [dynamic; WINDOW]f64,
 	other:        Measurement, // at the level before this one
 	measured:     bool, // from movement, since the last reset
 	// Against going back and forth between two sizes, which shows.
@@ -70,7 +69,7 @@ Measurement :: struct {
 	area, cost_ms: f64, // the area as a part of the full one
 }
 
-// `target_fps` 0 means uncapped and aims for RESOLUTION_MAX_FPS.
+// `target_fps` 0 means uncapped and aims for MAX_FPS.
 init :: proc(target_fps: int, enabled: bool) -> Scaler {
 	fps := min(target_fps, MAX_FPS) if target_fps > 0 else MAX_FPS
 	budget := 0.9 * 1000 / f64(fps)
@@ -80,22 +79,22 @@ init :: proc(target_fps: int, enabled: bool) -> Scaler {
 // Takes one full size frame of a resting view as a guess of what movement can keep, until
 // movement itself has been measured.
 estimate :: proc(s: ^Scaler, cost_ms: f64) {
-	if !s.enabled || s.fixed != 0 || s.measured {
+	if !s.enabled || s.fixed != nil || s.measured {
 		return
 	}
 
 	s.level = finest_fitting(s, {1, cost_ms}, cost_ms)
-	s.sample_count = 0
+	clear(&s.samples)
 }
 
 // Aims for another frame rate, going on from the size in use: starting over at full
 // size would stall a heavy scene.
 retarget :: proc(s: ^Scaler, fps: int, coarsest: int) {
 	level := s.level
-	if s.fixed != 0 {
+	if fixed, ok := s.fixed.?; ok {
 		level = 0
 		for scale, i in SCALES {
-			if scale >= s.fixed {
+			if scale >= fixed {
 				level = i
 			}
 		}
@@ -103,28 +102,27 @@ retarget :: proc(s: ^Scaler, fps: int, coarsest: int) {
 
 	s.budget_ms = 0.9 * 1000 / f64(fps)
 	s.coarsest = coarsest
-	s.fixed = 0
+	s.fixed = nil
 	reset(s)
 	s.level = min(level, max(coarsest, HALF_LEVEL))
 }
 
 // Records the cost of one frame drawn at the current level.
 record :: proc(s: ^Scaler, cost_ms: f64) {
-	if !s.enabled || s.fixed != 0 {
+	if !s.enabled || s.fixed != nil {
 		return
 	}
 
-	s.samples[s.sample_count] = cost_ms
-	s.sample_count += 1
-	samples := s.samples[:s.sample_count]
-	if s.sample_count < WINDOW &&
-	   (s.sample_count < FEWEST || slice.min(samples) <= URGENT * s.budget_ms) {
+	append(&s.samples, cost_ms)
+	samples := s.samples[:]
+	if len(samples) < WINDOW &&
+	   (len(samples) < FEWEST || slice.min(samples) <= URGENT * s.budget_ms) {
 		return
 	}
 
 	slice.sort(samples)
 	median := samples[len(samples) / 2]
-	s.sample_count = 0
+	clear(&s.samples)
 	s.measured = true
 	here := Measurement{level_area(s.level), median}
 	level := finest_fitting(s, here, cost_per_area(here, s.other))
@@ -192,7 +190,8 @@ finest_fitting :: proc(s: ^Scaler, here: Measurement, per_area: f64) -> int {
 
 // Back to full size, for something else to draw.
 reset :: proc(s: ^Scaler) {
-	s.level, s.sample_count, s.other, s.measured = 0, 0, {}, false
+	s.level, s.other, s.measured = 0, {}, false
+	clear(&s.samples)
 	s.raised_for, s.patience, s.waiting = 0, 0, 0
 }
 
@@ -217,8 +216,10 @@ cost_per_area :: proc(here, other: Measurement) -> f64 {
 // Size to draw the next frame at. A `still` view gets the full size, unless a scale
 // was chosen by hand.
 extent :: proc(s: ^Scaler, full_width, full_height: int, still: bool) -> (width, height: int) {
-	scale := s.fixed
-	if scale == 0 {
+	scale: f32
+	if fixed, ok := s.fixed.?; ok {
+		scale = fixed
+	} else {
 		scale = SCALES[s.level] if s.enabled && !still else 1
 	}
 	if scale == 1 {

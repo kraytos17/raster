@@ -193,10 +193,10 @@ test_the_latest_records_are_kept_in_order :: proc(t: ^testing.T) {
 	}
 
 	testing.expect_value(t, latest(l, out), 256)
-	for record, i in out[:256] {
+	for _, i in out[:256] {
 		want := fmt.tprintf("number %d", 300 - 255 + i)
 		text := out[i].text
-		testing.expect_value(t, string(text[:record.length]), want)
+		testing.expect_value(t, string(text[:]), want)
 	}
 	testing.expect_value(t, latest(l, out[:2]), 2)
 	testing.expect_value(t, out[1].number, 300)

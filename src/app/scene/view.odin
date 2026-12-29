@@ -1,70 +1,112 @@
 package scene
 
 import cameras "src:camera"
-import environments "src:environment"
 import "src:framebuffer"
-import "src:gltf"
 import "src:logs"
 import meshes "src:mesh"
-import "src:openness"
 import "src:render"
 import "src:texture"
 import "src:tiled"
 
+MAX_FRAME_DT :: 0.25
+
+// The built-in OBJ scene: one mesh and its texture.
+Builtin :: struct {
+	mesh: ^meshes.Mesh,
+	tex:  ^texture.Texture,
+}
+
+// What is drawn: a glTF scene through its Frame, or the built-in mesh.
 Scene :: struct {
-	mesh:          ^meshes.Mesh,
-	tex:           ^texture.Texture,
-	submeshes:     ^[dynamic]gltf.Submesh,
-	white:         ^texture.Texture,
-	tile_renderer: ^tiled.Renderer,
-	environment:   ^environments.Ibl, // nil = flat ambient
-	openness:      ^openness.Volume, // where the model blocks reflections
-	soft_shadows:  bool,
-	use_gltf:      bool,
-	anim_time:     f32,
-	anim_index:    int,
-	anim_count:    int,
-	lights:        [dynamic]gltf.Light,
-	variant_index: int,
-	authored:      bool, // the file's own camera sets the starting view
+	using frame: render.Frame,
+	builtin:     Maybe(Builtin), // nil = the glTF scene
+	authored:    Maybe(cameras.Camera), // the file's own camera, if it has one
+	anim_count:  int,
 }
 
-render_scene :: proc(scene: ^Scene, fb: ^framebuffer.Framebuffer, camera: cameras.Camera) -> bool {
-	if scene.use_gltf {
-		anim_count, ok := render.gltf_frame(
-			fb,
-			{
-				submeshes = scene.submeshes,
-				white = scene.white,
-				lights = scene.lights[:],
-				renderer = scene.tile_renderer,
-				environment = scene.environment,
-				openness = scene.openness,
-				soft_shadows = scene.soft_shadows,
-				variant_index = scene.variant_index,
-				anim_time = scene.anim_time,
-				anim_index = scene.anim_index,
-			},
-			camera,
-		)
-
-		scene.anim_count = anim_count
-		return ok
+scene_of :: proc(
+	assets: ^Assets,
+	renderer: ^tiled.Renderer,
+	soft_shadows: bool,
+	builtin: Maybe(Builtin),
+) -> Scene {
+	scene := Scene {
+		builtin  = builtin,
+		authored = assets.authored,
 	}
-	return render.obj_frame(fb, scene.mesh, scene.tex, scene.tile_renderer, camera)
+	if builtin == nil {
+		scene.frame = {
+			submeshes     = &assets.submeshes,
+			white         = &assets.white,
+			lights        = assets.lights[:],
+			renderer      = renderer,
+			environment   = &assets.environment if assets.has_environment else nil,
+			openness      = &assets.openness,
+			soft_shadows  = soft_shadows,
+			variant_index = assets.variant_index,
+		}
+	} else {
+		scene.renderer = renderer
+	}
+	return scene
 }
 
-// Why a loop stopped early. The zero value means it did not.
+// Camera for the current render aspect: the file's own camera when it has one,
+// else the whole model framed and centered with margin.
+camera_for_aspect :: proc(scene: ^Scene, aspect: f32) -> cameras.Camera {
+	if authored, ok := scene.authored.?; ok {
+		return authored
+	}
+	if builtin, ok := scene.builtin.?; ok {
+		return render.frame_mesh(builtin.mesh, aspect)
+	}
+	return render.frame_gltf(scene.submeshes, aspect)
+}
+
+@(private = "file")
+render_scene :: proc(scene: ^Scene, fb: ^framebuffer.Framebuffer, camera: cameras.Camera) -> bool {
+	if builtin, ok := scene.builtin.?; ok {
+		return render.obj_frame(fb, builtin.mesh, builtin.tex, scene.renderer, camera)
+	}
+	anim_count, ok := render.gltf_frame(fb, scene.frame, camera)
+	scene.anim_count = anim_count
+	return ok
+}
+
+// Why a loop stopped early, by stage. The zero value means it did not.
+Step :: enum u8 {
+	None,
+	Resize,
+	Supersample,
+	Render,
+	Antialias,
+	Texture,
+	Refine,
+}
+
+@(private = "file")
+STEP_MESSAGES: [Step]string = #partial {
+	.Resize      = "framebuffer resize failed",
+	.Supersample = "supersampling failed",
+	.Render      = "render failed",
+	.Antialias   = "anti-aliasing failed: out of memory",
+	.Texture     = "texture creation failed",
+	.Refine      = "refining failed",
+}
+
 Failure :: struct {
-	what:  string,
+	step:  Step,
 	cause: framebuffer.Error,
 }
 
 report :: proc(failure: Failure) {
+	if failure.step == .None {
+		return
+	}
 	if failure.cause != .None {
-		logs.error(.Render, "%s: %v", failure.what, failure.cause)
-	} else if failure.what != "" {
-		logs.error(.Render, "%s", failure.what)
+		logs.error(.Render, "%s: %v", STEP_MESSAGES[failure.step], failure.cause)
+	} else {
+		logs.error(.Render, "%s", STEP_MESSAGES[failure.step])
 	}
 }
 
@@ -80,13 +122,13 @@ draw :: proc(
 	if supersample {
 		fit_err := framebuffer.fit_samples(samples, frame.width, frame.height)
 		if fit_err != .None {
-			return {"supersampling failed", fit_err}
+			return {.Supersample, fit_err}
 		}
 	}
 	if !render_scene(scene, samples if supersample else frame, camera) {
-		return {what = "render failed"}
+		return {.Render, .None}
 	}
-	return present(scene.tile_renderer, frame, samples, supersample, antialias)
+	return present(scene.renderer, frame, samples, supersample, antialias)
 }
 
 // Turns a rendered HDR frame into display pixels in frame.color: resolved from
@@ -108,7 +150,7 @@ present :: proc(
 	if antialias && !supersample {
 		pixels, ok := tiled.antialias(frame, renderer)
 		if !ok {
-			return {what = "anti-aliasing failed: out of memory"}
+			return {.Antialias, .None}
 		}
 		frame.color = pixels
 	}

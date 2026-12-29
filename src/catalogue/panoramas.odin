@@ -60,18 +60,14 @@ parse_panoramas :: proc(source: string) -> (list: Panoramas, ok: bool) {
 		}
 
 		fields: [4]string
-		for &field in fields {
-			part, found := strings.split_iterator(&text, "|")
-			if !found {
-				logs.debug(
-					.Load,
-					"panorama line %q has too few fields, %d are needed",
-					line,
-					len(fields),
-				)
-				return list, false
-			}
-			field = strings.trim_space(part)
+		if !split_fields(text, fields[:]) {
+			logs.debug(
+				.Load,
+				"panorama line %q has too few fields, %d are needed",
+				line,
+				len(fields),
+			)
+			return list, false
 		}
 
 		entry := Panorama {
@@ -82,7 +78,7 @@ parse_panoramas :: proc(source: string) -> (list: Panoramas, ok: bool) {
 		exposure_ok, height_ok: bool
 		entry.exposure, exposure_ok = strconv.parse_f32(fields[1])
 		entry.height, height_ok = strconv.parse_f32(fields[2])
-		if text != "" || !exposure_ok || !height_ok || entry.exposure <= 0 || entry.height < 0 {
+		if !exposure_ok || !height_ok || entry.exposure <= 0 || entry.height < 0 {
 			logs.debug(
 				.Load,
 				"panorama line %q: exposure %q must be above 0, height %q at least 0, with nothing after the note",

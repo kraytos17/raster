@@ -220,11 +220,16 @@ model_load :: proc(
 	ok: bool,
 	err: asset.Error,
 ) {
-	load_options := options
-	load_options.gltf_path = path
-	unused: cameras.Camera
-	if !scene.load(load_options, &model.assets, nil, &unused) {
-		err = model.assets.error
+	load_err := scene.load(path, options.variant_arg, !options.hard_shadows, &model.assets, nil)
+	if load_err != nil {
+		switch e in load_err {
+		case asset.Error:
+			err = e
+		case scene.Variant_Error:
+			err = .UnsupportedGltf
+		case scene.Shadow_Error:
+			err = .UnsupportedGltf
+		}
 		model_destroy(model)
 		return false, err
 	}
@@ -469,8 +474,8 @@ draw_scene :: proc(
 
 	// Rougher at a size chosen for speed.
 	contrast: f32 = MOVING_CONTRAST
-	if d.scaler.fixed != 0 {
-		contrast /= d.scaler.fixed
+	if fixed, ok := d.scaler.fixed.?; ok {
+		contrast /= fixed
 	}
 
 	environment: ^environments.Ibl
@@ -563,7 +568,7 @@ draw_scene :: proc(
 			d.surface_path,
 			d.sky_path,
 		)
-		return {what = "render failed"}
+		return {.Render, .None}
 	}
 
 	logs.trace(
@@ -608,13 +613,13 @@ render_frame :: proc(
 	}
 	if supersample {
 		if fit_err := framebuffer.fit_samples(&d.samples, width, height); fit_err != .None {
-			return frame, {"supersampling failed", fit_err}
+			return frame, {.Supersample, fit_err}
 		}
 		target = &d.samples
 	}
 
 	failure = draw_scene(d, target, camera, moving, reuse, cache)
-	if failure.what != "" || tiled.interrupted(d.tiles) {
+	if failure.step != .None || tiled.interrupted(d.tiles) {
 		return frame, failure
 	}
 
@@ -626,7 +631,7 @@ render_frame :: proc(
 		// Already display pixels: only the edges need smoothing.
 		pixels, ok := tiled.antialias(&frame, d.tiles)
 		if !ok {
-			return frame, {what = "anti-aliasing failed: out of memory"}
+			return frame, {.Antialias, .None}
 		}
 		frame.color = pixels
 	}
@@ -648,7 +653,7 @@ screenshot :: proc(d: ^State) {
 		{},
 		d.settings.antialias,
 	)
-	if failure.what != "" {
+	if failure.step != .None {
 		scene.report(failure)
 		return
 	}

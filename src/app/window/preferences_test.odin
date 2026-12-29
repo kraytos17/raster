@@ -69,7 +69,7 @@ test_arguments_do_not_become_preferences :: proc(t: ^testing.T) {
 	d.options = cli.Options {
 		hard_shadows = true,
 		no_antialias = true,
-		size_given   = true,
+		mode         = cli.Window_Mode{size = [2]int{640, 480}},
 	}
 	kept := DEFAULT_PREFERENCES
 	kept.size = {900, 700}

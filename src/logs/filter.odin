@@ -1,5 +1,6 @@
 package logs
 
+import "core:slice"
 import "core:strings"
 
 // The least level that is let through, by area. Off lets nothing through.
@@ -69,16 +70,8 @@ parse_filter :: proc(text: string, fallback: Level) -> (filter: Filter, ok: bool
 	named: bit_set[Area]
 	others := fallback
 	has_others := false
-	rest := text
-	for more := true; more; {
-		item := rest
-		comma := strings.index_byte(rest, ',')
-		more = comma >= 0
-		if more {
-			item, rest = rest[:comma], rest[comma + 1:]
-		}
-
-		item = strings.trim_space(item)
+	for raw_item in strings.split(text, ",", context.temp_allocator) {
+		item := strings.trim_space(raw_item)
 		equals := strings.index_byte(item, '=')
 		if equals < 0 {
 			if has_others {
@@ -111,20 +104,16 @@ parse_level :: proc(text: string) -> (level: Level, ok: bool) {
 	if text == "warn" {
 		return .Warning, true
 	}
-	for name, candidate in LEVEL_NAMES {
-		if name == text {
-			return candidate, true
-		}
+	if at, found := slice.linear_search(slice.enumerated_array(&LEVEL_NAMES), text); found {
+		return Level(at), true
 	}
 	return .Off, false
 }
 
 @(private = "file")
 parse_area :: proc(text: string) -> (area: Area, ok: bool) {
-	for name, candidate in AREA_NAMES {
-		if name == text {
-			return candidate, true
-		}
+	if at, found := slice.linear_search(slice.enumerated_array(&AREA_NAMES), text); found {
+		return Area(at), true
 	}
 	return .App, false
 }

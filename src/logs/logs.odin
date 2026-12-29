@@ -51,8 +51,7 @@ Record :: struct {
 	number:  int, // of the record, from 1
 	level:   Level,
 	area:    Area,
-	length:  int, // of the text
-	text:    [480]u8,
+	text:    [dynamic; 480]u8,
 }
 
 @(private)
@@ -60,24 +59,7 @@ global: Logger
 
 // The least level anyone wants, by area. Only read once other threads run.
 @(private)
-lowest: Filter = {
-	.App         = .Off,
-	.Window      = .Off,
-	.Input       = .Off,
-	.Load        = .Off,
-	.Gltf        = .Off,
-	.Image       = .Off,
-	.Material    = .Off,
-	.Environment = .Off,
-	.Mesh        = .Off,
-	.Lod         = .Off,
-	.Render      = .Off,
-	.Shadow      = .Off,
-	.Scaler      = .Off,
-	.Terminal    = .Off,
-	.Machine     = .Off,
-	.Sdl         = .Off,
-}
+lowest: Filter = {.App ..= .Sdl = .Off}
 
 @(private)
 frame: int // atomic
@@ -193,7 +175,7 @@ count :: proc() -> int {
 latest_alert :: proc(buffer: []u8) -> (number: int, text: string) {
 	sync.guard(&global.mutex)
 	alert := &global.alert
-	kept := whole_runes(alert.text[:alert.length], len(buffer))
+	kept := whole_runes(alert.text[:], len(buffer))
 	copy(buffer, alert.text[:kept])
 	return alert.number, string(buffer[:kept])
 }

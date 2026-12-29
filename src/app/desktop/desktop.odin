@@ -1,4 +1,4 @@
-// What the windowed modes share: process setup before SDL and the window icon.
+// What the windowed mode shares: process setup before SDL and the window icon.
 package desktop
 
 import "core:strings"

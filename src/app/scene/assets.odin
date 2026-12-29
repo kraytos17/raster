@@ -2,7 +2,6 @@ package scene
 
 import "core:os"
 import "core:strconv"
-import "src:app/cli"
 import "src:asset"
 import cameras "src:camera"
 import environments "src:environment"
@@ -17,26 +16,39 @@ import "src:targa"
 import "src:texture"
 import "src:tiled"
 
-Variant_Resolve :: enum {
-	Ok,
+Variant_Error :: enum {
+	None,
 	Index_Out_Of_Range,
 	Unknown_Name,
 }
 
+Shadow_Error :: enum {
+	None,
+	Not_Drawn,
+}
+
+// Why a scene could not be loaded: the asset, the variant asked for, or its
+// shadow map. Nil means it loaded.
+Load_Error :: union #shared_nil {
+	asset.Error,
+	Variant_Error,
+	Shadow_Error,
+}
+
 @(private)
-resolve_variant :: proc(arg: string, names: []string) -> (index: int, result: Variant_Resolve) {
+resolve_variant :: proc(arg: string, names: []string) -> (index: int, result: Variant_Error) {
 	if arg == "" {
-		return -1, .Ok
+		return -1, .None
 	}
 	if parsed, ok_parse := strconv.parse_int(arg); ok_parse {
 		if parsed < 0 || parsed >= len(names) {
 			return -1, .Index_Out_Of_Range
 		}
-		return parsed, .Ok
+		return parsed, .None
 	}
 	for name, name_index in names {
 		if name == arg {
-			return name_index, .Ok
+			return name_index, .None
 		}
 	}
 	return -1, .Unknown_Name
@@ -51,7 +63,7 @@ STUDIO_PATH :: "assets/textures/studio.ibl"
 Assets :: struct {
 	mesh:            meshes.Mesh,
 	submeshes:       [dynamic]gltf.Submesh,
-	authored_cam:    gltf.Authored_Camera,
+	authored:        Maybe(cameras.Camera), // the file's own camera, if it has one
 	lights:          [dynamic]gltf.Light,
 	variant_names:   [dynamic]string,
 	variant_index:   int,
@@ -61,24 +73,24 @@ Assets :: struct {
 	has_environment: bool,
 	sky:             environments.Ibl, // the light of an open sky, with has_environment
 	openness:        openness.Volume, // where the model blocks reflections, may be empty
-	error:           asset.Error, // why a glTF scene failed to load
 }
 
-// Loads the glTF scene of `options`, or the default OBJ scene. On failure the
-// message is logged and `loaded` holds what app_assets_destroy frees.
+// Loads the glTF scene at `path`, or the default OBJ scene when it is empty.
+// On failure the message is logged and `assets` holds what destroy frees.
 //
 // A nil `renderer` leaves the shadow map to the caller, and touches nothing
 // shared, so a glTF scene may then be loaded on any thread. The OBJ scene needs
 // a renderer.
 load :: proc(
-	options: cli.Options,
-	loaded: ^Assets,
+	path: string,
+	variant: string,
+	soft_shadows: bool,
+	assets: ^Assets,
 	renderer: ^tiled.Renderer,
-	camera: ^cameras.Camera,
-) -> bool {
-	loaded.variant_index = -1
-	if options.gltf_path != "" {
-		load_gltf_scene(options, loaded, renderer, camera) or_return
+) -> Load_Error {
+	assets.variant_index = -1
+	if path != "" {
+		load_gltf_scene(path, variant, soft_shadows, assets, renderer) or_return
 		environment, environment_err := environments.load(STUDIO_PATH)
 		sky: environments.Ibl
 		if environment_err == .None {
@@ -87,11 +99,11 @@ load :: proc(
 		if environment_err != .None {
 			environments.destroy_ibl(&environment)
 			logs.warn(.Environment, "environment lighting is off: %v", environment_err)
-			return true
+			return nil
 		}
 
-		loaded.environment, loaded.sky, loaded.has_environment = environment, sky, true
-		return true
+		assets.environment, assets.sky, assets.has_environment = environment, sky, true
+		return nil
 	}
 
 	MESH_PATH :: "assets/models/clipping_sphere.obj"
@@ -99,29 +111,29 @@ load :: proc(
 	mesh, mesh_err := meshes.load_obj(MESH_PATH)
 	if mesh_err != .None {
 		logs.error(.Load, "could not load %s: %v", MESH_PATH, mesh_err)
-		return false
+		return mesh_err
 	}
 
-	loaded.mesh = mesh
+	assets.mesh = mesh
 	image, tga_err := targa.load(TEXTURE_PATH)
 	if tga_err != .None {
 		logs.error(.Load, "could not load %s: %v", TEXTURE_PATH, tga_err)
-		return false
+		return tga_err
 	}
 
 	defer delete(image.pixels)
 	tex, tex_err := texture.init(image.width, image.height, image.pixels, .Tiled_4x4, .Srgb)
 	if tex_err != .None {
 		logs.error(.Load, "no texture for the built-in scene: %v", tex_err)
-		return false
+		return texture.asset_error(tex_err)
 	}
 
-	loaded.tex = tex
-	if !render.obj_prepare(renderer, &loaded.mesh, !options.hard_shadows) {
+	assets.tex = tex
+	if !render.obj_prepare(renderer, &assets.mesh, soft_shadows) {
 		logs.error(.Shadow, "the shadow map could not be drawn")
-		return false
+		return Shadow_Error.Not_Drawn
 	}
-	return true
+	return nil
 }
 
 
@@ -197,27 +209,37 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 
 @(private)
 load_gltf_scene :: proc(
-	options: cli.Options,
+	path: string,
+	variant: string,
+	soft_shadows: bool,
 	loaded: ^Assets,
 	renderer: ^tiled.Renderer,
-	camera: ^cameras.Camera,
-) -> bool {
+) -> Load_Error {
 	submeshes: [dynamic]gltf.Submesh
 	load_err: asset.Error
-	if options.gltf_path == TEST_SHAPE {
+	authored_cam: gltf.Authored_Camera
+	if path == TEST_SHAPE {
 		submeshes, load_err = test_shape()
 	} else {
 		submeshes, load_err = gltf.load(
-			options.gltf_path,
-			authored_camera = &loaded.authored_cam,
+			path,
+			authored_camera = &authored_cam,
 			lights = &loaded.lights,
 			variant_names = &loaded.variant_names,
 		)
 	}
 	if load_err != .None {
-		loaded.error = load_err
-		logs.error(.Load, "could not load %s: %v", options.gltf_path, load_err)
-		return false
+		logs.error(.Load, "could not load %s: %v", path, load_err)
+		return load_err
+	}
+	if authored_cam.fov_y > 0 {
+		loaded.authored = cameras.from_forward(
+			authored_cam.position,
+			authored_cam.forward,
+			authored_cam.fov_y,
+			authored_cam.near,
+			authored_cam.far,
+		)
 	}
 
 	loaded.submeshes = submeshes
@@ -226,67 +248,49 @@ load_gltf_scene :: proc(
 		gltf.show_both_sides(submeshes[:])
 		logs.debug(.Load, "all of the model faces one way, back faces are drawn too")
 	}
-	if options.variant_arg != "" {
-		resolved_index, resolve_result := resolve_variant(
-			options.variant_arg,
-			loaded.variant_names[:],
-		)
+	if variant != "" {
+		resolved_index, resolve_result := resolve_variant(variant, loaded.variant_names[:])
 		switch resolve_result {
 		case .Index_Out_Of_Range:
-			loaded.error = .UnsupportedGltf
 			logs.error(
 				.Load,
 				"variant %s is out of range: the model has %d",
-				options.variant_arg,
+				variant,
 				len(loaded.variant_names),
 			)
-			return false
+			return Variant_Error.Index_Out_Of_Range
 		case .Unknown_Name:
-			loaded.error = .UnsupportedGltf
 			logs.error(
 				.Load,
 				"unknown variant %q, the model has %v",
-				options.variant_arg,
+				variant,
 				loaded.variant_names[:],
 			)
-			return false
-		case .Ok:
+			return Variant_Error.Unknown_Name
+		case .None:
 			loaded.variant_index = resolved_index
 		}
 	}
 
 	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	if white_err != .None {
-		loaded.error = .AllocationFailed
 		logs.error(.Load, "no texture for untextured surfaces: %v", white_err)
-		return false
+		return asset.Error.AllocationFailed
 	}
 
 	loaded.white = white
-	soft := !options.hard_shadows
 	if renderer != nil &&
 	   !render.gltf_shadows(
 			   renderer,
 			   &loaded.submeshes,
 			   loaded.lights[:],
-			   soft,
+			   soft_shadows,
 			   loaded.variant_index,
 		   ) {
 		logs.error(.Shadow, "the shadow map could not be drawn")
-		return false
-	}
-	if loaded.authored_cam.fov_y > 0 {
-		camera^ = cameras.from_forward(
-			loaded.authored_cam.position,
-			loaded.authored_cam.forward,
-			loaded.authored_cam.fov_y,
-			loaded.authored_cam.near,
-			loaded.authored_cam.far,
-		)
-	} else {
-		camera^ = render.frame_gltf(&loaded.submeshes, f32(options.width) / f32(options.height))
+		return Shadow_Error.Not_Drawn
 	}
 
 	loaded.openness = openness.build(gltf.solid_meshes(loaded.submeshes[:]))
-	return true
+	return nil
 }

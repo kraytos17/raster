@@ -2,7 +2,6 @@ package manifest
 
 import "core:testing"
 import "src:asset"
-import "src:targa"
 
 // Blank and comment lines are skipped, trailing comments and CRLF stripped.
 @(test)
@@ -31,14 +30,4 @@ test_resolve_texture_path_is_relative_to_the_descriptor :: proc(t: ^testing.T) {
 		_, bad_err := resolve_texture_path("assets", bad)
 		testing.expectf(t, bad_err == .InvalidMaterialPath, "%q: %v", bad, bad_err)
 	}
-}
-
-// The test runner reports whatever is left allocated.
-@(test)
-test_release_images_frees_every_image :: proc(t: ^testing.T) {
-	images: [dynamic]targa.Image
-	for _ in 0 ..< 3 {
-		append(&images, targa.Image{1, 1, make([]u32, 1)})
-	}
-	release_images(&images)
 }
