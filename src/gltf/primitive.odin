@@ -139,7 +139,7 @@ build_skin_data :: proc(
 
 		skin_mats = make([]vmath.Mat4, len(joint_node_indices), doc.allocator)
 		for j in 0 ..< len(joint_node_indices) {
-			ibm := ibms[j] if ibms != nil else vmath.identity()
+			ibm := ibms[j] if ibms != nil else vmath.IDENTITY
 			skin_mats[j] = vmath.mul_mat_mat(state.node_worlds[joint_node_indices[j]], ibm)
 		}
 

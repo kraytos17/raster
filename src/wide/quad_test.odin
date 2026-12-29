@@ -121,7 +121,7 @@ test_octahedral_matches_scalar_in_every_octant :: proc(t: ^testing.T) {
 		)
 		got_u, got_v := simd.to_array(u), simd.to_array(v)
 		for lane in 0 ..< 4 {
-			want := pbr.octahedral_encode(d[lane])
+			want := vmath.octahedral_encode(d[lane])
 			testing.expectf(
 				t,
 				got_u[lane] == want.x && got_v[lane] == want.y,
@@ -221,4 +221,30 @@ test_exp_matches_the_scalar_one :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+@(test)
+test_log2_match_the_scalar_logarithm :: proc(t: ^testing.T) {
+	differing := 0
+	check :: proc(x: simd.f32x4, differing: ^int) {
+		got, values := simd.to_array(log2(x)), simd.to_array(x)
+		for value, lane in values {
+			differing^ += int(got[lane] != math.log2(value))
+		}
+	}
+	// Coarsely over all of 1 to 2^32, then every value around the powers of two and
+	// where the reduction changes sides.
+	for bits := u32(0x3F800000); bits < 0x4F800000; bits += 4 * 997 {
+		check(transmute(simd.f32x4)(simd.u32x4(bits) + simd.u32x4{0, 997, 1994, 2991}), &differing)
+	}
+	for exponent in u32(0) ..< 32 {
+		for middle in ([]u32{0x3F800200, 0x3FB504F3}) {
+			for offset in u32(0) ..< 256 {
+				first := middle + exponent << 23 - 512 + 4 * offset
+				lanes := simd.u32x4(first) + simd.u32x4{0, 1, 2, 3}
+				check(transmute(simd.f32x4)lanes, &differing)
+			}
+		}
+	}
+	testing.expect_value(t, differing, 0)
 }

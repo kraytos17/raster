@@ -10,7 +10,7 @@ import "src:vmath"
 @(private)
 Quad_Target :: struct {
 	color:       []u32,
-	hdr:         []f32,
+	hdr:         [][3]f32,
 	width, x, y: int,
 	depth:       []f32, // set for alpha masks
 	z:           [4]f32,
@@ -80,22 +80,22 @@ shade_and_store_quad :: proc(
 @(private)
 store_pbr_pixel :: #force_inline proc(
 	color: []u32,
-	hdr: []f32,
+	hdr: [][3]f32,
 	pixel: int,
 	mode: pbr.Alpha_Mode,
 	shaded: vmath.Vec3,
 	a: f32,
 ) {
 	if hdr != nil {
-		index := pixel * 3
 		if mode == .Blend {
-			hdr[index] = shaded.x * a + hdr[index] * (1 - a)
-			hdr[index + 1] = shaded.y * a + hdr[index + 1] * (1 - a)
-			hdr[index + 2] = shaded.z * a + hdr[index + 2] * (1 - a)
+			under := hdr[pixel]
+			hdr[pixel] = {
+				shaded.x * a + under[0] * (1 - a),
+				shaded.y * a + under[1] * (1 - a),
+				shaded.z * a + under[2] * (1 - a),
+			}
 		} else {
-			hdr[index] = shaded.x
-			hdr[index + 1] = shaded.y
-			hdr[index + 2] = shaded.z
+			hdr[pixel] = {shaded.x, shaded.y, shaded.z}
 		}
 		return
 	}
@@ -127,7 +127,7 @@ store_pbr_pixel :: #force_inline proc(
 @(private)
 store_pbr_quad_scalar :: proc(
 	color: []u32,
-	hdr: []f32,
+	hdr: [][3]f32,
 	width: int,
 	shader: ^Shader,
 	base: ^pbr.Material,

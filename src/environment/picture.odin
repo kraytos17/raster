@@ -81,7 +81,7 @@ picture_init :: proc(
 	}
 	for i in 0 ..< stride {
 		for at in ([4][2]int{{i, 0}, {i, size + 1}, {0, i}, {size + 1, i}}) {
-			column, row := octahedral_fold(at.x - 1, at.y - 1, size, size)
+			column, row := vmath.octahedral_fold(at.x - 1, at.y - 1, size, size)
 			texels[at.y * stride + at.x] = texels[(row + 1) * stride + column + 1]
 		}
 	}
@@ -118,7 +118,7 @@ build_rows :: proc(build: ^Build) {
 				for tx in 0 ..< taps {
 					u := (f64(column) + (f64(tx) + 0.5) / f64(taps)) / f64(size)
 					v := (f64(row) + (f64(ty) + 0.5) / f64(taps)) / f64(size)
-					sum += sample_panorama(build.panorama, inverse_octahedral(u, v))
+					sum += sample_panorama(build.panorama, vmath.octahedral_decode(u, v))
 				}
 			}
 

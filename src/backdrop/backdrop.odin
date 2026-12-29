@@ -14,7 +14,6 @@ import "src:executor"
 import "src:framebuffer"
 import "src:gltf"
 import meshes "src:mesh"
-import "src:pbr"
 import shadows "src:shadow"
 import "src:tiled"
 import "src:vmath"
@@ -184,7 +183,7 @@ sun_shade :: proc(
 ) -> (
 	shade: vmath.Vec3,
 ) {
-	up := pbr.octahedral_encode({0, 1, 0})
+	up := vmath.octahedral_encode({0, 1, 0})
 	sky := environments.sample(&environment.irradiance, up.x, up.y, 0)
 	for c in 0 ..< 3 {
 		direct := radiance[c] * max(toward.y, 0) / math.PI
@@ -258,11 +257,7 @@ hdr_table_init :: proc "contextless" () {
 // it, so scenery comes out the colour it was chosen as.
 @(private)
 hdr_exact :: proc "contextless" (v: f32) -> f32 {
-	d := v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4)
-	// Solves d = x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14) for x >= 0.
-	a := 2.51 - 2.43 * d
-	b := 0.03 - 0.59 * d
-	return (-b + math.sqrt(b * b + 4 * a * 0.14 * d)) / (2 * a)
+	return clr.aces_inverse(clr.to_linear(v))
 }
 
 // The table read at `at` entries, and its slope there per entry.
@@ -350,7 +345,7 @@ sky_lanes :: proc(
 		for c in 0 ..< 3 {
 			// The curve the frame goes through, then display encoding.
 			x := light[c] * 0.85
-			mapped := x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)
+			mapped := clr.aces(x)
 			colors[c] = clr.encode_lanes(mapped) / 255 * (0.75 + 0.25 * vignette)
 		}
 		return colors
@@ -726,8 +721,8 @@ backdrop_band :: proc(ctx: ^Backdrop_Ctx, top, bottom: int) {
 						continue
 					}
 
-					at := (y * width + x0 + dx) * 3
-					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = out[0][dx], out[1][dx], out[2][dx]
+					at := y * width + x0 + dx
+					fb.hdr[at] = {out[0][dx], out[1][dx], out[2][dx]}
 				}
 			}
 		}
@@ -813,8 +808,8 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, top, bottom: int) {
 						continue
 					}
 
-					at := (y * width + x + i) * 3
-					fb.hdr[at], fb.hdr[at + 1], fb.hdr[at + 2] = out[0][i], out[1][i], out[2][i]
+					at := y * width + x + i
+					fb.hdr[at] = {out[0][i], out[1][i], out[2][i]}
 				}
 			}
 		}
@@ -828,7 +823,7 @@ panorama_band :: proc(ctx: ^Backdrop_Ctx, top, bottom: int) {
 // less than a pixel, which scenery as smooth as this does not show. Free it with
 // cache_destroy.
 Cache :: struct {
-	hdr:           [dynamic]f32, // as the HDR plane of a frame
+	hdr:           [dynamic][3]f32, // as the HDR plane of a frame
 	width, height: int,
 	kept:          bool, // cleared by the caller when the view changes
 }
@@ -841,7 +836,7 @@ cache_destroy :: proc(cache: ^Cache) {
 @(private = "file")
 Copy_Ctx :: struct {
 	fb:  ^framebuffer.Framebuffer,
-	hdr: []f32, // the kept scenery
+	hdr: [][3]f32, // the kept scenery
 }
 
 // Copies the kept scenery to where the depth plane shows nothing.
@@ -858,7 +853,7 @@ copy_band :: proc(ctx: ^Copy_Ctx, first, last: int) {
 				x += 1
 			}
 
-			from, to := (row + start) * 3, (row + x) * 3
+			from, to := row + start, row + x
 			copy(fb.hdr[from:to], ctx.hdr[from:to])
 		}
 	}
@@ -875,7 +870,7 @@ draw_kept :: proc(
 ) -> bool {
 	fb := ctx.fb
 	if !cache.kept || cache.width != fb.width || cache.height != fb.height {
-		if resize(&cache.hdr, fb.width * fb.height * 3) != nil {
+		if resize(&cache.hdr, fb.width * fb.height) != nil {
 			cache.kept = false
 			return false
 		}
@@ -953,7 +948,7 @@ draw :: proc(
 	}
 	if panorama && backdrop.ground != nil && backdrop.vantage <= 0 {
 		ctx.horizon = horizon_ring(backdrop.environment)
-		up := pbr.octahedral_encode({0, 1, 0})
+		up := vmath.octahedral_encode({0, 1, 0})
 		sky := environments.sample(&backdrop.environment.irradiance, up.x, up.y, 0)
 		for c in 0 ..< 3 {
 			// The shade tells how much brighter it is in the sun.

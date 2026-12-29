@@ -2,6 +2,7 @@ package texture
 
 import cm "core:math"
 import "core:simd"
+import "src:wide"
 
 // Fold a coordinate into [0, 1) under a wrap mode (nearest sampling).
 @(private)
@@ -146,7 +147,7 @@ mip_lod :: proc(derivatives: Quad_Derivatives, texture_width, texture_height: in
 	x := simd.f32x2{along.x * w, down.x * w}
 	y := simd.f32x2{along.y * h, down.y * h}
 	rho := simd.reduce_max(simd.sqrt(x * x + y * y))
-	return simd.extract(log2_lanes(simd.f32x2(rho)), 0) if rho > 1 else 0
+	return simd.extract(wide.log2(simd.f32x2(rho)), 0) if rho > 1 else 0
 }
 
 // mip_lod of four derivatives.
@@ -155,34 +156,12 @@ mip_lods :: proc(
 	derivatives: [4]Quad_Derivatives,
 	texture_width, texture_height: int,
 ) -> simd.f32x4 {
-	F32x4 :: simd.f32x4
 	d := transmute([4][4]f32)derivatives
-	w, h := F32x4(f32(texture_width)), F32x4(f32(texture_height))
-	dx_x := F32x4{d[0][0], d[1][0], d[2][0], d[3][0]} * w
-	dx_y := F32x4{d[0][1], d[1][1], d[2][1], d[3][1]} * h
-	dy_x := F32x4{d[0][2], d[1][2], d[2][2], d[3][2]} * w
-	dy_y := F32x4{d[0][3], d[1][3], d[2][3], d[3][3]} * h
+	w, h := simd.f32x4(f32(texture_width)), simd.f32x4(f32(texture_height))
+	dx_x := simd.f32x4{d[0][0], d[1][0], d[2][0], d[3][0]} * w
+	dx_y := simd.f32x4{d[0][1], d[1][1], d[2][1], d[3][1]} * h
+	dy_x := simd.f32x4{d[0][2], d[1][2], d[2][2], d[3][2]} * w
+	dy_y := simd.f32x4{d[0][3], d[1][3], d[2][3], d[3][3]} * h
 	rho := simd.max(simd.sqrt(dx_x * dx_x + dx_y * dx_y), simd.sqrt(dy_x * dy_x + dy_y * dy_y))
-	return simd.select(simd.lanes_gt(rho, F32x4(1)), log2_lanes(rho), F32x4(0))
-}
-
-// math.log2 in every lane, bit for bit, for values from 1 on: the scalar one takes
-// six times as long per value.
-@(private)
-log2_lanes :: #force_inline proc(x: $T/#simd[$N]f32) -> T {
-	Floats :: #simd[N]f64
-	Ints :: #simd[N]i32
-	SQRT_HALF :: 0x3F3504F3
-
-	// x = m * 2^k with m from half to twice the square root of 2.
-	k := simd.shr(transmute(Ints)x - Ints(SQRT_HALF), (#simd[N]u32)(23))
-	m := Floats(transmute(T)(transmute(Ints)x - simd.shl(k, (#simd[N]u32)(23))))
-	// The logarithm of m as the series of atanh: 2 / ln 2 * (s + s^3 / 3 + ...).
-	s := (m - 1) / (m + 1)
-	z := s * s
-	sum := Floats(1.0 / 17)
-	#unroll for i in 1 ..= 8 {
-		sum = sum * z + Floats(1.0 / f64(17 - 2 * i))
-	}
-	return T(Floats(k) + sum * (s * Floats(2 / cm.LN2)))
+	return simd.select(simd.lanes_gt(rho, simd.f32x4(1)), wide.log2(rho), simd.f32x4(0))
 }

@@ -1,6 +1,6 @@
 package vmath
 
-import cm "core:math"
+import "core:math/linalg"
 
 Vec2 :: distinct [2]f32
 
@@ -15,27 +15,27 @@ dot :: proc {
 }
 
 dot2 :: proc(a, b: Vec2) -> f32 {
-	return a.x * b.x + a.y * b.y
+	return linalg.dot(a, b)
 }
 
 dot3 :: proc(a, b: Vec3) -> f32 {
-	return a.x * b.x + a.y * b.y + a.z * b.z
+	return linalg.dot(a, b)
 }
 
 dot4 :: proc(a, b: Vec4) -> f32 {
-	return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+	return linalg.dot(a, b)
 }
 
 cross :: proc(a, b: Vec3) -> Vec3 {
-	return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+	return linalg.cross(a, b)
 }
 
 length_squared :: proc(a: Vec3) -> f32 {
-	return dot(a, a)
+	return linalg.length2(a)
 }
 
 length :: proc(a: Vec3) -> f32 {
-	return cm.sqrt(length_squared(a))
+	return linalg.length(a)
 }
 
 // Normalizes to unit length; the zero vector normalizes to the zero vector
@@ -43,11 +43,7 @@ length :: proc(a: Vec3) -> f32 {
 // NOTE: per-component division, not multiplication by a reciprocal:
 // x * (1/len) rounds twice and is not bit-identical to x / len.
 normalize :: proc(a: Vec3) -> Vec3 {
-	len := length(a)
-	if len == 0 {
-		return {}
-	}
-	return {a.x / len, a.y / len, a.z / len}
+	return linalg.normalize(a)
 }
 
 // a + (b - a) * t, element-wise for vectors and arrays.
@@ -57,5 +53,5 @@ lerp :: proc(a, b: $T, t: f32) -> T {
 
 // Clamp to [0, 1].
 saturate :: proc(value: f32) -> f32 {
-	return clamp(value, 0, 1)
+	return linalg.saturate(value)
 }

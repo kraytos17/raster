@@ -335,16 +335,16 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 		base := pbr_draw_material(&shader)
 
 		before: [8]u32
-		hdr_before: [24]f32
+		hdr_before: [8][3]f32
 		for &pixel in before {
 			pixel = 0xFF000000 | u32(unit(r) * (1 << 24))
 		}
-		for &channel in hdr_before {
-			channel = unit(r)
+		for &pixel in hdr_before {
+			pixel = {unit(r), unit(r), unit(r)}
 		}
 		for use_hdr in ([]bool{false, true}) {
-			color, hdr := [2][8]u32{before, before}, [2][24]f32{hdr_before, hdr_before}
-			planes := [2][]f32{hdr[0][:], hdr[1][:]} if use_hdr else {}
+			color, hdr := [2][8]u32{before, before}, [2][8][3]f32{hdr_before, hdr_before}
+			planes := [2][][3]f32{hdr[0][:], hdr[1][:]} if use_hdr else {}
 			store_pbr_quads(color[0][:], planes[0], 4, &shader, &base, quads[:count])
 			for &quad in quads[:count] {
 				store_pbr_quad_scalar(color[1][:], planes[1], 4, &shader, &base, &quad)

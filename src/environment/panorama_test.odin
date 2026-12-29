@@ -5,7 +5,6 @@ import "core:math"
 import "core:slice"
 import "core:testing"
 import "src:asset"
-import "src:pbr"
 import "src:vmath"
 
 @(private = "file")
@@ -173,7 +172,7 @@ test_panorama_orientation_and_sun :: proc(t: ^testing.T) {
 	)
 
 	reflected :: proc(environment: ^Map, direction: vmath.Vec3) -> vmath.Vec3 {
-		u, v := octahedral_uv({f64(direction.x), f64(direction.y), f64(direction.z)})
+		u, v := vmath.octahedral_uv({f64(direction.x), f64(direction.y), f64(direction.z)})
 		return sample(environment, f32(u), f32(v), 0)
 	}
 	sides := []struct {
@@ -254,7 +253,7 @@ test_the_glow_in_reflections_moves_with_the_sun :: proc(t: ^testing.T) {
 	testing.expect(t, has_sun && !sun.reflected && !env.glow.open_sky, "a small lamp")
 
 	look :: proc(env: ^Ibl, direction: vmath.Vec3, lod: f32) -> f32 {
-		uv := pbr.octahedral_encode(direction)
+		uv := vmath.octahedral_encode(direction)
 		return sample(&env.specular, uv.x, uv.y, lod).x
 	}
 	there := vmath.normalize(vmath.Vec3{0, 2, 1})
@@ -378,7 +377,7 @@ test_panorama_light_moves_into_the_sun :: proc(t: ^testing.T) {
 		testing.expectf(t, vmath.dot(sun.toward, {0, 0, -1}) > 0.9999, "toward %v", sun.toward)
 
 		// The picture's exposure shows in how bright the patch is seen.
-		u, v := octahedral_uv({0, 0, -1})
+		u, v := vmath.octahedral_uv({0, 0, -1})
 		scale := look(&env.backdrop, {f32(u), f32(v)}).x / c.brightness
 		side := math.TAU / f32(PANORAMA_WIDTH) * f32(c.width)
 		want := c.brightness * scale * side * side

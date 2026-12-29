@@ -22,9 +22,9 @@ directions := [][3]f64 {
 @(test)
 test_octahedral_mapping_round_trips :: proc(t: ^testing.T) {
 	for d in directions {
-		u, v := octahedral_uv(d)
+		u, v := vmath.octahedral_uv(d)
 		testing.expectf(t, u >= 0 && u <= 1 && v >= 0 && v <= 1, "%v: uv %v %v", d, u, v)
-		got := inverse_octahedral(u, v)
+		got := vmath.octahedral_decode(u, v)
 		want := normalize_or_zero(d)
 		testing.expectf(t, linalg.length(got - want) < 1e-9, "%v came back %v", d, got)
 	}

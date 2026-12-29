@@ -153,12 +153,12 @@ test_store_diffuse_quads_matches_one_pixel_at_a_time :: proc(t: ^testing.T) {
 		count := 1 + rand.int_max(2)
 
 		color: [8]u32
-		hdr: [24]f32
+		hdr: [8][3]f32
 		for &pixel in color {
 			pixel = 0xFF000000 | rand.uint32()
 		}
-		for &channel in hdr {
-			channel = rand.float32()
+		for &pixel in hdr {
+			pixel = {rand.float32(), rand.float32(), rand.float32()}
 		}
 		want_color, want_hdr := color, hdr
 		for quad, i in quads[:count] {
@@ -173,7 +173,7 @@ test_store_diffuse_quads_matches_one_pixel_at_a_time :: proc(t: ^testing.T) {
 					continue
 				}
 				at := (lane >> 1) * 4 + quad.x + lane & 1
-				under := (^[3]f32)(&want_hdr[3 * at])
+				under := &want_hdr[at]
 				pixel := reference_pixel(
 					&shader,
 					&sample,

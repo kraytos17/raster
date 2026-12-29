@@ -4,6 +4,17 @@ import "core:simd"
 import "src:color"
 import "src:vmath"
 
+// One channel of a texel in linear units: sRGB decoded for colour channels,
+// stored bytes otherwise.
+@(private = "file")
+decode_channel :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
+	shift := u32(channel * 8)
+	if srgb && channel < 3 {
+		return color.byte_to_linear((texel >> shift) & 0xFF)
+	}
+	return f32((texel >> shift) & 0xFF) / 255
+}
+
 // Bilinear in byte units, one rounding per channel at pack time.
 @(private = "file")
 sample_bilinear_channels :: proc(tex: ^Texture, u, v: f32, mip_level: int) -> [4]f32 {
@@ -31,21 +42,12 @@ sample_bilinear_linear :: proc(tex: ^Texture, u, v: f32, mip_level: int) -> [4]f
 	wx0 := 1 - fx
 	wy0 := 1 - fy
 	srgb := tex.color_space == .Srgb
-
-	decode :: proc(texel: u32, channel: int, srgb: bool) -> f32 {
-		shift := u32(channel * 8)
-		if srgb && channel < 3 {
-			return color.byte_to_linear((texel >> shift) & 0xFF)
-		}
-		return f32((texel >> shift) & 0xFF) / 255
-	}
-
 	result: [4]f32
 	for channel in 0 ..< 4 {
-		v00 := decode(corners[0], channel, srgb)
-		v10 := decode(corners[1], channel, srgb)
-		v01 := decode(corners[2], channel, srgb)
-		v11 := decode(corners[3], channel, srgb)
+		v00 := decode_channel(corners[0], channel, srgb)
+		v10 := decode_channel(corners[1], channel, srgb)
+		v01 := decode_channel(corners[2], channel, srgb)
+		v11 := decode_channel(corners[3], channel, srgb)
 		result[channel] = (v00 * wx0 + v10 * fx) * wy0 + (v01 * wx0 + v11 * fx) * fy
 	}
 	return result
@@ -76,12 +78,7 @@ sample_nearest_linear :: proc(tex: ^Texture, u, v: f32, mip_level: int) -> [4]f3
 	srgb := tex.color_space == .Srgb
 	result: [4]f32
 	for channel in 0 ..< 4 {
-		shift := u32(channel * 8)
-		if srgb && channel < 3 {
-			result[channel] = color.byte_to_linear((packed >> shift) & 0xFF)
-		} else {
-			result[channel] = f32((packed >> shift) & 0xFF) / 255
-		}
+		result[channel] = decode_channel(packed, channel, srgb)
 	}
 	return result
 }

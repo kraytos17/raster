@@ -190,7 +190,7 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 			.Pbr,
 		)
 		testing.expect(t, ok, "hdr render")
-		linear[i] = hdr.hdr[(32 * 64 + 32) * 3]
+		linear[i] = hdr.hdr[32 * 64 + 32][0]
 	}
 	testing.expectf(t, linear[0] > 0 && linear[1] > linear[0], "linear stacking: %v", linear)
 }

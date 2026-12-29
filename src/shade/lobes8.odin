@@ -8,18 +8,18 @@ import "src:wide"
 
 // clamp(x, 0, 1) as the scalar code compiles it: NaN maps to 0.
 @(private)
-sat8 :: #force_inline proc(x: F32x8) -> F32x8 {
-	zero, one := F32x8(0), F32x8(1)
+sat8 :: #force_inline proc(x: simd.f32x8) -> simd.f32x8 {
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	return simd.select(simd.lanes_gt(x, zero), simd.select(simd.lanes_lt(x, one), x, one), zero)
 }
 
 @(private)
 splat3 :: #force_inline proc(v: vmath.Vec3) -> Vec8x3 {
-	return {F32x8(v.x), F32x8(v.y), F32x8(v.z)}
+	return {simd.f32x8(v.x), simd.f32x8(v.y), simd.f32x8(v.z)}
 }
 
 @(private)
-dot8 :: #force_inline proc(a, b: Vec8x3) -> F32x8 {
+dot8 :: #force_inline proc(a, b: Vec8x3) -> simd.f32x8 {
 	return a.x * b.x + a.y * b.y + a.z * b.z
 }
 
@@ -33,69 +33,69 @@ normalize3 :: #force_inline proc(v: Vec8x3) -> Vec8x3 {
 @(private)
 Lobe8 :: struct {
 	normal, view, diffuse, f0: Vec8x3,
-	no_v, alpha2:              F32x8,
+	no_v, alpha2:              simd.f32x8,
 	has_retro:                 bool, // retroreflection
-	retro:                     F32x8, // its weight
+	retro:                     simd.f32x8, // its weight
 	mirrored:                  Vec8x3, // the view about the normal
 	has_brushed:               bool, // anisotropy
 	brushed:                   Brushed8,
 	has_film:                  bool, // iridescence
 	film:                      Film8,
 	has_coat:                  bool,
-	coat, coat_alpha2:         F32x8,
+	coat, coat_alpha2:         simd.f32x8,
 	has_sheen:                 bool,
 	sheened:                   #simd[8]u32, // lanes with a nonzero sheen colour
 	sheen:                     Vec8x3, // saturated
-	sheen_max, sheen_energy_v: F32x8,
+	sheen_max, sheen_energy_v: simd.f32x8,
 	sheen_rough:               [8]f32,
 }
 
 @(private)
-max3 :: #force_inline proc(v: Vec8x3) -> F32x8 {
+max3 :: #force_inline proc(v: Vec8x3) -> simd.f32x8 {
 	yz := simd.select(simd.lanes_gt(v.y, v.z), v.y, v.z)
 	return simd.select(simd.lanes_gt(v.x, yz), v.x, yz)
 }
 
 // pbr.sheen_energy.
 @(private)
-sheen_energy8 :: proc(cosine, roughness: F32x8) -> F32x8 {
+sheen_energy8 :: proc(cosine, roughness: simd.f32x8) -> simd.f32x8 {
 	x, y := wide.brdf_dfg(cosine, roughness)
 	return sat8(x + y)
 }
 
 // perceptual_roughness_to_alpha with the clamp the lobes apply, squared.
 @(private)
-roughness_alpha2 :: #force_inline proc(roughness: F32x8) -> F32x8 {
+roughness_alpha2 :: #force_inline proc(roughness: simd.f32x8) -> simd.f32x8 {
 	rough := sat8(roughness)
 	squared := rough * rough
-	minimum := F32x8(pbr.MINIMUM_ALPHA)
+	minimum := simd.f32x8(pbr.MINIMUM_ALPHA)
 	alpha := simd.select(simd.lanes_gt(squared, minimum), squared, minimum)
 	return alpha * alpha
 }
 
 @(private = "file")
-ggx8 :: #force_inline proc(no_h, alpha2: F32x8) -> F32x8 {
-	one := F32x8(1)
+ggx8 :: #force_inline proc(no_h, alpha2: simd.f32x8) -> simd.f32x8 {
+	one := simd.f32x8(1)
 	denominator_base := no_h * no_h * (alpha2 - one) + one
-	return alpha2 / (F32x8(f32(math.PI)) * denominator_base * denominator_base)
+	return alpha2 / (simd.f32x8(f32(math.PI)) * denominator_base * denominator_base)
 }
 
 // smith_ggx_correlated_visibility for positive cosines.
 @(private = "file")
-smith8 :: #force_inline proc(no_v, no_l, alpha2: F32x8) -> F32x8 {
-	zero, one := F32x8(0), F32x8(1)
+smith8 :: #force_inline proc(no_v, no_l, alpha2: simd.f32x8) -> simd.f32x8 {
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	lambda_v := no_l * simd.sqrt(no_v * no_v * (one - alpha2) + alpha2)
 	lambda_l := no_v * simd.sqrt(no_l * no_l * (one - alpha2) + alpha2)
 	denominator := lambda_v + lambda_l
-	return simd.select(simd.lanes_gt(denominator, zero), F32x8(0.5) / denominator, zero)
+	return simd.select(simd.lanes_gt(denominator, zero), simd.f32x8(0.5) / denominator, zero)
 }
 
 // What a view and a light direction make between them.
 @(private = "file")
 Half8 :: struct {
 	vector:         Vec8x3,
-	no_h, vo_h, x5: F32x8,
-	length_squared: F32x8, // of the sum, before it was normalized
+	no_h, vo_h, x5: simd.f32x8,
+	length_squared: simd.f32x8, // of the sum, before it was normalized
 }
 
 @(private = "file")
@@ -105,7 +105,7 @@ half8 :: #force_inline proc(normal, view, light: Vec8x3) -> (half: Half8) {
 	half.vector = normalize3(sum)
 	half.no_h = sat8(dot8(normal, half.vector))
 	half.vo_h = sat8(dot8(view, half.vector))
-	one_minus_cosine := F32x8(1) - half.vo_h
+	one_minus_cosine := simd.f32x8(1) - half.vo_h
 	x2 := one_minus_cosine * one_minus_cosine
 	x4 := x2 * x2
 	half.x5 = x4 * one_minus_cosine
@@ -115,8 +115,8 @@ half8 :: #force_inline proc(normal, view, light: Vec8x3) -> (half: Half8) {
 @(private = "file")
 has_half8 :: #force_inline proc(half: ^Half8) -> Mask8 {
 	return(
-		simd.lanes_gt(half.length_squared, F32x8(0)) &
-		simd.lanes_le(half.length_squared, F32x8(max(f32))) \
+		simd.lanes_gt(half.length_squared, simd.f32x8(0)) &
+		simd.lanes_le(half.length_squared, simd.f32x8(max(f32))) \
 	)
 }
 
@@ -127,22 +127,22 @@ base_lobe8 :: #force_inline proc(
 	half: ^Half8,
 	brushed: ^Brushed8,
 	light: Vec8x3,
-	no_l: F32x8,
+	no_l: simd.f32x8,
 	gloss: f32,
 ) -> (
 	brdf: Vec8x3,
 ) {
-	zero, one := F32x8(0), F32x8(1)
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	specular_scale := ggx8(half.no_h, lobe.alpha2) * smith8(lobe.no_v, no_l, lobe.alpha2)
 	if lobe.has_brushed {
 		stretched := brushed_specular8(brushed, half.vector, light, half.no_h, lobe.no_v, no_l)
 		specular_scale = simd.select(brushed.on, stretched, specular_scale)
 	}
 
-	specular_scale *= F32x8(gloss)
-	diffuse_scale := F32x8(1 / f32(math.PI))
+	specular_scale *= simd.f32x8(gloss)
+	diffuse_scale := simd.f32x8(1 / f32(math.PI))
 	reflected: Vec8x3
-	strongest: F32x8
+	strongest: simd.f32x8
 	if lobe.has_film {
 		reflected = film_fresnel8(&lobe.film, lobe.f0, half.vo_h)
 		for c in 0 ..< 3 {
@@ -168,12 +168,12 @@ base_lobe8 :: #force_inline proc(
 direct8 :: proc(
 	lobe: ^Lobe8,
 	light, radiance: Vec8x3,
-	visibility: F32x8,
+	visibility: simd.f32x8,
 	gloss: f32 = 1,
 ) -> (
 	out: Vec8x3,
 ) {
-	zero, one := F32x8(0), F32x8(1)
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	no_l := sat8(dot8(lobe.normal, light))
 	front := half8(lobe.normal, lobe.view, light)
 	no_h := front.no_h
@@ -198,7 +198,7 @@ direct8 :: proc(
 
 	valid := simd.lanes_gt(no_l, zero) & simd.lanes_gt(lobe.no_v, zero) & has_half8(&front)
 	lit := simd.lanes_gt(no_l, zero) & simd.lanes_gt(visibility, zero)
-	sheen_scaling, sheen_lobe: F32x8
+	sheen_scaling, sheen_lobe: simd.f32x8
 	if lobe.has_sheen {
 		by_view := one - lobe.sheen_max * lobe.sheen_energy_v
 		by_light := one - lobe.sheen_max * sheen_energy8(no_l, simd.from_array(lobe.sheen_rough))
@@ -224,17 +224,17 @@ direct8 :: proc(
 	}
 
 	coated: #simd[8]u32
-	coat_attenuation, coat_scale: F32x8
+	coat_attenuation, coat_scale: simd.f32x8
 	if lobe.has_coat {
 		coated = simd.lanes_ne(lobe.coat, zero)
-		coat_fresnel := F32x8(0.04) + (one - F32x8(0.04)) * front.x5
+		coat_fresnel := simd.f32x8(0.04) + (one - simd.f32x8(0.04)) * front.x5
 		coat_attenuation = one - coat_fresnel * lobe.coat
 		coat_scale =
 			lobe.coat *
 			ggx8(no_h, lobe.coat_alpha2) *
 			smith8(lobe.no_v, no_l, lobe.coat_alpha2) *
 			coat_fresnel *
-			F32x8(gloss)
+			simd.f32x8(gloss)
 	}
 
 	scale := no_l * visibility
@@ -261,7 +261,7 @@ direct8 :: proc(
 // evaluate_direct.
 @(private)
 local_light8 :: proc(lobe: ^Lobe8, position: Vec8x3, light: ^Punctual_Light) -> (out: Vec8x3) {
-	zero, one := F32x8(0), F32x8(1)
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	to_light := splat3(light.position)
 	for c in 0 ..< 3 {
 		to_light[c] -= position[c]
@@ -272,20 +272,20 @@ local_light8 :: proc(lobe: ^Lobe8, position: Vec8x3, light: ^Punctual_Light) -> 
 	valid := simd.lanes_gt(dist, zero)
 	attenuation := one / (dist * dist)
 	if light.range > 0 {
-		x := dist / F32x8(light.range)
+		x := dist / simd.f32x8(light.range)
 		cutoff := sat8(one - x * x * x * x)
 		attenuation = cutoff * cutoff * attenuation
 	}
 	if light.kind == .Spot {
 		away := Vec8x3{-direction.x, -direction.y, -direction.z}
 		cos_view := dot8(away, splat3(light.direction))
-		inner, outer := F32x8(light.inner_cosine), F32x8(light.outer_cosine)
-		cone: F32x8
+		inner, outer := simd.f32x8(light.inner_cosine), simd.f32x8(light.outer_cosine)
+		cone: simd.f32x8
 		if light.inner_cosine == light.outer_cosine {
 			cone = simd.select(simd.lanes_ge(cos_view, inner), one, zero)
 		} else {
 			t := sat8((cos_view - outer) / (inner - outer))
-			cone = t * t * (F32x8(3) - F32x8(2) * t)
+			cone = t * t * (simd.f32x8(3) - simd.f32x8(2) * t)
 		}
 
 		valid &= simd.lanes_gt(cone, zero)

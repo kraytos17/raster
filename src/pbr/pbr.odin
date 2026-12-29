@@ -753,22 +753,6 @@ evaluate_direct :: proc(
 	}
 }
 
-// Octahedral direction encoding to [0, 1]^2 with lower-hemisphere fold.
-// sign(0) is +1; a zero vector maps to the center.
-octahedral_encode :: proc(direction: vmath.Vec3) -> vmath.Vec2 {
-	extent := abs(direction.x) + abs(direction.y) + abs(direction.z)
-	scale: f32 = extent > 0 ? 1 / extent : 0
-	folded_x := direction.x * scale
-	folded_y := direction.y * scale
-	folded_z := direction.z * scale
-	sign_x: f32 = folded_x < 0 ? -1 : 1
-	sign_y: f32 = folded_y < 0 ? -1 : 1
-	if folded_z >= 0 {
-		return {folded_x * 0.5 + 0.5, folded_y * 0.5 + 0.5}
-	}
-	return {(1 - abs(folded_y)) * sign_x * 0.5 + 0.5, (1 - abs(folded_x)) * sign_y * 0.5 + 0.5}
-}
-
 // Prefiltered GGX mip by perceptual roughness: level 0 is the mirror
 // environment, the last level the broadest convolution.
 env_specular_lod :: proc(perceptual_roughness: f32, levels: int) -> f32 {

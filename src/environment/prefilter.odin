@@ -1,10 +1,5 @@
 package environment
 
-// Convolution of a surrounding's radiance into the irradiance and prefiltered
-// specular values that light a surface, and the octahedral mapping the maps of
-// them use. All math is f64, so that the bundled maps come out the same on every
-// build.
-
 import "base:intrinsics"
 import "core:math"
 import "core:math/linalg"
@@ -16,45 +11,16 @@ SPECULAR_SAMPLES :: 64
 // stands for, so that a source with detail can average over it.
 Radiance_Proc :: #type proc(data: rawptr, direction: [3]f64, cone: f64) -> [3]f64
 
-normalize_or_zero :: proc(v: [3]f64) -> [3]f64 {
-	length := math.sqrt(linalg.dot(v, v))
-	return {} if length == 0 else v / length
-}
-
-// Folds the lower hemisphere of the octahedron over the upper one.
-@(private = "file")
-octahedron_fold :: proc(x, y: f64) -> (f64, f64) {
-	sx: f64 = 1.0 if x >= 0 else -1.0
-	sy: f64 = 1.0 if y >= 0 else -1.0
-	return (1.0 - abs(y)) * sx, (1.0 - abs(x)) * sy
-}
-
-// Unit direction of the octahedral map at `u`, `v`.
-inverse_octahedral :: proc(u, v: f64) -> [3]f64 {
-	x := u * 2.0 - 1.0
-	y := v * 2.0 - 1.0
-	z := 1.0 - abs(x) - abs(y)
-	if z < 0 {
-		x, y = octahedron_fold(x, y)
-	}
-	return normalize_or_zero({x, y, z})
-}
-
-octahedral_uv :: proc(direction: [3]f64) -> (u, v: f64) {
-	n := normalize_or_zero(direction)
-	n /= abs(n.x) + abs(n.y) + abs(n.z)
-	x, y := n.x, n.y
-	if n.z < 0 {
-		x, y = octahedron_fold(x, y)
-	}
-	return x * 0.5 + 0.5, y * 0.5 + 0.5
-}
-
 @(private = "file")
 hammersley :: proc(index, count: int) -> (f64, f64) {
 	// The second coordinate is the base-2 radical inverse of the index.
 	inverse := f64(intrinsics.reverse_bits(u32(index))) * 2.3283064365386963e-10
 	return (f64(index) + 0.5) / f64(count), inverse
+}
+
+normalize_or_zero :: proc(v: [3]f64) -> [3]f64 {
+	length := math.sqrt(linalg.dot(v, v))
+	return {} if length == 0 else v / length
 }
 
 // Rotates `local` from the frame whose z axis is `normal`.

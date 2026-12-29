@@ -47,16 +47,15 @@ tile_occludes :: #force_inline proc(
 
 @(private = "file")
 farthest_depth :: proc(fb: ^framebuffer.Framebuffer, region: raster.Raster_Region) -> f32 {
-	F32x8 :: #simd[8]f32
-	farthest := F32x8(max(f32))
+	farthest := simd.f32x8(max(f32))
 	for y in region.min_y ..< region.max_y {
 		row := fb.depth[y * fb.width + region.min_x:][:region.max_x - region.min_x]
 		for len(row) >= 8 {
-			farthest = simd.min(farthest, simd.from_slice(F32x8, row[:8]))
+			farthest = simd.min(farthest, simd.from_slice(simd.f32x8, row[:8]))
 			row = row[8:]
 		}
 		for value in row {
-			farthest = simd.min(farthest, F32x8(value))
+			farthest = simd.min(farthest, simd.f32x8(value))
 		}
 	}
 	return simd.reduce_min(farthest)

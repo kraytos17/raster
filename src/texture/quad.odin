@@ -87,21 +87,11 @@ mix_levels :: #force_inline proc(low, high, fraction: simd.f32x4) -> simd.f32x4 
 	return simd.select(simd.lanes_eq(fraction, simd.f32x4(1)), high, mixed)
 }
 
-// sample_trilinear_bytes4_lods, packed to 0xAARRGGBB, at one LOD.
+// sample_trilinear_bytes4_lods, packed to 0xAARRGGBB, at per-lane LODs.
 sample_trilinear_quad4_lod :: proc(
 	tex: ^Texture,
-	u, v: [4]f32,
-	lod: f32,
-	cache: ^Footprint_Cache = nil,
-) -> [4]u32 {
-	return sample_trilinear_quad4_lods(tex, u, v, lod, cache)
-}
-
-@(private = "file")
-sample_trilinear_quad4_lods :: proc(
-	tex: ^Texture,
 	u, v, lods: [4]f32,
-	cache: ^Footprint_Cache,
+	cache: ^Footprint_Cache = nil,
 ) -> [4]u32 {
 	bytes := sample_trilinear_bytes4_lods(tex, u, v, lods, cache)
 	packed: simd.i32x4
@@ -110,15 +100,6 @@ sample_trilinear_quad4_lods :: proc(
 	}
 	return transmute([4]u32)packed
 }
-
-@(private)
-U32x8 :: #simd[8]u32
-
-@(private)
-I32x8 :: #simd[8]i32
-
-@(private = "file")
-F32x8 :: #simd[8]f32
 
 // Four-lane bilinear at one mip level, one vector per channel in texel order
 // (B, G, R, A). Three channels are in linear light. Four, for packed results,
@@ -133,7 +114,7 @@ sample_bilinear4 :: #force_inline proc(
 ) -> (
 	blended: [CHANNELS]simd.f32x4,
 ) {
-	load :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
+	load :: #force_inline proc(texels: [^]u32, offsets: simd.i32x8) -> simd.u32x8 {
 		o := simd.to_array(offsets)
 		return {
 			texels[o[0]],
@@ -148,13 +129,13 @@ sample_bilinear4 :: #force_inline proc(
 	}
 
 	// From three bytes to a texel. What a load has too much is the next texel's blue.
-	load_packed :: #force_inline proc(texels: [^]u32, offsets: I32x8) -> U32x8 {
+	load_packed :: #force_inline proc(texels: [^]u32, offsets: simd.i32x8) -> simd.u32x8 {
 		at :: #force_inline proc(texels: [^]u32, offset: i32) -> u32 {
 			return intrinsics.unaligned_load((^u32)(([^]u8)(texels)[offset:]))
 		}
 
 		o := simd.to_array(offsets + offsets + offsets)
-		loaded := U32x8 {
+		loaded := simd.u32x8 {
 			at(texels, o[0]),
 			at(texels, o[1]),
 			at(texels, o[2]),
@@ -164,10 +145,10 @@ sample_bilinear4 :: #force_inline proc(
 			at(texels, o[6]),
 			at(texels, o[7]),
 		}
-		return loaded | U32x8(0xFF00_0000)
+		return loaded | simd.u32x8(0xFF00_0000)
 	}
 
-	decode_srgb :: #force_inline proc(bytes: U32x8) -> F32x8 {
+	decode_srgb :: #force_inline proc(bytes: simd.u32x8) -> simd.f32x8 {
 		b := simd.to_array(bytes)
 		return {
 			clr.byte_to_linear(b[0]),
@@ -183,13 +164,13 @@ sample_bilinear4 :: #force_inline proc(
 
 	// byte / 255, bit for bit: the first product is exact and the second adds
 	// what is missing, so only the sum rounds.
-	unit :: #force_inline proc(byte: F32x8) -> F32x8 {
-		return byte * F32x8(257.0 / 65536) + byte * F32x8(1.0 / (255.0 * 65536))
+	unit :: #force_inline proc(byte: simd.f32x8) -> simd.f32x8 {
+		return byte * simd.f32x8(257.0 / 65536) + byte * simd.f32x8(1.0 / (255.0 * 65536))
 	}
 
 	// One bounds check for all corners.
 	texels := raw_data(mip.texels[:(int(footprint.last) * int(mip.stride) + 7) / 4])
-	left, right: U32x8 = ---, ---
+	left, right: simd.u32x8 = ---, ---
 	if mip.stride == 4 {
 		left, right = load(texels, footprint.left), load(texels, footprint.right)
 	} else {
@@ -200,14 +181,15 @@ sample_bilinear4 :: #force_inline proc(
 	left_weight := 1 - right_weight
 	upper_weight := 1 - footprint.fy
 	#unroll for channel in 0 ..< CHANNELS {
-		shift := U32x8(u32(channel * 8))
-		left_bytes := simd.shr(left, shift) & U32x8(0xFF)
-		right_bytes := simd.shr(right, shift) & U32x8(0xFF)
-		left_value, right_value: F32x8
+		shift := simd.u32x8(u32(channel * 8))
+		left_bytes := simd.shr(left, shift) & simd.u32x8(0xFF)
+		right_bytes := simd.shr(right, shift) & simd.u32x8(0xFF)
+		left_value, right_value: simd.f32x8
 		if srgb && channel < 3 {
 			left_value, right_value = decode_srgb(left_bytes), decode_srgb(right_bytes)
 		} else {
-			left_value, right_value = F32x8(I32x8(left_bytes)), F32x8(I32x8(right_bytes))
+			left_value, right_value =
+				simd.f32x8(simd.i32x8(left_bytes)), simd.f32x8(simd.i32x8(right_bytes))
 			if srgb || CHANNELS == 3 {
 				left_value, right_value = unit(left_value), unit(right_value)
 			}
@@ -290,71 +272,6 @@ quantize4 :: #force_inline proc(channels: [4]simd.f32x4, srgb: bool) -> (bytes: 
 	return bytes
 }
 
-// One authored mip image (row-major, native 0xAARRGGBB).
-Authored_Image :: struct {
-	width, height: int,
-	pixels:        []u32,
-}
-
-// Builds a texture from an authored mip chain (offline convolved irradiance,
-// prefiltered environment). Levels are taken as-is, never regenerated. The
-// chain must start at the given size, halve down to 1x1, and end there.
-init_authored :: proc(
-	images: []Authored_Image,
-	layout: Layout = .Tiled_4x4,
-	color_space: Color_Space = .Encoded_Bytes,
-	allocator := context.allocator,
-) -> (
-	tex: Texture,
-	err: Error,
-) {
-	if len(images) == 0 {
-		return {}, .Authored_Chain_Empty
-	}
-
-	tex.color_space = color_space
-	tex.allocator = allocator
-	tex.levels = make([dynamic]Level, 0, len(images), allocator)
-	expected_width := images[0].width
-	expected_height := images[0].height
-	for index in 0 ..< len(images) {
-		image := images[index]
-		if index != 0 && images[index - 1].width == 1 && images[index - 1].height == 1 {
-			destroy(&tex)
-			return {}, .Authored_Trailing_Levels
-		}
-		if image.width <= 0 ||
-		   image.height <= 0 ||
-		   image.width != expected_width ||
-		   image.height != expected_height ||
-		   len(image.pixels) != image.width * image.height {
-			destroy(&tex)
-			return {}, .Authored_Dimensions
-		}
-
-		level, level_err := make_level(image.width, image.height, layout, allocator)
-		if level_err != .None {
-			destroy(&tex)
-			return {}, level_err
-		}
-		for row in 0 ..< image.height {
-			for col in 0 ..< image.width {
-				level.texels[layout_index(layout, image.width, image.height, row, col)] =
-					image.pixels[row * image.width + col]
-			}
-		}
-
-		append(&tex.levels, level)
-		expected_width = max((expected_width + 1) / 2, 1)
-		expected_height = max((expected_height + 1) / 2, 1)
-	}
-	if expected_width != 1 || expected_height != 1 {
-		destroy(&tex)
-		return {}, .Authored_Chain_Incomplete
-	}
-	return tex, .None
-}
-
 // One colour per lane of a quad: R, G and B vectors in linear light.
 Rgb4 :: [3]simd.f32x4
 
@@ -425,10 +342,14 @@ sample_trilinear_rgb_quad4_lod :: proc(
 
 // One texel's colour in linear light, R,G,B order.
 texel_rgb :: proc(texel: u32, color_space: Color_Space) -> vmath.Vec3 {
+	if color_space == .Srgb {
+		return vmath.Vec3(clr.unpack_linear(texel))
+	}
+
 	bytes := [3]u32{(texel >> 16) & 0xFF, (texel >> 8) & 0xFF, texel & 0xFF}
 	color: vmath.Vec3
 	for byte, channel in bytes {
-		color[channel] = clr.byte_to_linear(byte) if color_space == .Srgb else f32(byte) / 255
+		color[channel] = f32(byte) / 255
 	}
 	return color
 }
@@ -534,13 +455,8 @@ sample_trilinear_quad4 :: proc(
 ) -> [4]u32 {
 	eligible, taps, lod_tap, major_duv := aniso_plan(tex, derivatives)
 	if !eligible || tex.color_space != .Encoded_Bytes {
-		return sample_trilinear_quad4_lod(
-			tex,
-			u,
-			v,
-			cached_mip_lod(tex, derivatives, cache),
-			cache,
-		)
+		lod := cached_mip_lod(tex, derivatives, cache)
+		return sample_trilinear_quad4_lod(tex, u, v, {lod, lod, lod, lod}, cache)
 	}
 
 	sums: [4][4]u32
@@ -554,7 +470,13 @@ sample_trilinear_quad4 :: proc(
 			v_off[lane] = v[lane] + off.y
 		}
 
-		s := sample_trilinear_quad4_lod(tex, u_off, v_off, lod_tap, cache)
+		s := sample_trilinear_quad4_lod(
+			tex,
+			u_off,
+			v_off,
+			{lod_tap, lod_tap, lod_tap, lod_tap},
+			cache,
+		)
 		for lane in 0 ..< 4 {
 			for shift in ([4]u32{24, 16, 8, 0}) {
 				sums[lane][shift / 8] += (s[lane] >> shift) & 0xFF
@@ -585,7 +507,7 @@ sample_trilinear_quad4_mixed :: proc(
 ) {
 	if tex.anisotropy <= 1 {
 		lods := lane_mip_lods(tex, derivatives, cache)
-		return sample_trilinear_quad4_lods(tex, u, v, lods, cache)
+		return sample_trilinear_quad4_lod(tex, u, v, lods, cache)
 	}
 	for set in 0 ..< derivatives.count {
 		one := sample_trilinear_quad4(tex, u, v, derivatives.sets[set])

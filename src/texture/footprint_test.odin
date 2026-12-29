@@ -1,7 +1,5 @@
 package texture
 
-import "core:math"
-import "core:simd"
 import "core:testing"
 
 @(private = "file")
@@ -192,30 +190,4 @@ test_footprint_cache_keeps_the_lod_of_each_derivative :: proc(t: ^testing.T) {
 			sample_trilinear_rgb_quad4(&tex, u, v, derivatives),
 		)
 	}
-}
-
-@(test)
-test_log2_lanes_match_the_scalar_logarithm :: proc(t: ^testing.T) {
-	differing := 0
-	check :: proc(x: simd.f32x4, differing: ^int) {
-		got, values := simd.to_array(log2_lanes(x)), simd.to_array(x)
-		for value, lane in values {
-			differing^ += int(got[lane] != math.log2(value))
-		}
-	}
-	// Coarsely over all of 1 to 2^32, then every value around the powers of two and
-	// where the reduction changes sides.
-	for bits := u32(0x3F800000); bits < 0x4F800000; bits += 4 * 997 {
-		check(transmute(simd.f32x4)(simd.u32x4(bits) + simd.u32x4{0, 997, 1994, 2991}), &differing)
-	}
-	for exponent in u32(0) ..< 32 {
-		for middle in ([]u32{0x3F800200, 0x3FB504F3}) {
-			for offset in u32(0) ..< 256 {
-				first := middle + exponent << 23 - 512 + 4 * offset
-				lanes := simd.u32x4(first) + simd.u32x4{0, 1, 2, 3}
-				check(transmute(simd.f32x4)lanes, &differing)
-			}
-		}
-	}
-	testing.expect_value(t, differing, 0)
 }

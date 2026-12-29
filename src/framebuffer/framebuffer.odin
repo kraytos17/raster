@@ -21,40 +21,48 @@ Framebuffer :: struct {
 	width, height: int,
 	color:         []u32, // row-major 0xAARRGGBB, 64-byte aligned
 	depth:         []f32, // row-major, 64-byte aligned
-	hdr:           []f32, // interleaved linear RGB triples; nil = LDR mode
+	hdr:           [][3]f32, // linear R, G, B per pixel; nil = LDR mode
 	allocator:     mem.Allocator,
 }
 
+// The three planes of `pixel_count` pixels, cache-line aligned and filled:
+// opaque black, zero depth, and zero HDR when asked. On failure nothing stays
+// allocated.
 @(private = "file")
-alloc_aligned :: proc($T: typeid, count: int, allocator: mem.Allocator) -> ([]T, bool) {
-	size, overflowed := intrinsics.overflow_mul(count, size_of(T))
-	if overflowed {
-		return nil, false
+alloc_planes :: proc(
+	pixel_count: int,
+	use_hdr: bool,
+	allocator: mem.Allocator,
+) -> (
+	color: []u32,
+	depth: []f32,
+	hdr: [][3]f32,
+	ok: bool,
+) {
+	color_err: mem.Allocator_Error
+	color, color_err = make_aligned([]u32, pixel_count, CACHE_LINE_SIZE, allocator)
+	if color_err != nil {
+		return nil, nil, nil, false
 	}
 
-	bytes, err := mem.alloc_bytes(size, CACHE_LINE_SIZE, allocator)
-	if err != nil {
-		return nil, false
+	depth_err: mem.Allocator_Error
+	depth, depth_err = make_aligned([]f32, pixel_count, CACHE_LINE_SIZE, allocator)
+	if depth_err != nil {
+		delete(color, allocator)
+		return nil, nil, nil, false
 	}
-	return ([^]T)(raw_data(bytes))[:count], true
-}
-
-@(private = "file")
-alloc_filled_planes :: proc(pixel_count: int, allocator: mem.Allocator) -> ([]u32, []f32, bool) {
-	color, color_ok := alloc_aligned(u32, pixel_count, allocator)
-	if !color_ok {
-		return nil, nil, false
-	}
-
-	depth, depth_ok := alloc_aligned(f32, pixel_count, allocator)
-	if !depth_ok {
-		mem.free(raw_data(color), allocator)
-		return nil, nil, false
+	if use_hdr {
+		hdr_err: mem.Allocator_Error
+		hdr, hdr_err = make_aligned([][3]f32, pixel_count, CACHE_LINE_SIZE, allocator)
+		if hdr_err != nil {
+			delete(color, allocator)
+			delete(depth, allocator)
+			return nil, nil, nil, false
+		}
 	}
 
 	slice.fill(color, u32(0xFF000000))
-	slice.fill(depth, f32(0))
-	return color, depth, true
+	return color, depth, hdr, true
 }
 
 init :: proc(width, height: int, allocator := context.allocator) -> (fb: Framebuffer, err: Error) {
@@ -84,48 +92,11 @@ init_ex :: proc(
 	}
 
 	pixel_count := width * height
-	if use_hdr && pixel_count > max(int) / 3 {
-		logs.debug(.Render, "framebuffer of %dx%d is too large for hdr", width, height)
-		return {}, .Out_Of_Memory
-	}
-
-	color, depth, ok := alloc_filled_planes(pixel_count, allocator)
+	color, depth, hdr, ok := alloc_planes(pixel_count, use_hdr, allocator)
 	if !ok {
-		logs.debug(
-			.Render,
-			"no memory for color and depth of %dx%d, %d MB",
-			width,
-			height,
-			pixel_count >> 17,
-		)
+		logs.debug(.Render, "no memory for the planes of %dx%d", width, height)
 		return {}, .Out_Of_Memory
 	}
-
-	hdr: []f32
-	success := false
-	defer if !success {
-		mem.free(raw_data(color), allocator)
-		mem.free(raw_data(depth), allocator)
-		if hdr != nil {
-			mem.free(raw_data(hdr), allocator)
-		}
-	}
-	if use_hdr {
-		hdr_ok: bool
-		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, allocator)
-		if !hdr_ok {
-			logs.debug(
-				.Render,
-				"no memory for the hdr plane of %dx%d, %d MB",
-				width,
-				height,
-				pixel_count * 12 >> 20,
-			)
-			return {}, .Out_Of_Memory
-		}
-		slice.fill(hdr, f32(0))
-	}
-
 	logs.debug(
 		.Render,
 		"framebuffer %dx%d, hdr %v, %d MB",
@@ -134,7 +105,6 @@ init_ex :: proc(
 		use_hdr,
 		pixel_count * (20 if use_hdr else 8) >> 20,
 	)
-	success = true
 	return Framebuffer {
 			width = width,
 			height = height,
@@ -148,15 +118,15 @@ init_ex :: proc(
 
 destroy :: proc(fb: ^Framebuffer) {
 	if fb.color != nil {
-		mem.free(raw_data(fb.color), fb.allocator)
+		delete(fb.color, fb.allocator)
 		fb.color = nil
 	}
 	if fb.depth != nil {
-		mem.free(raw_data(fb.depth), fb.allocator)
+		delete(fb.depth, fb.allocator)
 		fb.depth = nil
 	}
 	if fb.hdr != nil {
-		mem.free(raw_data(fb.hdr), fb.allocator)
+		delete(fb.hdr, fb.allocator)
 		fb.hdr = nil
 	}
 
@@ -182,59 +152,18 @@ set_size :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Error {
 	}
 
 	pixel_count := new_width * new_height
-	color, depth, ok := alloc_filled_planes(pixel_count, fb.allocator)
+	color, depth, hdr, ok := alloc_planes(pixel_count, fb.hdr != nil, fb.allocator)
 	if !ok {
 		logs.debug(
 			.Render,
-			"no memory for color and depth at %dx%d, %d MB, the size stays %dx%d",
+			"no memory for the planes at %dx%d, the size stays %dx%d",
 			new_width,
 			new_height,
-			pixel_count >> 17,
 			fb.width,
 			fb.height,
 		)
 		return .Out_Of_Memory
 	}
-
-	hdr: []f32
-	success := false
-	defer if !success {
-		mem.free(raw_data(color), fb.allocator)
-		mem.free(raw_data(depth), fb.allocator)
-		if hdr != nil {
-			mem.free(raw_data(hdr), fb.allocator)
-		}
-	}
-	if fb.hdr != nil {
-		if pixel_count > max(int) / 3 {
-			logs.debug(
-				.Render,
-				"%dx%d is too large for hdr, the size stays %dx%d",
-				new_width,
-				new_height,
-				fb.width,
-				fb.height,
-			)
-			return .Out_Of_Memory
-		}
-
-		hdr_ok: bool
-		hdr, hdr_ok = alloc_aligned(f32, pixel_count * 3, fb.allocator)
-		if !hdr_ok {
-			logs.debug(
-				.Render,
-				"no memory for the hdr plane at %dx%d, %d MB, the size stays %dx%d",
-				new_width,
-				new_height,
-				pixel_count * 12 >> 20,
-				fb.width,
-				fb.height,
-			)
-			return .Out_Of_Memory
-		}
-		slice.fill(hdr, f32(0))
-	}
-
 	logs.debug(
 		.Render,
 		"framebuffer resized from %dx%d to %dx%d",
@@ -243,13 +172,13 @@ set_size :: proc(fb: ^Framebuffer, new_width, new_height: int) -> Error {
 		new_width,
 		new_height,
 	)
+
 	destroy(fb)
 	fb.width = new_width
 	fb.height = new_height
 	fb.color = color
 	fb.depth = depth
 	fb.hdr = hdr
-	success = true
 	return .None
 }
 
@@ -264,7 +193,7 @@ view :: proc(fb: ^Framebuffer, width, height: int) -> Framebuffer {
 	view.color = fb.color[:pixel_count]
 	view.depth = fb.depth[:pixel_count]
 	if fb.hdr != nil {
-		view.hdr = fb.hdr[:pixel_count * 3]
+		view.hdr = fb.hdr[:pixel_count]
 	}
 	return view
 }
@@ -279,11 +208,10 @@ tile_is_clear :: proc(fb: ^Framebuffer, tile_x, tile_y: int, clear_color: u32) -
 		return false
 	}
 
-	r := colors.byte_to_linear((clear_color >> 16) & 0xFF)
-	g := colors.byte_to_linear((clear_color >> 8) & 0xFF)
-	b := colors.byte_to_linear(clear_color & 0xFF)
+	rgb := colors.unpack_linear(clear_color)
+	r, g, b := rgb[0], rgb[1], rgb[2]
 	// Eight RGB triples are three vectors of eight floats.
-	pattern := [3]F32x8 {
+	pattern := [3]simd.f32x8 {
 		{r, g, b, r, g, b, r, g},
 		{b, r, g, b, r, g, b, r},
 		{g, b, r, g, b, r, g, b},
@@ -293,8 +221,9 @@ tile_is_clear :: proc(fb: ^Framebuffer, tile_x, tile_y: int, clear_color: u32) -
 		different: #simd[8]u32
 		for first := row; first < row + TILE_SIZE; first += 8 {
 			different |= intrinsics.unaligned_load((^#simd[8]u32)(&fb.depth[first]))
+			flat := ([^]f32)(raw_data(fb.hdr[first:]))
 			for k in 0 ..< 3 {
-				lanes := intrinsics.unaligned_load((^#simd[8]u32)(&fb.hdr[first * 3 + k * 8]))
+				lanes := intrinsics.unaligned_load((^#simd[8]u32)(&flat[k * 8]))
 				different |= lanes ~ transmute(#simd[8]u32)pattern[k]
 			}
 		}
@@ -331,14 +260,10 @@ clear_tile :: proc(
 		if fb.hdr == nil {
 			slice.fill(fb.color[row + start_x:row + end_x], clear_color)
 		} else {
-			r := colors.byte_to_linear((clear_color >> 16) & 0xFF)
-			g := colors.byte_to_linear((clear_color >> 8) & 0xFF)
-			b := colors.byte_to_linear(clear_color & 0xFF)
+			rgb := colors.unpack_linear(clear_color)
+			r, g, b := rgb[0], rgb[1], rgb[2]
 			for x in start_x ..< end_x {
-				i := (row + x) * 3
-				fb.hdr[i] = r
-				fb.hdr[i + 1] = g
-				fb.hdr[i + 2] = b
+				fb.hdr[row + x] = {r, g, b}
 			}
 		}
 	}
@@ -352,13 +277,10 @@ clear_hdr :: proc(fb: ^Framebuffer, clear_color: u32) {
 		return
 	}
 
-	r := colors.byte_to_linear((clear_color >> 16) & 0xFF)
-	g := colors.byte_to_linear((clear_color >> 8) & 0xFF)
-	b := colors.byte_to_linear(clear_color & 0xFF)
+	rgb := colors.unpack_linear(clear_color)
+	r, g, b := rgb[0], rgb[1], rgb[2]
 	for i in 0 ..< len(fb.color) {
-		fb.hdr[i * 3] = r
-		fb.hdr[i * 3 + 1] = g
-		fb.hdr[i * 3 + 2] = b
+		fb.hdr[i] = {r, g, b}
 	}
 }
 

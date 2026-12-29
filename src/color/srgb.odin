@@ -3,7 +3,7 @@ package color
 import cm "core:math"
 
 // Exact sRGB EOTF used as the source for the byte LUT below.
-to_linear :: proc(encoded: f32) -> f32 {
+to_linear :: proc "contextless" (encoded: f32) -> f32 {
 	value := clamp(encoded, 0, 1)
 	if value <= 0.04045 {
 		return value / 12.92
@@ -27,13 +27,12 @@ byte_table: [256]f32
 
 @(init, private)
 init_byte_table :: proc "contextless" () {
-	context = {}
 	for index in 0 ..< 256 {
 		byte_table[index] = to_linear(f32(index) / 255)
 	}
 }
 
-byte_to_linear :: proc(byte: u32) -> f32 {
+byte_to_linear :: proc "contextless" (byte: u32) -> f32 {
 	return byte_table[byte & 0xFF]
 }
 

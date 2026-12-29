@@ -94,7 +94,7 @@ number_array :: proc(
 quat_matrix :: proc(x, y, z, w: f32) -> vmath.Mat4 {
 	length_squared := x * x + y * y + z * z + w * w
 	if length_squared == 0 {
-		return vmath.identity()
+		return vmath.IDENTITY
 	}
 
 	inv := 1 / cm.sqrt(length_squared)
@@ -160,7 +160,7 @@ node_matrix :: proc(node: json.Object) -> (vmath.Mat4, asset.Error) {
 trs_matrix :: proc(t: vmath.Vec3, q: vmath.Vec4, s: vmath.Vec3) -> vmath.Mat4 {
 	scale_mat := vmath.Mat4{{s.x, 0, 0, 0}, {0, s.y, 0, 0}, {0, 0, s.z, 0}, {0, 0, 0, 1}}
 	return vmath.mul_mat_mat(
-		vmath.translation4f(t),
+		vmath.translation(t),
 		vmath.mul_mat_mat(quat_matrix(q.x, q.y, q.z, q.w), scale_mat),
 	)
 }

@@ -183,7 +183,7 @@ test_chunk_frustum_rejection_is_conservative :: proc(t: ^testing.T) {
 		{sphere({100, 0, 0}), cm.nan_f32(), false},
 	}
 	for c in cases {
-		got := chunk_outside_clip_frustum(vmath.identity(), c.chunk, c.guard)
+		got := chunk_outside_clip_frustum(vmath.IDENTITY, c.chunk, c.guard)
 		testing.expectf(
 			t,
 			got == c.outside,
@@ -196,7 +196,7 @@ test_chunk_frustum_rejection_is_conservative :: proc(t: ^testing.T) {
 	}
 
 	// A scaled and moved model: the sphere is judged after the transform.
-	move := vmath.translation4f({10, 0, 0})
+	move := vmath.translation({10, 0, 0})
 	testing.expect(t, chunk_outside_clip_frustum(move, sphere({0, 0, 0.5})), "moved out")
 	testing.expect(t, !chunk_outside_clip_frustum(move, sphere({-10, 0, 0.5})), "moved in")
 }

@@ -237,7 +237,7 @@ test_blended_draws_composite_back_to_front :: proc(t: ^testing.T) {
 			testing.expect_value(t, sorted.depth[TRANSPARENCY_CENTER], 0)
 			testing.expect(
 				t,
-				sorted.hdr[TRANSPARENCY_CENTER * 3 + 1] > sorted.hdr[TRANSPARENCY_CENTER * 3],
+				sorted.hdr[TRANSPARENCY_CENTER][1] > sorted.hdr[TRANSPARENCY_CENTER][0],
 				"the near green surface dominates",
 			)
 

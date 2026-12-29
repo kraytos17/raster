@@ -9,7 +9,6 @@ import "core:math"
 import "core:sync"
 import "src:asset"
 import "src:logs"
-import "src:pbr"
 import "src:vmath"
 
 // Distances in km, scattering and absorption per km.
@@ -104,7 +103,7 @@ SKY_BLUE :: 1.2
 // Whether a panorama as photographed shows a sun in an open sky, not a lamp.
 @(private)
 is_open_sky :: proc(env: ^Ibl) -> bool {
-	uv := pbr.octahedral_encode({0, 1, 0})
+	uv := vmath.octahedral_encode({0, 1, 0})
 	overhead := sample(&env.specular, uv.x, uv.y, 4)
 	return env.glow.home.y > 0 && overhead.b > SKY_BLUE * overhead.r
 }
@@ -123,7 +122,7 @@ measure_halo :: proc(env: ^Ibl) {
 		sine, cosine := math.sincos(2 * math.asin(share * share * HALO_REACH / 2))
 		for step in 0 ..< AROUND {
 			s, c := math.sincos(f32(step) * math.TAU / AROUND)
-			uv := pbr.octahedral_encode(home * cosine + (right * c + top * s) * sine)
+			uv := vmath.octahedral_encode(home * cosine + (right * c + top * s) * sine)
 			glow :: proc(whole, plain: ^Map, uv: vmath.Vec2, level: int) -> f32 {
 				lit := sample(whole, uv.x, uv.y, f32(level))
 				return brightness(lit - sample(plain, uv.x, uv.y, f32(level))) / AROUND
@@ -256,7 +255,7 @@ clearing :: proc(excess: vmath.Vec3, old_air, new_air: f32) -> (times: vmath.Vec
 
 @(private)
 tint_at :: proc(day: ^Daylight, direction: vmath.Vec3) -> vmath.Vec3 {
-	uv := pbr.octahedral_encode(direction)
+	uv := vmath.octahedral_encode(direction)
 	return sample(&day.tint, uv.x, uv.y, 0)
 }
 
@@ -290,7 +289,13 @@ relight :: proc(target, plain, tint: ^Map, halos: []Halo, shown, color: vmath.Ve
 		stride := int(level.stride)
 		for row in 0 ..< int(level.height) + 2 {
 			for column in 0 ..< stride {
-				x, y := octahedral_fold(column - 1, row - 1, int(level.width), int(level.height))
+				x, y := vmath.octahedral_fold(
+					column - 1,
+					row - 1,
+					int(level.width),
+					int(level.height),
+				)
+
 				u, v := (f32(x) + 0.5) / level.width, (f32(y) + 0.5) / level.height
 				at := first + row * stride + column
 				texel := plain.texels[at]
@@ -299,7 +304,7 @@ relight :: proc(target, plain, tint: ^Map, halos: []Halo, shown, color: vmath.Ve
 					texel.rgb *= {times.x, times.y, times.z}
 				}
 
-				d := inverse_octahedral(f64(u), f64(v))
+				d := vmath.octahedral_decode(f64(u), f64(v))
 				distance := vmath.length(vmath.Vec3{f32(d.x), f32(d.y), f32(d.z)} - shown)
 				along := math.sqrt(min(distance / HALO_REACH, 1)) * HALO_RINGS
 				ring := min(int(along), HALO_RINGS - 1)
@@ -409,7 +414,7 @@ model_sky :: proc(sky: ^Modelled_Sky, sun: vmath.Vec3) {
 texel_area :: proc(index, size: int) -> (direction: vmath.Vec3, area: f32) {
 	u := (f64(index % size) + 0.5) / f64(size)
 	v := (f64(index / size) + 0.5) / f64(size)
-	d := inverse_octahedral(u, v)
+	d := vmath.octahedral_decode(u, v)
 	direction = {f32(d.x), f32(d.y), f32(d.z)}
 	across := abs(direction.x) + abs(direction.y) + abs(direction.z)
 	return direction, across * across * across

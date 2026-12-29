@@ -67,7 +67,7 @@ sample_alpha8 :: proc(
 	tex: ^texture.Texture,
 	texcoord: int,
 	transform: ^pbr.Uv_Transform,
-) -> F32x8 {
+) -> simd.f32x8 {
 	alpha: [2][4]f32
 	set := 1 if texcoord == 1 else 0
 	for &quad, i in quads {
@@ -101,8 +101,8 @@ sample_alpha8 :: proc(
 
 // The normal-mapped normal, not normalized.
 @(private = "file")
-mapped_normal8 :: proc(tangent: [4]F32x8, normal, texel: Vec8x3) -> (mapped: Vec8x3) {
-	one, two := F32x8(1), F32x8(2)
+mapped_normal8 :: proc(tangent: [4]simd.f32x8, normal, texel: Vec8x3) -> (mapped: Vec8x3) {
+	one, two := simd.f32x8(1), simd.f32x8(2)
 	mapped.x, mapped.y, mapped.z = wide.perturb_normals(
 		normal.x,
 		normal.y,
@@ -124,7 +124,7 @@ mapped_normal8 :: proc(tangent: [4]F32x8, normal, texel: Vec8x3) -> (mapped: Vec
 @(private = "file")
 sun_visibility8 :: proc(
 	shader: ^Shader,
-	light: [4]F32x8,
+	light: [4]simd.f32x8,
 	geometric, unit: Vec8x3,
 	visible: u32,
 ) -> (
@@ -132,7 +132,7 @@ sun_visibility8 :: proc(
 	any_lit: bool,
 ) {
 	no_l := dot8(unit, splat3(shader.sun_direction))
-	facing := simd.lanes_gt(no_l, F32x8(0))
+	facing := simd.lanes_gt(no_l, simd.f32x8(0))
 	wanted := visible & u32(transmute(u8)simd.extract_msbs(facing))
 	if wanted == 0 {
 		return {}, false
@@ -167,7 +167,7 @@ unload3 :: #force_inline proc(v: Vec8x3) -> (lanes: [8]vmath.Vec3) {
 @(private = "file")
 split_sum8 :: #force_inline proc(
 	environment, f0: Vec8x3,
-	dfg_x, dfg_y, scale: F32x8,
+	dfg_x, dfg_y, scale: simd.f32x8,
 ) -> (
 	specular: Vec8x3,
 ) {
@@ -181,13 +181,13 @@ split_sum8 :: #force_inline proc(
 @(private)
 store_pbr_quads :: proc(
 	color: []u32,
-	hdr: []f32,
+	hdr: [][3]f32,
 	width: int,
 	shader: ^Shader,
 	base: ^pbr.Material,
 	quads: []Shading_Quad,
 ) {
-	zero, one := F32x8(0), F32x8(1)
+	zero, one := simd.f32x8(0), simd.f32x8(1)
 	factors := &shader.material
 	quad_textures: [2]Quad_Textures = ---
 	visible: u32
@@ -239,8 +239,8 @@ store_pbr_quads :: proc(
 			&factors.retroreflection_transform,
 		)
 
-		lobe.retro = sat8(F32x8(base.retroreflection) * texel.x)
-		twice := F32x8(2) * view_dot
+		lobe.retro = sat8(simd.f32x8(base.retroreflection) * texel.x)
+		twice := simd.f32x8(2) * view_dot
 		for c in 0 ..< 3 {
 			lobe.mirrored[c] = lobe.normal[c] * twice - lobe.view[c]
 		}
@@ -302,20 +302,20 @@ store_pbr_quads :: proc(
 		)
 	}
 
-	alpha *= F32x8(base.alpha)
-	metal := sat8(F32x8(factors.metallic) * metal_rough.z)
-	roughness := sat8(F32x8(factors.perceptual_roughness) * metal_rough.y)
+	alpha *= simd.f32x8(base.alpha)
+	metal := sat8(simd.f32x8(factors.metallic) * metal_rough.z)
+	roughness := sat8(simd.f32x8(factors.perceptual_roughness) * metal_rough.y)
 	dielectric := one - metal
-	d0 := F32x8(pbr.dielectric_f0(base^))
-	strength := sat8(F32x8(base.specular_factor) * specular_factor)
+	d0 := simd.f32x8(pbr.dielectric_f0(base^))
+	strength := sat8(simd.f32x8(base.specular_factor) * specular_factor)
 
 	// A colour above 1 raises the reflectance, which stops at all of the light.
-	limit := F32x8(1 / pbr.dielectric_f0(base^))
+	limit := simd.f32x8(1 / pbr.dielectric_f0(base^))
 	base_color: Vec8x3
 	for c in 0 ..< 3 {
-		base_color[c] = sat8(F32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
-		emissive[c] *= F32x8(base.emissive[c])
-		colour := F32x8(base.specular_color_factor[c]) * specular_color[c]
+		base_color[c] = sat8(simd.f32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
+		emissive[c] *= simd.f32x8(base.emissive[c])
+		colour := simd.f32x8(base.specular_color_factor[c]) * specular_color[c]
 		tint := strength * simd.select(simd.lanes_lt(colour, limit), colour, limit)
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
@@ -327,10 +327,10 @@ store_pbr_quads :: proc(
 
 	lobe.alpha2 = roughness_alpha2(roughness)
 	if lobe.has_brushed {
-		stretch := F32x8(base.anisotropy)
-		cosine := F32x8(math.cos(factors.anisotropy_rotation))
-		sine := F32x8(math.sin(factors.anisotropy_rotation))
-		direction := [2]F32x8{cosine, sine}
+		stretch := simd.f32x8(base.anisotropy)
+		cosine := simd.f32x8(math.cos(factors.anisotropy_rotation))
+		sine := simd.f32x8(math.sin(factors.anisotropy_rotation))
+		direction := [2]simd.f32x8{cosine, sine}
 		if shader.anisotropy_texture != nil {
 			texel := sample_slot8(
 				textures,
@@ -340,7 +340,7 @@ store_pbr_quads :: proc(
 			)
 
 			stretch = sat8(stretch * texel.z)
-			x, y := texel.x * F32x8(2) - one, texel.y * F32x8(2) - one
+			x, y := texel.x * simd.f32x8(2) - one, texel.y * simd.f32x8(2) - one
 			squared := x * x + y * y
 			inverse := one / simd.sqrt(squared)
 			x, y = x * inverse, y * inverse
@@ -353,7 +353,7 @@ store_pbr_quads :: proc(
 	if lobe.has_film {
 		film := &lobe.film
 		film.ior = base.iridescence_ior if base.iridescence_ior >= 1 else 1.3
-		film.strength = F32x8(base.iridescence)
+		film.strength = simd.f32x8(base.iridescence)
 		if shader.iridescence_texture != nil {
 			texel := sample_slot8(
 				textures,
@@ -366,7 +366,7 @@ store_pbr_quads :: proc(
 
 		// A zero thickness means unset.
 		thickest := base.iridescence_thickness_maximum
-		unset := F32x8(thickest if thickest != 0 else 400)
+		unset := simd.f32x8(thickest if thickest != 0 else 400)
 		film.thickness = unset
 		if shader.iridescence_thickness_texture != nil {
 			texel := sample_slot8(
@@ -376,16 +376,16 @@ store_pbr_quads :: proc(
 				&factors.iridescence_thickness_transform,
 			)
 
-			thinnest := F32x8(base.iridescence_thickness_minimum)
-			thickness := thinnest + (F32x8(thickest) - thinnest) * texel.y
+			thinnest := simd.f32x8(base.iridescence_thickness_minimum)
+			thickness := thinnest + (simd.f32x8(thickest) - thinnest) * texel.y
 			film.thickness = simd.select(simd.lanes_ne(thickness, zero), thickness, unset)
 		}
 	}
 
-	transmission, kept_diffuse: F32x8
+	transmission, kept_diffuse: simd.f32x8
 	transmits := base.transmission != 0 && shader.transmission_texture != nil
 	if transmits {
-		transmission = F32x8(base.transmission)
+		transmission = simd.f32x8(base.transmission)
 		if shader.transmission_factor_texture != nil {
 			texel := sample_slot8(
 				textures,
@@ -403,7 +403,7 @@ store_pbr_quads :: proc(
 		}
 	}
 
-	coat_roughness: F32x8
+	coat_roughness: simd.f32x8
 	lobe.has_coat = base.clearcoat != 0
 	if lobe.has_coat {
 		coat := sample_slot8(
@@ -419,13 +419,13 @@ store_pbr_quads :: proc(
 			&factors.coat_rough_transform,
 		)
 
-		lobe.coat = sat8(F32x8(base.clearcoat) * coat.z)
-		coat_roughness = sat8(F32x8(base.clearcoat_roughness) * rough.y)
+		lobe.coat = sat8(simd.f32x8(base.clearcoat) * coat.z)
+		coat_roughness = sat8(simd.f32x8(base.clearcoat_roughness) * rough.y)
 		lobe.coat_alpha2 = roughness_alpha2(coat_roughness)
 	}
 
 	sheen: Vec8x3
-	ambient_scaling: F32x8
+	ambient_scaling: simd.f32x8
 	lobe.has_sheen = base.sheen_color_factor != {}
 	if lobe.has_sheen {
 		sheen = sample_slot8(
@@ -435,7 +435,7 @@ store_pbr_quads :: proc(
 			&factors.sheen_color_transform,
 		)
 		for c in 0 ..< 3 {
-			sheen[c] *= F32x8(base.sheen_color_factor[c])
+			sheen[c] *= simd.f32x8(base.sheen_color_factor[c])
 		}
 
 		rough := one
@@ -448,7 +448,7 @@ store_pbr_quads :: proc(
 			)
 		}
 
-		rough = sat8(F32x8(base.sheen_roughness_factor) * rough)
+		rough = sat8(simd.f32x8(base.sheen_roughness_factor) * rough)
 		lobe.sheen_rough = simd.to_array(rough)
 		strongest := max3(sheen)
 		lobe.sheened = simd.lanes_gt(strongest, zero)
@@ -501,10 +501,10 @@ store_pbr_quads :: proc(
 		normal_u, normal_v := wide.octahedral_encode(map_x, n.y, map_z)
 		irradiance = environments.sample_base8(&ibl.irradiance, normal_u, normal_v)
 		if factors.env_specular_scale != 0 {
-			scale := F32x8(factors.env_specular_scale)
-			top := F32x8(f32(len(ibl.specular.levels) - 1))
+			scale := simd.f32x8(factors.env_specular_scale)
+			top := simd.f32x8(f32(len(ibl.specular.levels) - 1))
 			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
-			share: F32x8
+			share: simd.f32x8
 			if shader.openness != nil {
 				share = open_share8(shader.openness, position, geometric, {x, y, z})
 			}
@@ -566,7 +566,7 @@ store_pbr_quads :: proc(
 	transmitted: Vec8x3
 	through: Mask8
 	if transmits {
-		thickness := F32x8(base.thickness)
+		thickness := simd.f32x8(base.thickness)
 		if shader.thickness_texture != nil {
 			texel := sample_slot8(
 				textures,
@@ -589,7 +589,7 @@ store_pbr_quads :: proc(
 		)
 	}
 
-	ambient_occlusion := sat8(one + (occlusion.x - one) * F32x8(base.occlusion_strength))
+	ambient_occlusion := sat8(one + (occlusion.x - one) * simd.f32x8(base.occlusion_strength))
 	result: Vec8x3
 	for c in 0 ..< 3 {
 		diffuse := base_color[c] * (irradiance[c] * dielectric) * ambient_occlusion
@@ -617,12 +617,12 @@ store_pbr_quads :: proc(
 @(private = "file")
 store8 :: #force_inline proc(
 	color: []u32,
-	hdr: []f32,
+	hdr: [][3]f32,
 	width: int,
 	base: ^pbr.Material,
 	quads: []Shading_Quad,
 	result: Vec8x3,
-	alpha: F32x8,
+	alpha: simd.f32x8,
 	visible: u32,
 ) {
 	if hdr != nil && base.alpha_mode == .Opaque && visible == 0xFF {

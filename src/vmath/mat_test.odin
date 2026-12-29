@@ -7,9 +7,9 @@ import "core:testing"
 @(test)
 test_matrix_products_use_column_vectors :: proc(t: ^testing.T) {
 	point := Vec4{1, 2, 3, 1}
-	testing.expect_value(t, mul(identity(), point), point)
+	testing.expect_value(t, mul(IDENTITY, point), point)
 
-	move := translation4f(Vec3{1, 2, 3})
+	move := translation(Vec3{1, 2, 3})
 	testing.expect_value(t, at(move, 0, 3), f32(1))
 	testing.expect_value(t, at(move, 1, 3), f32(2))
 	testing.expect_value(t, at(move, 2, 3), f32(3))
@@ -17,7 +17,7 @@ test_matrix_products_use_column_vectors :: proc(t: ^testing.T) {
 	// A direction, w = 0, does not move.
 	testing.expect_value(t, mul(move, Vec4{1, 2, 3, 0}), Vec4{1, 2, 3, 0})
 
-	double := identity()
+	double := IDENTITY
 	double[0].x, double[1].y, double[2].z = 2, 2, 2
 	testing.expect_value(t, mul(mul(move, double), point), Vec4{3, 6, 9, 1})
 	testing.expect_value(t, mul(mul(double, move), point), Vec4{4, 8, 12, 1})
@@ -90,7 +90,7 @@ test_projections_reject_invalid_parameters :: proc(t: ^testing.T) {
 	}
 	for c in perspectives {
 		got := perspective_reverse_z(c[0], c[1], c[2], c[3])
-		testing.expectf(t, got == identity(), "perspective %v", c)
+		testing.expectf(t, got == IDENTITY, "perspective %v", c)
 	}
 
 	// left, right, bottom, top, near, far
@@ -104,6 +104,6 @@ test_projections_reject_invalid_parameters :: proc(t: ^testing.T) {
 	}
 	for c in orthos {
 		got := ortho_reverse_z(c[0], c[1], c[2], c[3], c[4], c[5])
-		testing.expectf(t, got == identity(), "ortho %v", c)
+		testing.expectf(t, got == IDENTITY, "ortho %v", c)
 	}
 }

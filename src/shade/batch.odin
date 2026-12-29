@@ -7,13 +7,10 @@ import "src:raster"
 import "src:texture"
 
 @(private)
-F32x8 :: #simd[8]f32
+Vec8x3 :: [3]simd.f32x8
 
 @(private)
-Vec8x3 :: [3]F32x8
-
-@(private)
-join :: #force_inline proc(a, b: simd.f32x4) -> F32x8 {
+join :: #force_inline proc(a, b: simd.f32x4) -> simd.f32x8 {
 	return simd.shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7)
 }
 
@@ -23,7 +20,7 @@ join3 :: #force_inline proc(a, b: [3]simd.f32x4) -> Vec8x3 {
 }
 
 @(private)
-join4 :: #force_inline proc(a, b: [4]simd.f32x4) -> [4]F32x8 {
+join4 :: #force_inline proc(a, b: [4]simd.f32x4) -> [4]simd.f32x8 {
 	return {join(a.x, b.x), join(a.y, b.y), join(a.z, b.z), join(a.w, b.w)}
 }
 
@@ -138,11 +135,12 @@ draw_quad_emit :: proc(ctx: ^Draw_Context, quad_x, quad_y: int, quad: ^raster.Qu
 	}
 	if ctx.batch.shader.material.alpha_mode == .Mask {
 		// The rasterizer's depth expression, so both passes agree bit for bit.
-		F32x4 :: simd.f32x4
 		z := ctx.z_ndc
 		shading_quad.depth = ctx.batch.fb.depth
 		shading_quad.z = simd.to_array(
-			quad.l[0] * F32x4(z[0]) + quad.l[1] * F32x4(z[1]) + quad.l[2] * F32x4(z[2]),
+			quad.l[0] * simd.f32x4(z[0]) +
+			quad.l[1] * simd.f32x4(z[1]) +
+			quad.l[2] * simd.f32x4(z[2]),
 		)
 	}
 	quad_batch_add(&ctx.batch, shading_quad)
@@ -182,7 +180,7 @@ rasterize_prepared :: proc(
 // Two fully visible opaque quads: four rows of two pixels.
 @(private)
 store_hdr_quads8 :: #force_inline proc(
-	hdr: []f32,
+	hdr: [][3]f32,
 	width: int,
 	quads: []Shading_Quad,
 	colors: Vec8x3,
@@ -193,16 +191,9 @@ store_hdr_quads8 :: #force_inline proc(
 	for quad, i in quads {
 		k := 4 * i
 		for red_green, row in ([2][8]f32{upper, lower}) {
-			first := ((quad.y + row) * width + quad.x) * 3
-			pixels := (^[6]f32)(raw_data(hdr[first:][:6]))
-			pixels^ = {
-				red_green[k],
-				red_green[k + 1],
-				blue[k + 2 * row],
-				red_green[k + 2],
-				red_green[k + 3],
-				blue[k + 2 * row + 1],
-			}
+			first := (quad.y + row) * width + quad.x
+			hdr[first] = {red_green[k], red_green[k + 1], blue[k + 2 * row]}
+			hdr[first + 1] = {red_green[k + 2], red_green[k + 3], blue[k + 2 * row + 1]}
 		}
 	}
 }

@@ -8,7 +8,7 @@ import colors "src:color"
 
 // Start from a zero Accumulator and free with accumulator_destroy.
 Accumulator :: struct {
-	sum:           [dynamic]f32, // linear R, G, B of each pixel
+	sum:           [dynamic][3]f32, // linear R, G, B of each pixel
 	width, height: int,
 	count:         int, // images in the sum
 }
@@ -23,7 +23,7 @@ accumulator_fit :: proc(acc: ^Accumulator, width, height: int) -> Error {
 	if acc.width == width && acc.height == height {
 		return .None
 	}
-	if resize(&acc.sum, width * height * 3) != nil {
+	if resize(&acc.sum, width * height) != nil {
 		return .Out_Of_Memory
 	}
 
@@ -38,7 +38,7 @@ accumulate_rows :: proc(acc: ^Accumulator, pixels: []u32, y_begin, y_end: int) {
 	scale := 1 / f32(acc.count + 1)
 	for i in y_begin * acc.width ..< y_end * acc.width {
 		pixel := pixels[i]
-		sum := acc.sum[i * 3:][:3]
+		sum := &acc.sum[i]
 		out: u32 = 0xFF000000
 		for channel in 0 ..< 3 {
 			shift := u32(16 - 8 * channel)

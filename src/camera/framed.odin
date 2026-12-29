@@ -23,5 +23,5 @@ framed :: proc(mins, maxs: vmath.Vec3, aspect: f32) -> Camera {
 			}
 		}
 	}
-	return {position = {center.x, center.y, center.z + dist}, focus = center, has_focus = true}
+	return {position = {center.x, center.y, center.z + dist}, focus = center}
 }

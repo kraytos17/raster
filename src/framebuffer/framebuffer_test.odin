@@ -13,7 +13,7 @@ test_init_clears_to_opaque_black_and_zero_depth :: proc(t: ^testing.T) {
 		defer destroy(&fb)
 		testing.expect_value(t, len(fb.color), 15)
 		testing.expect_value(t, len(fb.depth), 15)
-		testing.expect_value(t, len(fb.hdr), 45 if use_hdr else 0)
+		testing.expect_value(t, len(fb.hdr), 15 if use_hdr else 0)
 		for color, i in fb.color {
 			testing.expect_value(t, color, u32(0xFF000000))
 			testing.expect_value(t, fb.depth[i], f32(0))
@@ -62,7 +62,7 @@ test_set_size_reallocates_cleared_aligned_planes :: proc(t: ^testing.T) {
 		testing.expect_value(t, [2]int{fb.width, fb.height}, [2]int{13, 7})
 		testing.expect_value(t, len(fb.color), 91)
 		testing.expect_value(t, len(fb.depth), 91)
-		testing.expect_value(t, len(fb.hdr), 273 if use_hdr else 0)
+		testing.expect_value(t, len(fb.hdr), 91 if use_hdr else 0)
 		testing.expect_value(t, fb.color[5], u32(0xFF000000))
 		testing.expect(t, uintptr(raw_data(fb.color)) % CACHE_LINE_SIZE == 0, "color aligned")
 		testing.expect(t, uintptr(raw_data(fb.depth)) % CACHE_LINE_SIZE == 0, "depth aligned")
@@ -86,7 +86,7 @@ test_framebuffer_view_writes_only_its_pixels :: proc(t: ^testing.T) {
 	for i in 0 ..< len(fb.color) {
 		inside := i < 40 * 24
 		testing.expect_value(t, fb.depth[i], f32(0.5) if inside else 0)
-		testing.expect_value(t, fb.hdr[i * 3 + 2], f32(1) if inside else 0)
+		testing.expect_value(t, fb.hdr[i][2], f32(1) if inside else 0)
 		testing.expect_value(t, fb.color[i] != 0xFF000000, inside)
 	}
 }
@@ -114,7 +114,7 @@ test_clear_tile_clears_only_its_tile :: proc(t: ^testing.T) {
 				want_color := CLEAR if inside && !use_hdr else 0xFF000000
 				ok := depth == (0.75 if inside else 0) && fb.color[i] == want_color
 				if use_hdr {
-					got := [3]f32{fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2]}
+					got := fb.hdr[i]
 					ok &&= got == (linear if inside else [3]f32{})
 				}
 				testing.expectf(t, ok, "hdr %v tile %v pixel %d", use_hdr, tile, i)
@@ -140,7 +140,7 @@ test_tile_is_clear_detects_any_change :: proc(t: ^testing.T) {
 	fb.depth[last] = 0.5
 	testing.expect(t, !tile_is_clear(&fb, 1, 0, CLEAR), "written depth")
 	fb.depth[last] = 0
-	fb.hdr[last * 3 + 2] += 0.25
+	fb.hdr[last][2] += 0.25
 	testing.expect(t, !tile_is_clear(&fb, 1, 0, CLEAR), "written color")
 
 	plain, plain_err := init(16, 16)
@@ -173,7 +173,7 @@ test_tonemap_pinned_values :: proc(t: ^testing.T) {
 		for c in cases {
 			value := c.hdr
 			for i in 0 ..< width {
-				copy(fb.hdr[i * 3:][:3], value[:])
+				fb.hdr[i] = value
 			}
 			tonemap(&fb)
 			for color in fb.color {
@@ -206,20 +206,20 @@ test_present_tonemap_repeated_blocks_match_single_pixels :: proc(t: ^testing.T) 
 	defer destroy(&single)
 	flat := [3]f32{0.25, 0.5, 0.75}
 	for i in 0 ..< len(fb.color) {
-		copy(fb.hdr[i * 3:][:3], flat[:])
+		fb.hdr[i] = flat
 	}
 	// One channel differs inside an otherwise repeated block, and non-finite
 	// values sit in two identical neighbouring blocks.
-	fb.hdr[19 * 3 + 2] = 0.1
+	fb.hdr[19][2] = 0.1
 	for i in ([]int{48, 56}) {
-		fb.hdr[i * 3] = cm.nan_f32()
-		fb.hdr[i * 3 + 1] = cm.inf_f32(1)
+		fb.hdr[i][0] = cm.nan_f32()
+		fb.hdr[i][1] = cm.inf_f32(1)
 	}
 	tonemap(&fb)
 
 	differing := 0
 	for color, i in fb.color {
-		copy(single.hdr, fb.hdr[i * 3:][:3])
+		single.hdr[0] = fb.hdr[i]
 		tonemap(&single)
 		differing += 1 if color != single.color[0] else 0
 	}
@@ -241,7 +241,11 @@ test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
 	defer destroy(&single)
 	for &value in fb.hdr {
 		// Below zero through well into the highlights, dense in the dark.
-		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
+		value = {
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+		}
 	}
 	tonemap_rows(&fb, 1, 3)
 	for color in fb.color[:171] {
@@ -251,7 +255,7 @@ test_present_tonemap_blocks_match_single_pixels :: proc(t: ^testing.T) {
 
 	differing := 0
 	for color, i in fb.color {
-		copy(single.hdr, fb.hdr[i * 3:][:3])
+		single.hdr[0] = fb.hdr[i]
 		tonemap(&single)
 		differing += 1 if color != single.color[0] else 0
 	}
@@ -265,7 +269,7 @@ test_fit_samples_doubles_and_tracks_the_size :: proc(t: ^testing.T) {
 	for size in ([][2]int{{5, 3}, {5, 3}, {7, 2}, {2, 7}}) {
 		testing.expect_value(t, fit_samples(&samples, size.x, size.y), Error.None)
 		testing.expect_value(t, [2]int{samples.width, samples.height}, size * 2)
-		testing.expect_value(t, len(samples.hdr), size.x * size.y * 4 * 3)
+		testing.expect_value(t, len(samples.hdr), size.x * size.y * 4)
 	}
 }
 
@@ -276,7 +280,8 @@ test_present_supersampled_averages_light :: proc(t: ^testing.T) {
 	testing.expect_value(t, fit_samples(&samples, 5, 1), Error.None)
 	defer destroy(&samples)
 	for &value, i in samples.hdr {
-		value = 0 if i / 3 % 2 == 0 else 1000
+		light: f32 = 0 if i % 2 == 0 else 1000
+		value = {light, light, light}
 	}
 	out: [5]u32
 	supersample_rows(&samples, out[:], 0, 1)
@@ -297,7 +302,11 @@ test_present_supersampled_matches_single_pixels :: proc(t: ^testing.T) {
 	defer destroy(&samples)
 	defer destroy(&single)
 	for &value in samples.hdr {
-		value = rand.float32_range(-0.1, 1.5) * rand.float32() * 3
+		value = {
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+			rand.float32_range(-0.1, 1.5) * rand.float32() * 3,
+		}
 	}
 	out: [13 * 3]u32
 	supersample_rows(&samples, out[:], 1, 3)
@@ -307,7 +316,7 @@ test_present_supersampled_matches_single_pixels :: proc(t: ^testing.T) {
 	for color, i in out {
 		x, y := i % 13, i / 13
 		for row in 0 ..< 2 {
-			copy(single.hdr[row * 6:][:6], samples.hdr[((2 * y + row) * 26 + 2 * x) * 3:][:6])
+			copy(single.hdr[row * 2:][:2], samples.hdr[(2 * y + row) * 26 + 2 * x:][:2])
 		}
 		one: [1]u32
 		supersample_rows(&single, one[:], 0, 1)

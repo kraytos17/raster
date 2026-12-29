@@ -244,7 +244,7 @@ visit_scene_roots :: proc(state: ^Build_State, roots: json.Array) -> asset.Error
 					float(value) or_else 0,
 				)
 			}
-			visit_node(state, root_index, vmath.identity(), 0) or_return
+			visit_node(state, root_index, vmath.IDENTITY, 0) or_return
 		}
 	}
 	return .None
@@ -301,7 +301,7 @@ parse :: proc(
 
 	state.node_worlds = make([dynamic]vmath.Mat4, len(nodes_array), allocator)
 	for &node_world in state.node_worlds {
-		node_world = vmath.identity()
+		node_world = vmath.IDENTITY
 	}
 
 	skins_array, skins_err := array_field(doc.root, "skins")

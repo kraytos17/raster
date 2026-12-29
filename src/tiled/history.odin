@@ -377,14 +377,15 @@ keep_tile :: proc(
 		}
 
 		depths := fb.depth[row + region.min_x:][:len(kept)]
-		colors := fb.hdr[(row + region.min_x) * 3:][:len(kept) * 3]
+		colors := fb.hdr[row + region.min_x:][:len(kept)]
 		// Four values at once, the last of which belongs to the next pixel.
 		last := len(kept) - 1
+		flat := ([^]f32)(raw_data(colors))
 		for i in 0 ..< last {
-			four := intrinsics.unaligned_load((^simd.f32x4)(&colors[i * 3]))
+			four := intrinsics.unaligned_load((^simd.f32x4)(&flat[i * 3]))
 			kept[i] = simd.replace(four, 3, depths[i])
 		}
-		kept[last] = {colors[last * 3], colors[last * 3 + 1], colors[last * 3 + 2], depths[last]}
+		kept[last] = {colors[last][0], colors[last][1], colors[last][2], depths[last]}
 	}
 }
 
@@ -396,5 +397,5 @@ quad_pixel :: #force_inline proc(
 ) -> ^vmath.Vec3 {
 	x := region.min_x + index % TILE_QUADS * 2 + lane & 1
 	y := region.min_y + index / TILE_QUADS * 2 + lane >> 1
-	return (^vmath.Vec3)(raw_data(fb.hdr[(y * fb.width + x) * 3:][:3]))
+	return cast(^vmath.Vec3)(&fb.hdr[y * fb.width + x])
 }

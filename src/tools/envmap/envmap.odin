@@ -1,16 +1,12 @@
 package envmap
 
-// The bundled octahedral radiance environment for PBR image-based lighting: the
-// raw source map, a 16x16 cosine-convolved irradiance map, a 64..1
-// GGX-prefiltered specular mip chain and the pbr_env.ibl manifest listing them.
-// The committed bytes are the runtime artifact. All math is f64 on purpose.
-
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strings"
 import environments "src:environment"
 import "src:tools/output"
+import "src:vmath"
 
 @(private)
 Vec3d :: [3]f64
@@ -69,7 +65,7 @@ write_env_level :: proc(path: string, size: int, roughness: f64, diffuse := fals
 		v := (f64(row) + 0.5) / f64(size)
 		for column in 0 ..< size {
 			u := (f64(column) + 0.5) / f64(size)
-			direction := environments.inverse_octahedral(u, v)
+			direction := vmath.octahedral_decode(u, v)
 			color: Vec3d
 			switch {
 			case diffuse:
@@ -116,9 +112,9 @@ radiance :: proc(direction: Vec3d) -> Vec3d {
 // Radiance at the source map texel that `direction` falls in.
 @(private = "file")
 sample_source :: proc(_: rawptr, direction: Vec3d, _: f64) -> Vec3d {
-	u, v := environments.octahedral_uv(direction)
+	u, v := vmath.octahedral_uv(direction)
 	x := clamp(int(u * ENV_SIZE), 0, ENV_SIZE - 1)
 	y := clamp(int(v * ENV_SIZE), 0, ENV_SIZE - 1)
 	u, v = (f64(x) + 0.5) / ENV_SIZE, (f64(y) + 0.5) / ENV_SIZE
-	return radiance(environments.inverse_octahedral(u, v))
+	return radiance(vmath.octahedral_decode(u, v))
 }

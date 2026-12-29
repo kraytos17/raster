@@ -124,7 +124,7 @@ node_world :: proc(rig: ^Skin_Rig, node_index: int) -> vmath.Mat4 {
 		node = rig.parents[node]
 	}
 
-	world := vmath.identity()
+	world := vmath.IDENTITY
 	for k := depth - 1; k >= 0; k -= 1 {
 		n := rig.scratch_path[k]
 		world = vmath.mul_mat_mat(world, rig.scratch_locals[n])

@@ -25,11 +25,11 @@ test_occlusion_leaves_empty_pixels_and_bad_radii_alone :: proc(t: ^testing.T) {
 		}
 		for radius in ([]f32{0, -1, math.nan_f32()}) {
 			ambient_occlusion(&fb, {}, &renderer, radius)
-			testing.expectf(t, slice.all_of(fb.hdr, f32(2)), "%v radius %v", size, radius)
+			testing.expectf(t, slice.all_of(fb.hdr, [3]f32{2, 2, 2}), "%v radius %v", size, radius)
 		}
 		ambient_occlusion(&fb, {}, &renderer, 0.5)
 		for depth, i in fb.depth {
-			value := fb.hdr[i * 3]
+			value := fb.hdr[i][0]
 			testing.expectf(
 				t,
 				depth == 0 ? value == 2 : value > 0 && value <= 2,
@@ -84,7 +84,7 @@ test_occlusion_darkens_creases_only :: proc(t: ^testing.T) {
 		// The rows where the floor meets the wall, and ones well clear of it.
 		crease := int((1 + 1 / (5 * tan)) / 2 * SIZE)
 		at :: proc(fb: framebuffer.Framebuffer, row: int) -> f32 {
-			return fb.hdr[(row * fb.width + fb.width / 2) * 3]
+			return fb.hdr[row * fb.width + fb.width / 2][0]
 		}
 		if has_floor {
 			beside := min(at(fb, crease - 4), at(fb, crease + 4))

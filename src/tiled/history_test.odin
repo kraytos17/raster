@@ -78,9 +78,11 @@ shoot :: proc(
 // How many colours of two frames are further apart than `share` of their brightness.
 @(private = "file")
 differing :: proc(a, b: ^framebuffer.Framebuffer, share: f32) -> (count: int) {
-	for value, i in a.hdr {
-		other := b.hdr[i]
-		count += int(!(abs(value - other) <= share * max(value, other)))
+	for pixel, i in a.hdr {
+		for c in 0 ..< 3 {
+			value, other := pixel[c], b.hdr[i][c]
+			count += int(!(abs(value - other) <= share * max(value, other)))
+		}
 	}
 	return count
 }
@@ -110,7 +112,7 @@ test_a_still_view_reuses_three_quarters :: proc(t: ^testing.T) {
 	mark(&stage)
 	marked := shoot(t, &stage, 0, 0.1)
 	defer framebuffer.destroy(&marked)
-	share := f32(differing(&full, &marked, 1e-2)) / f32(len(full.hdr))
+	share := f32(differing(&full, &marked, 1e-2)) / f32(len(full.hdr) * 3)
 	testing.expectf(t, share > 0.5 && share < 0.76, "%.2f of the picture is reused", share)
 }
 

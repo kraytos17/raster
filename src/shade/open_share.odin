@@ -10,10 +10,13 @@ WALL_LIGHT :: 0.5
 // How much of the environment a reflection sees past the model, from 0 to 1.
 // `geometric` is the normal before normal mapping, `reflection` a unit vector.
 @(private)
-open_share8 :: proc(volume: ^openness.Volume, position, geometric, reflection: Vec8x3) -> F32x8 {
+open_share8 :: proc(
+	volume: ^openness.Volume,
+	position, geometric, reflection: Vec8x3,
+) -> simd.f32x8 {
 	normal := normalize3(geometric)
 	// A cell off the surface, or half of what blends there lies behind it.
-	away := F32x8(volume.cell)
+	away := simd.f32x8(volume.cell)
 	open := openness.sample8(
 		volume,
 		{position.x + normal.x * away, position.y + normal.y * away, position.z + normal.z * away},
@@ -21,8 +24,8 @@ open_share8 :: proc(volume: ^openness.Volume, position, geometric, reflection: V
 
 	// A flat surface in the open sees half of all directions, and more of them the
 	// closer to its normal. That has to come out as 1.
-	facing := simd.max(dot8(reflection, normal), F32x8(0))
-	whole := F32x8(0.5) + F32x8(0.75) * facing
+	facing := simd.max(dot8(reflection, normal), simd.f32x8(0))
+	whole := simd.f32x8(0.5) + simd.f32x8(0.75) * facing
 	toward := Vec8x3{open[1], open[2], open[3]}
 	return sat8((open[0] + dot8(toward, reflection)) / whole)
 }

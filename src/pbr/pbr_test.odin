@@ -5,47 +5,6 @@ import "core:testing"
 import "src:vmath"
 
 @(test)
-test_octahedral_encode_axes_and_center :: proc(t: ^testing.T) {
-	at :: proc(x, y, z: f32) -> vmath.Vec2 {
-		return octahedral_encode({x, y, z})
-	}
-	testing.expect_value(t, at(0, 0, 1), vmath.Vec2{0.5, 0.5})
-	testing.expect_value(t, at(1, 0, 0), vmath.Vec2{1, 0.5})
-	testing.expect_value(t, at(-1, 0, 0), vmath.Vec2{0, 0.5})
-	testing.expect_value(t, at(0, 1, 0), vmath.Vec2{0.5, 1})
-	testing.expect_value(t, at(0, -1, 0), vmath.Vec2{0.5, 0})
-	testing.expect_value(t, at(0, 0, -1), vmath.Vec2{1, 1})
-	testing.expect_value(t, at(0, 0, 0), vmath.Vec2{0.5, 0.5})
-
-	folded := at(0, -0.70710678, -0.70710678)
-	testing.expect(t, folded.x >= 0 && folded.x <= 1, "folded x in unit square")
-	testing.expect(t, folded.y >= 0 && folded.y <= 1, "folded y in unit square")
-
-	unfolded := at(0.70710678, 0, 0.70710678)
-	testing.expect_value(t, unfolded.x, f32(0.75))
-	testing.expect_value(t, unfolded.y, f32(0.5))
-}
-
-// A retroreflective surface lit from where it is seen from shines back there, and
-// gives up the usual mirror highlight.
-@(test)
-test_retroreflection_sends_light_back_where_it_came_from :: proc(t: ^testing.T) {
-	normal := vmath.Vec3{0, 0, 1}
-	view := vmath.Vec3{0.6, 0, 0.8}
-	mirror := vmath.Vec3{-0.6, 0, 0.8}
-	plain := material_default()
-	plain.perceptual_roughness = 0.3
-	retro := plain
-	retro.retroreflection = 1
-
-	back := evaluate_brdf(plain, normal, view, view)
-	testing.expect(t, evaluate_brdf(retro, normal, view, view).x > 2 * back.x)
-	glint := evaluate_brdf(plain, normal, view, mirror)
-	testing.expect(t, evaluate_brdf(retro, normal, view, mirror).x < 0.5 * glint.x)
-}
-
-// A specular colour above 1 is kept until the reflectance it gives reaches 1.
-@(test)
 test_specular_colour_raises_reflectance_up_to_one :: proc(t: ^testing.T) {
 	material := material_default()
 	material.specular_color_factor = {4, 100, 0.5}
@@ -560,24 +519,17 @@ test_iridescence_total_internal_reflection_is_full :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_octahedral_encode_folds_the_lower_hemisphere :: proc(t: ^testing.T) {
-	cases := []struct {
-		direction: vmath.Vec3,
-		uv:        vmath.Vec2,
-	} {
-		{{0.6, 0.2, -0.2}, {0.9, 0.7}},
-		{{-0.6, 0.2, -0.2}, {0.1, 0.7}},
-		{{0.2, -0.6, -0.2}, {0.7, 0.1}},
-	}
-	for c in cases {
-		got := octahedral_encode(c.direction)
-		testing.expectf(
-			t,
-			abs(got.x - c.uv.x) < 1e-6 && abs(got.y - c.uv.y) < 1e-6,
-			"%v: %v, not %v",
-			c.direction,
-			got,
-			c.uv,
-		)
-	}
+test_retroreflection_sends_light_back_where_it_came_from :: proc(t: ^testing.T) {
+	normal := vmath.Vec3{0, 0, 1}
+	view := vmath.Vec3{0.6, 0, 0.8}
+	mirror := vmath.Vec3{-0.6, 0, 0.8}
+	plain := material_default()
+	plain.perceptual_roughness = 0.3
+	retro := plain
+	retro.retroreflection = 1
+
+	back := evaluate_brdf(plain, normal, view, view)
+	testing.expect(t, evaluate_brdf(retro, normal, view, view).x > 2 * back.x)
+	glint := evaluate_brdf(plain, normal, view, mirror)
+	testing.expect(t, evaluate_brdf(retro, normal, view, mirror).x < 0.5 * glint.x)
 }

@@ -130,20 +130,11 @@ image_bytes :: proc(doc: ^Doc, image_index: int) -> (data: []byte, owned: bool, 
 }
 
 @(private)
-Texture_Sampler_State :: struct {
-	wrap_s:     texture.Wrap,
-	wrap_t:     texture.Wrap,
-	mag_filter: texture.Filter,
-	min_filter: texture.Min_Filter,
-	anisotropy: f32,
-}
-
-@(private)
 resolve_texture_sampler :: proc(
 	doc: ^Doc,
 	texture_obj: json.Object,
 ) -> (
-	state: Texture_Sampler_State,
+	state: texture.Sampler,
 	err: asset.Error,
 ) {
 	state = {
@@ -285,11 +276,7 @@ load_texture :: proc(
 		}
 	}
 
-	tex.wrap_s = sampler.wrap_s
-	tex.wrap_t = sampler.wrap_t
-	tex.mag_filter = sampler.mag_filter
-	tex.min_filter = sampler.min_filter
-	tex.anisotropy = sampler.anisotropy
+	tex.sampler = sampler
 	return tex, .None
 }
 

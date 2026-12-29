@@ -74,12 +74,11 @@ cutout_solid :: proc(
 ) {
 	texels: [4]u32 = max(u32)
 	if cutout.texture != nil {
-		F32x4 :: simd.f32x4
 		offset := ATTR_UV1 if cutout.texcoord == 1 else ATTR_UV
-		uv: [2]F32x4
+		uv: [2]simd.f32x4
 		for vertex, k in vertices {
-			uv.x += quad.a[k] * F32x4(vertex.attrs[offset])
-			uv.y += quad.a[k] * F32x4(vertex.attrs[offset + 1])
+			uv.x += quad.a[k] * simd.f32x4(vertex.attrs[offset])
+			uv.y += quad.a[k] * simd.f32x4(vertex.attrs[offset + 1])
 		}
 
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
@@ -106,9 +105,8 @@ store_quad_depth :: proc(
 	quad: ^raster.Quad_Barycentrics,
 	z: ^[3]f32,
 ) {
-	F32x4 :: simd.f32x4
 	values := simd.to_array(
-		quad.l[0] * F32x4(z[0]) + quad.l[1] * F32x4(z[1]) + quad.l[2] * F32x4(z[2]),
+		quad.l[0] * simd.f32x4(z[0]) + quad.l[1] * simd.f32x4(z[1]) + quad.l[2] * simd.f32x4(z[2]),
 	)
 	for value, lane in values {
 		if pixels & (1 << uint(lane)) != 0 {

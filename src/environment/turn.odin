@@ -3,7 +3,6 @@ package environment
 import "core:math"
 import "core:simd"
 import "core:slice"
-import "src:pbr"
 import "src:vmath"
 import "src:wide"
 
@@ -76,7 +75,7 @@ measure_glow :: proc(backdrop: ^Picture, sun: ^Sun) -> (glow: Glow) {
 			s, c := math.sincos(f32(step) * math.TAU / AROUND)
 			direction := home * cosine + (right * c + top * s) * sine
 			direction.y = same_side(direction.y, home.y)
-			uv := pbr.octahedral_encode(direction)
+			uv := vmath.octahedral_encode(direction)
 			light := look(backdrop, uv)
 			for c in 0 ..< 3 {
 				around[c][step] = light[c]
@@ -164,7 +163,7 @@ without_glow :: proc(env: ^Ibl, direction: vmath.Vec3) -> vmath.Vec3 {
 		direction.y = same_side(direction.y, side)
 	}
 
-	uv := pbr.octahedral_encode(direction)
+	uv := vmath.octahedral_encode(direction)
 	ring, fraction := ring_at(vmath.length(direction - glow.home))
 	gain := math.lerp(glow.gain[ring], glow.gain[ring + 1], fraction)
 	light := look(&env.backdrop, uv) / gain

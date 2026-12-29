@@ -14,8 +14,6 @@ import "src:logs"
 import meshes "src:mesh"
 import "src:vmath"
 
-@(private = "file")
-F32x8 :: #simd[8]f32
 
 // Cells along the longest side of the model.
 @(private = "file")
@@ -332,21 +330,21 @@ fill_solid :: proc(volume: ^Volume, before: [][4]f32) {
 
 // The cells around each position, blended. A position beyond the grid takes its
 // nearest cells, and one that is not a number any.
-sample8 :: proc(volume: ^Volume, position: [3]F32x8) -> (open: [4]F32x8) {
+sample8 :: proc(volume: ^Volume, position: [3]simd.f32x8) -> (open: [4]simd.f32x8) {
 	Cell :: simd.f32x4
 	first: [3][8]i32
 	part: [3][8]f32
 	for axis in 0 ..< 3 {
-		at := (position[axis] - F32x8(volume.origin[axis])) * F32x8(1 / volume.cell)
+		at := (position[axis] - simd.f32x8(volume.origin[axis])) * simd.f32x8(1 / volume.cell)
 		at = simd.select(
-			simd.lanes_ge(at, F32x8(0)),
-			simd.min(at, F32x8(f32(volume.size[axis]) - 1.001)),
-			F32x8(0),
+			simd.lanes_ge(at, simd.f32x8(0)),
+			simd.min(at, simd.f32x8(f32(volume.size[axis]) - 1.001)),
+			simd.f32x8(0),
 		)
 
 		whole := (#simd[8]i32)(at)
 		first[axis] = simd.to_array(whole)
-		part[axis] = simd.to_array(at - F32x8(whole))
+		part[axis] = simd.to_array(at - simd.f32x8(whole))
 	}
 
 	row := volume.size.x

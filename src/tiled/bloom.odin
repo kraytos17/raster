@@ -230,8 +230,8 @@ bloom_band :: proc(ctx: ^Bloom_Ctx, first, last: int) {
 					for dx in 0 ..< 2 {
 						px := min(x * 2 + dx, fb.width - 1)
 						py := min(y * 2 + dy, fb.height - 1)
-						i := (py * fb.width + px) * 3
-						sum += excess(fb.hdr[i], fb.hdr[i + 1], fb.hdr[i + 2])
+						i := py * fb.width + px
+						sum += excess(fb.hdr[i][0], fb.hdr[i][1], fb.hdr[i][2])
 					}
 				}
 				texel = sum * 0.25
@@ -261,10 +261,10 @@ bloom_band :: proc(ctx: ^Bloom_Ctx, first, last: int) {
 			upsample_line(line, ctx.buffers.levels[0][:], size, y, BILINEAR)
 			for x in 0 ..< fb.width {
 				add := upsample_at(line, x, BILINEAR) * STRENGTH
-				i := (y * fb.width + x) * 3
-				fb.hdr[i] += simd.extract(add, 0)
-				fb.hdr[i + 1] += simd.extract(add, 1)
-				fb.hdr[i + 2] += simd.extract(add, 2)
+				i := y * fb.width + x
+				fb.hdr[i][0] += simd.extract(add, 0)
+				fb.hdr[i][1] += simd.extract(add, 1)
+				fb.hdr[i][2] += simd.extract(add, 2)
 			}
 		}
 	}

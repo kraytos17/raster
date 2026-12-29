@@ -15,7 +15,7 @@ import "src:wide"
 @(private)
 store_diffuse_quads :: proc(
 	color: []u32,
-	hdr: []f32,
+	hdr: [][3]f32,
 	width: int,
 	shader: ^Shader,
 	quads: []Shading_Quad,
@@ -52,20 +52,21 @@ store_diffuse_quads :: proc(
 	normal := join3(first.normal, second.normal)
 	light := join4(first.light, second.light)
 	vertex_color := join4(first.color, second.color)
-
 	normal.x, normal.y, normal.z = wide.normalize(normal.x, normal.y, normal.z)
 	sun := shader.sun_direction
-	ndotl := normal.x * F32x8(sun.x) + normal.y * F32x8(sun.y) + normal.z * F32x8(sun.z)
-	sunlight := F32x8(shader.sun_scale)
+	ndotl :=
+		normal.x * simd.f32x8(sun.x) + normal.y * simd.f32x8(sun.y) + normal.z * simd.f32x8(sun.z)
+
+	sunlight := simd.f32x8(shader.sun_scale)
 	if shader.soft_shadow != nil {
 		sunlight *= simd.from_array(
 			shadow.soft_visibility_lanes(shader.soft_shadow, light, normal, sun, visible),
 		)
 	} else {
-		sunlight = simd.select(shadow_lit_lanes(shader, light, ndotl), sunlight, F32x8(0))
+		sunlight = simd.select(shadow_lit_lanes(shader, light, ndotl), sunlight, simd.f32x8(0))
 	}
 
-	full := F32x8(255)
+	full := simd.f32x8(255)
 	lit: Vec8x3
 	lit.r, lit.g, lit.b = wide.apply_light_dot(
 		texel[2] / full,
@@ -84,7 +85,7 @@ store_diffuse_quads :: proc(
 		return
 	}
 
-	alphas := simd.to_array(texel[3] / full * F32x8(material.alpha))
+	alphas := simd.to_array(texel[3] / full * simd.f32x8(material.alpha))
 	red, green, blue := simd.to_array(lit.r), simd.to_array(lit.g), simd.to_array(lit.b)
 	pixels: [8]u32
 	if hdr == nil {
@@ -107,7 +108,7 @@ store_diffuse_quads :: proc(
 			blend := material.alpha_mode == .Blend
 			if hdr != nil {
 				shaded := [3]f32{red[lane], green[lane], blue[lane]}
-				under := (^[3]f32)(raw_data(hdr[3 * pixel:][:3]))
+				under := &hdr[pixel]
 				under^ = shaded * a + under^ * (1 - a) if blend else shaded
 			} else if blend {
 				src, dst := pixels[lane], color[pixel]

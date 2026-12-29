@@ -118,7 +118,7 @@ render :: proc(
 	width, height, workers: int,
 	cam: camera.Camera,
 	scenery: Scenery,
-) -> []f32 {
+) -> [][3]f32 {
 	renderer: tiled.Renderer
 	testing.expect(t, tiled.renderer_init(&renderer, workers), "renderer")
 	defer tiled.renderer_destroy(&renderer)
@@ -126,15 +126,24 @@ render :: proc(
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&fb)
 	slice.fill(fb.depth, 0.5)
-	slice.fill(fb.hdr, -1)
+	slice.fill(fb.hdr, [3]f32{-1, -1, -1})
 
 	draw(&fb, cam, &renderer, scenery)
 	for depth in fb.depth {
 		testing.expect_value(t, depth, f32(0))
 	}
 	// The dither may take a black channel a hair below zero; -1 is what was there.
-	for value, i in fb.hdr {
-		testing.expectf(t, value > -0.01, "%v channel %d not written: %v", scenery.style, i, value)
+	for pixel, i in fb.hdr {
+		for c in 0 ..< 3 {
+			testing.expectf(
+				t,
+				pixel[c] > -0.01,
+				"%v channel %d not written: %v",
+				scenery.style,
+				i * 3 + c,
+				pixel[c],
+			)
+		}
 	}
 	return slice.clone(fb.hdr)
 }
@@ -172,16 +181,21 @@ test_a_panorama_is_only_shaded_by_the_model :: proc(t: ^testing.T) {
 	defer delete(shaded)
 
 	at :: proc(x, y: int) -> int {
-		return (y * WIDTH + x) * 3
+		return y * WIDTH + x
 	}
 	middle, corner := at(WIDTH / 2, HEIGHT / 2), at(3, 3)
-	testing.expectf(t, shaded[middle] < 0.3 * open[middle], "under it: %v", shaded[middle])
 	testing.expectf(
 		t,
-		abs(shaded[corner] / open[corner] - 1) < 0.01,
+		shaded[middle][0] < 0.3 * open[middle][0],
+		"under it: %v",
+		shaded[middle][0],
+	)
+	testing.expectf(
+		t,
+		abs(shaded[corner][0] / open[corner][0] - 1) < 0.01,
 		"away from it: %v of %v",
-		shaded[corner],
-		open[corner],
+		shaded[corner][0],
+		open[corner][0],
 	)
 }
 
@@ -216,11 +230,11 @@ test_a_mere_sky_gets_a_plain_ground :: proc(t: ^testing.T) {
 	shown := render(t, SIDE, SIDE, 2, cam, scenery)
 	defer delete(shown)
 
-	half := SIDE / 2 * SIDE * 3
+	half := SIDE / 2 * SIDE
 	testing.expect(t, slice.equal(open[:half], shown[:half]), "ground in the sky")
-	near, far := (SIDE * SIDE - 1) * 3, (SIDE / 2 * SIDE + 1) * 3
-	testing.expectf(t, shown[near + 2] > 0.1, "no grey ground: %v", shown[near:][:3])
-	testing.expectf(t, shown[far + 2] < 0.02, "no haze: %v", shown[far:][:3])
+	near, far := SIDE * SIDE - 1, SIDE / 2 * SIDE + 1
+	testing.expectf(t, shown[near][2] > 0.1, "no grey ground: %v", shown[near])
+	testing.expectf(t, shown[far][2] < 0.02, "no haze: %v", shown[far])
 }
 
 // Behind surfaces it changes only what they leave open, to the same colours.
@@ -258,7 +272,7 @@ test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
 
 		whole := render(t, WIDTH, HEIGHT, 2, cam, scenery)
 		defer delete(whole)
-		slice.fill(fb.hdr, -1)
+		slice.fill(fb.hdr, [3]f32{-1, -1, -1})
 		for &depth, i in fb.depth {
 			// Wide and narrow pieces, and a whole band.
 			x, y := i % WIDTH, i / WIDTH
@@ -267,10 +281,10 @@ test_scenery_goes_behind_what_is_drawn :: proc(t: ^testing.T) {
 		}
 		draw(&fb, cam, &renderer, scenery, true)
 		for depth, i in fb.depth {
-			got := fb.hdr[i * 3]
+			got := fb.hdr[i][0]
 			testing.expectf(
 				t,
-				got == (-1 if depth != 0 else whole[i * 3]),
+				got == (-1 if depth != 0 else whole[i][0]),
 				"panorama %v, pixel %d: %v",
 				panorama,
 				i,
@@ -318,17 +332,17 @@ test_kept_scenery_is_drawn_once_per_view :: proc(t: ^testing.T) {
 		cam: camera.Camera,
 		scenery: Scenery,
 		every: int,
-		shown: []f32,
+		shown: [][3]f32,
 		loc := #caller_location,
 	) {
-		slice.fill(fb.hdr, -1)
+		slice.fill(fb.hdr, [3]f32{-1, -1, -1})
 		for &depth, i in fb.depth {
 			depth = 0.5 if i % fb.width % every == 0 else 0
 		}
 		draw(fb, cam, renderer, scenery, true, cache)
 		wrong := 0
-		for value, i in fb.hdr {
-			if value != (-1 if fb.depth[i / 3] != 0 else shown[i]) {
+		for pixel, i in fb.hdr {
+			if pixel != ([3]f32{-1, -1, -1} if fb.depth[i] != 0 else shown[i]) {
 				wrong += 1
 			}
 		}
@@ -385,7 +399,7 @@ test_draw_covers_the_frame_the_same_for_any_worker_count :: proc(t: ^testing.T) 
 		scenery.ground = nil
 		open := render(t, WIDTH, HEIGHT, 1, cam, scenery)
 		defer delete(open)
-		half := HEIGHT / 2 * WIDTH * 3
+		half := HEIGHT / 2 * WIDTH
 		testing.expectf(t, slice.equal(one[:half], open[:half]), "%v: floor in the sky", style)
 		testing.expectf(t, !slice.equal(one[half:], open[half:]), "%v: no floor", style)
 	}
@@ -407,7 +421,7 @@ test_draw_covers_the_frame_the_same_for_any_worker_count :: proc(t: ^testing.T) 
 	}
 	sky := render(t, WIDTH, HEIGHT, 1, cam, {style = .Sky, environment = &environment})
 	defer delete(sky)
-	for i := 0; i < len(sky); i += 3 {
-		testing.expectf(t, sky[i] > 10 * sky[i + 2], "pixel %d is not red", i / 3)
+	for pixel, i in sky {
+		testing.expectf(t, pixel[0] > 10 * pixel[2], "pixel %d is not red", i)
 	}
 }

@@ -67,30 +67,32 @@ test_coarse_shading_keeps_detail_and_follows_gradients :: proc(t: ^testing.T) {
 		}
 
 		changed := 0
-		for value, i in full.hdr {
-			got := coarse.hdr[i]
-			if i / 3 % SIZE >= NOISE {
-				testing.expectf(
-					t,
-					got == value,
-					"%v: noise at %d: %v, not %v",
-					shading,
-					i,
-					got,
-					value,
-				)
-			} else {
-				testing.expectf(
-					t,
-					value > 0 && abs(got - value) < 0.05 * value,
-					"%v: gradient at %d: %v, not %v",
-					shading,
-					i,
-					got,
-					value,
-				)
+		for pixel, i in full.hdr {
+			for c in 0 ..< 3 {
+				value, got := pixel[c], coarse.hdr[i][c]
+				if i % SIZE >= NOISE {
+					testing.expectf(
+						t,
+						got == value,
+						"%v: noise at %d: %v, not %v",
+						shading,
+						i * 3 + c,
+						got,
+						value,
+					)
+				} else {
+					testing.expectf(
+						t,
+						value > 0 && abs(got - value) < 0.05 * value,
+						"%v: gradient at %d: %v, not %v",
+						shading,
+						i * 3 + c,
+						got,
+						value,
+					)
+				}
+				changed += int(got != value)
 			}
-			changed += int(got != value)
 		}
 		testing.expect(t, changed > 0, "nothing was shaded coarsely")
 	}

@@ -6,8 +6,7 @@ import "src:vmath"
 Camera :: struct {
 	position:   vmath.Vec3,
 	yaw, pitch: f32,
-	focus:      vmath.Vec3,
-	has_focus:  bool,
+	focus:      Maybe(vmath.Vec3),
 	fov_y:      f32,
 	near_plane: f32,
 	far_plane:  f32,
@@ -33,7 +32,6 @@ from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane
 		yaw = math.atan2(forward.x, -forward.z),
 		pitch = math.asin(clamp(forward.y, -1, 1)),
 		focus = position + forward,
-		has_focus = true,
 		fov_y = fov_y,
 		near_plane = near_plane,
 		far_plane = far_plane,
@@ -46,8 +44,8 @@ from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane
 // cannot be tunneled through in a few frames). Without a focus, the speed
 // comes from the distance to the origin (default pose, test cameras).
 movement_speed :: proc(camera: Camera) -> f32 {
-	if camera.has_focus {
-		return vmath.length(camera.position - camera.focus) * 0.8
+	if focus, ok := camera.focus.?; ok {
+		return vmath.length(camera.position - focus) * 0.8
 	}
 	return clamp(vmath.length(camera.position) * 0.8, 2.5, 20)
 }

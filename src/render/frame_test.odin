@@ -87,7 +87,7 @@ draw_frame :: proc(
 
 @(private = "file")
 hdr_at :: proc(fb: framebuffer.Framebuffer, pixel := CENTER) -> vmath.Vec3 {
-	return {fb.hdr[pixel * 3], fb.hdr[pixel * 3 + 1], fb.hdr[pixel * 3 + 2]}
+	return vmath.Vec3(fb.hdr[pixel])
 }
 
 // A triangle with one image in every texture slot the loader reads.
@@ -333,7 +333,7 @@ test_environment_is_continuous_across_the_map_border :: proc(t: ^testing.T) {
 			{{across, -step, -0.5}, {across, step, -0.5}},
 		}
 		for pair in pairs {
-			a, b := pbr.octahedral_encode(pair[0]), pbr.octahedral_encode(pair[1])
+			a, b := vmath.octahedral_encode(pair[0]), vmath.octahedral_encode(pair[1])
 			for light in ([]^envmap.Map{&environment.irradiance, &environment.specular}) {
 				for level in 0 ..< len(light.levels) {
 					near := envmap.sample(light, a.x, a.y, f32(level))

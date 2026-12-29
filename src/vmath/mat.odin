@@ -11,13 +11,11 @@ at :: proc(m: Mat4, row, col: int) -> f32 {
 	return m[col][row]
 }
 
-identity :: proc() -> Mat4 {
-	return Mat4{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
-}
+IDENTITY :: Mat4{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
 
 // Translation lives in the last column under the column-vector convention.
-translation4f :: proc(offset: Vec3) -> Mat4 {
-	result := identity()
+translation :: proc(offset: Vec3) -> Mat4 {
+	result := IDENTITY
 	result[3] = {offset.x, offset.y, offset.z, 1}
 	return result
 }
@@ -41,7 +39,7 @@ look_at :: proc(eye, target, up: Vec3) -> Mat4 {
 @(private)
 perspective_reverse_z_from_focal4f :: proc(focal, aspect, z_near, z_far: f32) -> Mat4 {
 	if !(z_far > z_near) || !(z_near > 0) || !(aspect > 0) || !(focal > 0) {
-		return identity()
+		return IDENTITY
 	}
 
 	depth_scale := z_near / (z_far - z_near)
@@ -57,7 +55,7 @@ perspective_reverse_z_from_focal4f :: proc(focal, aspect, z_near, z_far: f32) ->
 // Reverse-Z perspective from a vertical field of view in radians.
 perspective_reverse_z :: proc(fov_y, aspect, z_near, z_far: f32) -> Mat4 {
 	if !(fov_y > 0) || !(fov_y < f32(cm.PI)) {
-		return identity()
+		return IDENTITY
 	}
 
 	focal := 1 / cm.tan(fov_y * 0.5)
@@ -68,7 +66,7 @@ perspective_reverse_z :: proc(fov_y, aspect, z_near, z_far: f32) -> Mat4 {
 // yield identity.
 ortho_reverse_z :: proc(left, right, bottom, top, z_near, z_far: f32) -> Mat4 {
 	if !(right > left) || !(top > bottom) || !(z_far > z_near) || !(z_near > 0) {
-		return identity()
+		return IDENTITY
 	}
 
 	width := right - left

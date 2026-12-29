@@ -50,7 +50,8 @@ moved_camera :: proc(start: cameras.Camera, motion: Motion, seconds: f32) -> cam
 	case .Orbit:
 		cam.yaw += TURN_SPEED * seconds
 		now, _ := cameras.direction(cam)
-		cam.position = start.focus - now * vmath.length(start.position - start.focus)
+		focus := start.focus.?
+		cam.position = focus - now * vmath.length(start.position - focus)
 	}
 	return cam
 }

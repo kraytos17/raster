@@ -9,15 +9,14 @@ import "src:framebuffer"
 set_block :: proc(fb: ^framebuffer.Framebuffer, x0, y0, side: int, value: f32) {
 	for y in y0 ..< y0 + side {
 		for x in x0 ..< x0 + side {
-			i := (y * fb.width + x) * 3
-			fb.hdr[i], fb.hdr[i + 1], fb.hdr[i + 2] = value, value, value
+			fb.hdr[y * fb.width + x] = {value, value, value}
 		}
 	}
 }
 
 @(private = "file")
 red_at :: proc(fb: framebuffer.Framebuffer, x, y: int) -> f32 {
-	return fb.hdr[(y * fb.width + x) * 3]
+	return fb.hdr[y * fb.width + x][0]
 }
 
 @(test)
@@ -67,7 +66,7 @@ test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
 
 	added: [4]f32
 	for level, i in ([4]f32{0.5, 0.9, 1.5, 8}) {
-		slice.fill(fb.hdr, level)
+		slice.fill(fb.hdr, [3]f32{level, level, level})
 		bloom(&fb, &renderer)
 		added[i] = red_at(fb, 16, 16) - level
 	}
@@ -75,10 +74,10 @@ test_bloom_threshold_eases_in_and_keeps_colour :: proc(t: ^testing.T) {
 	testing.expectf(t, added[1] > 0 && added[1] < added[2] && added[2] < added[3], "%v", added)
 
 	for i in 0 ..< 32 * 32 {
-		fb.hdr[i * 3], fb.hdr[i * 3 + 1], fb.hdr[i * 3 + 2] = 4, 2, 0
+		fb.hdr[i] = {4, 2, 0}
 	}
 	bloom(&fb, &renderer)
-	color := fb.hdr[(16 * 32 + 16) * 3:][:3]
+	color := fb.hdr[16 * 32 + 16]
 	testing.expectf(t, color[0] > 4 && color[1] > 2 && color[2] == 0, "tinted: %v", color)
 	testing.expectf(t, abs((color[0] - 4) - 2 * (color[1] - 2)) < 1e-3, "hue moved: %v", color)
 }
@@ -96,14 +95,17 @@ test_bloom_contains_non_finite_pixels :: proc(t: ^testing.T) {
 		set_block(&fb, 32, 16, 1, value)
 		set_block(&fb, 0, 0, 1, 20)
 		bloom(&fb, &renderer)
-		for channel, i in fb.hdr[:len(fb.hdr) - 3] {
-			testing.expectf(
-				t,
-				!math.is_nan(channel) && !math.is_inf(channel),
-				"%v spread to channel %d",
-				value,
-				i,
-			)
+		for pixel, i in fb.hdr[:len(fb.hdr) - 1] {
+			for c in 0 ..< 3 {
+				channel := pixel[c]
+				testing.expectf(
+					t,
+					!math.is_nan(channel) && !math.is_inf(channel),
+					"%v spread to channel %d",
+					value,
+					i * 3 + c,
+				)
+			}
 		}
 		testing.expectf(t, red_at(fb, 4, 0) > 0, "the finite spot still glows")
 	}

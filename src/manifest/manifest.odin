@@ -54,8 +54,7 @@ map_authored_error :: proc(err: texture.Error) -> asset.Error {
 	     .Authored_Dimensions,
 	     .Authored_Chain_Incomplete,
 	     .Invalid_Dimensions,
-	     .Pixel_Count_Mismatch,
-	     .Empty_Mip_Chain:
+	     .Pixel_Count_Mismatch:
 		return asset.fail(.Material, .MalformedMaterial, "texture setup failed: %v", err)
 	}
 	return asset.fail(

@@ -253,10 +253,10 @@ apply_row :: proc(ctx: ^Occlusion_Ctx, y: int) {
 			}
 
 			factor := 1 - STRENGTH * sum / weight
-			at := (fy * fb.width + fx) * 3
-			fb.hdr[at] *= factor
-			fb.hdr[at + 1] *= factor
-			fb.hdr[at + 2] *= factor
+			at := fy * fb.width + fx
+			fb.hdr[at][0] *= factor
+			fb.hdr[at][1] *= factor
+			fb.hdr[at][2] *= factor
 		}
 	}
 }

@@ -18,7 +18,6 @@ Error :: enum {
 	None,
 	Invalid_Dimensions,
 	Pixel_Count_Mismatch,
-	Empty_Mip_Chain,
 	Out_Of_Memory,
 	Authored_Chain_Empty,
 	Authored_Trailing_Levels,
@@ -63,14 +62,19 @@ Min_Filter :: enum u8 {
 	Nearest_Mipmap_Linear, // 9986
 }
 
+// How a texture is sampled: wrapping, filtering and anisotropy.
+Sampler :: struct {
+	wrap_s:     Wrap,
+	wrap_t:     Wrap,
+	mag_filter: Filter,
+	min_filter: Min_Filter,
+	anisotropy: f32,
+}
+
 Texture :: struct {
-	levels:      [dynamic]Level,
-	color_space: Color_Space,
-	wrap_s:      Wrap,
-	wrap_t:      Wrap,
-	mag_filter:  Filter,
-	min_filter:  Min_Filter,
-	anisotropy:  f32,
-	allocator:   mem.Allocator,
-	owners:      ^int, // how many textures share the levels; nil for one that does not
+	using sampler: Sampler,
+	levels:        [dynamic]Level,
+	color_space:   Color_Space,
+	allocator:     mem.Allocator,
+	owners:        ^int, // how many textures share the levels; nil for one that does not
 }

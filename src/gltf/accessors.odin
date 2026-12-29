@@ -610,7 +610,7 @@ accessor_mat4s :: proc(
 
 		values = make([]vmath.Mat4, count_value, doc.allocator)
 		for i in 0 ..< count_value {
-			values[i] = vmath.identity()
+			values[i] = vmath.IDENTITY
 		}
 
 		sidx, svals, serr := sparse_override_data(doc, index, 64)

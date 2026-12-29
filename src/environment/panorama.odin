@@ -289,7 +289,7 @@ alloc_image :: proc(size: int) -> (image: Float_Image, err: asset.Error) {
 texel_direction :: proc(index, size: int) -> [3]f64 {
 	u := (f64(index % size) + 0.5) / f64(size)
 	v := (f64(index / size) + 0.5) / f64(size)
-	return inverse_octahedral(u, v)
+	return vmath.octahedral_decode(u, v)
 }
 
 @(private = "file")
@@ -308,7 +308,7 @@ octahedral_image :: proc(p: ^Panorama, size, taps: int) -> (image: Float_Image, 
 			for tx in 0 ..< taps {
 				u := (f64(i % size) + (f64(tx) + 0.5) / f64(taps)) / f64(size)
 				v := (f64(i / size) + (f64(ty) + 0.5) / f64(taps)) / f64(size)
-				sum += sample_panorama(p, inverse_octahedral(u, v))
+				sum += sample_panorama(p, vmath.octahedral_decode(u, v))
 			}
 		}
 
@@ -339,7 +339,7 @@ halve_image :: proc(image: Float_Image) -> (half: Float_Image, err: asset.Error)
 filtered_radiance :: proc(data: rawptr, direction: [3]f64, cone: f64) -> [3]f64 {
 	texel := 4 * math.PI / f64(SOURCE_SIZE * SOURCE_SIZE)
 	lod := 0.5 * math.log2(max(cone / texel, 1))
-	u, v := octahedral_uv(direction)
+	u, v := vmath.octahedral_uv(direction)
 	c := sample((^Map)(data), f32(u), f32(v), f32(lod))
 	return {f64(c.r), f64(c.g), f64(c.b)}
 }
@@ -372,7 +372,7 @@ find_sun :: proc(source: Float_Image) -> (direction: vmath.Vec3, found: bool) {
 	if !(best * blocks > total * SUN_CONTRAST) {
 		return {}, false
 	}
-	d := inverse_octahedral(
+	d := vmath.octahedral_decode(
 		(f64(best_x) + BLOCK / 2.0) / f64(size),
 		(f64(best_y) + BLOCK / 2.0) / f64(size),
 	)

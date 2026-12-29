@@ -236,7 +236,6 @@ orbit_camera :: proc(orbit: Orbit) -> camera.Camera {
 		yaw = orbit.pose.yaw,
 		pitch = orbit.pose.pitch,
 		focus = orbit.pose.target,
-		has_focus = true,
 		fov_y = FOV,
 		near_plane = max(orbit.pose.distance - orbit.radius * 1.5, orbit.radius * 0.02),
 		far_plane = orbit.pose.distance + orbit.radius * 12,

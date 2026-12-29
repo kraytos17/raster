@@ -430,7 +430,7 @@ build_skin_rig :: proc(
 
 	ibms := make([]vmath.Mat4, len(joint_nodes), allocator)
 	for j in 0 ..< len(ibms) {
-		ibms[j] = vmath.identity()
+		ibms[j] = vmath.IDENTITY
 	}
 
 	ibm_index, ibm_err := int_field(skin, "inverseBindMatrices", -1)

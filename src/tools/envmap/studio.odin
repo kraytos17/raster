@@ -1,5 +1,6 @@
 package envmap
 
+import "src:vmath"
 // The studio that lights models by default: softboxes in a dark room, as .hdr files,
 // since the boxes are several times brighter than white.
 
@@ -74,7 +75,7 @@ write_studio :: proc(dir: string) -> bool {
 		for tap in 0 ..< TAPS * TAPS {
 			u := (f64(i % SIZE) + (f64(tap % TAPS) + 0.5) / TAPS) / SIZE
 			v := (f64(i / SIZE) + (f64(tap / TAPS) + 0.5) / TAPS) / SIZE
-			sum += studio_light(environments.inverse_octahedral(u, v))
+			sum += studio_light(vmath.octahedral_decode(u, v))
 		}
 
 		sum /= TAPS * TAPS

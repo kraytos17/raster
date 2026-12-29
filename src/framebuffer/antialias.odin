@@ -42,7 +42,7 @@ luma_strip_length :: proc(width, rows: int) -> int {
 write_lumas :: proc(pixels: []u32, lumas: []u8) {
 	i := 0
 	for ; i + 8 <= len(pixels); i += 8 {
-		values := luma8(intrinsics.unaligned_load((^U32x8)(&pixels[i])))
+		values := luma8(intrinsics.unaligned_load((^simd.u32x8)(&pixels[i])))
 		intrinsics.unaligned_store((^#simd[8]u8)(&lumas[i]), (#simd[8]u8)(values))
 	}
 	for ; i < len(pixels); i += 1 {
@@ -58,7 +58,7 @@ luma :: #force_inline proc "contextless" (pixel: u32) -> int {
 }
 
 @(private = "file")
-luma8 :: #force_inline proc "contextless" (pixels: U32x8) -> U32x8 {
+luma8 :: #force_inline proc "contextless" (pixels: simd.u32x8) -> simd.u32x8 {
 	r := simd.shr(pixels, 16) & 0xFF
 	g := simd.shr(pixels, 8) & 0xFF
 	b := pixels & 0xFF

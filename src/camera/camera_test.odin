@@ -7,23 +7,23 @@ import "src:vmath"
 @(test)
 test_movement_speed_follows_the_distance_to_the_subject :: proc(t: ^testing.T) {
 	cases := []struct {
-		position, focus: vmath.Vec3,
-		has_focus:       bool,
-		want:            f32,
+		position: vmath.Vec3,
+		focus:    Maybe(vmath.Vec3),
+		want:     f32,
 	} {
 
 
 		// Focused: a share of the distance to the focus at any scale.
-		{{0, 0, 0.1}, {}, true, 0.08},
-		{{0, 3, 2}, {0, 3, 0}, true, 1.6},
-		{{0, 0, 100}, {}, true, 80},
+		{{0, 0, 0.1}, vmath.Vec3{}, 0.08},
+		{{0, 3, 2}, {0, 3, 0}, 1.6},
+		{{0, 0, 100}, vmath.Vec3{}, 80},
 		// Unfocused: from the origin, within 2.5..20.
-		{{0, 0, 3.5}, {9, 9, 9}, false, 2.8},
-		{{0, 0, 0.1}, {}, false, 2.5},
-		{{0, 0, 100}, {}, false, 20},
+		{{0, 0, 3.5}, nil, 2.8},
+		{{0, 0, 0.1}, nil, 2.5},
+		{{0, 0, 100}, nil, 20},
 	}
 	for c in cases {
-		got := movement_speed({position = c.position, focus = c.focus, has_focus = c.has_focus})
+		got := movement_speed({position = c.position, focus = c.focus})
 		testing.expectf(t, abs(got - c.want) < 1e-5, "%v: %v", c, got)
 	}
 }
@@ -33,8 +33,9 @@ test_from_forward_round_trips_through_direction :: proc(t: ^testing.T) {
 	cam := from_forward({0, 0, 5}, {0, 0, -1}, 0.5, 0.1, 50)
 	testing.expect_value(t, cam.yaw, f32(0))
 	testing.expect_value(t, cam.pitch, f32(0))
-	testing.expect_value(t, cam.focus, vmath.Vec3{0, 0, 4})
-	testing.expect(t, cam.has_focus, "authored camera has focus")
+	focus, focused := cam.focus.?
+	testing.expect(t, focused, "authored camera has focus")
+	testing.expect_value(t, focus, vmath.Vec3{0, 0, 4})
 	testing.expect_value(t, [3]f32{cam.fov_y, cam.near_plane, cam.far_plane}, [3]f32{0.5, 0.1, 50})
 
 	forwards := []vmath.Vec3{{-1, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0, -1, 0}, {2, -3, 6}}
@@ -81,9 +82,10 @@ test_framed_camera_fits_the_bounds :: proc(t: ^testing.T) {
 		for aspect in ([]f32{0.5, 1, 2.4}) {
 			cam := framed(box[0], box[1], aspect)
 			center := (box[0] + box[1]) * 0.5
-			testing.expect_value(t, cam.focus, center)
+			compass, focused := cam.focus.?
+			testing.expect(t, focused, "framed cameras orbit their subject")
+			testing.expect_value(t, compass, center)
 			testing.expect_value(t, cam.position.xy, center.xy)
-			testing.expect(t, cam.has_focus, "framed cameras orbit their subject")
 			fill: f32
 			for i in 0 ..< 8 {
 				corner := vmath.Vec3{box[i & 1].x, box[i >> 1 & 1].y, box[i >> 2 & 1].z}

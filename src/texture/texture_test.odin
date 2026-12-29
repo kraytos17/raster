@@ -551,7 +551,6 @@ test_srgb_texture_filters_and_builds_mips_in_linear_light :: proc(t: ^testing.T)
 	testing.expect_value(t, sample_trilinear(&color_order, 0.5, 0.5, 0), u32(0xFF204080))
 
 	// Generated 1x1 mip averages in linear light and is stored as sRGB bytes.
-	testing.expect_value(t, level_count(&srgb), 2)
 	testing.expect_value(t, srgb.levels[1].texels[0], u32(0xFFBCBCBC))
 	testing.expect_value(t, sample_trilinear(&srgb, 0.5, 0.5, 1), u32(0xFFBCBCBC))
 	mip_lin := sample_trilinear_linear(&srgb, 0.5, 0.5, 1)

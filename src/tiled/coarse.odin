@@ -118,7 +118,7 @@ store_pixel :: #force_inline proc(
 	quad, lane := pixel / 4, pixel % 4
 	x := origin_x + quad % TILE_QUADS * 2 + lane & 1
 	y := origin_y + quad / TILE_QUADS * 2 + lane >> 1
-	target := (^vmath.Vec3)(raw_data(fb.hdr[(y * fb.width + x) * 3:][:3]))
+	target := cast(^vmath.Vec3)(&fb.hdr[y * fb.width + x])
 	target^ = {max(color.x, 0), max(color.y, 0), max(color.z, 0)}
 }
 
@@ -135,7 +135,7 @@ shade_pixels :: proc(
 	colors: ^[TILE_PIXELS]vmath.Vec3,
 ) {
 	// A picture whose quads lie one after the other: four pixels of the list each.
-	row: [2 * 4 * 3]f32 = ---
+	row: [2 * 4][3]f32 = ---
 	picture := framebuffer.Framebuffer {
 		width  = 4,
 		height = 2,
@@ -202,7 +202,7 @@ shade_pixels :: proc(
 			for i in start - 4 * second ..< start + len(group) {
 				at := i % 8
 				x := at / 4 * 2 + at & 1
-				colors[i] = (^vmath.Vec3)(raw_data(row[((at >> 1 & 1) * 4 + x) * 3:][:3]))^
+				colors[i] = vmath.Vec3(row[(at >> 1 & 1) * 4 + x])
 			}
 		}
 	}
