@@ -227,6 +227,20 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 			transform, skin_weights = blended, weights
 		}
 
+		bind_uv0, bind_uv1: vmath.Vec2
+		bind_normal := vmath.Vec3{0, 0, 1}
+		bind_tangent := vmath.Vec4{1, 0, 0, 1}
+		bind_color := vmath.Vec4{1, 1, 1, 1}
+		skin_vertex: Skin_Vertex
+		if ctx.skin_mats != nil {
+			for c in 0 ..< 4 {
+				skin_vertex.joint[c] = ctx.joint_values[vertex * 4 + c]
+				skin_vertex.weight[c] = skin_weights[c]
+			}
+		} else {
+			skin_vertex.weight = {1, 0, 0, 0}
+		}
+
 		p := vmath.mul_mat_vec(
 			transform,
 			{ctx.positions[src], ctx.positions[src + 1], ctx.positions[src + 2], 1},
@@ -234,23 +248,15 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 		append(&state.mesh.positions, vmath.Vec3{p.x, p.y, p.z})
 		if .Uv0 in ctx.authored {
 			append(&state.mesh.uvs, vmath.Vec2{ctx.uvs[vertex * 2], ctx.uvs[vertex * 2 + 1]})
-			append(
-				&state.bind_uvs,
-				vmath.Vec2{ctx.bind_uv_src[vertex * 2], ctx.bind_uv_src[vertex * 2 + 1]},
-			)
+			bind_uv0 = {ctx.bind_uv_src[vertex * 2], ctx.bind_uv_src[vertex * 2 + 1]}
 		} else {
 			append(&state.mesh.uvs, vmath.Vec2{0, 0})
-			append(&state.bind_uvs, vmath.Vec2{0, 0})
 		}
 		if .Uv1 in ctx.authored {
 			append(&state.mesh.uv1s, vmath.Vec2{ctx.uv1s[vertex * 2], ctx.uv1s[vertex * 2 + 1]})
-			append(
-				&state.bind_uv1s,
-				vmath.Vec2{ctx.bind_uv1_src[vertex * 2], ctx.bind_uv1_src[vertex * 2 + 1]},
-			)
+			bind_uv1 = {ctx.bind_uv1_src[vertex * 2], ctx.bind_uv1_src[vertex * 2 + 1]}
 		} else {
 			append(&state.mesh.uv1s, vmath.Vec2{0, 0})
-			append(&state.bind_uv1s, vmath.Vec2{0, 0})
 		}
 		if .Normal in ctx.authored {
 			n := vmath.Vec3{ctx.normals[src], ctx.normals[src + 1], ctx.normals[src + 2]}
@@ -266,6 +272,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 				}
 			}
 			append(&state.mesh.normals, vmath.normalize(transformed))
+			bind_normal = {ctx.bind_norm_src[src], ctx.bind_norm_src[src + 1], ctx.bind_norm_src[src + 2]}
 		} else {
 			append(&state.mesh.normals, vmath.Vec3{0, 0, 1})
 		}
@@ -285,6 +292,7 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 
 			nt := vmath.normalize(vmath.Vec3{transformed.x, transformed.y, transformed.z})
 			append(&state.mesh.tangents, vmath.Vec4{nt.x, nt.y, nt.z, handedness})
+			bind_tangent = {ctx.bind_tan_src[t_src], ctx.bind_tan_src[t_src + 1], ctx.bind_tan_src[t_src + 2], ctx.bind_tan_src[t_src + 3]}
 		}
 		if ctx.colors != nil {
 			c_src := vertex * ctx.color_components
@@ -294,66 +302,29 @@ append_primitive_vertices :: proc(ctx: ^Prim_Vertex_Ctx) -> asset.Error {
 				&state.mesh.colors,
 				vmath.Vec4{ctx.colors[c_src], ctx.colors[c_src + 1], ctx.colors[c_src + 2], alpha},
 			)
-			append(
-				&state.bind_colors,
-				vmath.Vec4 {
-					ctx.bind_color_src[c_src],
-					ctx.bind_color_src[c_src + 1],
-					ctx.bind_color_src[c_src + 2],
-					base_alpha,
-				},
-			)
+			bind_color = {
+				ctx.bind_color_src[c_src],
+				ctx.bind_color_src[c_src + 1],
+				ctx.bind_color_src[c_src + 2],
+				base_alpha,
+			}
 		} else {
 			append(&state.mesh.colors, vmath.Vec4{1, 1, 1, 1})
-			append(&state.bind_colors, vmath.Vec4{1, 1, 1, 1})
 		}
 
 		// Bind-pose mirrors (raw local space) for animation re-skinning.
-		append(
-			&state.bind_positions,
-			vmath.Vec3 {
-				ctx.bind_pos_src[src],
-				ctx.bind_pos_src[src + 1],
-				ctx.bind_pos_src[src + 2],
+		append_soa(
+			&state.bind,
+			Bind_Vertex {
+				position = {ctx.bind_pos_src[src], ctx.bind_pos_src[src + 1], ctx.bind_pos_src[src + 2]},
+				normal = bind_normal,
+				tangent = bind_tangent,
+				uv0 = bind_uv0,
+				uv1 = bind_uv1,
+				color = bind_color,
 			},
 		)
-		if .Normal in ctx.authored {
-			append(
-				&state.bind_normals,
-				vmath.Vec3 {
-					ctx.bind_norm_src[src],
-					ctx.bind_norm_src[src + 1],
-					ctx.bind_norm_src[src + 2],
-				},
-			)
-		} else {
-			append(&state.bind_normals, vmath.Vec3{0, 0, 1})
-		}
-		if .Tangent in ctx.authored {
-			bt_src := vertex * 4
-			append(
-				&state.bind_tangents,
-				vmath.Vec4 {
-					ctx.bind_tan_src[bt_src],
-					ctx.bind_tan_src[bt_src + 1],
-					ctx.bind_tan_src[bt_src + 2],
-					ctx.bind_tan_src[bt_src + 3],
-				},
-			)
-		} else {
-			append(&state.bind_tangents, vmath.Vec4{1, 0, 0, 1})
-		}
-		if ctx.skin_mats != nil {
-			for c in 0 ..< 4 {
-				append(&state.bind_joints, ctx.joint_values[vertex * 4 + c])
-				append(&state.bind_weights, skin_weights[c])
-			}
-		} else {
-			for c in 0 ..< 4 {
-				append(&state.bind_joints, 0)
-				append(&state.bind_weights, f32(1) if c == 0 else f32(0))
-			}
-		}
+		append_soa(&state.skin, skin_vertex)
 	}
 	return .None
 }

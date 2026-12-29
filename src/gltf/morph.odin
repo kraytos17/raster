@@ -3,6 +3,7 @@ package gltf
 // Scoped glTF subset: .glb/.gltf static geometry (single material) into the
 // existing mesh.Mesh + material.Loaded types. Anything outside the subset is
 
+import "base:runtime"
 import "core:encoding/json"
 import "src:asset"
 import "src:logs"
@@ -16,11 +17,12 @@ Morph_Result :: struct {
 	bind_pos, bind_norm, bind_tan, bind_uv, bind_uv1, bind_color: []f32,
 }
 
-// Reads one delta accessor of a morph target, adds it to `base` by `weight`
-// and appends it (zeros if absent). `base` is nil when the primitive lacks the
-// attribute. Returns whether the delta completes it.
+// Reads one delta accessor of a morph target and adds it to `base` by
+// `weight`. `base` is nil when the primitive lacks the attribute. Returns
+// whether the delta completes the attribute; the caller deletes the values
+// and appends the deltas.
 @(private = "file")
-morph_attribute :: proc(
+morph_read :: proc(
 	state: ^Build_State,
 	target: json.Object,
 	key: string,
@@ -28,13 +30,17 @@ morph_attribute :: proc(
 	base: []f32,
 	base_stride: int,
 	weight: f32,
-	deltas: ^[dynamic]$T,
-	allocator := context.allocator,
+	allocator: runtime.Allocator,
 ) -> (
+	vals: []f32,
+	present: bool,
 	complete: bool,
 	err: asset.Error,
 ) {
-	vals, present := read_morph_delta_vals(state, target, key, vertex_count, comps, allocator) or_return
+	vals, present, err = read_morph_delta_vals(state, target, key, vertex_count, comps, allocator)
+	if err != .None {
+		return nil, false, false, err
+	}
 	if weight != 0 && base != nil && present {
 		for v in 0 ..< vertex_count {
 			for c in 0 ..< comps {
@@ -42,19 +48,40 @@ morph_attribute :: proc(
 			}
 		}
 	}
-	for v in 0 ..< vertex_count {
-		delta: T
-		if present {
-			for c in 0 ..< comps {
-				delta[c] = vals[v * comps + c]
-			}
-		}
-		append(deltas, delta)
-	}
+	return vals, present, present && base != nil, .None
+}
+
+@(private = "file")
+morph_delta3 :: proc(vals: []f32, present: bool, vertex: int) -> vmath.Vec3 {
+	delta: vmath.Vec3
 	if present {
-		delete(vals, allocator)
+		for c in 0 ..< 3 {
+			delta[c] = vals[vertex * 3 + c]
+		}
 	}
-	return present && base != nil, .None
+	return delta
+}
+
+@(private = "file")
+morph_delta2 :: proc(vals: []f32, present: bool, vertex: int) -> vmath.Vec2 {
+	delta: vmath.Vec2
+	if present {
+		for c in 0 ..< 2 {
+			delta[c] = vals[vertex * 2 + c]
+		}
+	}
+	return delta
+}
+
+@(private = "file")
+morph_delta4 :: proc(vals: []f32, present: bool, vertex, comps: int) -> vmath.Vec4 {
+	delta: vmath.Vec4
+	if present {
+		for c in 0 ..< comps {
+			delta[c] = vals[vertex * comps + c]
+		}
+	}
+	return delta
 }
 
 @(private = "file")
@@ -101,7 +128,7 @@ apply_morph_targets :: proc(
 			}
 
 			result.count = len(targets)
-			result.start = len(state.morph_pos_deltas)
+			result.start = len(state.morph)
 			base_pos_copy := copy_f32s(positions)
 			base_norm_copy := copy_f32s(normals)
 			base_tan_copy := copy_f32s(tangents)
@@ -125,70 +152,47 @@ apply_morph_targets :: proc(
 				}
 
 				weight := morph_weights[ti]
-				morph_attribute(
-					state,
-					target,
-					"POSITION",
-					vertex_count,
-					3,
-					positions,
-					3,
-					weight,
-					&state.morph_pos_deltas, allocator,
-				) or_return
-				if !(morph_attribute(
-					state,
-					target,
-					"NORMAL",
-					vertex_count,
-					3,
-					normals if has_normals else nil,
-					3,
-					weight,
-					&state.morph_norm_deltas, allocator,
-				) or_return) {
+				pos_vals, pos_present, _, read_err := morph_read(state, target, "POSITION", vertex_count, 3, positions, 3, weight, allocator)
+				if read_err != .None {
+					return {}, read_err
+				}
+				defer if pos_vals != nil { delete(pos_vals, allocator) }
+				norm_vals, norm_present, norm_complete, norm_err := morph_read(state, target, "NORMAL", vertex_count, 3, normals if has_normals else nil, 3, weight, allocator)
+				if norm_err != .None {
+					return {}, norm_err
+				}
+				defer if norm_vals != nil { delete(norm_vals, allocator) }
+				tan_vals, tan_present, tan_complete, tan_err := morph_read(state, target, "TANGENT", vertex_count, 3, tangents if has_tangents else nil, 4, weight, allocator)
+				if tan_err != .None {
+					return {}, tan_err
+				}
+				defer if tan_vals != nil { delete(tan_vals, allocator) }
+				uv_vals, uv_present, uv_complete, uv_err := morph_read(state, target, "TEXCOORD_0", vertex_count, 2, uvs if has_uvs else nil, 2, weight, allocator)
+				if uv_err != .None {
+					return {}, uv_err
+				}
+				defer if uv_vals != nil { delete(uv_vals, allocator) }
+				uv1_vals, uv1_present, uv1_complete, uv1_err := morph_read(state, target, "TEXCOORD_1", vertex_count, 2, uv1s if has_uv1s else nil, 2, weight, allocator)
+				if uv1_err != .None {
+					return {}, uv1_err
+				}
+				defer if uv1_vals != nil { delete(uv1_vals, allocator) }
+				if !norm_complete {
 					result.morphed -= {.Normal}
 				}
-				if !(morph_attribute(
-					state,
-					target,
-					"TANGENT",
-					vertex_count,
-					3,
-					tangents if has_tangents else nil,
-					4,
-					weight,
-					&state.morph_tan_deltas, allocator,
-				) or_return) {
+				if !tan_complete {
 					result.morphed -= {.Tangent}
 				}
-				if !(morph_attribute(
-					state,
-					target,
-					"TEXCOORD_0",
-					vertex_count,
-					2,
-					uvs if has_uvs else nil,
-					2,
-					weight,
-					&state.morph_uv_deltas, allocator,
-				) or_return) {
+				if !uv_complete {
 					result.morphed -= {.Uv0}
 				}
-				if !(morph_attribute(
-					state,
-					target,
-					"TEXCOORD_1",
-					vertex_count,
-					2,
-					uv1s if has_uv1s else nil,
-					2,
-					weight,
-					&state.morph_uv1_deltas, allocator,
-				) or_return) {
+				if !uv1_complete {
 					result.morphed -= {.Uv1}
 				}
+
 				// COLOR_0 deltas of a primitive without colors are not read.
+				color_vals: []f32
+				color_present := false
 				if colors == nil {
 					if _, has_deltas := field(target, "COLOR_0"); has_deltas {
 						logs.warn(
@@ -198,13 +202,29 @@ apply_morph_targets :: proc(
 						)
 					}
 					result.morphed -= {.Color}
-					for _ in 0 ..< vertex_count {
-						append(&state.morph_color_deltas, vmath.Vec4{})
+				} else {
+					color_complete: bool
+					color_vals, color_present, color_complete, read_err = morph_read(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, allocator)
+					if read_err != .None {
+						return {}, read_err
 					}
-					continue
+					defer if color_vals != nil { delete(color_vals, allocator) }
+					if !color_complete {
+						result.morphed -= {.Color}
+					}
 				}
-				if !(morph_attribute(state, target, "COLOR_0", vertex_count, color_components, colors, color_components, weight, &state.morph_color_deltas, allocator) or_return) {
-					result.morphed -= {.Color}
+				for v in 0 ..< vertex_count {
+					append_soa(
+						&state.morph,
+						Morph_Delta {
+							position = morph_delta3(pos_vals, pos_present, v),
+							normal = morph_delta3(norm_vals, norm_present, v),
+							tangent = morph_delta3(tan_vals, tan_present, v),
+							uv0 = morph_delta2(uv_vals, uv_present, v),
+							uv1 = morph_delta2(uv1_vals, uv1_present, v),
+							color = morph_delta4(color_vals, color_present, v, color_components),
+						},
+					)
 				}
 			}
 		}

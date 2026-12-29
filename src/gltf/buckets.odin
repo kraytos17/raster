@@ -6,7 +6,6 @@ import "core:slice"
 import "core:time"
 import "src:asset"
 import "src:logs"
-import materials "src:material"
 import meshes "src:mesh"
 import "src:vmath"
 
@@ -50,24 +49,12 @@ new_bucket :: proc(
 	new_mesh.tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
 	new_mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
 	new_mesh.indices = make([dynamic]u32, 0, 64, allocator)
-	sub.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	sub.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	sub.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	sub.morph_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	sub.morph_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	sub.morph_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	sub.bind = make(#soa[dynamic]Bind_Vertex, 0, 64, allocator)
+	sub.skin = make(#soa[dynamic]Skin_Vertex, 0, 64, allocator)
+	sub.morph = make(#soa[dynamic]Morph_Delta, 0, 64, allocator)
 	sub.parts = make([dynamic]Anim_Part, allocator)
-	sub.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	sub.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	sub.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	sub.bind_joints = make([dynamic]u32, 0, 64, allocator)
-	sub.bind_weights = make([dynamic]f32, 0, 64, allocator)
-	sub.morph_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	sub.morph_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	sub.morph_tangents = make([dynamic]vmath.Vec3, 0, 64, allocator)
 	if variant_count > 0 {
-		sub.variant_materials = make([dynamic]materials.Loaded, variant_count, allocator)
-		sub.variant_present = make([]bool, variant_count, allocator)
+		sub.variants = make([dynamic]Variant, variant_count, allocator)
 	}
 	return sub
 }
@@ -107,14 +94,8 @@ append_record :: proc(
 	)
 
 	range_end := record.vert_start + record.vert_count
-	append(&sub.bind_uvs, ..state.bind_uvs[record.vert_start:range_end])
-	append(&sub.bind_uv1s, ..state.bind_uv1s[record.vert_start:range_end])
-	append(&sub.bind_colors, ..state.bind_colors[record.vert_start:range_end])
-	append(&sub.bind_positions, ..state.bind_positions[record.vert_start:range_end])
-	append(&sub.bind_normals, ..state.bind_normals[record.vert_start:range_end])
-	append(&sub.bind_tangents, ..state.bind_tangents[record.vert_start:range_end])
-	append(&sub.bind_joints, ..state.bind_joints[record.vert_start * 4:range_end * 4])
-	append(&sub.bind_weights, ..state.bind_weights[record.vert_start * 4:range_end * 4])
+	append_soa(&sub.bind, state.bind[record.vert_start:range_end])
+	append_soa(&sub.skin, state.skin[record.vert_start:range_end])
 	rig_index := -1
 	if record.skinned {
 		if record.skin_index >= 0 && record.skin_index < state.skin_count {
@@ -137,7 +118,7 @@ append_record :: proc(
 			mirrored             = record.mirrored,
 			authored             = record.authored,
 			morph_node           = record.node_index,
-			morph_start          = len(sub.morph_positions),
+			morph_start          = len(sub.morph),
 			morph_count          = record.morph_count,
 			morphed              = record.morphed,
 		}
@@ -151,12 +132,7 @@ append_record :: proc(
 	}
 	if record.morph_count > 0 {
 		morph_end := record.morph_start + record.morph_count * record.vert_count
-		append(&sub.morph_positions, ..state.morph_pos_deltas[record.morph_start:morph_end])
-		append(&sub.morph_normals, ..state.morph_norm_deltas[record.morph_start:morph_end])
-		append(&sub.morph_tangents, ..state.morph_tan_deltas[record.morph_start:morph_end])
-		append(&sub.morph_uvs, ..state.morph_uv_deltas[record.morph_start:morph_end])
-		append(&sub.morph_uv1s, ..state.morph_uv1_deltas[record.morph_start:morph_end])
-		append(&sub.morph_colors, ..state.morph_color_deltas[record.morph_start:morph_end])
+		append_soa(&sub.morph, state.morph[record.morph_start:morph_end])
 	}
 	for index in state.mesh.indices[record.index_start:record.index_start + record.index_count] {
 		append(&mesh.indices, u32(new_base) + (index - u32(record.vert_start)))
@@ -262,20 +238,9 @@ release_build_state :: proc(state: ^Build_State, rig_taken: []bool) {
 	}
 
 	delete(state.rigs)
-	delete(state.bind_positions)
-	delete(state.bind_normals)
-	delete(state.bind_tangents)
-	delete(state.bind_joints)
-	delete(state.bind_weights)
-	delete(state.morph_pos_deltas)
-	delete(state.morph_norm_deltas)
-	delete(state.morph_tan_deltas)
-	delete(state.bind_uvs)
-	delete(state.bind_uv1s)
-	delete(state.bind_colors)
-	delete(state.morph_uv_deltas)
-	delete(state.morph_uv1_deltas)
-	delete(state.morph_color_deltas)
+	delete_soa(state.bind)
+	delete_soa(state.skin)
+	delete_soa(state.morph)
 	delete(state.records)
 	meshes.destroy(&state.mesh)
 }
@@ -284,11 +249,6 @@ release_build_state :: proc(state: ^Build_State, rig_taken: []bool) {
 // which nothing moves.
 @(private = "file")
 trim_submesh :: proc(sub: ^Submesh) {
-	drop :: proc(array: ^[dynamic]$T) {
-		delete(array^)
-		array^ = {}
-	}
-
 	mesh := &sub.mesh
 	shrink(&mesh.positions)
 	shrink(&mesh.normals)
@@ -298,25 +258,15 @@ trim_submesh :: proc(sub: ^Submesh) {
 	shrink(&mesh.colors)
 	shrink(&mesh.indices)
 	if len(sub.parts) > 0 {
-		shrink(&sub.bind_positions)
-		shrink(&sub.bind_normals)
-		shrink(&sub.bind_tangents)
-		shrink(&sub.bind_joints)
-		shrink(&sub.bind_weights)
-		shrink(&sub.bind_uvs)
-		shrink(&sub.bind_uv1s)
-		shrink(&sub.bind_colors)
+		shrink_soa(&sub.bind)
+		shrink_soa(&sub.skin)
 		return
 	}
 
-	drop(&sub.bind_positions)
-	drop(&sub.bind_normals)
-	drop(&sub.bind_tangents)
-	drop(&sub.bind_joints)
-	drop(&sub.bind_weights)
-	drop(&sub.bind_uvs)
-	drop(&sub.bind_uv1s)
-	drop(&sub.bind_colors)
+	delete_soa(sub.bind)
+	sub.bind = {}
+	delete_soa(sub.skin)
+	sub.skin = {}
 }
 
 // Decodes the materials of one submesh, so that destroying it frees whatever
@@ -331,7 +281,7 @@ decode_submesh_materials :: proc(
 	sub.material = decode_material(doc, key.material) or_return
 	sub.material.factors.unlit ||= key.unlit
 	sub.material.factors.thickness *= key.scale
-	for v in 0 ..< len(sub.variant_present) {
+	for v in 0 ..< len(sub.variants) {
 		if variant_sig[v] < 0 {
 			continue
 		}
@@ -342,10 +292,10 @@ decode_submesh_materials :: proc(
 			return variant_err
 		}
 
-		sub.variant_materials[v] = loaded
-		sub.variant_materials[v].factors.unlit ||= key.unlit
-		sub.variant_materials[v].factors.thickness *= key.scale
-		sub.variant_present[v] = true
+		sub.variants[v].material = loaded
+		sub.variants[v].material.factors.unlit ||= key.unlit
+		sub.variants[v].material.factors.thickness *= key.scale
+		sub.variants[v].present = true
 	}
 	return .None
 }

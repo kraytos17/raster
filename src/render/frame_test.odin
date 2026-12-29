@@ -217,10 +217,12 @@ test_variant_index_selects_the_material_or_hides_the_submesh :: proc(t: ^testing
 	variant := sub.material
 	variant.factors.unlit = true
 	variant.factors.base_color = {1, 0, 0}
-	append(&sub.variant_materials, variant, variant)
-	present := [2]bool{true, false}
-	sub.variant_present = present[:]
-	defer delete(sub.variant_materials)
+	append(
+		&sub.variants,
+		gltf.Variant{material = variant, present = true},
+		gltf.Variant{material = variant, present = false},
+	)
+	defer delete(sub.variants)
 
 	frame := base_frame(&scene)
 	frame.variant_index = 0

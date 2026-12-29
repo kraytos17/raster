@@ -497,7 +497,7 @@ test_material_variants :: proc(t: ^testing.T) {
 	testing.expect_value(t, names[1], "B")
 
 	mapped, plain := &submeshes[0], &submeshes[1]
-	if len(mapped.variant_present) == 0 || !mapped.variant_present[0] {
+	if len(mapped.variants) == 0 || !mapped.variants[0].present {
 		mapped, plain = plain, mapped
 	}
 	default_material, default_ok := variant_material(mapped, -1)

@@ -417,20 +417,9 @@ build_scene :: proc(
 		}
 	}
 
-	state.bind_positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_normals = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_tangents = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	state.bind_joints = make([dynamic]u32, 0, 64, allocator)
-	state.bind_weights = make([dynamic]f32, 0, 64, allocator)
-	state.morph_pos_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.morph_norm_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.morph_tan_deltas = make([dynamic]vmath.Vec3, 0, 64, allocator)
-	state.bind_uvs = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.bind_uv1s = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.bind_colors = make([dynamic]vmath.Vec4, 0, 64, allocator)
-	state.morph_uv_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.morph_uv1_deltas = make([dynamic]vmath.Vec2, 0, 64, allocator)
-	state.morph_color_deltas = make([dynamic]vmath.Vec4, 0, 64, allocator)
+	state.bind = make(#soa[dynamic]Bind_Vertex, 0, 64, allocator)
+	state.skin = make(#soa[dynamic]Skin_Vertex, 0, 64, allocator)
+	state.morph = make(#soa[dynamic]Morph_Delta, 0, 64, allocator)
 
 	state.mesh.positions = make([dynamic]vmath.Vec3, 0, 64, allocator)
 	state.mesh.colors = make([dynamic]vmath.Vec4, 0, 64, allocator)

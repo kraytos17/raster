@@ -183,7 +183,7 @@ evaluate_pose :: proc(rig: ^Skin_Rig, anim_index: int, t: f32) {
 // normalized at load; out-of-range joint indices (impossible after load
 // validation) contribute weight 0.
 apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
-	if len(sub.bind_positions) == 0 || len(sub.bind_positions) != len(sub.mesh.positions) {
+	if len(sub.bind.position) == 0 || len(sub.bind.position) != len(sub.mesh.positions) {
 		return
 	}
 
@@ -229,8 +229,8 @@ uses_tangents :: proc(sub: ^Submesh) -> bool {
 	if reads(&sub.material) {
 		return true
 	}
-	for &variant in sub.variant_materials {
-		if reads(&variant) {
+	for &variant in sub.variants {
+		if reads(&variant.material) {
 			return true
 		}
 	}
@@ -293,12 +293,12 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			blended = world
 		} else {
 			for c in 0 ..< 4 {
-				w := sub.bind_weights[vertex * 4 + c]
+				w := sub.skin.weight[vertex][c]
 				if w == 0 {
 					continue
 				}
 
-				joint := sub.bind_joints[vertex * 4 + c]
+				joint := sub.skin.joint[vertex][c]
 				if int(joint) >= len(rig.scratch_mats) {
 					continue
 				}
@@ -312,10 +312,10 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			}
 		}
 
-		bp := sub.bind_positions[vertex]
-		bn := sub.bind_normals[vertex] if vertex < len(sub.bind_normals) else vmath.Vec3{}
+		bp := sub.bind.position[vertex]
+		bn := sub.bind.normal[vertex] if vertex < len(sub.bind.normal) else vmath.Vec3{}
 		bt :=
-			sub.bind_tangents[vertex] if vertex < len(sub.bind_tangents) else vmath.Vec4{1, 0, 0, 1}
+			sub.bind.tangent[vertex] if vertex < len(sub.bind.tangent) else vmath.Vec4{1, 0, 0, 1}
 		// Morph deltas come in one block of the part's vertices per target.
 		block := part.morph_start + local
 		for ti in 0 ..< part.morph_count {
@@ -325,14 +325,14 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 			}
 
 			delta := block + ti * part.vertex_count
-			d := sub.morph_positions[delta]
+			d := sub.morph.position[delta]
 			bp = {bp.x + w * d.x, bp.y + w * d.y, bp.z + w * d.z}
 			if .Normal in part.morphed {
-				nd := sub.morph_normals[delta]
+				nd := sub.morph.normal[delta]
 				bn = {bn.x + w * nd.x, bn.y + w * nd.y, bn.z + w * nd.z}
 			}
 			if .Tangent in part.morphed {
-				td := sub.morph_tangents[delta]
+				td := sub.morph.tangent[delta]
 				bt = {bt.x + w * td.x, bt.y + w * td.y, bt.z + w * td.z, bt.w}
 			}
 		}
@@ -362,23 +362,23 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 		if part.morph_count > 0 {
 			active := weights[:part.morph_count]
 			stride := part.vertex_count
-			if .Uv0 in part.morphed && vertex < len(sub.mesh.uvs) && vertex < len(sub.bind_uvs) {
-				uv := sub.bind_uvs[vertex]
-				sub.mesh.uvs[vertex] = morphed(uv, sub.morph_uvs[:], active, block, stride)
+			if .Uv0 in part.morphed && vertex < len(sub.mesh.uvs) && vertex < len(sub.bind.uv0) {
+				uv := sub.bind.uv0[vertex]
+				sub.mesh.uvs[vertex] = morphed(uv, sub.morph.uv0[:], active, block, stride)
 			}
 			if .Uv1 in part.morphed &&
 			   vertex < len(sub.mesh.uv1s) &&
-			   vertex < len(sub.bind_uv1s) {
-				uv := sub.bind_uv1s[vertex]
-				sub.mesh.uv1s[vertex] = morphed(uv, sub.morph_uv1s[:], active, block, stride)
+			   vertex < len(sub.bind.uv1) {
+				uv := sub.bind.uv1[vertex]
+				sub.mesh.uv1s[vertex] = morphed(uv, sub.morph.uv1[:], active, block, stride)
 			}
 			if .Color in part.morphed &&
 			   vertex < len(sub.mesh.colors) &&
-			   vertex < len(sub.bind_colors) {
-				color := sub.bind_colors[vertex]
+			   vertex < len(sub.bind.color) {
+				color := sub.bind.color[vertex]
 				sub.mesh.colors[vertex] = morphed(
 					color,
-					sub.morph_colors[:],
+					sub.morph.color[:],
 					active,
 					block,
 					stride,

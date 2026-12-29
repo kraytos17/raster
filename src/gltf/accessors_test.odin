@@ -225,10 +225,10 @@ test_sparse_joints_widen_each_component :: proc(t: ^testing.T) {
 		want: []u32 = {1, 0, 1, 0}
 		testing.expectf(
 			t,
-			slice.equal(submeshes[0].bind_joints[4:8], want),
+			slice.equal(submeshes[0].skin.joint[1][:], want),
 			"componentType %d: joints %v",
 			component_type,
-			submeshes[0].bind_joints[4:8],
+			submeshes[0].skin.joint[1],
 		)
 	}
 }

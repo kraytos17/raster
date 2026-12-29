@@ -76,10 +76,10 @@ variant_material :: proc(
 	if variant_index < 0 {
 		return &sub.material, true
 	}
-	if variant_index >= len(sub.variant_present) || !sub.variant_present[variant_index] {
+	if variant_index >= len(sub.variants) || !sub.variants[variant_index].present {
 		return nil, false
 	}
-	return &sub.variant_materials[variant_index], true
+	return &sub.variants[variant_index].material, true
 }
 
 // Whether all triangles face one way, like those of a sheet or a relief. Without back
@@ -122,8 +122,8 @@ facing :: proc(shape: mesh.Mesh, first: int) -> vmath.Vec3 {
 show_both_sides :: proc(submeshes: []Submesh) {
 	for &sub in submeshes {
 		sub.material.factors.double_sided = true
-		for &variant in sub.variant_materials {
-			variant.factors.double_sided = true
+		for &variant in sub.variants {
+			variant.material.factors.double_sided = true
 		}
 	}
 }
@@ -154,26 +154,14 @@ destroy :: proc(submeshes: ^[dynamic]Submesh, allocator := context.allocator) {
 	for i in 0 ..< len(submeshes^) {
 		mesh.destroy(&submeshes^[i].mesh)
 		materials.destroy(&submeshes^[i].material)
-		for &vm in submeshes^[i].variant_materials {
-			materials.destroy(&vm)
+		for &variant in submeshes^[i].variants {
+			materials.destroy(&variant.material)
 		}
 
-		delete(submeshes^[i].variant_materials)
-		delete(submeshes^[i].variant_present)
-		delete(submeshes^[i].bind_positions)
-		delete(submeshes^[i].bind_normals)
-		delete(submeshes^[i].bind_tangents)
-		delete(submeshes^[i].bind_joints)
-		delete(submeshes^[i].bind_weights)
-		delete(submeshes^[i].morph_positions)
-		delete(submeshes^[i].morph_normals)
-		delete(submeshes^[i].morph_tangents)
-		delete(submeshes^[i].bind_uvs)
-		delete(submeshes^[i].bind_uv1s)
-		delete(submeshes^[i].bind_colors)
-		delete(submeshes^[i].morph_uvs)
-		delete(submeshes^[i].morph_uv1s)
-		delete(submeshes^[i].morph_colors)
+		delete(submeshes^[i].variants)
+		delete_soa(submeshes^[i].bind)
+		delete_soa(submeshes^[i].skin)
+		delete_soa(submeshes^[i].morph)
 		for part in submeshes^[i].parts {
 			delete(part.morph_weights_static)
 			if part.rig_owned {

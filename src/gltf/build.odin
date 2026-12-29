@@ -188,26 +188,42 @@ Anim_Part :: struct {
 	morphed:                    Vertex_Attributes, // attributes every morph target completes
 }
 
+Bind_Vertex :: struct {
+	position: vmath.Vec3,
+	normal:   vmath.Vec3,
+	tangent:  vmath.Vec4,
+	uv0:      vmath.Vec2,
+	uv1:      vmath.Vec2,
+	color:    vmath.Vec4,
+}
+
+Skin_Vertex :: struct {
+	joint:  [4]u32,
+	weight: [4]f32,
+}
+
+Morph_Delta :: struct {
+	position: vmath.Vec3,
+	normal:   vmath.Vec3,
+	tangent:  vmath.Vec3,
+	uv0:      vmath.Vec2,
+	uv1:      vmath.Vec2,
+	color:    vmath.Vec4,
+}
+
+Variant :: struct {
+	material: materials.Loaded,
+	present:  bool,
+}
+
 Submesh :: struct {
-	parts:             [dynamic]Anim_Part,
-	mesh:              meshes.Mesh,
-	material:          materials.Loaded,
-	variant_materials: [dynamic]materials.Loaded,
-	variant_present:   []bool,
-	bind_positions:    [dynamic]vmath.Vec3,
-	bind_normals:      [dynamic]vmath.Vec3,
-	bind_tangents:     [dynamic]vmath.Vec4,
-	bind_joints:       [dynamic]u32,
-	bind_weights:      [dynamic]f32,
-	morph_positions:   [dynamic]vmath.Vec3,
-	morph_normals:     [dynamic]vmath.Vec3,
-	morph_tangents:    [dynamic]vmath.Vec3,
-	bind_uvs:          [dynamic]vmath.Vec2,
-	bind_uv1s:         [dynamic]vmath.Vec2,
-	bind_colors:       [dynamic]vmath.Vec4,
-	morph_uvs:         [dynamic]vmath.Vec2,
-	morph_uv1s:        [dynamic]vmath.Vec2,
-	morph_colors:      [dynamic]vmath.Vec4,
+	parts:    [dynamic]Anim_Part,
+	mesh:     meshes.Mesh,
+	material: materials.Loaded,
+	variants: [dynamic]Variant,
+	bind:     #soa[dynamic]Bind_Vertex,
+	skin:     #soa[dynamic]Skin_Vertex,
+	morph:    #soa[dynamic]Morph_Delta,
 }
 
 Authored_Camera :: struct {
@@ -262,20 +278,9 @@ Build_State :: struct {
 	nodes:               json.Array,
 	node_worlds:         [dynamic]vmath.Mat4,
 	skip_meshes:         bool,
-	bind_positions:      [dynamic]vmath.Vec3,
-	bind_normals:        [dynamic]vmath.Vec3,
-	bind_tangents:       [dynamic]vmath.Vec4,
-	bind_joints:         [dynamic]u32,
-	bind_weights:        [dynamic]f32,
-	morph_pos_deltas:    [dynamic]vmath.Vec3,
-	morph_norm_deltas:   [dynamic]vmath.Vec3,
-	morph_tan_deltas:    [dynamic]vmath.Vec3,
-	bind_uvs:            [dynamic]vmath.Vec2,
-	bind_uv1s:           [dynamic]vmath.Vec2,
-	bind_colors:         [dynamic]vmath.Vec4,
-	morph_uv_deltas:     [dynamic]vmath.Vec2,
-	morph_uv1_deltas:    [dynamic]vmath.Vec2,
-	morph_color_deltas:  [dynamic]vmath.Vec4,
+	bind:                #soa[dynamic]Bind_Vertex,
+	skin:                #soa[dynamic]Skin_Vertex,
+	morph:               #soa[dynamic]Morph_Delta,
 	rigs:                []^Skin_Rig,
 	skin_count:          int, // rigs built from skins; a trailing node rig is not a skin
 	node_rig:            int, // index in rigs of the rig that moves nodes, or -1
@@ -291,20 +296,9 @@ build_destroy :: proc(state: ^Build_State) {
 	delete(state.path)
 	delete(state.visited)
 	delete(state.node_worlds)
-	delete(state.bind_positions)
-	delete(state.bind_normals)
-	delete(state.bind_tangents)
-	delete(state.bind_joints)
-	delete(state.bind_weights)
-	delete(state.morph_pos_deltas)
-	delete(state.morph_norm_deltas)
-	delete(state.morph_tan_deltas)
-	delete(state.bind_uvs)
-	delete(state.bind_uv1s)
-	delete(state.bind_colors)
-	delete(state.morph_uv_deltas)
-	delete(state.morph_uv1_deltas)
-	delete(state.morph_color_deltas)
+	delete_soa(state.bind)
+	delete_soa(state.skin)
+	delete_soa(state.morph)
 	for rig in state.rigs {
 		skin_rig_destroy(rig)
 	}
