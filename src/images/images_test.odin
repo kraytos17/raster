@@ -1,6 +1,7 @@
 package images
 
 import "base:runtime"
+import "core:os"
 import "core:testing"
 import "src:asset"
 import webps "src:gltf/webp"
@@ -116,6 +117,19 @@ WEBP := [?]u8 {
 	127,
 	236,
 	0,
+}
+
+// A CMYK JPEG's four channels are colours, not RGBA, so it is not shown.
+@(test)
+test_cmyk_jpeg_is_rejected :: proc(t: ^testing.T) {
+	data, read_err := os.read_entire_file("src/images/testdata_cmyk.jpg", context.temp_allocator)
+	testing.expect_value(t, read_err, os.General_Error.None)
+	if read_err != nil {
+		return
+	}
+	pixels, _, _, err := decode(data)
+	testing.expect_value(t, err, asset.Error.UnsupportedGltf)
+	testing.expect(t, pixels == nil, "no pixels")
 }
 
 @(test)

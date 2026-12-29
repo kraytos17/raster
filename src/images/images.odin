@@ -148,6 +148,20 @@ decode :: proc(
 			height,
 		)
 	}
+	// CMYK and YCCK data holds four colour channels, not RGBA; reading it as
+	// RGBA would show wrong colours.
+	if !is_png {
+		if info, ok := img.metadata.(^image.JPEG_Info); ok && info != nil {
+			if info.color_space == .CMYK || info.color_space == .YCCK {
+				return nil, 0, 0, asset.fail(
+					.Image,
+					.UnsupportedGltf,
+					"JPEG colour space %v cannot be shown, only gray and colour JPEGs can",
+					info.color_space,
+				)
+			}
+		}
+	}
 
 	pixels, err = pixels_to_u32(img.pixels[:], width, height, img.channels, img.depth, allocator)
 	if err == .None {
