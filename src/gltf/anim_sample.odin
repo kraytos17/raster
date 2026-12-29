@@ -64,46 +64,6 @@ sampler_segment :: proc(sampler: ^Sampler, time_s: f32) -> (int, f32) {
 	return last, 0
 }
 
-// Cubic Hermite over [inTangent, value, outTangent] triplets per key.
-// Returns components in x..w by index; untouched components are 1.
-@(private)
-sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
-	comps := sampler.components
-	stride := comps * 3
-	values := [4]f32{1, 1, 1, 1}
-	index, u := sampler_segment(sampler, time_s)
-	last := len(sampler.times) - 1
-	if index >= last {
-		for c in 0 ..< comps {
-			values[c] = sampler.output[last * stride + comps + c]
-		}
-		return {values[0], values[1], values[2], values[3]}
-	}
-
-	dt := sampler.times[index + 1] - sampler.times[index]
-	if dt == 0 {
-		for c in 0 ..< comps {
-			values[c] = sampler.output[index * stride + comps + c]
-		}
-		return {values[0], values[1], values[2], values[3]}
-	}
-
-	u2 := u * u
-	u3 := u2 * u
-	h00 := 2 * u3 - 3 * u2 + 1
-	h10 := u3 - 2 * u2 + u
-	h01 := -2 * u3 + 3 * u2
-	h11 := u3 - u2
-	for c in 0 ..< comps {
-		v0 := sampler.output[index * stride + comps + c]
-		m0 := sampler.output[index * stride + 2 * comps + c]
-		v1 := sampler.output[(index + 1) * stride + comps + c]
-		m1 := sampler.output[(index + 1) * stride + c]
-		values[c] = h00 * v0 + dt * h10 * m0 + h01 * v1 + dt * h11 * m1
-	}
-	return {values[0], values[1], values[2], values[3]}
-}
-
 // Generic per-component sampling into out (morph weights: arbitrary
 // component counts). Linear/Step/CUBICSPLINE per component.
 @(private)
@@ -158,33 +118,15 @@ sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32, components: int) 
 
 @(private)
 sample_vec :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
-	if sampler.interpolation == .CubicSpline {
-		return sample_cubic(sampler, time_s)
-	}
-
-	index, alpha := sampler_segment(sampler, time_s)
-	comps := sampler.components
-	base := index * comps
-	next := min(index + 1, len(sampler.times) - 1) * comps
-	factor := alpha
-	if sampler.interpolation == .Step {
-		factor = 0
-	}
-
-	out: vmath.Vec4
 	values := [4]f32{1, 1, 1, 1}
-	for c in 0 ..< comps {
-		values[c] = sampler.output[base + c] * (1 - factor) + sampler.output[next + c] * factor
-	}
-
-	out = {values[0], values[1], values[2], values[3]}
-	return out
+	sample_all(sampler, time_s, values[:], sampler.components)
+	return {values[0], values[1], values[2], values[3]}
 }
 
 @(private)
 sample_rotation :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 	if sampler.interpolation == .CubicSpline {
-		raw := sample_cubic(sampler, time_s)
+		raw := sample_vec(sampler, time_s)
 		len_sq := raw.x * raw.x + raw.y * raw.y + raw.z * raw.z + raw.w * raw.w
 		if len_sq <= 0 {
 			return {0, 0, 0, 1}

@@ -1,23 +1,21 @@
-package gltf
+package meshopt
 
 // Fixtures below come from the reference encoder (meshoptimizer 1.3.0,
 // version 0 streams); expected outputs from its reference decoder.
 
-import "core:fmt"
 import "core:testing"
-import "src:vmath"
 
 @(private = "file")
 expect_decode :: proc(
 	t: ^testing.T,
 	encoded, expected: []byte,
 	stride: int,
-	mode: Meshopt_Mode,
+	mode: Mode,
 	loc := #caller_location,
 ) {
 	out := make([]byte, len(expected))
 	defer delete(out)
-	ok := meshopt_decode(out, encoded, len(expected) / stride, stride, mode, .None)
+	ok := Decode(out, encoded, len(expected) / stride, stride, mode, .None)
 	testing.expect(t, ok, "decode failed", loc = loc)
 	differing := 0
 	for value, i in out {
@@ -67,12 +65,12 @@ expect_filtered :: proc(
 	t: ^testing.T,
 	encoded, expected: []byte,
 	stride, component: int,
-	filter: Meshopt_Filter,
+	filter: Filter,
 	loc := #caller_location,
 ) {
 	out := make([]byte, len(expected))
 	defer delete(out)
-	ok := meshopt_decode(out, encoded, len(expected) / stride, stride, .Attributes, filter)
+	ok := Decode(out, encoded, len(expected) / stride, stride, .Attributes, filter)
 	testing.expect(t, ok, "decode failed", loc = loc)
 	for at := 0; at < len(out); at += component {
 		got, want: int
@@ -94,7 +92,7 @@ test_meshopt_filters :: proc(t: ^testing.T) {
 
 	out := make([]byte, len(fx_exp_dec))
 	defer delete(out)
-	testing.expect(t, meshopt_decode(out, fx_exp_enc[:], 4, 8, .Attributes, .Exponential))
+	testing.expect(t, Decode(out, fx_exp_enc[:], 4, 8, .Attributes, .Exponential))
 	differing := 0
 	for value, i in out {
 		differing += 1 if value != fx_exp_dec[i] else 0
@@ -108,7 +106,7 @@ test_meshopt_rejects_malformed :: proc(t: ^testing.T) {
 		encoded: []byte,
 		count:   int,
 		stride:  int,
-		mode:    Meshopt_Mode,
+		mode:    Mode,
 	}
 	cases := []Case {
 		{fx_small_enc[:], 3, 4, .Attributes},
@@ -120,75 +118,25 @@ test_meshopt_rejects_malformed :: proc(t: ^testing.T) {
 		out := make([]byte, c.count * c.stride)
 		defer delete(out)
 		for length in 0 ..< len(c.encoded) {
-			ok := meshopt_decode(out, c.encoded[:length], c.count, c.stride, c.mode, .None)
+			ok := Decode(out, c.encoded[:length], c.count, c.stride, c.mode, .None)
 			testing.expectf(t, !ok, "%v accepted %d of %d bytes", c.mode, length, len(c.encoded))
 		}
 
 		longer := make([]byte, len(c.encoded) + 1)
 		defer delete(longer)
 		copy(longer, c.encoded)
-		ok := meshopt_decode(out, longer, c.count, c.stride, c.mode, .None)
+		ok := Decode(out, longer, c.count, c.stride, c.mode, .None)
 		testing.expectf(t, !ok, "%v accepted an extra byte", c.mode)
 
 		wrong := make([]byte, len(c.encoded))
 		defer delete(wrong)
 		copy(wrong, c.encoded)
 		wrong[0] ~= 0xff
-		ok = meshopt_decode(out, wrong, c.count, c.stride, c.mode, .None)
+		ok = Decode(out, wrong, c.count, c.stride, c.mode, .None)
 		testing.expectf(t, !ok, "%v accepted a wrong header", c.mode)
 	}
 
 	out: [12]byte
-	testing.expect(t, !meshopt_decode(out[:], fx_small_enc[:], 3, 4, .Attributes, .Quaternion))
-	testing.expect(t, !meshopt_decode(out[:], fx_small_enc[:], 3, 4, .Indices, .Exponential))
-}
-
-// A one-triangle GLB whose positions and indices are meshopt streams in the
-// binary chunk, with a uri-less fallback buffer behind the bufferViews.
-@(private = "file")
-compressed_triangle :: proc(count: int, declared: bool) -> []byte {
-	bin := make([]byte, len(fx_positions) + len(fx_indices))
-	defer delete(bin)
-	copy(bin, fx_positions[:])
-	copy(bin[len(fx_positions):], fx_indices[:])
-	extension := "EXT_meshopt_compression" if declared else "KHR_materials_unlit"
-
-	text := fmt.tprintf(
-		`{{"asset":{{"version":"2.0"}},"extensionsRequired":["%s"],"scene":0,` +
-		`"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],` +
-		`"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],` +
-		`"buffers":[{{"byteLength":%d}},{{"byteLength":44}}],"bufferViews":[` +
-		`{{"buffer":1,"byteLength":36,"byteStride":12,"extensions":{{` +
-		`"EXT_meshopt_compression":{{"buffer":0,"byteLength":%d,"byteStride":12,` +
-		`"count":%d,"mode":"ATTRIBUTES"}}}}}},` +
-		`{{"buffer":1,"byteOffset":36,"byteLength":6,"extensions":{{` +
-		`"EXT_meshopt_compression":{{"buffer":0,"byteOffset":%d,"byteLength":%d,` +
-		`"byteStride":2,"count":3,"mode":"INDICES"}}}}}}],"accessors":[` +
-		`{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",` +
-		`"min":[0,0,0],"max":[1,1,0]}},` +
-		`{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}]}}`,
-		extension,
-		len(bin),
-		len(fx_positions),
-		count,
-		len(fx_positions),
-		len(fx_indices),
-	)
-	return build_glb(text, bin)
-}
-
-@(test)
-test_meshopt_glb_loads :: proc(t: ^testing.T) {
-	submeshes, ok := load_ok(t, compressed_triangle(3, true))
-	if !ok {
-		return
-	}
-	defer destroy(&submeshes)
-	mesh := submeshes[0].mesh
-	testing.expect_value(t, len(mesh.positions), 3)
-	testing.expect_value(t, mesh.positions[1], vmath.Vec3{1, 0, 0})
-	testing.expect_value(t, mesh.positions[2], vmath.Vec3{0, 1, 0})
-
-	expect_rejected(t, compressed_triangle(4, true), .MalformedGltf, "wrong element count")
-	expect_rejected(t, compressed_triangle(3, false), .MalformedGltf, "undeclared extension")
+	testing.expect(t, !Decode(out[:], fx_small_enc[:], 3, 4, .Attributes, .Quaternion))
+	testing.expect(t, !Decode(out[:], fx_small_enc[:], 3, 4, .Indices, .Exponential))
 }

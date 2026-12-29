@@ -4,7 +4,7 @@ import "base:runtime"
 import "core:os"
 import "core:testing"
 import "src:asset"
-import webps "src:gltf/webp"
+import webps "src:images/webp"
 
 // Grants `data` allocations, then none.
 @(private = "file")

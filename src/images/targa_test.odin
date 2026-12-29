@@ -1,4 +1,4 @@
-package targa
+package images
 
 import "core:os"
 import "core:path/filepath"
@@ -24,7 +24,7 @@ test_parse_normalizes_every_origin :: proc(t: ^testing.T) {
 	for c in cases {
 		data := make_tga_2x2(c.descriptor, bgr)
 		defer delete(data)
-		image, err := parse(data)
+		image, err := parse_tga(data)
 		testing.expect_value(t, err, asset.Error.None)
 		defer delete(image.pixels)
 		testing.expect_value(t, [2]int{image.width, image.height}, [2]int{2, 2})
@@ -42,7 +42,7 @@ test_parse_reads_alpha_after_the_image_id :: proc(t: ^testing.T) {
 	data[2], data[12], data[14], data[16] = 2, 1, 1, 32
 	data[18], data[19], data[20] = 'i', 'd', '!'
 	data[21], data[22], data[23], data[24] = 0x11, 0x22, 0x33, 0x44
-	image, err := parse(data[:])
+	image, err := parse_tga(data[:])
 	testing.expect_value(t, err, asset.Error.None)
 	defer delete(image.pixels)
 	testing.expect_value(t, len(image.pixels), 1)
@@ -74,7 +74,7 @@ test_parse_rejects_malformed_and_unsupported_files :: proc(t: ^testing.T) {
 		data := make_tga_2x2(0, {})
 		defer delete(data)
 		data[c.offset] = c.value
-		image, err := parse(data[:c.length])
+		image, err := parse_tga(data[:c.length])
 		testing.expectf(t, err == c.want, "%s: %v, want %v", c.name, err, c.want)
 		testing.expectf(t, image.pixels == nil, "%s: pixels returned", c.name)
 		delete(image.pixels)
@@ -96,8 +96,8 @@ test_written_file_round_trips_exactly :: proc(t: ^testing.T) {
 	for &pixel, i in pixels {
 		pixel = u32(i) * 0x01030507
 	}
-	testing.expect_value(t, write(path, {300, 2, pixels}), asset.Error.None)
-	reloaded, err := load(path)
+	testing.expect_value(t, write_tga(path, {300, 2, pixels}), asset.Error.None)
+	reloaded, err := load_tga(path)
 	testing.expect_value(t, err, asset.Error.None)
 	defer delete(reloaded.pixels)
 	testing.expect_value(t, [2]int{reloaded.width, reloaded.height}, [2]int{300, 2})
@@ -108,9 +108,9 @@ test_written_file_round_trips_exactly :: proc(t: ^testing.T) {
 
 	absent, _ := filepath.join({directory, "absent.tga"}, context.allocator)
 	defer delete(absent)
-	_, missing := load(absent)
+	_, missing := load_tga(absent)
 	testing.expect_value(t, missing, asset.Error.FileNotFound)
-	testing.expect_value(t, write(directory, {300, 2, pixels}), asset.Error.FileWriteFailed)
+	testing.expect_value(t, write_tga(directory, {300, 2, pixels}), asset.Error.FileWriteFailed)
 }
 
 @(test)
@@ -127,7 +127,7 @@ test_serialize_rejects_sizes_the_header_cannot_hold :: proc(t: ^testing.T) {
 		{2, 2, pixels[:3]},
 	}
 	for image in cases {
-		bytes, err := serialize(image)
+		bytes, err := serialize_tga(image)
 		testing.expectf(t, err == .MalformedImage, "%dx%d: %v", image.width, image.height, err)
 		delete(bytes)
 	}

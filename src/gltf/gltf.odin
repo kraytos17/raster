@@ -103,6 +103,7 @@ parse_container :: proc(
 
 	doc := new(Doc, allocator)
 	doc.root = root
+	doc.variant_count = count_variants(root)
 	doc.base_directory = base_directory
 	doc.allocator = allocator
 	doc.is_glb = is_glb

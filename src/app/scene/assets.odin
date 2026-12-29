@@ -12,7 +12,6 @@ import meshes "src:mesh"
 import "src:openness"
 import "src:pbr"
 import "src:render"
-import "src:targa"
 import "src:texture"
 import "src:tiled"
 
@@ -115,7 +114,7 @@ load :: proc(
 	}
 
 	assets.mesh = mesh
-	image, tga_err := targa.load(TEXTURE_PATH)
+	image, tga_err := images.load_tga(TEXTURE_PATH)
 	if tga_err != .None {
 		logs.error(.Load, "could not load %s: %v", TEXTURE_PATH, tga_err)
 		return tga_err
@@ -169,7 +168,8 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 	}
 
 	defer delete(data)
-	pixels, width, height := images.decode(data) or_return
+	decoded := images.load(data) or_return
+	pixels, width, height := decoded.pixels, decoded.width, decoded.height
 	defer delete(pixels)
 	mesh := meshes.load_obj("assets/models/clipping_sphere.obj") or_return
 	// The file runs its texture coordinates from the bottom and leftward as seen

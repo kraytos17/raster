@@ -428,22 +428,7 @@ primitive_variant_materials :: proc(
 	variant_materials: []int,
 	err: asset.Error,
 ) {
-	variant_count := 0
-	if root_ext_value, has_root_ext := field(state.doc.root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
-			   has_root_pl {
-				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := field(root_pl_obj, "variants");
-					   has_variants {
-						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
-							variant_count = len(variants_arr)
-						}
-					}
-				}
-			}
-		}
-	}
+	variant_count := state.doc.variant_count
 	if variant_count > 0 {
 		variant_materials = make([]int, variant_count, context.temp_allocator)
 		for vi in 0 ..< variant_count {

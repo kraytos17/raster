@@ -9,7 +9,7 @@ import "core:time"
 import cameras "src:camera"
 import "src:framebuffer"
 import "src:render"
-import "src:targa"
+import "src:images"
 import "src:tiled"
 import "src:vmath"
 
@@ -230,12 +230,12 @@ run_moving :: proc(args: []string) {
 	)
 	if len(args) > 8 {
 		for name, i in ([2]string{"full", "reused"}) {
-			image := targa.Image {
+			image := images.Image {
 				width  = width,
 				height = height,
 				pixels = pictures[i][(frames - 1) * area:],
 			}
-			if targa.write(fmt.tprintf("%s-%s.tga", args[8], name), image) != .None {
+			if images.write_tga(fmt.tprintf("%s-%s.tga", args[8], name), image) != .None {
 				bench_fail("could not write frame dump")
 			}
 		}

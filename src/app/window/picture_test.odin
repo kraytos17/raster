@@ -4,7 +4,7 @@ import "core:testing"
 import "src:asset"
 import environments "src:environment"
 import "src:framebuffer"
-import "src:targa"
+import "src:images"
 import "src:texture"
 
 @(private = "file")
@@ -73,7 +73,7 @@ test_oversized_pictures_are_halved_to_fit :: proc(t: ^testing.T) {
 	defer remove_dir(dir)
 	pixels := make([]u32, 4098 * 2)
 	defer delete(pixels)
-	bytes, err := targa.serialize({width = 4098, height = 2, pixels = pixels})
+	bytes, err := images.serialize_tga({width = 4098, height = 2, pixels = pixels})
 	testing.expect_value(t, err, asset.Error.None)
 	defer delete(bytes)
 	path := write_file(t, dir, "big.tga", bytes)

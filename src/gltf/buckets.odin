@@ -2,6 +2,7 @@ package gltf
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:slice"
 import "core:time"
 import "src:asset"
 import "src:logs"
@@ -211,27 +212,7 @@ bucket_records :: proc(
 ) {
 	result.subs = make([dynamic]Submesh, 0, 4, allocator)
 	result.keys = make([dynamic]Bucket_Key, 0, 4, allocator)
-	result.variant_count = 0
-	if root_ext_value, has_root_ext := field(doc.root, "extensions"); has_root_ext {
-		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
-			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants");
-			   has_root_pl {
-				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
-					if variants_value, has_variants := field(root_pl_obj, "variants");
-					   has_variants {
-						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
-							result.variant_count = len(variants_arr)
-						} else {
-							logs.warn(
-								.Gltf,
-								"KHR_materials_variants: \"variants\" is not an array, loading without material variants",
-							)
-						}
-					}
-				}
-			}
-		}
-	}
+	result.variant_count = doc.variant_count
 
 	has_tangents := len(state.mesh.tangents) == len(state.mesh.positions)
 	result.rig_taken = make([]bool, len(state.rigs), context.temp_allocator)
@@ -250,15 +231,7 @@ bucket_records :: proc(
 		bucket := -1
 		for bi in 0 ..< len(result.keys) {
 			if result.keys[bi] == key {
-				sig_match := true
-				if result.variant_count > 0 {
-					for vi in 0 ..< result.variant_count {
-						if result.variant_sigs[bi][vi] != record.variant_materials[vi] {
-							sig_match = false
-							break
-						}
-					}
-				}
+				sig_match := result.variant_count == 0 || slice.equal(result.variant_sigs[bi], record.variant_materials)
 				if sig_match {
 					bucket = bi
 					break

@@ -14,7 +14,7 @@ import "src:gltf"
 import meshes "src:mesh"
 import "src:openness"
 import "src:render"
-import "src:targa"
+import "src:images"
 import "src:term/cells"
 import "src:term/iterm2"
 import "src:term/kitty"
@@ -47,7 +47,7 @@ app_scene_load :: proc(scene: ^App_Bench_Scene, path: string, aspect: f32, worke
 	}
 	if !scene.use_gltf {
 		mesh, mesh_err := meshes.load_obj("assets/models/clipping_sphere.obj")
-		image, image_err := targa.load("assets/textures/pbr_base.tga")
+		image, image_err := images.load_tga("assets/textures/pbr_base.tga")
 		if mesh_err != .None || image_err != .None {
 			bench_fail("could not load bundled sphere scene")
 		}
@@ -274,12 +274,12 @@ run_frame :: proc(args: []string) {
 		framebuffer.checksum(image_pixels),
 	)
 	if len(args) > 7 {
-		image := targa.Image {
+		image := images.Image {
 			width  = width,
 			height = height,
 			pixels = image_pixels,
 		}
-		if targa.write(args[7], image) != .None {
+		if images.write_tga(args[7], image) != .None {
 			bench_fail("could not write frame dump")
 		}
 	}
@@ -414,8 +414,8 @@ run_compare :: proc(args: []string) {
 		bench_usage_error("compare <a.tga> <b.tga>")
 	}
 
-	a, a_err := targa.load(args[2])
-	b, b_err := targa.load(args[3])
+	a, a_err := images.load_tga(args[2])
+	b, b_err := images.load_tga(args[3])
 	if a_err != .None || b_err != .None {
 		bench_fail("could not load compare inputs")
 	}

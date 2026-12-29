@@ -14,7 +14,7 @@ import "src:pbr"
 import "src:render"
 import "src:shade"
 import shadows "src:shadow"
-import "src:targa"
+import "src:images"
 import "src:texture"
 import "src:tiled"
 
@@ -404,12 +404,12 @@ run_pbr_profile :: proc(args: []string) {
 				continue
 			}
 
-			frame := targa.Image {
+			frame := images.Image {
 				width  = width,
 				height = height,
 				pixels = fb.color,
 			}
-			if err := targa.write(path, frame); err != .None {
+			if err := images.write_tga(path, frame); err != .None {
 				fmt.eprintf("pbr-profile: failed to dump '{}'\n", path)
 			} else {
 				fmt.eprintf("pbr-profile: dumped '{}'\n", path)

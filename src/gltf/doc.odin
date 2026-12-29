@@ -33,6 +33,31 @@ Doc :: struct {
 	base_directory:    string,
 	allocator:         runtime.Allocator,
 	is_glb:            bool,
+	variant_count:     int,
+}
+
+// Number of declared material variants; a non-array "variants" warns once
+// here and counts as none, so later walks read the stored count.
+@(private)
+count_variants :: proc(root: json.Object) -> int {
+	if root_ext_value, has_root_ext := field(root, "extensions"); has_root_ext {
+		if root_ext_obj, root_ext_ok := as_object(root_ext_value); root_ext_ok {
+			if root_pl_value, has_root_pl := field(root_ext_obj, "KHR_materials_variants"); has_root_pl {
+				if root_pl_obj, root_pl_ok := as_object(root_pl_value); root_pl_ok {
+					if variants_value, has_variants := field(root_pl_obj, "variants"); has_variants {
+						if variants_arr, variants_ok := as_array(variants_value); variants_ok {
+							return len(variants_arr)
+						}
+						logs.warn(
+							.Gltf,
+							"KHR_materials_variants: \"variants\" is not an array, loading without material variants",
+						)
+					}
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // Scratch allocator for doc-internal parse allocations (buffers, sparse

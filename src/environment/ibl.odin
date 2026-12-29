@@ -7,7 +7,7 @@ import "core:time"
 import "src:asset"
 import "src:logs"
 import "src:manifest"
-import "src:targa"
+import "src:images"
 import "src:texture"
 
 Ibl :: struct {
@@ -121,25 +121,25 @@ load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 }
 
 @(private = "file")
-release_images :: proc(images: ^[dynamic]targa.Image) {
-	for image in images^ {
+release_images :: proc(held: ^[dynamic]images.Image) {
+	for image in held^ {
 		delete(image.pixels)
 	}
-	delete(images^)
+	delete(held^)
 }
 
 @(private = "file")
 load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 	irradiance: texture.Texture
-	images: [dynamic]targa.Image
-	defer release_images(&images)
+	held: [dynamic]images.Image
+	defer release_images(&held)
 	for path, i in paths {
-		image, image_err := targa.load(path)
+		image, image_err := images.load_tga(path)
 		if image_err != .None {
 			return {}, fail_load(&irradiance, image_err)
 		}
 		if i > 0 {
-			append(&images, image)
+			append(&held, image)
 			continue
 		}
 
@@ -165,9 +165,9 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 		irradiance = tex
 	}
 
-	authored := make([]texture.Authored_Image, len(images))
+	authored := make([]texture.Authored_Image, len(held))
 	defer delete(authored)
-	for image, index in images {
+	for image, index in held {
 		authored[index] = texture.Authored_Image {
 			width  = image.width,
 			height = image.height,
@@ -180,7 +180,7 @@ load_authored :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 		logs.debug(
 			.Environment,
 			"in the specular chain of %d images, the first %q",
-			len(images),
+			len(held),
 			paths[1],
 		)
 		return {}, fail_load(&irradiance, texture.asset_error(specular_err))

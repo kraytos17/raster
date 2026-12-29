@@ -300,7 +300,8 @@ build_texture :: proc(
 		delete(data, doc.allocator)
 	}
 
-	pixels, width, height, decode_err := images.decode(data, doc.allocator)
+	decoded, decode_err := images.load(data, doc.allocator)
+	pixels, width, height := decoded.pixels, decoded.width, decoded.height
 	if decode_err != .None {
 		logs.debug(.Gltf, "in image %d, %d bytes", source_index, len(data))
 		return {}, decode_err

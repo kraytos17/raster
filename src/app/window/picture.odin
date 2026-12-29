@@ -11,7 +11,6 @@ import colors "src:color"
 import environments "src:environment"
 import "src:images"
 import "src:logs"
-import "src:targa"
 import "src:texture"
 
 // Larger pictures are scaled down: more detail than a model shows on screen.
@@ -147,7 +146,7 @@ picture_pixels :: proc(
 	err: asset.Error,
 ) {
 	if strings.has_suffix(lower, ".tga") {
-		image := targa.load(path) or_return
+		image := images.load_tga(path) or_return
 		return image.pixels, image.width, image.height, .None
 	}
 
@@ -157,7 +156,9 @@ picture_pixels :: proc(
 	}
 
 	defer delete(data)
-	pixels, width, height, err = images.decode(data)
+	decoded: images.Image
+	decoded, err = images.load(data)
+	pixels, width, height = decoded.pixels, decoded.width, decoded.height
 	if err == .UnsupportedGltf {
 		logs.debug(.Image, "%q is not a picture that can be read", path)
 		err = .UnsupportedFormat

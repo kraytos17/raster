@@ -1,4 +1,4 @@
-package targa
+package images
 
 // Uncompressed true-color TGA (type 2) with 24/32-bit pixels: B,G,R(A) byte
 // order in the file, top-left normalized row-major 0xAARRGGBB storage.
@@ -9,12 +9,8 @@ import "core:os"
 import "src:asset"
 import "src:logs"
 
-Image :: struct {
-	width, height: int,
-	pixels:        []u32, // native 0xAARRGGBB, top-left row-major
-}
 
-parse :: proc(data: []byte) -> (image: Image, err: asset.Error) {
+parse_tga :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	HEADER_SIZE :: 18
 	if len(data) < HEADER_SIZE {
 		return {}, asset.fail(.Image, .MalformedImage, "tga has %d bytes, its header alone needs %d", len(data), HEADER_SIZE)
@@ -85,14 +81,14 @@ parse :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	return Image{width = w, height = h, pixels = pixels}, .None
 }
 
-load :: proc(path: string) -> (image: Image, err: asset.Error) {
+load_tga :: proc(path: string) -> (image: Image, err: asset.Error) {
 	data, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
 		return {}, asset.fail(.Image, .FileNotFound, "cannot read %q: %v", path, read_err)
 	}
 
 	defer delete(data)
-	image, err = parse(data)
+	image, err = parse_tga(data)
 	if err != .None {
 		logs.debug(.Image, "in %q", path)
 		return image, err
@@ -102,7 +98,7 @@ load :: proc(path: string) -> (image: Image, err: asset.Error) {
 	return image, .None
 }
 
-serialize :: proc(image: Image) -> (bytes: []byte, err: asset.Error) {
+serialize_tga :: proc(image: Image) -> (bytes: []byte, err: asset.Error) {
 	if image.width <= 0 ||
 	   image.height <= 0 ||
 	   image.width > 0xFFFF ||
@@ -141,8 +137,8 @@ serialize :: proc(image: Image) -> (bytes: []byte, err: asset.Error) {
 	return out[:], .None
 }
 
-write :: proc(path: string, image: Image) -> asset.Error {
-	bytes := serialize(image) or_return
+write_tga :: proc(path: string, image: Image) -> asset.Error {
+	bytes := serialize_tga(image) or_return
 	defer delete(bytes)
 	if err := os.write_entire_file(path, bytes); err != nil {
 		return asset.fail(

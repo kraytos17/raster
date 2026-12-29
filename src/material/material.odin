@@ -13,7 +13,6 @@ import "src:images"
 import "src:logs"
 import "src:manifest"
 import "src:pbr"
-import "src:targa"
 import "src:texture"
 import "src:vmath"
 
@@ -285,9 +284,9 @@ load_buffer :: proc(
 }
 
 @(private = "file")
-load_image :: proc(path: string) -> (image: targa.Image, err: asset.Error) {
+load_image :: proc(path: string) -> (image: images.Image, err: asset.Error) {
 	if strings.has_suffix(path, ".tga") {
-		return targa.load(path)
+		return images.load_tga(path)
 	}
 
 	data, read_err := os.read_entire_file(path, context.allocator)
@@ -296,7 +295,7 @@ load_image :: proc(path: string) -> (image: targa.Image, err: asset.Error) {
 	}
 
 	defer delete(data)
-	image.pixels, image.width, image.height, err = images.decode(data)
+	image, err = images.load(data)
 	if err != .None {
 		logs.debug(.Material, "in image %q", path)
 		return {}, err

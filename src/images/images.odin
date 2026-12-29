@@ -9,9 +9,20 @@ import "core:image/jpeg"
 import "core:image/png"
 import "core:simd"
 import "src:asset"
-import "src:gltf/ktx2"
-import webps "src:gltf/webp"
+import "src:images/ktx2"
+import webps "src:images/webp"
 import "src:logs"
+
+Image :: struct {
+	width, height: int,
+	pixels:        []u32, // native 0xAARRGGBB, top-left row-major
+}
+
+// Decodes PNG, JPEG, WebP or KTX2 bytes; see decode.
+load :: proc(data: []byte, allocator := context.allocator) -> (image: Image, err: asset.Error) {
+	pixels, width, height, decode_err := decode(data, allocator)
+	return {width = width, height = height, pixels = pixels}, decode_err
+}
 
 // Decodes a PNG, JPEG, WebP or KTX2 file to 0xAARRGGBB pixels, row by row from the
 // top.
