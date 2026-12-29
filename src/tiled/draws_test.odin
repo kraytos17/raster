@@ -42,9 +42,9 @@ test_reused_framebuffer_leaves_no_ghost_after_tonemap :: proc(t: ^testing.T) {
 		state: ^State,
 	) {
 		draws := [1]Draw {
-			{mesh = mesh, textures = {base = white}, material = pbr.material_default()},
+			{mesh = mesh, textures = { slots = #partial {.Base_Color = white} }, material = pbr.material_default()},
 		}
-		testing.expect(t, draw(fb, draws[:], cam, state, false, .Pbr, true), "draw")
+		testing.expect(t, draw(fb, draws[:], cam, state, {.Pbr, false, true, 0, 0, nil}), "draw")
 		framebuffer.tonemap(fb)
 	}
 
@@ -83,8 +83,8 @@ test_scene_tiled_draws_matches_sequential_draws :: proc(t: ^testing.T) {
 	blend.alpha_mode = .Blend
 	blend.alpha = 0.5
 	draws := [2]Draw {
-		{mesh = &back, textures = {base = &red}, material = pbr.material_default()},
-		{mesh = &front, textures = {base = &green}, material = blend},
+		{mesh = &back, textures = { slots = #partial {.Base_Color = &red} }, material = pbr.material_default()},
+		{mesh = &front, textures = { slots = #partial {.Base_Color = &green} }, material = blend},
 	}
 	cam := camera.Camera {
 		position = {0, 0, 3},
@@ -105,7 +105,7 @@ test_scene_tiled_draws_matches_sequential_draws :: proc(t: ^testing.T) {
 
 			testing.expect(
 				t,
-				draw(&batched, draws[:], cam, &state, false, .Pbr, true),
+				draw(&batched, draws[:], cam, &state, {.Pbr, false, true, 0, 0, nil}),
 				"batched draws",
 			)
 			for &draw, i in draws {
@@ -113,14 +113,10 @@ test_scene_tiled_draws_matches_sequential_draws :: proc(t: ^testing.T) {
 					t,
 					draw_mesh(
 						&sequential,
-						draw.mesh,
-						&draw.textures,
-						draw.material,
+						draw,
 						cam,
 						&state,
-						false,
-						.Pbr,
-						clear_framebuffer = i == 0,
+						{.Pbr, false, i == 0, 0, 0, nil},
 					),
 					"sequential draw",
 				)
@@ -167,7 +163,7 @@ render_draws :: proc(
 	cam := camera.Camera {
 		position = {0, 0, 3},
 	}
-	testing.expect(t, draw(&fb, draws, cam, &state, false, shading, true), "draw")
+	testing.expect(t, draw(&fb, draws, cam, &state, {shading, false, true, 0, 0, nil}), "draw")
 	framebuffer.tonemap(&fb)
 	return fb
 }
@@ -213,17 +209,17 @@ test_blended_draws_composite_back_to_front :: proc(t: ^testing.T) {
 	blend.alpha = 0.5
 	far := Draw {
 		mesh = &back,
-		textures = {base = &red},
+		textures = { slots = #partial {.Base_Color = &red} },
 		material = blend,
 	}
 	near := Draw {
 		mesh = &front,
-		textures = {base = &green},
+		textures = { slots = #partial {.Base_Color = &green} },
 		material = blend,
 	}
 	solid := Draw {
 		mesh = &back,
-		textures = {base = &red},
+		textures = { slots = #partial {.Base_Color = &red} },
 		material = pbr.material_default(),
 	}
 
@@ -272,17 +268,17 @@ test_masked_holes_show_what_is_behind :: proc(t: ^testing.T) {
 	mask.alpha_cutoff = 0.5
 	solid := Draw {
 		mesh = &back,
-		textures = {base = &red},
+		textures = { slots = #partial {.Base_Color = &red} },
 		material = pbr.material_default(),
 	}
 	holed := Draw {
 		mesh = &front,
-		textures = {base = &hole},
+		textures = { slots = #partial {.Base_Color = &hole} },
 		material = mask,
 	}
 	whole := Draw {
 		mesh = &front,
-		textures = {base = &green},
+		textures = { slots = #partial {.Base_Color = &green} },
 		material = mask,
 	}
 

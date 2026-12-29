@@ -926,10 +926,11 @@ draw :: proc(
 	up := vmath.cross(right, direction)
 	fov_y, _, _ := camera.lens(cam)
 	half := math.tan(fov_y / 2)
+	soft_shadow, _ := renderer.state.active.(^shadows.Soft)
 	ctx := Backdrop_Ctx {
 		fb       = fb,
 		backdrop = backdrop,
-		shadow   = &renderer.state.soft_shadow if renderer.state.use_soft_shadow else nil,
+		shadow   = soft_shadow,
 		eye      = cam.position,
 		forward  = direction,
 		right    = right * (half * f32(fb.width) / f32(fb.height)),

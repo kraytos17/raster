@@ -36,12 +36,16 @@ test_prebuilt_textures_reach_their_slots :: proc(t: ^testing.T) {
 	for material, i in ([]^materials.Loaded{first, second}) {
 		base_wrap: texture.Wrap = .Clamp_To_Edge if i == 0 else .Mirrored_Repeat
 		normal_wrap: texture.Wrap = .Mirrored_Repeat if i == 0 else .Clamp_To_Edge
-		testing.expect_value(t, material.base_color_texture.wrap_s, base_wrap)
-		testing.expect_value(t, material.base_color_texture.color_space, texture.Color_Space.Srgb)
-		testing.expect_value(t, material.normal_map_texture.wrap_s, normal_wrap)
+		testing.expect_value(t, material.textures[.Base_Color].wrap_s, base_wrap)
 		testing.expect_value(
 			t,
-			material.normal_map_texture.color_space,
+			material.textures[.Base_Color].color_space,
+			texture.Color_Space.Srgb,
+		)
+		testing.expect_value(t, material.textures[.Normal].wrap_s, normal_wrap)
+		testing.expect_value(
+			t,
+			material.textures[.Normal].color_space,
 			texture.Color_Space.Encoded_Bytes,
 		)
 	}
@@ -49,12 +53,12 @@ test_prebuilt_textures_reach_their_slots :: proc(t: ^testing.T) {
 	// Both textures show the same image.
 	testing.expect_value(
 		t,
-		raw_data(first.base_color_texture.levels),
-		raw_data(second.base_color_texture.levels),
+		raw_data(first.textures[.Base_Color].levels),
+		raw_data(second.textures[.Base_Color].levels),
 	)
 	testing.expect(
 		t,
-		raw_data(first.base_color_texture.levels) != raw_data(first.normal_map_texture.levels),
+		raw_data(first.textures[.Base_Color].levels) != raw_data(first.textures[.Normal].levels),
 		"another colour space has other mip levels",
 	)
 }

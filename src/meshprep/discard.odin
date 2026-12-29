@@ -3,6 +3,7 @@ package meshprep
 import "base:intrinsics"
 import "core:simd"
 import meshes "src:mesh"
+import "src:raster"
 import "src:shade"
 import "src:vmath"
 
@@ -76,10 +77,8 @@ discard_early :: proc(
 		x := simd.from_array(position[0])
 		y := simd.from_array(position[1])
 		z := simd.from_array(position[2])
-		clip: [4]F32s = ---
+		clip := raster.transform_points(mvp, [3]F32s{x, y, z})
 		for c in 0 ..< 4 {
-			clip[c] =
-				F32s(mvp[0][c]) * x + F32s(mvp[1][c]) * y + F32s(mvp[2][c]) * z + F32s(mvp[3][c])
 			finite &= simd.lanes_le(simd.abs(clip[c]), F32s(max(f32)))
 		}
 

@@ -224,7 +224,7 @@ apply_animation :: proc(sub: ^Submesh, time_s: f32, anim_index: int = 0) {
 @(private = "file")
 uses_tangents :: proc(sub: ^Submesh) -> bool {
 	reads :: proc(material: ^materials.Loaded) -> bool {
-		return material.has_normal_map_texture || material.factors.anisotropy != 0
+		return .Normal in material.present || material.factors.anisotropy != 0
 	}
 	if reads(&sub.material) {
 		return true

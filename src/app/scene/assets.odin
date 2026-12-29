@@ -187,8 +187,8 @@ test_shape :: proc() -> (submeshes: [dynamic]gltf.Submesh, err: asset.Error) {
 			mesh = mesh,
 			material = {
 				factors = pbr.material_default(),
-				base_color_texture = checker,
-				has_base_color_texture = true,
+				textures = #partial{.Base_Color = checker},
+				present = {.Base_Color},
 			},
 		},
 	)

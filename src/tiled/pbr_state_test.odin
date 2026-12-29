@@ -12,7 +12,7 @@ import "src:vmath"
 // PBR draws refuse any bound texture that is empty or in the wrong color space;
 // diffuse draws only read the base.
 @(test)
-test_pbr_draw_state_rejects_unusable_textures :: proc(t: ^testing.T) {
+test_validate_textures_rejects_unusable_textures :: proc(t: ^testing.T) {
 	srgb, srgb_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	encoded, encoded_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Encoded_Bytes)
 	testing.expect_value(t, srgb_err, texture.Error.None)
@@ -31,31 +31,31 @@ test_pbr_draw_state_rejects_unusable_textures :: proc(t: ^testing.T) {
 	defer framebuffer.destroy(&fb)
 
 	textures := Pbr_Scene_Textures {
-		base = &srgb,
+		slots = #partial {.Base_Color = &srgb},
 	}
 	slots := [?]struct {
 		name: string,
 		slot: ^^texture.Texture,
 		srgb: bool,
 	} {
-		{"base", &textures.base, true},
-		{"emissive", &textures.emissive, true},
-		{"metallic_roughness", &textures.metallic_roughness, false},
-		{"normal_map", &textures.normal_map, false},
-		{"occlusion", &textures.occlusion, false},
-		{"clearcoat", &textures.clearcoat, false},
-		{"clearcoat_roughness", &textures.clearcoat_roughness, false},
-		{"specular", &textures.specular, false},
-		{"specular_color", &textures.specular_color, true},
-		{"sheen_color", &textures.sheen_color, true},
-		{"retroreflection", &textures.retroreflection, false},
-		{"sheen_roughness", &textures.sheen_roughness, false},
-		{"anisotropy", &textures.anisotropy, false},
-		{"iridescence", &textures.iridescence, false},
-		{"iridescence_thickness", &textures.iridescence_thickness, false},
-		{"thickness", &textures.thickness, false},
-		{"transmission", &textures.transmission, false},
-		{"transmission_factor", &textures.transmission_factor, false},
+		{"base", &textures.slots[.Base_Color], true},
+		{"emissive", &textures.slots[.Emissive], true},
+		{"metallic_roughness", &textures.slots[.Metallic_Roughness], false},
+		{"normal_map", &textures.slots[.Normal], false},
+		{"occlusion", &textures.slots[.Occlusion], false},
+		{"clearcoat", &textures.slots[.Clearcoat], false},
+		{"clearcoat_roughness", &textures.slots[.Clearcoat_Roughness], false},
+		{"specular", &textures.slots[.Specular], false},
+		{"specular_color", &textures.slots[.Specular_Color], true},
+		{"sheen_color", &textures.slots[.Sheen_Color], true},
+		{"retroreflection", &textures.slots[.Retroreflection], false},
+		{"sheen_roughness", &textures.slots[.Sheen_Roughness], false},
+		{"anisotropy", &textures.slots[.Anisotropy], false},
+		{"iridescence", &textures.slots[.Iridescence], false},
+		{"iridescence_thickness", &textures.slots[.Iridescence_Thickness], false},
+		{"thickness", &textures.slots[.Thickness], false},
+		{"transmission", &textures.background, false},
+		{"transmission_factor", &textures.slots[.Transmission], false},
 	}
 	for s in slots {
 		bound := s.slot^
@@ -69,7 +69,7 @@ test_pbr_draw_state_rejects_unusable_textures :: proc(t: ^testing.T) {
 		}
 		for try, i in tries {
 			s.slot^ = try.tex
-			_, ok := pbr_draw_state(&fb, &textures, {}, {}, .Pbr)
+			ok := validate_textures(&textures, .Pbr)
 			testing.expectf(t, ok == try.ok, "%s, case %d: ok = %v", s.name, i, ok)
 		}
 		s.slot^ = bound
@@ -77,10 +77,10 @@ test_pbr_draw_state_rejects_unusable_textures :: proc(t: ^testing.T) {
 
 	environment: environments.Ibl
 	textures.environment = &environment
-	_, ok := pbr_draw_state(&fb, &textures, {}, {}, .Pbr)
+	ok := validate_textures(&textures, .Pbr)
 	testing.expect(t, !ok, "environment with no maps accepted")
-	textures.normal_map = &srgb
-	_, ok = pbr_draw_state(&fb, &textures, {}, {}, .Diffuse)
+	textures.slots[.Normal] = &srgb
+	ok = validate_textures(&textures, .Diffuse)
 	testing.expect(t, ok, "diffuse draws ignore the PBR inputs")
 }
 
@@ -92,10 +92,8 @@ test_rejected_draw_does_not_clear_the_frame :: proc(t: ^testing.T) {
 	defer framebuffer.destroy(&fb)
 	fb.color[5] = 0xFF00FF00
 	empty: texture.Texture
-	textures := Pbr_Scene_Textures {
-		base = &empty,
-	}
-	_, ok := pbr_draw_state(&fb, &textures, {}, {}, .Pbr)
+	textures := Pbr_Scene_Textures { slots = #partial {.Base_Color = &empty} }
+	_, ok := pbr_shader(fb.width, fb.height, &textures, {}, {}, .Pbr)
 	testing.expect(t, !ok, "empty base accepted")
 	testing.expect_value(t, fb.color[5], u32(0xFF00FF00))
 }
@@ -131,12 +129,12 @@ test_authored_lights_fill_the_sun_and_punctual_slots :: proc(t: ^testing.T) {
 	textures := Pbr_Scene_Textures {
 		lights = lights[:],
 	}
-	state, ok := pbr_draw_state(&fb, &textures, {}, camera.Camera{}, .Diffuse, false)
+	state, ok := pbr_shader(fb.width, fb.height, &textures, {}, camera.Camera{}, .Diffuse)
 	testing.expect(t, ok, "state")
-	testing.expect_value(t, state.shader.sun_direction, vmath.Vec3{0, 1, 0})
-	testing.expect_value(t, state.shader.sun_radiance, vmath.Vec3{8, 4, 2})
-	testing.expect_value(t, state.shader.punctual_count, shade.MAX_PUNCTUAL_LIGHTS)
+	testing.expect_value(t, state.sun_direction, vmath.Vec3{0, 1, 0})
+	testing.expect_value(t, state.sun_radiance, vmath.Vec3{8, 4, 2})
+	testing.expect_value(t, len(state.punctual), shade.MAX_PUNCTUAL_LIGHTS)
 	// The second directional stays a punctual light; the sun is not one twice.
-	testing.expect_value(t, state.shader.punctual[0].radiance, vmath.Vec3{1, 1, 1})
-	testing.expect_value(t, state.shader.punctual[1].radiance, vmath.Vec3{99, 99, 99})
+	testing.expect_value(t, state.punctual[0].radiance, vmath.Vec3{1, 1, 1})
+	testing.expect_value(t, state.punctual[1].radiance, vmath.Vec3{99, 99, 99})
 }

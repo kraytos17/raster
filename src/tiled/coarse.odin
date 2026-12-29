@@ -27,6 +27,7 @@ TILE_PIXELS :: TILE_QUADS * TILE_QUADS * 4
 Quad_Set :: bit_set[0 ..< TILE_QUADS * TILE_QUADS;u64]
 
 // Every second quad of every second row, shaded ahead of the others.
+#assert(TILE_QUADS == 8)
 @(private = "file")
 PROBES :: Quad_Set{0, 2, 4, 6, 16, 18, 20, 22, 32, 34, 36, 38, 48, 50, 52, 54}
 

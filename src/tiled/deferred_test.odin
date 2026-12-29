@@ -95,17 +95,16 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 	testing.expect_value(t, normal_err, texture.Error.None)
 	defer texture.destroy(&normal_map)
 	shader := shade.Shader {
-		texture       = &tex,
-		normal_map    = &normal_map,
-		eye_position  = {0, 0, 4},
+		textures = #partial{.Base_Color = &tex, .Normal = &normal_map},
+		eye_position = {0, 0, 4},
 		sun_direction = vmath.normalize(vmath.Vec3{1, 2, 3}),
-		sun_radiance  = {2, 2, 2},
-		sun_gloss     = 1,
-		sun_scale     = 0.6,
-		ambient       = 0.4,
-		material      = pbr.material_default(),
+		sun_radiance = {2, 2, 2},
+		sun_gloss = 1,
+		sun_scale = 0.6,
+		ambient = 0.4,
+		material = pbr.material_default(),
 	}
-	shader.material.base_texcoord = 1 if second_set else 0
+	shader.material.texcoords[.Base_Color] = 1 if second_set else 0
 
 	forward, forward_err := framebuffer.init(WIDTH, HEIGHT)
 	testing.expect_value(t, forward_err, framebuffer.Error.None)
@@ -162,7 +161,14 @@ check_deferred_matches_forward :: proc(t: ^testing.T, second_set: bool) {
 					if deferred_buffer_full(buffer, tri.draw) {
 						shade_deferred_tile(&deferred, &source, region, buffer, shading)
 					}
-					rasterize_prepared_deferred(&deferred, &source, &pending[i], region, nil, buffer)
+					rasterize_prepared_deferred(
+						&deferred,
+						&source,
+						&pending[i],
+						region,
+						nil,
+						buffer,
+					)
 				}
 				for won in buffer.won {
 					in_quad := 0

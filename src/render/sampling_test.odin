@@ -32,12 +32,9 @@ test_metallic_roughness_map_scales_the_factors :: proc(t: ^testing.T) {
 	factors := white_material(1)
 	factors.metallic = 1
 
-	rough := render_pbr(t, &mesh, {base = &base, metallic_roughness = &rough_dielectric}, factors)
+	rough := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Metallic_Roughness = &rough_dielectric} }, factors)
 	defer framebuffer.destroy(&rough)
-	textures := tiled.Pbr_Scene_Textures {
-		base               = &base,
-		metallic_roughness = &smooth_metal,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base, .Metallic_Roughness = &smooth_metal} }
 	metal := render_pbr(t, &mesh, textures, factors)
 	defer framebuffer.destroy(&metal)
 	testing.expect(t, !same_color(rough, metal), "the map has no effect")
@@ -45,7 +42,7 @@ test_metallic_roughness_map_scales_the_factors :: proc(t: ^testing.T) {
 	// G = 0 and B = 1 is the same as those factors with no map.
 	equivalent := factors
 	equivalent.perceptual_roughness = 0
-	bare := render_pbr(t, &mesh, {base = &base}, equivalent)
+	bare := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, equivalent)
 	defer framebuffer.destroy(&bare)
 	testing.expect(t, same_color(bare, metal), "map differs from the equal factors")
 	expect_tiled_matches_serial(t, metal, &mesh, textures, factors)
@@ -60,12 +57,9 @@ test_tilted_normal_map_steers_the_light :: proc(t: ^testing.T) {
 	tilted := make_solid_texture(t, 0xFFFF8080, .Encoded_Bytes)
 	defer texture.destroy(&tilted)
 	factors := white_material(1)
-	textures := tiled.Pbr_Scene_Textures {
-		base       = &base,
-		normal_map = &tilted,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base, .Normal = &tilted} }
 
-	plain := render_pbr(t, &mesh, {base = &base}, factors)
+	plain := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, factors)
 	defer framebuffer.destroy(&plain)
 	mapped := render_pbr(t, &mesh, textures, factors)
 	defer framebuffer.destroy(&mapped)
@@ -82,12 +76,9 @@ test_flat_normal_map_reproduces_the_unmapped_frame :: proc(t: ^testing.T) {
 	defer texture.destroy(&base)
 	flat := make_solid_texture(t, 0xFF8080FF, .Encoded_Bytes)
 	defer texture.destroy(&flat)
-	textures := tiled.Pbr_Scene_Textures {
-		base       = &base,
-		normal_map = &flat,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base, .Normal = &flat} }
 
-	plain := render_pbr(t, &mesh, {base = &base}, {}, shading = .Diffuse)
+	plain := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, {}, shading = .Diffuse)
 	defer framebuffer.destroy(&plain)
 	mapped := render_pbr(t, &mesh, textures, {}, shading = .Diffuse)
 	defer framebuffer.destroy(&mapped)
@@ -116,12 +107,9 @@ test_flat_environment_reproduces_the_ambient_fill :: proc(t: ^testing.T) {
 	testing.expect_value(t, specular_err, texture.Error.None)
 	defer environments.destroy_ibl(&environment)
 	factors := white_material(1)
-	textures := tiled.Pbr_Scene_Textures {
-		base        = &base,
-		environment = &environment,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base}, environment = &environment }
 
-	plain := render_pbr(t, &mesh, {base = &base}, factors)
+	plain := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, factors)
 	defer framebuffer.destroy(&plain)
 	lit := render_pbr(t, &mesh, textures, factors)
 	defer framebuffer.destroy(&lit)
@@ -145,18 +133,18 @@ test_uv_set_and_uv_transform_select_the_texel :: proc(t: ^testing.T) {
 	defer texture.destroy(&stripes)
 	plain := white_material(0.9)
 	second_set := plain
-	second_set.base_texcoord = 1
+	second_set.texcoords[.Base_Color] = 1
 	shifted := plain
-	shifted.base_transform = {
+	shifted.transforms[.Base_Color] = {
 		offset = {0.5, 0},
 		scale  = {1, 1},
 	}
 
-	white := render_pbr(t, &mesh, {base = &stripes}, plain)
+	white := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &stripes} }, plain)
 	defer framebuffer.destroy(&white)
 	for material, i in ([]pbr.Material{second_set, shifted}) {
 		for shading in ([]shade.Shading{.Pbr, .Diffuse}) {
-			fb := render_pbr(t, &mesh, {base = &stripes}, material, shading = shading)
+			fb := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &stripes} }, material, shading = shading)
 			defer framebuffer.destroy(&fb)
 			testing.expectf(
 				t,

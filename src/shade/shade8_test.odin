@@ -132,34 +132,36 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 	shade_hash: u64
 	for draw in 0 ..< 6000 {
 		shader := Shader {
-			eye_position                  = direction(r) * 3,
-			sun_direction                 = vmath.normalize(direction(r)),
-			sun_radiance                  = color(r) * 3,
-			sun_gloss                     = 0 if unit(r) < 0.3 else 1,
-			ambient                       = unit(r),
-			shadow_bias                   = shadow.BIAS,
-			shadow_slope                  = shadow.SLOPE,
-			shading                       = .Pbr,
-			texture                       = pick(r, &colors, 1),
-			metallic_roughness_texture    = pick(r, &bytes, 0.5),
-			normal_map                    = pick(r, &bytes, 0.5),
-			emissive_texture              = pick(r, &colors, 0.3),
-			occlusion_texture             = pick(r, &bytes, 0.3),
-			specular_texture              = pick(r, &bytes, 0.2),
-			specular_color_texture        = pick(r, &colors, 0.2),
-			retroreflection_texture       = pick(r, &bytes, 0.4),
-			clearcoat_texture             = pick(r, &bytes, 0.4),
-			clearcoat_roughness_texture   = pick(r, &bytes, 0.4),
-			sheen_color_texture           = pick(r, &colors, 0.4),
-			sheen_roughness_texture       = pick(r, &bytes, 0.4),
-			anisotropy_texture            = pick(r, &bytes, 0.4),
-			iridescence_texture           = pick(r, &bytes, 0.4),
-			iridescence_thickness_texture = pick(r, &bytes, 0.4),
-			transmission_factor_texture   = pick(r, &bytes, 0.4),
-			thickness_texture             = pick(r, &bytes, 0.4),
-			transmission_texture          = pick(r, &bytes, 0.8),
-			environment                   = &environment if unit(r) < 0.8 else nil,
-			openness                      = &volume if unit(r) < 0.5 else nil,
+			eye_position = direction(r) * 3,
+			sun_direction = vmath.normalize(direction(r)),
+			sun_radiance = color(r) * 3,
+			sun_gloss = 0 if unit(r) < 0.3 else 1,
+			ambient = unit(r),
+			shadow_bias = shadow.BIAS,
+			shadow_slope = shadow.SLOPE,
+			shading = .Pbr,
+			textures = #partial{
+				.Base_Color = pick(r, &colors, 1),
+				.Metallic_Roughness = pick(r, &bytes, 0.5),
+				.Normal = pick(r, &bytes, 0.5),
+				.Emissive = pick(r, &colors, 0.3),
+				.Occlusion = pick(r, &bytes, 0.3),
+				.Specular = pick(r, &bytes, 0.2),
+				.Specular_Color = pick(r, &colors, 0.2),
+				.Retroreflection = pick(r, &bytes, 0.4),
+				.Clearcoat = pick(r, &bytes, 0.4),
+				.Clearcoat_Roughness = pick(r, &bytes, 0.4),
+				.Sheen_Color = pick(r, &colors, 0.4),
+				.Sheen_Roughness = pick(r, &bytes, 0.4),
+				.Anisotropy = pick(r, &bytes, 0.4),
+				.Iridescence = pick(r, &bytes, 0.4),
+				.Iridescence_Thickness = pick(r, &bytes, 0.4),
+				.Transmission = pick(r, &bytes, 0.4),
+				.Thickness = pick(r, &bytes, 0.4),
+			},
+			background = pick(r, &bytes, 0.8),
+			environment = &environment if unit(r) < 0.8 else nil,
+			openness = &volume if unit(r) < 0.5 else nil,
 		}
 		for &column in shader.model_view_projection {
 			for &element in column {
@@ -167,10 +169,10 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			}
 		}
 		if unit(r) < 0.7 {
-			shader.shadow_map = &hard
+			shader.shadow = &hard
 		}
 		if unit(r) < 0.5 {
-			shader.soft_shadow = &soft
+			shader.shadow = &soft
 		}
 
 		material := pbr.material_default()
@@ -215,72 +217,75 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 			material.attenuation_distance = factor(r)
 		}
 		texcoords := [?]^int {
-			&material.base_texcoord,
-			&material.mr_texcoord,
-			&material.normal_texcoord,
-			&material.emissive_texcoord,
-			&material.occlusion_texcoord,
-			&material.specular_texcoord,
-			&material.specular_color_texcoord,
-			&material.retroreflection_texcoord,
-			&material.clearcoat_texcoord,
-			&material.coat_rough_texcoord,
-			&material.sheen_color_texcoord,
-			&material.sheen_roughness_texcoord,
-			&material.anisotropy_texcoord,
-			&material.iridescence_texcoord,
-			&material.iridescence_thickness_texcoord,
-			&material.transmission_texcoord,
-			&material.thickness_texcoord,
+			&material.texcoords[.Base_Color],
+			&material.texcoords[.Metallic_Roughness],
+			&material.texcoords[.Normal],
+			&material.texcoords[.Emissive],
+			&material.texcoords[.Occlusion],
+			&material.texcoords[.Specular],
+			&material.texcoords[.Specular_Color],
+			&material.texcoords[.Retroreflection],
+			&material.texcoords[.Clearcoat],
+			&material.texcoords[.Clearcoat_Roughness],
+			&material.texcoords[.Sheen_Color],
+			&material.texcoords[.Sheen_Roughness],
+			&material.texcoords[.Anisotropy],
+			&material.texcoords[.Iridescence],
+			&material.texcoords[.Iridescence_Thickness],
+			&material.texcoords[.Transmission],
+			&material.texcoords[.Thickness],
 		}
 		for texcoord in texcoords {
 			texcoord^ = int(unit(r) * 2)
 		}
 		transforms := [?]^pbr.Uv_Transform {
-			&material.base_transform,
-			&material.mr_transform,
-			&material.normal_transform,
-			&material.emissive_transform,
-			&material.occlusion_transform,
-			&material.specular_transform,
-			&material.specular_color_transform,
-			&material.retroreflection_transform,
-			&material.clearcoat_transform,
-			&material.coat_rough_transform,
-			&material.sheen_color_transform,
-			&material.sheen_roughness_transform,
-			&material.anisotropy_transform,
-			&material.iridescence_transform,
-			&material.iridescence_thickness_transform,
-			&material.transmission_transform,
-			&material.thickness_transform,
+			&material.transforms[.Base_Color],
+			&material.transforms[.Metallic_Roughness],
+			&material.transforms[.Normal],
+			&material.transforms[.Emissive],
+			&material.transforms[.Occlusion],
+			&material.transforms[.Specular],
+			&material.transforms[.Specular_Color],
+			&material.transforms[.Retroreflection],
+			&material.transforms[.Clearcoat],
+			&material.transforms[.Clearcoat_Roughness],
+			&material.transforms[.Sheen_Color],
+			&material.transforms[.Sheen_Roughness],
+			&material.transforms[.Anisotropy],
+			&material.transforms[.Iridescence],
+			&material.transforms[.Iridescence_Thickness],
+			&material.transforms[.Transmission],
+			&material.transforms[.Thickness],
 		}
 		for slot in transforms {
 			slot^ = transform(r)
 		}
 		// One image for both maps, read alike or not.
 		if unit(r) < 0.3 {
-			shader.occlusion_texture = shader.metallic_roughness_texture
+			shader.textures[.Occlusion] = shader.textures[.Metallic_Roughness]
 			if unit(r) < 0.7 {
-				material.occlusion_texcoord = material.mr_texcoord
-				material.occlusion_transform = material.mr_transform
+				material.texcoords[.Occlusion] = material.texcoords[.Metallic_Roughness]
+				material.transforms[.Occlusion] = material.transforms[.Metallic_Roughness]
 			}
 		}
 		shader.material = material
 
 		// Random kinds; the first light may sit exactly on a sample below.
-		shader.punctual_count = int(unit(r) * 3)
-		for i in 0 ..< shader.punctual_count {
+		n_lights := int(unit(r) * 3)
+		for _ in 0 ..< n_lights {
 			outer := unit(r)
-			shader.punctual[i] = {
-				kind         = Punctual_Kind(int(unit(r) * 3)),
-				position     = direction(r) * 2,
-				direction    = vmath.normalize(direction(r)),
-				radiance     = color(r) * 4,
-				range        = 0 if unit(r) < 0.25 else unit(r) * 5,
-				inner_cosine = outer if unit(r) < 0.25 else outer + (1 - outer) * unit(r),
-				outer_cosine = outer,
-			}
+			append(
+				&shader.punctual,
+				Punctual_Light {
+					kind         = pbr.Light_Kind(int(unit(r) * 3)),
+					position     = direction(r) * 2,
+					direction    = vmath.normalize(direction(r)),
+					radiance     = color(r) * 4,
+					range        = 0 if unit(r) < 0.25 else unit(r) * 5,
+					inner_cosine = outer if unit(r) < 0.25 else outer + (1 - outer) * unit(r),
+					outer_cosine = outer,
+				},
+			)
 		}
 
 		all_samples: [2]Quad_Samples
@@ -310,7 +315,7 @@ test_store_pbr_quads_matches_the_scalar_path :: proc(t: ^testing.T) {
 					pixels[lane].normal = shader.sun_direction
 					pixels[lane].position = shader.eye_position - shader.sun_direction
 				}
-				if draw % 5 == 0 && lane == 0 && shader.punctual_count > 0 {
+				if draw % 5 == 0 && lane == 0 && len(shader.punctual) > 0 {
 					pixels[lane].position = shader.punctual[0].position
 				}
 			}

@@ -215,13 +215,10 @@ aging_render :: proc(
 ) -> bool {
 	return tiled.draw_mesh(
 		&aging.fb,
-		mesh,
-		textures,
-		{},
+		{mesh, textures^, {}, nil},
 		cam,
 		&aging.renderer.state,
-		true,
-		.Diffuse,
+		{.Diffuse, true, true, 0, 0, nil},
 	)
 }
 
@@ -268,7 +265,7 @@ run_heap_aging :: proc(args: []string) {
 		pitch    = 0.03,
 	}
 	textures := tiled.Pbr_Scene_Textures {
-		base = &texture,
+		slots = #partial{.Base_Color = &texture},
 	}
 
 	compact := make_compact_heap_chain(chain_nodes, 0x434F4D50414354)

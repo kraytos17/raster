@@ -11,7 +11,6 @@ import "core:math"
 import "core:simd"
 import "core:slice"
 import "src:camera"
-import "src:executor"
 import "src:framebuffer"
 import "src:logs"
 import "src:raster"
@@ -66,17 +65,6 @@ EDGE_CONTRASTS :: 5
 
 @(private)
 Quad_Colors :: [TILE_QUADS * TILE_QUADS][4]simd.f32x4
-
-// Lets `stop` cut short the drawing from now on, leaving the picture half done; nil
-// ends that. It is asked often, on the thread that draws.
-interrupt_when :: proc(renderer: ^Renderer, stop: executor.Stop_Fn, data: rawptr) {
-	executor.stop_when(&renderer.state.executor, stop, data)
-}
-
-// Whether `interrupt_when` cut something short since it was last called.
-interrupted :: proc(renderer: ^Renderer) -> bool {
-	return renderer.state.executor.stopped
-}
 
 // Makes the next pass shade everything, because something other than the camera
 // changed.

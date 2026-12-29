@@ -5,7 +5,6 @@ import "src:executor"
 import "src:logs"
 import "src:mesh"
 import "src:meshprep"
-import "src:raster"
 import "src:shade"
 import "src:vmath"
 
@@ -71,9 +70,9 @@ append_work_ranges :: proc(
 	return total
 }
 
-// Where a triangle was that could not be prepared: its number alone does not say in
+// Where a triangle was that could not be prepared: its number alonlog_failed_rangee does not say in
 // which draw.
-@(private = "file")
+@(private)
 log_failed_range :: proc(area: logs.Area, draw: u32, first, count: int) {
 	logs.error(area, "in draw %d, triangles %d to %d", draw, first, first + count)
 }
@@ -104,7 +103,7 @@ pending_prepare_worker :: proc(c: ^Pending_Prepare_Ctx, share: int) {
 		if low < high {
 			first := range.first_triangle + low - offset
 			if !meshprep.prepare_pending_range(
-				(^shade.Shader)(range.user),
+				&state.draw_shaders[range.draw],
 				range.mesh,
 				range.draw,
 				c.width,
@@ -125,30 +124,6 @@ pending_prepare_worker :: proc(c: ^Pending_Prepare_Ctx, share: int) {
 		}
 		offset += range.count
 	}
-}
-
-Tiled_Prepare_Ctx :: struct {
-	vertex_fn:   meshprep.Vertex_Fn,
-	ranges:      []Work_Range,
-	total:       int, // triangles across all ranges
-	width:       int,
-	height:      int,
-	share_count: int,
-	out:         ^[dynamic][dynamic]shade.Prepared_Triangle,
-	failed:      ^int, // atomic flag
-}
-
-// Erased-storage boundary (like Tile_Fn): ctx storage is rebuilt per
-// render call, so the cast below is the only type erasure left on this path.
-tiled_prepare_worker :: proc(ctx: ^Tiled_Prepare_Ctx, share: int) {
-	floor_fn := cast(proc(
-		user: ^shade.Shader,
-		position: vmath.Vec3,
-		uv: vmath.Vec2,
-		normal: vmath.Vec3,
-		tangent: vmath.Vec4,
-	) -> raster.Clip_Vertex)ctx.vertex_fn
-	tiled_prepare_worker_impl(shade.Shader, floor_fn, ctx, share)
 }
 
 Tiled_Depth_Prepare_Ctx :: struct {
@@ -186,61 +161,6 @@ tiled_depth_prepare_worker :: proc(c: ^Tiled_Depth_Prepare_Ctx, share: int) {
 				log_failed_range(.Shadow, range.draw, first, high - low)
 				sync.atomic_store(c.failed, 1)
 				return
-			}
-		}
-		offset += range.count
-	}
-}
-
-// Prepares one share of the range list, in list order, so the
-// concatenated output stays in (draw, triangle) order.
-@(private = "file")
-tiled_prepare_worker_impl :: proc(
-	$Ctx: typeid,
-	vertex_fn: proc(
-		user: ^Ctx,
-		position: vmath.Vec3,
-		uv: vmath.Vec2,
-		normal: vmath.Vec3,
-		tangent: vmath.Vec4,
-	) -> raster.Clip_Vertex,
-	c: ^Tiled_Prepare_Ctx,
-	share: int,
-) {
-	begin, end := executor.partition_range(c.total, c.share_count, share)
-	prepared := &c.out[share]
-	local: shade.Stats_Local
-	offset := 0
-	for range in c.ranges {
-		if offset >= end {
-			return
-		}
-
-		low, high := max(begin, offset), min(end, offset + range.count)
-		if low < high {
-			first := range.first_triangle + low - offset
-			appended := len(prepared)
-			if !meshprep.prepare_mesh_range_tracked(
-				Ctx,
-				vertex_fn,
-				(^Ctx)(range.user),
-				range.mesh,
-				c.width,
-				c.height,
-				1,
-				first,
-				first + high - low,
-				prepared,
-				&local,
-				false,
-				range.double_sided,
-			) {
-				log_failed_range(.Render, range.draw, first, high - low)
-				sync.atomic_store(c.failed, 1)
-				return
-			}
-			for &triangle in prepared[appended:] {
-				triangle.draw = range.draw
 			}
 		}
 		offset += range.count

@@ -567,3 +567,11 @@ rasterize_triangle :: proc(
 		region,
 	)
 }
+
+// Per-pixel interpolation weights. l0/l1/l2 are the screen-space weights
+// from the unbiased edge values; a0/a1/a2 are the perspective-correct
+// weights built from per-vertex cached inv_w.
+Pixel_Barycentrics :: struct {
+	l0, l1, l2: f32,
+	a0, a1, a2: f32,
+}

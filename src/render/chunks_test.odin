@@ -69,19 +69,14 @@ render_both :: proc(
 	testing.expect(t, tiled.renderer_init(&renderer, 2), loc = loc)
 	defer tiled.renderer_destroy(&renderer)
 	textures := tiled.Pbr_Scene_Textures {
-		base = &white,
+		slots = #partial {.Base_Color = &white},
 	}
 	ok = tiled.draw_mesh(
 		&run.tiled,
-		mesh,
-		&textures,
-		{},
+		{mesh, textures, {}, chunks},
 		CAMERA,
 		&renderer.state,
-		true,
-		.Diffuse,
-		&run.tiled_stats,
-		chunks,
+		{.Diffuse, true, true, 0, 0, &run.tiled_stats},
 	)
 	testing.expect(t, ok, "tiled render", loc = loc)
 	testing.expect(t, slice.equal(run.serial.color, run.tiled.color), "tiled color", loc = loc)
@@ -220,7 +215,7 @@ test_chunks_not_covering_the_mesh_are_rejected :: proc(t: ^testing.T) {
 	testing.expect(t, tiled.renderer_init(&renderer, 2))
 	defer tiled.renderer_destroy(&renderer)
 	textures := tiled.Pbr_Scene_Textures {
-		base = &white,
+		slots = #partial {.Base_Color = &white},
 	}
 
 	partial := chunks[:len(chunks) - 1]
@@ -234,15 +229,10 @@ test_chunks_not_covering_the_mesh_are_rejected :: proc(t: ^testing.T) {
 			t,
 			!tiled.draw_mesh(
 				&fb,
-				&mesh,
-				&textures,
-				{},
+				{&mesh, textures, {}, partial},
 				CAMERA,
 				&renderer.state,
-				shadows_enabled,
-				.Diffuse,
-				nil,
-				partial,
+				{.Diffuse, shadows_enabled, true, 0, 0, nil},
 			),
 			"tiled accepts partial chunks, shadows %v",
 			shadows_enabled,

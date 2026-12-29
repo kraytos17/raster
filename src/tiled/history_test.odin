@@ -63,15 +63,14 @@ shoot :: proc(
 	for &draw, i in draws {
 		draw = {
 			mesh = &stage.meshes[i],
-			textures = {base = &stage.textures[i], lights = stage.light[:]},
+			textures = { slots = #partial {.Base_Color = &stage.textures[i]}, lights = stage.light[:] },
 			material = pbr.material_default(),
 		}
 	}
-	stage.state.reuse_contrast = contrast
 	cam := camera.Camera {
 		position = {x, 0, 3},
 	}
-	testing.expect(t, draw(&fb, draws[:], cam, &stage.state, false, .Pbr, true), "draw")
+	testing.expect(t, draw(&fb, draws[:], cam, &stage.state, {.Pbr, false, true, 0, contrast, nil}), "draw")
 	return fb
 }
 

@@ -2,6 +2,7 @@ package shade
 
 import "src:logs"
 import meshes "src:mesh"
+import "src:pbr"
 import "src:raster"
 import "src:vmath"
 
@@ -86,12 +87,6 @@ shadow_setup :: #force_inline proc(tri: ^Shadow_Triangle) -> raster.Screen_Trian
 	return setup
 }
 
-Punctual_Kind :: enum u8 {
-	Directional,
-	Point,
-	Spot,
-}
-
 Punctual_Light :: struct {
 	radiance:     vmath.Vec3,
 	position:     vmath.Vec3,
@@ -99,7 +94,7 @@ Punctual_Light :: struct {
 	range:        f32,
 	inner_cosine: f32,
 	outer_cosine: f32,
-	kind:         Punctual_Kind,
+	kind:         pbr.Light_Kind,
 }
 
 MAX_PUNCTUAL_LIGHTS :: 8
@@ -231,9 +226,7 @@ fixup_backfacing :: proc(
 		return
 	}
 
-	area :=
-		(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
-		(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+	area := raster.signed_area(screen^)
 	if area <= 0 {
 		return
 	}

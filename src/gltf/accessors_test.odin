@@ -374,7 +374,7 @@ test_texture_coordinate_set_is_selected :: proc(t: ^testing.T) {
 		texcoord:     int,
 		transform:    pbr.Uv_Transform,
 	}
-	identity := pbr.material_default().base_transform
+	identity := pbr.material_default().transforms[.Base_Color]
 	cases := []Case {
 		{"", 0, identity},
 		{`,"texCoord":1`, 1, identity},
@@ -393,8 +393,8 @@ test_texture_coordinate_set_is_selected :: proc(t: ^testing.T) {
 		}
 		defer destroy(&submeshes)
 		factors := submeshes[0].material.factors
-		testing.expectf(t, factors.base_texcoord == c.texcoord, "%s", c.texture_info)
-		testing.expect_value(t, factors.base_transform, c.transform)
+		testing.expectf(t, factors.texcoords[.Base_Color] == c.texcoord, "%s", c.texture_info)
+		testing.expect_value(t, factors.transforms[.Base_Color], c.transform)
 	}
 }
 

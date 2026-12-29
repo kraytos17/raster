@@ -33,7 +33,6 @@ Shadow_Caster :: struct {
 // A run of one draw's triangles that survived chunk culling.
 Work_Range :: struct {
 	mesh:           ^meshes.Mesh,
-	user:           rawptr, // the draw's vertex shader state, nil for shadow casters
 	draw:           u32,
 	double_sided:   bool,
 	first_triangle: int,
@@ -55,14 +54,10 @@ State :: struct {
 	work_ranges:            [dynamic]Work_Range,
 	shadow_map:             shadow.Map,
 	soft_shadow:            shadow.Soft,
-	use_soft_shadow:        bool, // the soft map was rendered last
+	active:                 shade.Shadow_Source, // whichever map was rendered last
 	cutout_shader:          Depth_Shader, // of the last pass; work_ranges points at it
 	use_hierarchical_z:     bool,
 	use_deferred_shading:   bool,
-	coarse_contrast:        f32, // up to which smooth quads are shaded coarsely; 0 = never
-	// Up to which a colour may differ from the last frame's to be reused by the next
-	// opaque pass of an HDR frame; 0 = never.
-	reuse_contrast:         f32,
 	history:                History,
 	has_blend:              bool, // some draw of this pass is alpha blended
 	allocator:              runtime.Allocator,
@@ -135,12 +130,25 @@ state_destroy :: proc(state: ^State) {
 }
 
 Tiled_Raster_Ctx :: struct {
-	fb:         ^framebuffer.Framebuffer,
-	state:      ^State,
-	pbr:        bool,
-	clear:      bool,
-	hiz_culled: ^int,
-	reuse:      ^Reuse, // nil: the last frame is neither read nor kept
+	fb:              ^framebuffer.Framebuffer,
+	state:           ^State,
+	pbr:             bool,
+	clear:           bool,
+	coarse_contrast: f32,
+	hiz_culled:      ^int,
+	reuse:           ^Reuse, // nil: the last frame is neither read nor kept
+}
+
+// One pass of a frame: how it is shaded, lit and cleared, and how much
+// coarse shading and history reuse it may use.
+Pass :: struct {
+	shading:         shade.Shading,
+	shadows:         bool,
+	clear:           bool,
+	coarse_contrast: f32, // up to which smooth quads are shaded coarsely; 0 = never
+	// Up to which a colour may differ from the last frame's to be reused; 0 = never.
+	reuse_contrast:  f32,
+	diagnostics:     ^shade.Stats,
 }
 
 @(private)
@@ -245,7 +253,7 @@ tiled_raster_worker :: proc(ctx: ^Tiled_Raster_Ctx, tile: int) {
 	}
 
 	shading: shade.Shading = .Pbr if c.pbr else .Diffuse
-	contrast := c.state.coarse_contrast
+	contrast := c.coarse_contrast
 	buffer := &deferred_buffer
 	occlusion: Tile_Occlusion
 	for packed in bin {
@@ -293,36 +301,28 @@ clear_depth :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 // Serial-equivalent scene render through the tile state: every draw is
 // prepared and binned in one dispatch, then each tile composites them in list
 // order. With shadows enabled the state's shadow map must already be rendered.
-draw :: proc(
-	fb: ^framebuffer.Framebuffer,
-	draws: []Draw,
-	cam: camera.Camera,
-	state: ^State,
-	shadows_enabled: bool,
-	shading: shade.Shading,
-	clear_framebuffer: bool,
-	diagnostics: ^shade.Stats = nil,
-) -> bool {
-	prepare_draws(fb, draws, cam, state, shadows_enabled, shading, diagnostics) or_return
+draw :: proc(fb: ^framebuffer.Framebuffer, draws: []Draw, cam: camera.Camera, state: ^State, pass: Pass) -> bool {
+	prepare_draws(fb, draws, cam, state, pass.shadows, pass.shading, pass.diagnostics) or_return
 	hiz_culled := 0
 	// A blended surface would leave its colour on the one behind it.
 	reuse: Reuse
 	reusing :=
-		state.reuse_contrast > 0 &&
+		pass.reuse_contrast > 0 &&
 		state.use_deferred_shading &&
 		fb.hdr != nil &&
-		shading == .Pbr &&
+		pass.shading == .Pbr &&
 		cam.jitter == {} &&
 		!state.has_blend &&
-		history_begin(&state.history, &reuse, fb, cam, state.reuse_contrast)
+		history_begin(&state.history, &reuse, fb, cam, pass.reuse_contrast)
 
 	raster_ctx := Tiled_Raster_Ctx {
-		fb         = fb,
-		state      = state,
-		pbr        = shading == .Pbr,
-		clear      = clear_framebuffer,
-		hiz_culled = &hiz_culled if state.use_hierarchical_z && diagnostics != nil else nil,
-		reuse      = &reuse if reusing else nil,
+		fb              = fb,
+		state           = state,
+		pbr             = pass.shading == .Pbr,
+		clear           = pass.clear,
+		coarse_contrast = pass.coarse_contrast,
+		hiz_culled      = &hiz_culled if state.use_hierarchical_z && pass.diagnostics != nil else nil,
+		reuse           = &reuse if reusing else nil,
 	}
 
 	executors.execute_interruptible(
@@ -338,7 +338,7 @@ draw :: proc(
 		state.history.valid &&= !state.executor.stopped
 	}
 	if raster_ctx.hiz_culled != nil {
-		diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
+		pass.diagnostics.hiz_culled_camera_submissions += u64(sync.atomic_load(&hiz_culled))
 	}
 	return true
 }
@@ -368,20 +368,19 @@ prepare_draws :: proc(
 			return false
 		}
 
-		draw_state, ok := pbr_draw_state(fb, &draw.textures, draw.material, cam, shading, false)
+		draw_shader, ok := pbr_shader(fb.width, fb.height, &draw.textures, draw.material, cam, shading)
 		if !ok {
 			logs.error(.Render, "in draw %d of %d", i, len(draws))
 			return false
 		}
 		if shadows_enabled {
-			draw_state.shader.shadow_map = &state.shadow_map
-			if state.use_soft_shadow {
-				draw_state.shader.soft_shadow = &state.soft_shadow
-				draw_state.shader.light_view_projection = state.soft_shadow.view
+			draw_shader.shadow = state.active
+			if soft, is_soft := state.active.(^shadow.Soft); is_soft {
+				draw_shader.light_view_projection = soft.view
 			}
 		}
 
-		append(&state.draw_shaders, draw_state.shader)
+		append(&state.draw_shaders, draw_shader)
 		append(&state.draw_meshes, draw.mesh)
 	}
 
@@ -392,12 +391,7 @@ prepare_draws :: proc(
 		shader := &state.draw_shaders[i]
 		total += append_work_ranges(
 			&state.work_ranges,
-			{
-				mesh = draw.mesh,
-				user = shader,
-				draw = u32(i),
-				double_sided = shader.material.double_sided,
-			},
+			{mesh = draw.mesh, draw = u32(i), double_sided = shader.material.double_sided},
 			draw.chunks,
 			shader.model_view_projection,
 			&stats,
@@ -464,39 +458,45 @@ usable_chunks :: proc(draw: int, chunks: []meshes.Chunk, triangles: int) -> bool
 // caller already did.
 draw_mesh :: proc(
 	fb: ^framebuffer.Framebuffer,
-	mesh: ^meshes.Mesh,
-	textures: ^Pbr_Scene_Textures,
-	material: pbrs.Material,
+	one: Draw,
 	cam: camera.Camera,
 	state: ^State,
-	shadows_enabled: bool,
-	shading: shade.Shading,
-	diagnostics: ^shade.Stats = nil,
-	chunks: []meshes.Chunk = nil,
-	clear_framebuffer := true,
+	pass: Pass,
 	shadows_pre_rendered := false,
 ) -> bool {
-	if shadows_enabled && !shadows_pre_rendered {
-		if !usable_chunks(0, chunks, len(mesh.indices) / 3) {
+	if pass.shadows && !shadows_pre_rendered {
+		if !usable_chunks(0, one.chunks, len(one.mesh.indices) / 3) {
 			return false
 		}
 
-		draw_state, ok := pbr_draw_state(fb, textures, material, cam, shading, false)
+		one_textures := one.textures
+		draw_shader, ok := pbr_shader(fb.width, fb.height, &one_textures, one.material, cam, pass.shading)
 		if !ok ||
 		   !shadow_map(
 				   &state.shadow_map,
-				   draw_state.light_view_projection,
-				   mesh,
+				   draw_shader.light_view_projection,
+				   one.mesh,
 				   state,
-				   chunks,
-				   material.double_sided,
+				   one.chunks,
+				   one.material.double_sided,
 			   ) {
 			return false
 		}
 	}
 
-	draws := [1]Draw{{mesh, textures^, material, chunks}}
-	return draw(fb, draws[:], cam, state, shadows_enabled, shading, clear_framebuffer, diagnostics)
+	draws := [1]Draw{one}
+	return draw(fb, draws[:], cam, state, pass)
+}
+
+// Lets `stop` cut short the drawing from now on, leaving the picture half done; nil
+// ends that. It is asked often, on the thread that draws.
+interrupt_when :: proc(renderer: ^Renderer, stop: executors.Stop_Fn, data: rawptr) {
+	executors.stop_when(&renderer.state.executor, stop, data)
+}
+
+// Whether `interrupt_when` cut something short since it was last called.
+interrupted :: proc(renderer: ^Renderer) -> bool {
+	return renderer.state.executor.stopped
 }
 
 // Owns a State with resolved worker concurrency.

@@ -29,9 +29,9 @@ test_only_double_sided_backfaces_cast_shadows :: proc(t: ^testing.T) {
 	for double_sided in ([]bool{false, true}) {
 		material := white_material()
 		material.double_sided = double_sided
-		shadowed := render_pbr(t, &mesh, {base = &base}, material, face_camera(), true)
+		shadowed := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, material, face_camera(), true)
 		defer framebuffer.destroy(&shadowed)
-		lit := render_pbr(t, &mesh, {base = &base}, material, face_camera())
+		lit := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, material, face_camera())
 		defer framebuffer.destroy(&lit)
 		changed := expect_shadow_darkens(t, shadowed, lit)
 		testing.expectf(
@@ -57,11 +57,11 @@ test_double_sided_material_renders_the_backface_with_a_flipped_normal :: proc(t:
 	double := single
 	double.double_sided = true
 
-	culled := render_pbr(t, &back, {base = &base}, single)
+	culled := render_pbr(t, &back, { slots = #partial {.Base_Color = &base} }, single)
 	defer framebuffer.destroy(&culled)
-	behind := render_pbr(t, &back, {base = &base}, double)
+	behind := render_pbr(t, &back, { slots = #partial {.Base_Color = &base} }, double)
 	defer framebuffer.destroy(&behind)
-	ahead := render_pbr(t, &front, {base = &base}, double)
+	ahead := render_pbr(t, &front, { slots = #partial {.Base_Color = &base} }, double)
 	defer framebuffer.destroy(&ahead)
 
 	testing.expect_value(t, center_pixel(culled), u32(tiled.SCENE_CLEAR_COLOR))
@@ -79,7 +79,7 @@ test_vertex_color_tints_both_shading_modes :: proc(t: ^testing.T) {
 	defer texture.destroy(&base)
 
 	for shading in ([]shade.Shading{.Pbr, .Diffuse}) {
-		fb := render_pbr(t, &mesh, {base = &base}, white_material(), shading = shading)
+		fb := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, white_material(), shading = shading)
 		defer framebuffer.destroy(&fb)
 		pixel := center_pixel(fb)
 		testing.expectf(
@@ -111,7 +111,7 @@ test_masked_pixels_below_the_cutoff_are_discarded :: proc(t: ^testing.T) {
 		material.alpha_cutoff = 0.5
 		material.alpha = c.alpha
 		for shading in ([]shade.Shading{.Pbr, .Diffuse}) {
-			fb := render_pbr(t, &mesh, {base = &base}, material, shading = shading)
+			fb := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, material, shading = shading)
 			defer framebuffer.destroy(&fb)
 			testing.expectf(
 				t,
@@ -147,9 +147,9 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 	half.alpha = 0.5
 
 	for shading in ([]shade.Shading{.Pbr, .Diffuse}) {
-		one := render_pbr(t, &single, {base = &base}, half, shading = shading)
+		one := render_pbr(t, &single, { slots = #partial {.Base_Color = &base} }, half, shading = shading)
 		defer framebuffer.destroy(&one)
-		two := render_pbr(t, &double, {base = &base}, half, shading = shading)
+		two := render_pbr(t, &double, { slots = #partial {.Base_Color = &base} }, half, shading = shading)
 		defer framebuffer.destroy(&two)
 		clear_red := red(tiled.SCENE_CLEAR_COLOR)
 		testing.expectf(t, red(center_pixel(one)) > clear_red, "%v: one layer", shading)
@@ -163,7 +163,7 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 
 	invisible := half
 	invisible.alpha = 0
-	fb := render_pbr(t, &double, {base = &base}, invisible)
+	fb := render_pbr(t, &double, { slots = #partial {.Base_Color = &base} }, invisible)
 	defer framebuffer.destroy(&fb)
 	testing.expect_value(t, center_pixel(fb), u32(tiled.SCENE_CLEAR_COLOR))
 
@@ -171,9 +171,7 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 	renderer: tiled.Renderer
 	testing.expect(t, tiled.renderer_init(&renderer, 2))
 	defer tiled.renderer_destroy(&renderer)
-	textures := tiled.Pbr_Scene_Textures {
-		base = &base,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base} }
 	linear: [2]f32
 	for mesh, i in ([]^meshes.Mesh{&single, &double}) {
 		hdr, err := framebuffer.init_ex(64, 64, true)
@@ -181,13 +179,10 @@ test_blended_layers_stack_over_the_clear_color :: proc(t: ^testing.T) {
 		defer framebuffer.destroy(&hdr)
 		ok := tiled.draw_mesh(
 			&hdr,
-			mesh,
-			&textures,
-			half,
+			{mesh, textures, half, nil},
 			PBR_ANCHOR_CAMERA,
 			&renderer.state,
-			false,
-			.Pbr,
+			{.Pbr, false, true, 0, 0, nil},
 		)
 		testing.expect(t, ok, "hdr render")
 		linear[i] = hdr.hdr[32 * 64 + 32][0]

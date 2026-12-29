@@ -13,15 +13,7 @@ Screen_Point :: struct {
 	x, y: f32,
 }
 
-// Per-pixel interpolation weights. l0/l1/l2 are the screen-space weights
-// from the unbiased edge values; a0/a1/a2 are the perspective-correct
-// weights built from per-vertex cached inv_w.
-Pixel_Barycentrics :: struct {
-	l0, l1, l2: f32,
-	a0, a1, a2: f32,
-}
-
-// The weights of Pixel_Barycentrics for a 2x2 quad, one vector per weight.
+// The interpolation weights of a 2x2 quad, one vector per weight.
 // Lanes: 0 = (x, y), 1 = (x+1, y), 2 = (x, y+1), 3 = (x+1, y+1).
 Quad_Barycentrics :: struct {
 	l, a:          [3]simd.f32x4,
@@ -159,6 +151,31 @@ make_screen_triangle_simple :: proc(
 	err: Setup_Error,
 ) {
 	return make_screen_triangle_points({a, b, c}, {1, 1, 1}, {0, 0, 0})
+}
+
+// One clip-space vertex to its screen point, with the perspective terms the
+// setup interpolates.
+project :: proc(clip: vmath.Vec4, width, height: int) -> (screen: Screen_Point, inverse_w, reverse_z: f32) {
+	inverse_w = 1 / clip.w
+	reverse_z = clip.z * inverse_w
+	screen = viewport_to_screen(clip.x * inverse_w, clip.y * inverse_w, width, height)
+	return
+}
+
+// Twice the signed area of a screen triangle; the sign is its winding.
+signed_area :: proc(screen: [3]Screen_Point) -> f32 {
+	return (screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
+	(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+}
+
+// A point transformed by a matrix, column by column: m0*x + m1*y + m2*z + m3.
+transform_points :: #force_inline proc(m: vmath.Mat4, p: [3]$T/#simd[$N]f32) -> [4]T {
+	x, y, z := p[0], p[1], p[2]
+	out: [4]T
+	for c in 0 ..< 4 {
+		out[c] = T(m[0][c]) * x + T(m[1][c]) * y + T(m[2][c]) * z + T(m[3][c])
+	}
+	return out
 }
 
 // Maps NDC (-1..1, +Y up) to top-down pixel coordinates.

@@ -2,9 +2,10 @@ package tiled
 
 import "core:slice"
 import executors "src:executor"
+import "src:framebuffer"
 import "src:shade"
 
-RASTER_TILE_SIZE :: 16
+RASTER_TILE_SIZE :: framebuffer.TILE_SIZE
 
 // Compact CSR-style triangle lists, one stable input-order list per tile.
 // Built once per frame and consumed by the tile rasterizer.

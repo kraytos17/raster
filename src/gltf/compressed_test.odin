@@ -93,7 +93,7 @@ test_draco_quad_with_basis_texture :: proc(t: ^testing.T) {
 	m := &submeshes[0].mesh
 	testing.expect_value(t, len(m.positions), 4)
 	testing.expect_value(t, len(m.indices), 6)
-	testing.expect(t, submeshes[0].material.has_base_color_texture)
+	testing.expect(t, .Base_Color in submeshes[0].material.present)
 
 	// The two triangles cover the unit square, and every corner keeps its own
 	// texture coordinate.

@@ -22,7 +22,7 @@ expect_framed :: proc(
 	testing.expect_value(t, err, framebuffer.Error.None, loc = loc)
 	defer framebuffer.destroy(&fb)
 	textures: tiled.Pbr_Scene_Textures
-	state, ok := tiled.pbr_draw_state(&fb, &textures, {}, cam, .Diffuse, false)
+	state, ok := tiled.pbr_shader(fb.width, fb.height, &textures, {}, cam, .Diffuse)
 	testing.expect(t, ok, "camera", loc = loc)
 
 	reach: f32
@@ -33,7 +33,7 @@ expect_framed :: proc(
 			corner & 4 != 0 ? maxs.z : mins.z,
 			1,
 		}
-		clip := vmath.mul(state.shader.model_view_projection, point)
+		clip := vmath.mul(state.model_view_projection, point)
 		ndc := clip.xyz / clip.w
 		testing.expectf(
 			t,

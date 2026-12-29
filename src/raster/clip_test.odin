@@ -54,7 +54,7 @@ test_clipper_trivially_accepts_in_frustum :: proc(t: ^testing.T) {
 
 @(test)
 test_clipper_trivially_rejects_each_plane :: proc(t: ^testing.T) {
-	outside := [CLIP_PLANE_COUNT]vmath.Vec4 {
+	outside := [int(Clip_Plane.Near) + 1]vmath.Vec4 {
 		{-2, 0, 0.5, 1}, // left
 		{2, 0, 0.5, 1}, // right
 		{0, -2, 0.5, 1}, // bottom
@@ -75,7 +75,7 @@ test_clipper_intersects_every_canonical_plane :: proc(t: ^testing.T) {
 	Crossing :: struct {
 		outside, inside_a, inside_b, expected: vmath.Vec4,
 	}
-	cases := [CLIP_PLANE_COUNT]Crossing {
+	cases := [int(Clip_Plane.Near) + 1]Crossing {
 		{{-2, 0, 0.5, 1}, {0, -0.5, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-1, -0.25, 0.5, 1}},
 		{{2, 0, 0.5, 1}, {0, -0.5, 0.5, 1}, {-0.5, 0.5, 0.75, 1}, {1, -0.25, 0.5, 1}},
 		{{0, -2, 0.5, 1}, {-0.5, 0, 0.5, 1}, {0.5, 0.5, 0.75, 1}, {-0.25, -1, 0.5, 1}},

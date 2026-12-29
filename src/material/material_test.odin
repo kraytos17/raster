@@ -22,11 +22,11 @@ test_material_sidecar_loads_factors_and_textures :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.factors.perceptual_roughness, f32(0.65))
 	testing.expect_value(t, material.factors.env_specular_scale, f32(1))
 
-	testing.expect(t, material.has_base_color_texture, "base color texture")
-	testing.expect(t, material.has_metallic_roughness_texture, "metallic-roughness texture")
-	testing.expect(t, material.has_normal_map_texture, "normal map")
-	testing.expect_value(t, material.base_color_texture.color_space, texture.Color_Space.Srgb)
-	for linear in ([]^texture.Texture{&material.metallic_roughness_texture, &material.normal_map_texture}) {
+	testing.expect(t, .Base_Color in material.present, "base color texture")
+	testing.expect(t, .Metallic_Roughness in material.present, "metallic-roughness texture")
+	testing.expect(t, .Normal in material.present, "normal map")
+	testing.expect_value(t, material.textures[.Base_Color].color_space, texture.Color_Space.Srgb)
+	for linear in ([]^texture.Texture{&material.textures[.Metallic_Roughness], &material.textures[.Normal]}) {
 		testing.expect_value(t, linear.color_space, texture.Color_Space.Encoded_Bytes)
 	}
 
@@ -44,7 +44,7 @@ test_material_buffer_reads_coats_and_packed_maps :: proc(t: ^testing.T) {
 	testing.expect_value(t, coated.factors.clearcoat, f32(0.8))
 	testing.expect_value(t, coated.factors.clearcoat_roughness, f32(0.1))
 	testing.expect_value(t, coated.tiling, f32(3))
-	testing.expect(t, coated.has_metallic_roughness_texture, "roughness and metalness")
+	testing.expect(t, .Metallic_Roughness in coated.present, "roughness and metalness")
 	testing.expect(t, coated.occlusion_in_metallic_roughness, "occlusion")
 	testing.expect_value(t, coated.factors.occlusion_strength, f32(1))
 }
@@ -57,9 +57,9 @@ test_material_buffer_changes_only_what_it_names :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, asset.Error.None)
 	defer destroy(&empty)
 	testing.expect(t, empty.factors == pbr.material_default(), "default factors")
-	testing.expect(t, !empty.has_base_color_texture, "no base texture")
-	testing.expect(t, !empty.has_metallic_roughness_texture, "no mr texture")
-	testing.expect(t, !empty.has_normal_map_texture, "no normal map")
+	testing.expect(t, .Base_Color not_in empty.present, "no base texture")
+	testing.expect(t, .Metallic_Roughness not_in empty.present, "no mr texture")
+	testing.expect(t, .Normal not_in empty.present, "no normal map")
 	testing.expect(t, !empty.has_environment, "no environment")
 
 	named, named_err := load_buffer(

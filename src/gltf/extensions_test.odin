@@ -23,37 +23,37 @@ Slot :: enum {
 
 @(private = "file")
 slots :: proc(m: ^mats.Loaded) -> (set: bit_set[Slot]) {
-	if m.has_clearcoat_texture {
+	if .Clearcoat in m.present {
 		set += {.Clearcoat}
 	}
-	if m.has_clearcoat_roughness_texture {
+	if .Clearcoat_Roughness in m.present {
 		set += {.Clearcoat_Roughness}
 	}
-	if m.has_specular_texture {
+	if .Specular in m.present {
 		set += {.Specular}
 	}
-	if m.has_specular_color_texture {
+	if .Specular_Color in m.present {
 		set += {.Specular_Color}
 	}
-	if m.has_sheen_color_texture {
+	if .Sheen_Color in m.present {
 		set += {.Sheen_Color}
 	}
-	if m.has_sheen_roughness_texture {
+	if .Sheen_Roughness in m.present {
 		set += {.Sheen_Roughness}
 	}
-	if m.has_anisotropy_texture {
+	if .Anisotropy in m.present {
 		set += {.Anisotropy}
 	}
-	if m.has_iridescence_texture {
+	if .Iridescence in m.present {
 		set += {.Iridescence}
 	}
-	if m.has_iridescence_thickness_texture {
+	if .Iridescence_Thickness in m.present {
 		set += {.Iridescence_Thickness}
 	}
-	if m.has_transmission_texture {
+	if .Transmission in m.present {
 		set += {.Transmission}
 	}
-	if m.has_thickness_texture {
+	if .Thickness in m.present {
 		set += {.Thickness}
 	}
 	return
@@ -214,10 +214,10 @@ test_specular_colour_above_one_is_kept :: proc(t: ^testing.T) {
 	m := &submeshes[0].material
 	testing.expect_value(t, m.factors.specular_color_factor, vmath.Vec3{4, 0.5, 0})
 	testing.expect_value(t, m.factors.retroreflection, f32(0.75))
-	testing.expect(t, m.has_retroreflection_texture)
+	testing.expect(t, .Retroreflection in m.present)
 	testing.expect_value(
 		t,
-		m.retroreflection_texture.color_space,
+		m.textures[.Retroreflection].color_space,
 		texture.Color_Space.Encoded_Bytes,
 	)
 }
@@ -240,12 +240,12 @@ test_extension_colour_textures_are_srgb :: proc(t: ^testing.T) {
 	}
 	defer destroy(&submeshes)
 	m := &submeshes[0].material
-	testing.expect_value(t, m.specular_color_texture.color_space, texture.Color_Space.Srgb)
-	testing.expect_value(t, m.sheen_color_texture.color_space, texture.Color_Space.Srgb)
-	testing.expect_value(t, m.specular_texture.color_space, texture.Color_Space.Encoded_Bytes)
+	testing.expect_value(t, m.textures[.Specular_Color].color_space, texture.Color_Space.Srgb)
+	testing.expect_value(t, m.textures[.Sheen_Color].color_space, texture.Color_Space.Srgb)
+	testing.expect_value(t, m.textures[.Specular].color_space, texture.Color_Space.Encoded_Bytes)
 	testing.expect_value(
 		t,
-		m.sheen_roughness_texture.color_space,
+		m.textures[.Sheen_Roughness].color_space,
 		texture.Color_Space.Encoded_Bytes,
 	)
 }
@@ -300,7 +300,7 @@ test_sampler_settings :: proc(t: ^testing.T) {
 	for c in cases {
 		submeshes := load_ok(t, sampled(c.sampler)) or_continue
 		defer destroy(&submeshes)
-		tex := &submeshes[0].material.base_color_texture
+		tex := &submeshes[0].material.textures[.Base_Color]
 		got := Settings{tex.wrap_s, tex.wrap_t, tex.mag_filter, tex.min_filter, tex.anisotropy}
 		testing.expectf(t, got == c.want, "{%s}: %v", c.sampler, got)
 	}
@@ -356,7 +356,7 @@ test_punctual_lights :: proc(t: ^testing.T) {
 		return
 	}
 	// Depth first: the first light, its child, then the other roots.
-	testing.expect_value(t, lights[0].kind, Light_Kind.Directional)
+	testing.expect_value(t, lights[0].kind, pbr.Light_Kind.Directional)
 	testing.expect_value(t, lights[0].color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, lights[0].intensity, 2)
 	testing.expect_value(t, lights[0].range, 0)
@@ -364,10 +364,10 @@ test_punctual_lights :: proc(t: ^testing.T) {
 	testing.expect_value(t, lights[0].direction, vmath.Vec3{0, 0, -1})
 	testing.expect_value(t, lights[1].position, vmath.Vec3{1, 2, 4})
 	expect_near(t, lights[1].direction, {1, 0, 0})
-	testing.expect_value(t, lights[2].kind, Light_Kind.Point)
+	testing.expect_value(t, lights[2].kind, pbr.Light_Kind.Point)
 	testing.expect_value(t, lights[2].position, vmath.Vec3{0, 5, 0})
 	testing.expect_value(t, lights[2].range, 7)
-	testing.expect_value(t, lights[3].kind, Light_Kind.Spot)
+	testing.expect_value(t, lights[3].kind, pbr.Light_Kind.Spot)
 	testing.expect_value(t, lights[3].inner_cone, 0.25)
 	testing.expect_value(t, lights[3].outer_cone, 1)
 

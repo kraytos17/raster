@@ -6,6 +6,7 @@ package shade
 import "core:math"
 import "core:simd"
 import "src:pbr"
+import "src:raster"
 import "src:texture"
 import "src:wide"
 
@@ -112,11 +113,8 @@ cos8 :: #force_inline proc(x: simd.f32x8) -> simd.f32x8 {
 @(private = "file")
 sensitivity8 :: proc(path: simd.f32x8, shift: Vec8x3) -> Vec8x3 {
 	TWO_PI :: 2 * f32(math.PI)
-	WEIGHT :: [4]f32{5.4856e-13, 4.4201e-13, 5.2481e-13, 9.7470e-14}
-	POSITION :: [4]f32{1.6810e6, 1.7953e6, 2.2084e6, 2.2399e6}
-	VARIANCE :: [4]f32{4.3278e9, 9.3046e9, 6.6121e9, 4.5282e9}
-
-	weights, positions, variances := WEIGHT, POSITION, VARIANCE
+	weights, positions, variances :=
+		pbr.SENSITIVITY_WEIGHT, pbr.SENSITIVITY_POSITION, pbr.SENSITIVITY_VARIANCE
 	phase := simd.f32x8(TWO_PI) * path * simd.f32x8(1.0e-9)
 	// Far enough below zero every exponential is 0.
 	LOWEST :: simd.f32x8(-200)
@@ -224,15 +222,7 @@ transmitted8 :: proc(
 		probe[c] = position[c] + bent * run
 	}
 
-	m := &shader.model_view_projection
-	clip: [4]simd.f32x8
-	for c in 0 ..< 4 {
-		clip[c] =
-			simd.f32x8(m[0][c]) * probe.x +
-			simd.f32x8(m[1][c]) * probe.y +
-			simd.f32x8(m[2][c]) * probe.z +
-			simd.f32x8(m[3][c])
-	}
+	clip := raster.transform_points(shader.model_view_projection, [3]simd.f32x8{probe.x, probe.y, probe.z})
 
 	through = simd.lanes_gt(amount, zero) & simd.lanes_gt(run, zero) & simd.lanes_gt(clip.w, zero)
 	wanted := lanes & u32(transmute(u8)simd.extract_msbs(through))
@@ -245,7 +235,7 @@ transmitted8 :: proc(
 	// Lanes that do not matter may hold anything.
 	u = simd.select(through & simd.lanes_le(simd.abs(u), simd.f32x8(max(f32))), u, zero)
 	v = simd.select(through & simd.lanes_le(simd.abs(v), simd.f32x8(max(f32))), v, zero)
-	copy := shader.transmission_texture
+	copy := shader.background
 	lod := roughness * roughness * simd.f32x8(f32(len(copy.levels) - 1))
 	us := transmute([2][4]f32)simd.to_array(u)
 	vs := transmute([2][4]f32)simd.to_array(v)

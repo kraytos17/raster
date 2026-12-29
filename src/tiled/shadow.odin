@@ -187,12 +187,7 @@ cutout_pass :: proc(
 		if caster.cutout.cutoff > 0 {
 			total += append_work_ranges(
 				&state.work_ranges,
-				{
-					mesh = caster.mesh,
-					user = &state.cutout_shader,
-					draw = u32(i),
-					double_sided = caster.double_sided,
-				},
+				{mesh = caster.mesh, draw = u32(i), double_sided = caster.double_sided},
 				caster.chunks,
 				light_view_projection,
 				&stats,
@@ -203,22 +198,21 @@ cutout_pass :: proc(
 	shares := executor.concurrency(&state.executor)
 	reserve_prepared(&state.thread_prepared, shares, total)
 	failed := 0
-	prepare_ctx := Tiled_Prepare_Ctx {
-		vertex_fn   = cast(meshprep.Vertex_Fn)cutout_vertex,
+	prepare_ctx := Cutout_Prepare_Ctx {
+		shader      = &state.cutout_shader,
 		ranges      = state.work_ranges[:],
 		total       = total,
-		width       = size,
-		height      = size,
+		size        = size,
 		share_count = shares,
 		out         = &state.thread_prepared,
 		failed      = &failed,
 	}
 	executor.execute(
-		Tiled_Prepare_Ctx,
+		Cutout_Prepare_Ctx,
 		&state.executor,
 		shares,
 		&prepare_ctx,
-		tiled_prepare_worker,
+		cutout_prepare_worker,
 	)
 	if sync.atomic_load(&failed) != 0 {
 		return false
@@ -254,6 +248,60 @@ cutout_vertex :: proc(
 	return out
 }
 
+Cutout_Prepare_Ctx :: struct {
+	shader:      ^Depth_Shader,
+	ranges:      []Work_Range,
+	total:       int, // triangles across all ranges
+	size:        int, // of the square map
+	share_count: int,
+	out:         ^[dynamic][dynamic]shade.Prepared_Triangle,
+	failed:      ^int, // atomic flag
+}
+
+// Prepares one share of the cutout casters, in list order, so the concatenated
+// output stays in (draw, triangle) order.
+@(private = "file")
+cutout_prepare_worker :: proc(c: ^Cutout_Prepare_Ctx, share: int) {
+	begin, end := executor.partition_range(c.total, c.share_count, share)
+	prepared := &c.out[share]
+	local: shade.Stats_Local
+	offset := 0
+	for range in c.ranges {
+		if offset >= end {
+			return
+		}
+
+		low, high := max(begin, offset), min(end, offset + range.count)
+		if low < high {
+			first := range.first_triangle + low - offset
+			appended := len(prepared)
+			if !meshprep.prepare_mesh_range_tracked(
+				Depth_Shader,
+				cutout_vertex,
+				c.shader,
+				range.mesh,
+				c.size,
+				c.size,
+				1,
+				first,
+				first + high - low,
+				prepared,
+				&local,
+				false,
+				range.double_sided,
+			) {
+				log_failed_range(.Render, range.draw, first, high - low)
+				sync.atomic_store(c.failed, 1)
+				return
+			}
+			for &triangle in prepared[appended:] {
+				triangle.draw = range.draw
+			}
+		}
+		offset += range.count
+	}
+}
+
 @(private = "file")
 Tiled_Cutout_Ctx :: struct {
 	depth:   []f32,
@@ -281,7 +329,7 @@ shadow_map :: proc(
 	double_sided: bool = false,
 ) -> bool {
 	casters := [1]Shadow_Caster{{mesh = mesh, double_sided = double_sided, chunks = chunks}}
-	state.use_soft_shadow = false
+	state.active = &state.shadow_map
 	return shadow_pass(shadow.depth, shadows.MAP_SIZE, light_view_projection, casters[:], state)
 }
 
@@ -291,7 +339,7 @@ shadow_map_draws :: proc(
 	light_view_projection: vmath.Mat4,
 	casters: []Shadow_Caster,
 ) -> bool {
-	state.use_soft_shadow = false
+	state.active = &state.shadow_map
 	return shadow_pass(
 		state.shadow_map.depth,
 		shadows.MAP_SIZE,
@@ -301,17 +349,6 @@ shadow_map_draws :: proc(
 	)
 }
 
-// Renders every submesh's depth into the shared shadow map, so parts shadow
-// each other correctly.
-shadow_map_submeshes :: proc(
-	state: ^State,
-	light_view_projection: vmath.Mat4,
-	submeshes: ^[dynamic]gltf.Submesh,
-	variant_index := -1,
-) -> bool {
-	casters := submesh_casters(submeshes, variant_index)
-	return shadow_map_draws(state, light_view_projection, casters)
-}
 
 // Blended surfaces cast a shadow where they are at least this opaque.
 @(private = "file")
@@ -339,14 +376,8 @@ submesh_casters :: proc(
 		case .Blend:
 			cutoff = BLEND_SHADOW_CUTOFF
 		}
-		if cutoff > 0 && material.has_base_color_texture {
-			caster.cutout = {
-				texture   = &material.base_color_texture,
-				texcoord  = factors.base_texcoord,
-				transform = factors.base_transform,
-				alpha     = factors.alpha,
-				cutoff    = cutoff,
-			}
+		if cutoff > 0 && .Base_Color in material.present {
+			caster.cutout = shade.cutout_of(factors, &material.textures[.Base_Color], cutoff)
 		} else if factors.alpha < cutoff {
 			continue // nowhere solid
 		}

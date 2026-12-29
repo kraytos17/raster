@@ -41,9 +41,9 @@ test_camera_jitter_moves_the_picture_by_pixels :: proc(t: ^testing.T) {
 			jitter   = jitter,
 		}
 		draws := [1]Draw {
-			{mesh = &mesh, textures = {base = &white}, material = pbr.material_default()},
+			{mesh = &mesh, textures = { slots = #partial {.Base_Color = &white} }, material = pbr.material_default()},
 		}
-		testing.expect(t, draw(&fb, draws[:], cam, &state, false, .Pbr, true), "draw")
+		testing.expect(t, draw(&fb, draws[:], cam, &state, {.Pbr, false, true, 0, 0, nil}), "draw")
 		for depth, pixel in fb.depth {
 			covered[i][pixel] = depth != 0
 		}

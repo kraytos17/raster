@@ -17,49 +17,46 @@ import "src:targa"
 import "src:texture"
 import "src:vmath"
 
+// The colour space each slot's texture must be stored in.
+slot_space: [pbr.Texture_Slot]texture.Color_Space = #partial {
+	.Base_Color     = .Srgb,
+	.Emissive       = .Srgb,
+	.Specular_Color = .Srgb,
+	.Sheen_Color    = .Srgb,
+}
+
+// The name of each slot, for validation messages.
+slot_name: [pbr.Texture_Slot]string = {
+	.Base_Color            = "base color",
+	.Metallic_Roughness    = "metallic-roughness",
+	.Normal                = "normal map",
+	.Emissive              = "emissive",
+	.Occlusion             = "occlusion",
+	.Clearcoat             = "clearcoat",
+	.Clearcoat_Roughness   = "clearcoat roughness",
+	.Specular              = "specular",
+	.Specular_Color        = "specular color",
+	.Retroreflection       = "retroreflection",
+	.Sheen_Color           = "sheen color",
+	.Sheen_Roughness       = "sheen roughness",
+	.Anisotropy            = "anisotropy",
+	.Iridescence           = "iridescence",
+	.Iridescence_Thickness = "iridescence thickness",
+	.Thickness             = "thickness",
+	.Transmission          = "transmission",
+}
+
 Loaded :: struct {
-	arena:                             ^vmem.Arena,
-	arena_owned:                       bool,
-	factors:                           pbr.Material,
-	base_color_texture:                texture.Texture,
-	metallic_roughness_texture:        texture.Texture,
-	normal_map_texture:                texture.Texture,
-	emissive_texture:                  texture.Texture,
-	occlusion_texture:                 texture.Texture,
-	clearcoat_texture:                 texture.Texture,
-	clearcoat_roughness_texture:       texture.Texture,
-	specular_texture:                  texture.Texture,
-	specular_color_texture:            texture.Texture,
-	retroreflection_texture:           texture.Texture,
-	sheen_color_texture:               texture.Texture,
-	sheen_roughness_texture:           texture.Texture,
-	anisotropy_texture:                texture.Texture,
-	transmission_texture:              texture.Texture,
-	iridescence_texture:               texture.Texture,
-	iridescence_thickness_texture:     texture.Texture,
-	thickness_texture:                 texture.Texture,
-	environment:                       environments.Ibl,
-	has_base_color_texture:            bool,
-	has_metallic_roughness_texture:    bool,
-	has_normal_map_texture:            bool,
-	has_emissive_texture:              bool,
-	has_occlusion_texture:             bool,
+	arena:                           ^vmem.Arena,
+	arena_owned:                     bool,
+	factors:                         pbr.Material,
+	textures:                        [pbr.Texture_Slot]texture.Texture,
+	present:                         pbr.Texture_Slots,
+	environment:                     environments.Ibl,
+	has_environment:                 bool,
 	// The occlusion map is the metallic-roughness texture, not one of its own.
-	occlusion_in_metallic_roughness:   bool,
-	tiling:                            f32, // repeats across a model, 0 = as its coordinates have it
-	has_clearcoat_texture:             bool,
-	has_clearcoat_roughness_texture:   bool,
-	has_specular_texture:              bool,
-	has_specular_color_texture:        bool,
-	has_retroreflection_texture:       bool,
-	has_sheen_color_texture:           bool,
-	has_sheen_roughness_texture:       bool,
-	has_anisotropy_texture:            bool,
-	has_transmission_texture:          bool,
-	has_iridescence_texture:           bool,
-	has_iridescence_thickness_texture: bool,
-	has_thickness_texture:             bool,
-	has_environment:                   bool,
+	occlusion_in_metallic_roughness: bool,
+	tiling:                          f32, // repeats across a model, 0 = as its coordinates have it
 }
 
 destroy :: proc(material: ^Loaded) {
@@ -73,56 +70,8 @@ destroy :: proc(material: ^Loaded) {
 		material^ = {}
 		return
 	}
-	if material.has_base_color_texture {
-		texture.destroy(&material.base_color_texture)
-	}
-	if material.has_metallic_roughness_texture {
-		texture.destroy(&material.metallic_roughness_texture)
-	}
-	if material.has_normal_map_texture {
-		texture.destroy(&material.normal_map_texture)
-	}
-	if material.has_emissive_texture {
-		texture.destroy(&material.emissive_texture)
-	}
-	if material.has_occlusion_texture {
-		texture.destroy(&material.occlusion_texture)
-	}
-	if material.has_clearcoat_texture {
-		texture.destroy(&material.clearcoat_texture)
-	}
-	if material.has_specular_texture {
-		texture.destroy(&material.specular_texture)
-	}
-	if material.has_retroreflection_texture {
-		texture.destroy(&material.retroreflection_texture)
-	}
-	if material.has_specular_color_texture {
-		texture.destroy(&material.specular_color_texture)
-	}
-	if material.has_sheen_color_texture {
-		texture.destroy(&material.sheen_color_texture)
-	}
-	if material.has_iridescence_texture {
-		texture.destroy(&material.iridescence_texture)
-	}
-	if material.has_iridescence_thickness_texture {
-		texture.destroy(&material.iridescence_thickness_texture)
-	}
-	if material.has_thickness_texture {
-		texture.destroy(&material.thickness_texture)
-	}
-	if material.has_transmission_texture {
-		texture.destroy(&material.transmission_texture)
-	}
-	if material.has_anisotropy_texture {
-		texture.destroy(&material.anisotropy_texture)
-	}
-	if material.has_sheen_roughness_texture {
-		texture.destroy(&material.sheen_roughness_texture)
-	}
-	if material.has_clearcoat_roughness_texture {
-		texture.destroy(&material.clearcoat_roughness_texture)
+	for slot in material.present {
+		texture.destroy(&material.textures[slot])
 	}
 	if material.has_environment {
 		environments.destroy_ibl(&material.environment)
@@ -305,27 +254,30 @@ load_buffer :: proc(
 			}
 			switch key {
 			case "base_color_texture":
-				if material.has_base_color_texture {
+				if .Base_Color in material.present {
 					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
 				}
-				material.base_color_texture = tex
-				material.has_base_color_texture = true
+
+				material.textures[.Base_Color] = tex
+				material.present += {.Base_Color}
 			case "metallic_roughness_texture", "arm_texture":
-				if material.has_metallic_roughness_texture {
+				if .Metallic_Roughness in material.present {
 					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
 				}
-				material.metallic_roughness_texture = tex
-				material.has_metallic_roughness_texture = true
+
+				material.textures[.Metallic_Roughness] = tex
+				material.present += {.Metallic_Roughness}
 				if key == "arm_texture" {
 					material.occlusion_in_metallic_roughness = true
 					material.factors.occlusion_strength = 1
 				}
 			case:
-				if material.has_normal_map_texture {
+				if .Normal in material.present {
 					logs.info(.Material, "%s %q replaces an earlier one", key, payload)
 				}
-				material.normal_map_texture = tex
-				material.has_normal_map_texture = true
+
+				material.textures[.Normal] = tex
+				material.present += {.Normal}
 			}
 		case:
 			destroy(&material)
@@ -367,20 +319,20 @@ load :: proc(descriptor_path: string) -> (material: Loaded, err: asset.Error) {
 	if len(directory) == 0 {
 		directory = "."
 	}
+
 	start := time.tick_now()
 	material, err = load_buffer(string(data), directory)
 	if err != .None {
 		logs.debug(.Material, "in material %q", descriptor_path)
 		return material, err
 	}
-
 	logs.debug(
 		.Material,
 		"%q: base color map %v, roughness map %v, normal map %v, environment %v in %.1f ms",
 		descriptor_path,
-		material.has_base_color_texture,
-		material.has_metallic_roughness_texture,
-		material.has_normal_map_texture,
+		.Base_Color in material.present,
+		.Metallic_Roughness in material.present,
+		.Normal in material.present,
 		material.has_environment,
 		time.duration_milliseconds(time.tick_since(start)),
 	)

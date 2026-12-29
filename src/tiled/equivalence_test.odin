@@ -47,11 +47,7 @@ test_deferred_and_hiz_match_the_forward_reference :: proc(t: ^testing.T) {
 		hdr:     bool,
 	}{{32, .Diffuse, false}, {20, .Diffuse, false}, {32, .Pbr, false}, {33, .Pbr, true}}
 	for c in cases {
-		textures := Pbr_Scene_Textures {
-			base               = &base,
-			metallic_roughness = &data,
-			normal_map         = &data,
-		}
+		textures := Pbr_Scene_Textures { slots = #partial {.Base_Color = &base, .Metallic_Roughness = &data, .Normal = &data} }
 		reference: framebuffer.Framebuffer
 		defer framebuffer.destroy(&reference)
 		for mode in ([][2]bool{{false, false}, {true, false}, {false, true}, {true, true}}) {
@@ -66,14 +62,10 @@ test_deferred_and_hiz_match_the_forward_reference :: proc(t: ^testing.T) {
 			stats: shade.Stats
 			ok := draw_mesh(
 				&fb,
-				&mesh,
-				&textures,
-				pbr.material_default(),
+				{&mesh, textures, pbr.material_default(), nil},
 				CAMERA,
 				&state,
-				true,
-				c.shading,
-				&stats,
+				{c.shading, true, true, 0, 0, &stats},
 			)
 			testing.expect(t, ok, "render")
 			testing.expectf(
@@ -104,9 +96,7 @@ test_repeated_render_allocates_nothing :: proc(t: ^testing.T) {
 	defer texture.destroy(&white)
 	mesh := triangle_mesh()
 	defer meshes.destroy(&mesh)
-	textures := Pbr_Scene_Textures {
-		base = &white,
-	}
+	textures := Pbr_Scene_Textures { slots = #partial {.Base_Color = &white} }
 
 	backing := context.allocator
 	tracker: mem.Tracking_Allocator
@@ -130,13 +120,10 @@ test_repeated_render_allocates_nothing :: proc(t: ^testing.T) {
 	) {
 		ok := draw_mesh(
 			fb,
-			mesh,
-			textures,
-			pbr.material_default(),
+			{mesh, textures^, pbr.material_default(), nil},
 			CAMERA,
 			&renderer.state,
-			true,
-			.Pbr,
+			{.Pbr, true, true, 0, 0, nil},
 		)
 		testing.expect(t, ok, "render")
 	}

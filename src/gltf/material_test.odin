@@ -20,19 +20,19 @@ Slot :: enum {
 
 @(private = "file")
 slots :: proc(m: ^mats.Loaded) -> (set: bit_set[Slot]) {
-	if m.has_base_color_texture {
+	if .Base_Color in m.present {
 		set += {.Base}
 	}
-	if m.has_metallic_roughness_texture {
+	if .Metallic_Roughness in m.present {
 		set += {.Metallic_Roughness}
 	}
-	if m.has_normal_map_texture {
+	if .Normal in m.present {
 		set += {.Normal}
 	}
-	if m.has_emissive_texture {
+	if .Emissive in m.present {
 		set += {.Emissive}
 	}
-	if m.has_occlusion_texture {
+	if .Occlusion in m.present {
 		set += {.Occlusion}
 	}
 	return
@@ -273,9 +273,9 @@ test_occlusion_packed_with_metallic_roughness_is_loaded_once :: proc(t: ^testing
 		defer destroy(&submeshes)
 		material := &submeshes[0].material
 		testing.expect_value(t, material.occlusion_in_metallic_roughness, c.packed)
-		testing.expect_value(t, material.has_occlusion_texture, !c.packed)
-		testing.expect(t, material.has_metallic_roughness_texture, "metallic-roughness map")
-		testing.expect_value(t, material.factors.occlusion_texcoord, 1)
+		testing.expect_value(t, .Occlusion in material.present, !c.packed)
+		testing.expect(t, .Metallic_Roughness in material.present, "metallic-roughness map")
+		testing.expect_value(t, material.factors.texcoords[.Occlusion], 1)
 		testing.expect_value(t, material.factors.occlusion_strength, 0.5)
 	}
 }

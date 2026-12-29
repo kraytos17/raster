@@ -50,12 +50,7 @@ decode_ext_clearcoat :: proc(
 			coat,
 			"clearcoatTexture",
 			.Encoded_Bytes,
-			{
-				&material.clearcoat_texture,
-				&material.has_clearcoat_texture,
-				&material.factors.clearcoat_texcoord,
-				&material.factors.clearcoat_transform,
-			},
+			{material, .Clearcoat},
 		); err != .None {
 			return err
 		}
@@ -65,12 +60,7 @@ decode_ext_clearcoat :: proc(
 			coat,
 			"clearcoatRoughnessTexture",
 			.Encoded_Bytes,
-			{
-				&material.clearcoat_roughness_texture,
-				&material.has_clearcoat_roughness_texture,
-				&material.factors.coat_rough_texcoord,
-				&material.factors.coat_rough_transform,
-			},
+			{material, .Clearcoat_Roughness},
 		); err != .None {
 			return err
 		}
@@ -155,12 +145,7 @@ decode_ext_specular :: proc(
 			spec,
 			"specularTexture",
 			.Encoded_Bytes,
-			{
-				&material.specular_texture,
-				&material.has_specular_texture,
-				&material.factors.specular_texcoord,
-				&material.factors.specular_transform,
-			},
+			{material, .Specular},
 		); err != .None {
 			return err
 		}
@@ -170,12 +155,7 @@ decode_ext_specular :: proc(
 			spec,
 			"specularColorTexture",
 			.Srgb,
-			{
-				&material.specular_color_texture,
-				&material.has_specular_color_texture,
-				&material.factors.specular_color_texcoord,
-				&material.factors.specular_color_transform,
-			},
+			{material, .Specular_Color},
 		); err != .None {
 			return err
 		}
@@ -217,12 +197,7 @@ decode_ext_retroreflection :: proc(
 			retro,
 			"retroreflectionTexture",
 			.Encoded_Bytes,
-			{
-				&material.retroreflection_texture,
-				&material.has_retroreflection_texture,
-				&material.factors.retroreflection_texcoord,
-				&material.factors.retroreflection_transform,
-			},
+			{material, .Retroreflection},
 		); err != .None {
 			return err
 		}
@@ -306,12 +281,7 @@ decode_ext_sheen :: proc(
 			sheen,
 			"sheenColorTexture",
 			.Srgb,
-			{
-				&material.sheen_color_texture,
-				&material.has_sheen_color_texture,
-				&material.factors.sheen_color_texcoord,
-				&material.factors.sheen_color_transform,
-			},
+			{material, .Sheen_Color},
 		); err != .None {
 			return err
 		}
@@ -321,12 +291,7 @@ decode_ext_sheen :: proc(
 			sheen,
 			"sheenRoughnessTexture",
 			.Encoded_Bytes,
-			{
-				&material.sheen_roughness_texture,
-				&material.has_sheen_roughness_texture,
-				&material.factors.sheen_roughness_texcoord,
-				&material.factors.sheen_roughness_transform,
-			},
+			{material, .Sheen_Roughness},
 		); err != .None {
 			return err
 		}
@@ -375,12 +340,7 @@ decode_ext_anisotropy :: proc(
 			aniso,
 			"anisotropyTexture",
 			.Encoded_Bytes,
-			{
-				&material.anisotropy_texture,
-				&material.has_anisotropy_texture,
-				&material.factors.anisotropy_texcoord,
-				&material.factors.anisotropy_transform,
-			},
+			{material, .Anisotropy},
 		); err != .None {
 			return err
 		}
@@ -470,12 +430,7 @@ decode_ext_iridescence :: proc(
 			irid,
 			"iridescenceTexture",
 			.Encoded_Bytes,
-			{
-				&material.iridescence_texture,
-				&material.has_iridescence_texture,
-				&material.factors.iridescence_texcoord,
-				&material.factors.iridescence_transform,
-			},
+			{material, .Iridescence},
 		); err != .None {
 			return err
 		}
@@ -485,12 +440,7 @@ decode_ext_iridescence :: proc(
 			irid,
 			"iridescenceThicknessTexture",
 			.Encoded_Bytes,
-			{
-				&material.iridescence_thickness_texture,
-				&material.has_iridescence_thickness_texture,
-				&material.factors.iridescence_thickness_texcoord,
-				&material.factors.iridescence_thickness_transform,
-			},
+			{material, .Iridescence_Thickness},
 		); err != .None {
 			return err
 		}
@@ -532,12 +482,7 @@ decode_ext_transmission :: proc(
 			trans,
 			"transmissionTexture",
 			.Encoded_Bytes,
-			{
-				&material.transmission_texture,
-				&material.has_transmission_texture,
-				&material.factors.transmission_texcoord,
-				&material.factors.transmission_transform,
-			},
+			{material, .Transmission},
 		); err != .None {
 			return err
 		}
@@ -640,12 +585,7 @@ decode_ext_volume :: proc(
 			vol,
 			"thicknessTexture",
 			.Encoded_Bytes,
-			{
-				&material.thickness_texture,
-				&material.has_thickness_texture,
-				&material.factors.thickness_texcoord,
-				&material.factors.thickness_transform,
-			},
+			{material, .Thickness},
 		); err != .None {
 			return err
 		}

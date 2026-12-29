@@ -18,6 +18,17 @@ Cutout :: struct {
 	cutoff:    f32,
 }
 
+// The cutout of one material's base-colour texture at the given cutoff.
+cutout_of :: proc(material: ^pbr.Material, tex: ^texture.Texture, cutoff: f32) -> Cutout {
+	return {
+		texture   = tex,
+		texcoord  = material.texcoords[.Base_Color],
+		transform = material.transforms[.Base_Color],
+		alpha     = material.alpha,
+		cutoff    = cutoff,
+	}
+}
+
 @(private = "file")
 Cutout_Context :: struct {
 	depth:    []f32,

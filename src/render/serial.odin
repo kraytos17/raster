@@ -1,12 +1,44 @@
 package render
 
+import "core:slice"
 import "src:camera"
 import "src:framebuffer"
 import meshes "src:mesh"
 import "src:pbr"
 import "src:shade"
 import shadows "src:shadow"
+import "src:texture"
 import "src:tiled"
+
+// Renders `mesh` textured with `tex` in diffuse shading, serially. `shadow` and
+// `prepared` are caller-owned scratch (allocated once). Returns false on a clip
+// error.
+scene_diffuse :: proc(
+	fb: ^framebuffer.Framebuffer,
+	mesh: ^meshes.Mesh,
+	tex: ^texture.Texture,
+	cam: camera.Camera,
+	shadow: ^shadows.Map,
+	prepared: ^[dynamic]shade.Prepared_Triangle,
+	shadows_enabled: bool,
+	diagnostics: ^shade.Stats = nil,
+	chunks: []meshes.Chunk = nil,
+) -> bool {
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = tex} }
+	return scene_pbr(
+		fb,
+		mesh,
+		&textures,
+		pbr.material_default(),
+		cam,
+		shadow,
+		prepared,
+		shadows_enabled,
+		.Diffuse,
+		diagnostics,
+		chunks,
+	)
+}
 
 // Bound PBR textures for one draw. Nil pointers leave that input unbound:
 // no MR map uses factors directly, no normal map skips perturbation, no
@@ -35,25 +67,30 @@ scene_pbr :: proc(
 		return false
 	}
 
-	draw_state, ok := tiled.pbr_draw_state(fb, textures, material, cam, shading, clear_framebuffer)
+	if !tiled.validate_textures(textures, shading) {
+		return false
+	}
+	if clear_framebuffer {
+		slice.fill(fb.color, tiled.SCENE_CLEAR_COLOR)
+		framebuffer.clear_hdr(fb, tiled.SCENE_CLEAR_COLOR)
+		slice.fill(fb.depth, 0)
+	}
+	shader, ok := tiled.pbr_shader(fb.width, fb.height, textures, material, cam, shading)
 	if !ok {
 		return false
 	}
 	if shadows_enabled {
 		if !tiled.render_shadow_map(
 			shadow,
-			draw_state.light_view_projection,
+			shader.light_view_projection,
 			mesh,
 			prepared,
 			chunks,
-			draw_state.shader.material.double_sided,
+			shader.material.double_sided,
 		) {
 			return false
 		}
-		draw_state.shader.shadow_map = shadow
+		shader.shadow = shadow
 	}
-	if shading == .Pbr {
-		return shade.draw_pbr_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks)
-	}
-	return shade.draw_floor_mesh(fb, &draw_state.shader, mesh, diagnostics, chunks)
+	return shade.draw_mesh(fb, &shader, mesh, shading, diagnostics, chunks)
 }

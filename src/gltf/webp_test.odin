@@ -98,7 +98,7 @@ test_webp_texture_loads_and_rejects_truncation :: proc(t: ^testing.T) {
 	}
 	defer destroy(&submeshes)
 
-	base := submeshes[0].material.base_color_texture.levels[0]
+	base := submeshes[0].material.textures[.Base_Color].levels[0]
 	testing.expect_value(t, base.width, 2)
 	testing.expect_value(t, base.height, 2)
 	// Tiled 4x4 storage: the second row starts at offset 4.

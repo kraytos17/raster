@@ -210,7 +210,7 @@ test_back_faces_need_double_sided :: proc(t: ^testing.T) {
 	for double_sided in ([2]bool{false, true}) {
 		testing.expect(
 			t,
-			prepare_mesh_range(
+			prepare_mesh(
 				vmath.Mat4,
 				transformed,
 				&mvp,
@@ -218,11 +218,11 @@ test_back_faces_need_double_sided :: proc(t: ^testing.T) {
 				64,
 				48,
 				1,
-				1,
-				2,
 				&prepared,
 				nil,
 				double_sided,
+				1,
+				2,
 			),
 		)
 		testing.expect_value(t, len(prepared), 1 if double_sided else 0)

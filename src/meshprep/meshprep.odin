@@ -9,18 +9,6 @@ import "src:raster"
 import "src:shade"
 import "src:vmath"
 
-// A shader's vertex stage: maps one mesh vertex to clip space plus its
-// interpolated attributes. `user` carries the shader's uniforms. This
-// erased form remains ONLY as storage inside Tiled_Prepare_Ctx; the
-// prepare chain below is generic over the concrete shader type.
-Vertex_Fn :: proc(
-	user: rawptr,
-	position: vmath.Vec3,
-	uv: vmath.Vec2,
-	normal: vmath.Vec3,
-	tangent: vmath.Vec4,
-) -> raster.Clip_Vertex
-
 // Position-only counterpart of prepare_mesh_range_tracked for depth passes:
 // same clipping (guard band 1), winding fix and setup, so the depth written is
 // identical. Appends to `out`; returns false on a clip error.
@@ -82,10 +70,10 @@ prepare_depth_range :: proc(
 			code_a := raster.clip_outcode(p[0], 1)
 			code_b := raster.clip_outcode(p[1], 1)
 			code_c := raster.clip_outcode(p[2], 1)
-			if code_a & code_b & code_c != 0 {
+			if code_a & code_b & code_c != {} {
 				continue
 			}
-			if code_a | code_b | code_c == 0 {
+			if code_a | code_b | code_c == {} {
 				if p[0].w <= 0 || p[1].w <= 0 || p[2].w <= 0 {
 					logs.error(
 						.Shadow,
@@ -143,19 +131,10 @@ append_depth_triangle :: proc(
 	reverse_z: [3]f32
 	screen: [3]raster.Screen_Point
 	for corner in 0 ..< 3 {
-		inverse_w := 1 / clip[corner].w
-		reverse_z[corner] = clip[corner].z * inverse_w
-		screen[corner] = raster.viewport_to_screen(
-			clip[corner].x * inverse_w,
-			clip[corner].y * inverse_w,
-			width,
-			height,
-		)
+		screen[corner], _, reverse_z[corner] = raster.project(clip[corner], width, height)
 	}
 	if double_sided {
-		area :=
-			(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
-			(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+		area := raster.signed_area(screen)
 		if !(area <= 0) {
 			screen[1], screen[2] = screen[2], screen[1]
 			reverse_z[1], reverse_z[2] = reverse_z[2], reverse_z[1]
@@ -203,20 +182,14 @@ append_prepared :: proc(
 	reverse_z: [3]f32
 	screen: [3]raster.Screen_Point
 	for corner in 0 ..< 3 {
-		clip := vertices[corner].pos
-		inverse_w[corner] = 1 / clip.w
-		reverse_z[corner] = clip.z * inverse_w[corner]
-		screen[corner] = raster.viewport_to_screen(
-			clip.x * inverse_w[corner],
-			clip.y * inverse_w[corner],
+		screen[corner], inverse_w[corner], reverse_z[corner] = raster.project(
+			vertices[corner].pos,
 			width,
 			height,
 		)
 	}
 	if winding == .Either {
-		area :=
-			(screen[1].x - screen[0].x) * (screen[2].y - screen[0].y) -
-			(screen[1].y - screen[0].y) * (screen[2].x - screen[0].x)
+		area := raster.signed_area(screen)
 		if area > 0 {
 			vertices[1], vertices[2] = vertices[2], vertices[1]
 			screen[1], screen[2] = screen[2], screen[1]
@@ -372,7 +345,7 @@ prepare_mesh_range_tracked :: proc(
 		}
 
 		at := (triangle_index - begin) % DISCARD_LANES
-		when intrinsics.type_is_struct(Ctx) {
+		when intrinsics.type_has_field(Ctx, "model_view_projection") {
 			if at == 0 {
 				count := min(DISCARD_LANES, last - triangle_index)
 				discard_early(
@@ -526,7 +499,7 @@ prepare_pending_range :: proc(
 
 // Clips and sets up source triangles in [begin, end), merging per-triangle
 // counters into `diagnostics`. Returns false on a clip error.
-prepare_mesh_range :: proc(
+prepare_mesh :: proc(
 	$Ctx: typeid,
 	vertex_fn: proc(
 		user: ^Ctx,
@@ -539,10 +512,11 @@ prepare_mesh_range :: proc(
 	mesh: ^meshes.Mesh,
 	width, height: int,
 	guard_band: f32,
-	begin, end: int,
 	prepared: ^[dynamic]shade.Prepared_Triangle,
 	diagnostics: ^shade.Stats = nil,
 	double_sided: bool = false,
+	begin := 0,
+	end := max(int),
 ) -> bool {
 	local: shade.Stats_Local
 	ok := prepare_mesh_range_tracked(
@@ -619,38 +593,4 @@ prepare_mesh_chunked :: proc(
 
 	shade.diagnostics_merge(&local, diagnostics)
 	return true
-}
-
-// Clips and sets up every source triangle. Returns false on a clip error.
-prepare_mesh :: proc(
-	$Ctx: typeid,
-	vertex_fn: proc(
-		user: ^Ctx,
-		position: vmath.Vec3,
-		uv: vmath.Vec2,
-		normal: vmath.Vec3,
-		tangent: vmath.Vec4,
-	) -> raster.Clip_Vertex,
-	user: ^Ctx,
-	mesh: ^meshes.Mesh,
-	width, height: int,
-	guard_band: f32,
-	prepared: ^[dynamic]shade.Prepared_Triangle,
-	diagnostics: ^shade.Stats = nil,
-	double_sided: bool = false,
-) -> bool {
-	return prepare_mesh_range(
-		Ctx,
-		vertex_fn,
-		user,
-		mesh,
-		width,
-		height,
-		guard_band,
-		0,
-		len(mesh.indices) / 3,
-		prepared,
-		diagnostics,
-		double_sided,
-	)
 }

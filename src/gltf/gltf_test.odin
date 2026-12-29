@@ -26,8 +26,8 @@ test_loads_textured_triangle :: proc(t: ^testing.T) {
 	testing.expect_value(t, material.factors.base_color, vmath.Vec3{1, 0.5, 0.25})
 	testing.expect_value(t, material.factors.metallic, 0.25)
 	testing.expect_value(t, material.factors.perceptual_roughness, 0.5)
-	testing.expect(t, material.has_base_color_texture)
-	testing.expect_value(t, material.base_color_texture.levels[0].width, 1)
+	testing.expect(t, .Base_Color in material.present)
+	testing.expect_value(t, material.textures[.Base_Color].levels[0].width, 1)
 	// Tangents are derived from the uvs when the file has none.
 	testing.expect_value(t, len(mesh.tangents), 3)
 	for tangent in mesh.tangents {
@@ -137,7 +137,7 @@ test_primitives_split_by_material :: proc(t: ^testing.T) {
 	testing.expect_value(t, submeshes[0].material.factors.metallic, 0.25)
 	testing.expect_value(t, submeshes[1].material.factors.metallic, 0.5)
 	testing.expect_value(t, submeshes[2].material.factors, pbr.material_default())
-	testing.expect(t, !submeshes[2].material.has_base_color_texture)
+	testing.expect(t, .Base_Color not_in submeshes[2].material.present)
 	for &sub in submeshes {
 		testing.expect_value(t, len(sub.mesh.indices), 3)
 		testing.expect_value(t, sub.mesh.positions[1], vmath.Vec3{1, 0, 0})
@@ -191,7 +191,7 @@ test_loads_gltf_with_data_uris :: proc(t: ^testing.T) {
 	}
 	defer destroy(&submeshes)
 	testing.expect_value(t, submeshes[0].mesh.positions[2], vmath.Vec3{0, 1, 0})
-	testing.expect(t, submeshes[0].material.has_base_color_texture)
+	testing.expect(t, .Base_Color in submeshes[0].material.present)
 }
 
 @(test)
@@ -220,7 +220,7 @@ test_loads_gltf_with_external_files :: proc(t: ^testing.T) {
 	}
 	defer destroy(&submeshes)
 	testing.expect_value(t, submeshes[0].mesh.positions[2], vmath.Vec3{0, 1, 0})
-	testing.expect(t, submeshes[0].material.has_base_color_texture)
+	testing.expect(t, .Base_Color in submeshes[0].material.present)
 
 	_, absent_err := load(cat(directory, "/absent.gltf"))
 	testing.expect_value(t, absent_err, asset.Error.FileNotFound)

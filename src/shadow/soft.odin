@@ -78,7 +78,7 @@ soft_visibility_lanes :: proc(
 	wanted: u32,
 ) -> (
 	visibility: [N]f32,
-) {
+) where N == 4 || N == 8 {
 	Index :: #simd[N]i32
 	Mask :: #simd[N]u32
 	SIZE :: f32(SOFT_SIZE)

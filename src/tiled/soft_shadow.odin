@@ -70,7 +70,7 @@ soft_shadow_map :: proc(
 	soft := &state.soft_shadow
 	soft.view, soft.texel = soft_shadow_view(vmath.normalize(sun), casters)
 	soft.size = sun_size if sun_size > 0 else shadow.DEFAULT_SUN_SIZE
-	state.use_soft_shadow = true
+	state.active = soft
 	shadow_pass(soft.depth, shadow.SOFT_SIZE, soft.view, casters, state) or_return
 	executor.execute(shadow.Soft, &state.executor, shadow.SOFT_BLOCKS, soft, shadow.update_blocks)
 	return true

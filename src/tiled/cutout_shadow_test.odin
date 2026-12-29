@@ -41,7 +41,7 @@ shadow_coverage :: proc(t: ^testing.T, state: ^State, sub: gltf.Submesh) -> [2]i
 
 	testing.expect(
 		t,
-		shadow_map_submeshes(state, shadows.light_view_projection(), &submeshes),
+		shadow_map_draws(state, shadows.light_view_projection(), submesh_casters(&submeshes)),
 		"hard shadow map",
 	)
 	hard := covered(state.shadow_map.depth)
@@ -71,8 +71,8 @@ test_shadows_follow_alpha :: proc(t: ^testing.T) {
 		for mode in ([]pbr.Alpha_Mode{.Mask, .Blend}) {
 			textured := cutout_submesh(mode, 1)
 			defer meshes.destroy(&textured.mesh)
-			textured.material.base_color_texture = halves
-			textured.material.has_base_color_texture = true
+			textured.material.textures[.Base_Color] = halves
+			textured.material.present += {.Base_Color}
 			part := shadow_coverage(t, &state, textured)
 			for map_index in 0 ..< 2 {
 				testing.expectf(

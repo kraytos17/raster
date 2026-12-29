@@ -26,7 +26,7 @@ test_coarse_shading_keeps_detail_and_follows_gradients :: proc(t: ^testing.T) {
 	testing.expect_value(t, tex_err, texture.Error.None)
 	defer texture.destroy(&tex)
 	shaders := [1]shade.Shader {
-		{texture = &tex, eye_position = {0, 0, 4}, ambient = 1, material = pbr.material_default()},
+		{textures = #partial {.Base_Color = &tex}, eye_position = {0, 0, 4}, ambient = 1, material = pbr.material_default()},
 	}
 
 	triangles: [dynamic]shade.Prepared_Triangle

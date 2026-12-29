@@ -7,7 +7,7 @@ import "src:openness"
 import "src:pbr"
 import "src:raster"
 import "src:shadow"
-import textures "src:texture"
+import "src:texture"
 import "src:vmath"
 
 Shading :: enum {
@@ -15,61 +15,49 @@ Shading :: enum {
 	Pbr,
 }
 
+// The sun's shadow map: a hard depth map, or the soft filtered one.
+Shadow_Source :: union {
+	^shadow.Map,
+	^shadow.Soft,
+}
+
 Shader :: struct {
-	model_view_projection:         vmath.Mat4,
-	light_view_projection:         vmath.Mat4,
-	texture:                       ^textures.Texture,
-	shadow_map:                    ^shadow.Map, // nil disables shadowing
-	sun_direction:                 vmath.Vec3, // unit, from surface toward the sun
-	ambient:                       f32,
-	sun_scale:                     f32,
-	sun_radiance:                  vmath.Vec3,
-	sun_gloss:                     f32, // 1, or 0 for a sun without highlights
-	punctual:                      [MAX_PUNCTUAL_LIGHTS]Punctual_Light,
-	punctual_count:                int,
-	shadow_bias:                   f32,
-	shadow_slope:                  f32,
-	soft_shadow:                   ^shadow.Soft, // replaces the shadow_map test when set
+	model_view_projection: vmath.Mat4,
+	light_view_projection: vmath.Mat4,
+	textures:              [pbr.Texture_Slot]^texture.Texture,
+	background:            ^texture.Texture, // captured frame behind transmissive surfaces
+	shadow:                Shadow_Source, // the sun's shadow map; nil = all lit
+	sun_direction:         vmath.Vec3, // unit, from surface toward the sun
+	ambient:               f32,
+	sun_scale:             f32,
+	sun_radiance:          vmath.Vec3,
+	sun_gloss:             f32, // 1, or 0 for a sun without highlights
+	punctual:              [dynamic; MAX_PUNCTUAL_LIGHTS]Punctual_Light,
+	shadow_bias:           f32,
+	shadow_slope:          f32,
 	// PBR uniforms below; ignored on the diffuse path.
-	shading:                       Shading,
-	material:                      pbr.Material,
-	metallic_roughness_texture:    ^textures.Texture, // nil disables the MR map
-	normal_map:                    ^textures.Texture, // nil disables normal mapping
-	emissive_texture:              ^textures.Texture, // nil = factor only
-	occlusion_texture:             ^textures.Texture, // nil = no occlusion
-	clearcoat_texture:             ^textures.Texture, // nil = factor only (B channel)
-	clearcoat_roughness_texture:   ^textures.Texture, // nil = factor only (G channel)
-	specular_texture:              ^textures.Texture, // nil = factor only (B channel)
-	specular_color_texture:        ^textures.Texture, // nil = factor only (RGB)
-	retroreflection_texture:       ^textures.Texture, // nil = factor only (R channel)
-	sheen_color_texture:           ^textures.Texture, // nil = factor only (RGB)
-	sheen_roughness_texture:       ^textures.Texture, // nil = factor only (A channel)
-	anisotropy_texture:            ^textures.Texture, // nil = factor only (RG axis, B strength)
-	iridescence_texture:           ^textures.Texture, // nil = factor only (R strength)
-	iridescence_thickness_texture: ^textures.Texture, // nil = thickness maximum (G)
-	thickness_texture:             ^textures.Texture, // nil = factor alone (G)
-	transmission_texture:          ^textures.Texture, // nil = opaque transmission
-	transmission_factor_texture:   ^textures.Texture, // nil = factor only (R channel)
-	environment:                   ^environments.Ibl, // nil disables IBL
-	openness:                      ^openness.Volume, // nil = nothing blocks reflections
-	eye_position:                  vmath.Vec3,
+	shading:               Shading,
+	material:              pbr.Material,
+	environment:           ^environments.Ibl, // nil disables IBL
+	openness:              ^openness.Volume, // nil = nothing blocks reflections
+	eye_position:          vmath.Vec3,
 }
 
 // Attribute layout in Clip_Vertex.attrs: uv, normal, position, light_clip,
 // tangent, then colour and the second uv set.
-ATTR_UV :: 0
+ATTR_UV :: int(offset_of(Quad_Samples, uv) / size_of(simd.f32x4))
 
-ATTR_NORMAL :: 2
+ATTR_NORMAL :: int(offset_of(Quad_Samples, normal) / size_of(simd.f32x4))
 
-ATTR_POSITION :: 5
+ATTR_POSITION :: int(offset_of(Quad_Samples, position) / size_of(simd.f32x4))
 
-ATTR_LIGHT :: 8
+ATTR_LIGHT :: int(offset_of(Quad_Samples, light) / size_of(simd.f32x4))
 
-ATTR_TANGENT :: 12
+ATTR_TANGENT :: int(offset_of(Quad_Samples, tangent) / size_of(simd.f32x4))
 
-ATTR_COLOR :: 16
+ATTR_COLOR :: int(offset_of(Quad_Samples, color) / size_of(simd.f32x4))
 
-ATTR_UV1 :: 20
+ATTR_UV1 :: int(offset_of(Quad_Samples, uv1) / size_of(simd.f32x4))
 
 put_vec2 :: proc(attrs: ^[raster.CLIP_ATTR_CAPACITY]f32, offset: int, value: vmath.Vec2) {
 	attrs[offset] = value.x
@@ -124,6 +112,15 @@ Quad_Samples :: struct {
 
 QUAD_SAMPLE_COUNT :: size_of(Quad_Samples) / size_of(simd.f32x4)
 
+#assert(int(offset_of(Quad_Samples, uv)) == ATTR_UV * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, normal)) == ATTR_NORMAL * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, position)) == ATTR_POSITION * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, light)) == ATTR_LIGHT * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, tangent)) == ATTR_TANGENT * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, color)) == ATTR_COLOR * size_of(simd.f32x4))
+#assert(int(offset_of(Quad_Samples, uv1)) == ATTR_UV1 * size_of(simd.f32x4))
+#assert(QUAD_SAMPLE_COUNT <= raster.CLIP_ATTR_CAPACITY)
+
 // Fills `samples` in place: returning them would copy all of them twice.
 interpolate_quad :: proc(
 	samples: ^Quad_Samples,
@@ -151,10 +148,10 @@ interpolate_quad :: proc(
 // Shadow-map test of every lane, as masks, given dot(unit normal, sun). Outside
 // the shadow frustum, or with no shadow map, a point counts as lit.
 @(private)
-shadow_lit_lanes :: proc(shader: ^Shader, light_clip: [4]$T/#simd[$N]f32, dot: T) -> #simd[N]u32 {
+shadow_lit_lanes :: proc(depth_map: ^shadow.Map, shader: ^Shader, light_clip: [4]$T/#simd[$N]f32, dot: T) -> #simd[N]u32 {
 	Index :: #simd[N]i32
 	Mask :: #simd[N]u32
-	if shader.shadow_map == nil {
+	if depth_map == nil {
 		return Mask(max(u32))
 	}
 
@@ -179,19 +176,13 @@ shadow_lit_lanes :: proc(shader: ^Shader, light_clip: [4]$T/#simd[$N]f32, dot: T
 
 	depths: [N]f32
 	for texel, lane in simd.to_array(index) {
-		depths[lane] = shader.shadow_map.depth[texel]
+		depths[lane] = depth_map.depth[texel]
 	}
 
 	bias := T(shader.shadow_bias) + T(shader.shadow_slope) * (one - simd.max(dot, zero))
 	return ~inside | simd.lanes_ge(z + bias, simd.from_array(depths))
 }
 
-@(private)
-is_finite_f32 :: proc(value: f32) -> bool {
-	return !is_nan_f32(value) && !is_inf_f32(value)
-}
-
-@(private)
 is_nan_f32 :: proc(value: f32) -> bool {
 	return value != value
 }
@@ -233,10 +224,10 @@ apply_uv_transform :: proc(u, v: ^[4]f32, t: pbr.Uv_Transform) {
 // transform_derivatives for a quad that several triangles share. The result is `d`
 // itself when nothing changes, else `room`.
 transform_mixed :: #force_inline proc(
-	d: ^textures.Lane_Derivatives,
+	d: ^texture.Lane_Derivatives,
 	t: pbr.Uv_Transform,
-	room: ^textures.Lane_Derivatives,
-) -> ^textures.Lane_Derivatives {
+	room: ^texture.Lane_Derivatives,
+) -> ^texture.Lane_Derivatives {
 	if keeps_derivatives(t) {
 		return d
 	}
@@ -257,9 +248,9 @@ keeps_derivatives :: #force_inline proc(t: pbr.Uv_Transform) -> bool {
 
 // The derivatives of coordinates after apply_uv_transform; the offset drops out.
 transform_derivatives :: #force_inline proc(
-	d: textures.Quad_Derivatives,
+	d: texture.Quad_Derivatives,
 	t: pbr.Uv_Transform,
-) -> textures.Quad_Derivatives {
+) -> texture.Quad_Derivatives {
 	if keeps_derivatives(t) {
 		return d
 	}
@@ -268,9 +259,9 @@ transform_derivatives :: #force_inline proc(
 
 @(private = "file")
 turned_derivatives :: #force_no_inline proc(
-	d: textures.Quad_Derivatives,
+	d: texture.Quad_Derivatives,
 	t: pbr.Uv_Transform,
-) -> textures.Quad_Derivatives {
+) -> texture.Quad_Derivatives {
 	scale := t.scale
 	if scale.x == 0 && scale.y == 0 {
 		scale = {1, 1}

@@ -209,4 +209,3 @@ rasterize_triangle_quads :: proc(
 		}
 	}
 }
-

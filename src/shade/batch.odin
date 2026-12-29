@@ -197,3 +197,9 @@ store_hdr_quads8 :: #force_inline proc(
 		}
 	}
 }
+
+// The draw-constant part of every pixel's material: saturated factors and
+// resolved UV transforms, with no texture applied.
+pbr_draw_material :: proc(shader: ^Shader) -> pbr.Material {
+	return pbr.resolve_textured_material(shader.material, {1, 1, 1}, {}, false)
+}

@@ -251,13 +251,10 @@ render_task_once :: proc(task: ^Render_Task) -> bool {
 	}
 	return tiled.draw_mesh(
 		task.fb,
-		task.mesh,
-		task.textures,
-		task.material,
+		{task.mesh, task.textures^, task.material, nil},
 		task.camera,
 		&task.renderer.state,
-		task.shadows_enabled,
-		task.shading,
+		{task.shading, task.shadows_enabled, true, 0, 0, nil},
 	)
 }
 

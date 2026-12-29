@@ -26,9 +26,6 @@ Debug_View :: enum {
 }
 
 @(private = "file")
-TILE_QUADS :: RASTER_TILE_SIZE / 2
-
-@(private = "file")
 Debug_Ctx :: struct {
 	fb:          ^framebuffer.Framebuffer,
 	state:       ^State,
@@ -204,12 +201,12 @@ debug_quad :: proc(
 		texels: [4]vmath.Vec4 = {
 			0 ..< 4 = 1,
 		}
-		if shader.texture != nil {
+		if shader.textures[.Base_Color] != nil {
 			texels = sample_quad(
-				shader.texture,
+				shader.textures[.Base_Color],
 				samples,
-				material.base_texcoord,
-				material.base_transform,
+				material.texcoords[.Base_Color],
+				material.transforms[.Base_Color],
 			)
 		}
 		for lane in 0 ..< 4 {
@@ -223,17 +220,17 @@ debug_quad :: proc(
 		}
 	case .Normals:
 		texels: [4]vmath.Vec4
-		if shader.normal_map != nil {
+		if shader.textures[.Normal] != nil {
 			texels = sample_quad(
-				shader.normal_map,
+				shader.textures[.Normal],
 				samples,
-				material.normal_texcoord,
-				material.normal_transform,
+				material.texcoords[.Normal],
+				material.transforms[.Normal],
 			)
 		}
 		for lane in 0 ..< 4 {
 			normal := vmath.normalize(lane_vec3(samples.normal, lane))
-			if shader.normal_map != nil {
+			if shader.textures[.Normal] != nil {
 				t := lane_vec3(samples.tangent.xyz, lane)
 				tangent := vmath.normalize(t - normal * vmath.dot(normal, t))
 				bitangent := vmath.cross(normal, tangent) * simd.to_array(samples.tangent.w)[lane]
@@ -248,12 +245,12 @@ debug_quad :: proc(
 		texels: [4]vmath.Vec4 = {
 			0 ..< 4 = 1,
 		}
-		if shader.metallic_roughness_texture != nil {
+		if shader.textures[.Metallic_Roughness] != nil {
 			texels = sample_quad(
-				shader.metallic_roughness_texture,
+				shader.textures[.Metallic_Roughness],
 				samples,
-				material.mr_texcoord,
-				material.mr_transform,
+				material.texcoords[.Metallic_Roughness],
+				material.transforms[.Metallic_Roughness],
 			)
 		}
 		for lane in 0 ..< 4 {

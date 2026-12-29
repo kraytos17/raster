@@ -121,9 +121,7 @@ test_submesh_shadow_map_casts_between_parts :: proc(t: ^testing.T) {
 	white, white_err := texture.init(1, 1, []u32{0xFFFFFFFF}, .Tiled_4x4, .Srgb)
 	testing.expect_value(t, white_err, texture.Error.None)
 	defer texture.destroy(&white)
-	textures := Pbr_Scene_Textures {
-		base = &white,
-	}
+	textures := Pbr_Scene_Textures { slots = #partial {.Base_Color = &white} }
 	state: State
 	testing.expect(t, state_init(&state, 2), "state init")
 	defer state_destroy(&state)
@@ -148,17 +146,14 @@ test_submesh_shadow_map_casts_between_parts :: proc(t: ^testing.T) {
 		light := shadows.light_view_projection()
 		// A soft map rendered earlier must not stay in use.
 		testing.expect(t, soft_shadow_map(state, {}, nil), "soft map")
-		testing.expect(t, shadow_map_submeshes(state, light, submeshes), "shadow map")
+		testing.expect(t, shadow_map_draws(state, light, submesh_casters(submeshes)), "shadow map")
 		ok := draw_mesh(
 			fb,
-			receiver,
-			textures,
-			{},
+			{receiver, textures^, {}, nil},
 			cam,
 			state,
+			{.Diffuse, true, true, 0, 0, nil},
 			true,
-			.Diffuse,
-			shadows_pre_rendered = true,
 		)
 		testing.expect(t, ok, "render")
 		return patch_red(fb^)
@@ -214,7 +209,11 @@ test_submesh_casters_follow_variant_and_alpha :: proc(t: ^testing.T) {
 		sub.material.factors.alpha_mode = c.mode
 		sub.material.factors.alpha = c.alpha
 		sub.material.factors.alpha_cutoff = 0.3
-		sub.material.has_base_color_texture = c.textured
+		if c.textured {
+			sub.material.present += {.Base_Color}
+		} else {
+			sub.material.present -= {.Base_Color}
+		}
 		append(&submeshes, sub)
 		casters := submesh_casters(&submeshes)
 		testing.expectf(t, (len(casters) == 1) == c.casts, "%s: %d", c.name, len(casters))

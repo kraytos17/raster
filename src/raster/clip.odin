@@ -3,8 +3,6 @@ package raster
 import "core:simd"
 import "src:vmath"
 
-CLIP_PLANE_COUNT :: 6
-
 CLIP_POLYGON_CAPACITY :: 12
 
 CLIPPED_TRIANGLE_CAPACITY :: CLIP_POLYGON_CAPACITY - 2
@@ -22,6 +20,9 @@ Clip_Plane :: enum u8 {
 	Far,
 	Near,
 }
+
+// The planes a point is outside of.
+Clip_Planes :: bit_set[Clip_Plane; u8]
 
 Clip_Error :: enum {
 	None,
@@ -80,16 +81,16 @@ clip_plane_distance :: proc(point: vmath.Vec4, plane: Clip_Plane, guard_band: f3
 	return -1
 }
 
-// Bit i set when the point is outside plane i (Clip_Plane order).
-clip_outcode :: proc(point: vmath.Vec4, guard_band: f32 = 1) -> u8 {
+// The planes the point is outside of.
+clip_outcode :: proc(point: vmath.Vec4, guard_band: f32 = 1) -> Clip_Planes {
 	scaled_w := guard_band * point.w
-	code: u8
-	if point.x + scaled_w < 0 { code |= 1 << 0 }
-	if scaled_w - point.x < 0 { code |= 1 << 1 }
-	if point.y + scaled_w < 0 { code |= 1 << 2 }
-	if scaled_w - point.y < 0 { code |= 1 << 3 }
-	if point.z < 0 { code |= 1 << 4 }
-	if point.w - point.z < 0 { code |= 1 << 5 }
+	code: Clip_Planes
+	if point.x + scaled_w < 0 { code += {.Left} }
+	if scaled_w - point.x < 0 { code += {.Right} }
+	if point.y + scaled_w < 0 { code += {.Bottom} }
+	if scaled_w - point.y < 0 { code += {.Top} }
+	if point.z < 0 { code += {.Far} }
+	if point.w - point.z < 0 { code += {.Near} }
 	return code
 }
 
@@ -148,16 +149,15 @@ clip_triangle_into :: proc(
 	code_a := clip_outcode(a.pos, guard_band)
 	code_b := clip_outcode(b.pos, guard_band)
 	code_c := clip_outcode(c.pos, guard_band)
-	all_planes :: u8((1 << CLIP_PLANE_COUNT) - 1)
-	common := all_planes & code_a & code_b & code_c
+	common := code_a & code_b & code_c
 	combined := code_a | code_b | code_c
-	if common != 0 {
+	if common != {} {
 		if shared_reject != nil {
 			shared_reject^ = true
 		}
 		return .None // trivial reject
 	}
-	if combined == 0 {
+	if combined == {} {
 		if a.pos.w <= 0 || b.pos.w <= 0 || c.pos.w <= 0 {
 			return .Invalid_Survivor_W
 		}
@@ -172,8 +172,7 @@ clip_triangle_into :: proc(
 	input.vertices[1] = b
 	input.vertices[2] = c
 	input.size = 3
-	for plane_index in 0 ..< CLIP_PLANE_COUNT {
-		plane := Clip_Plane(plane_index)
+	for plane in Clip_Plane {
 		output: Clip_Polygon
 		if input.size == 0 {
 			break

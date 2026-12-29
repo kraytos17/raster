@@ -25,9 +25,7 @@ test_material_extensions_change_shading_in_serial_and_tiled :: proc(t: ^testing.
 	defer meshes.destroy(&mesh)
 	base := make_solid_texture(t, 0xFFB08050)
 	defer texture.destroy(&base)
-	textures := tiled.Pbr_Scene_Textures {
-		base = &base,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base} }
 	plain_material := white_material(0.3)
 	plain := render_pbr(t, &mesh, textures, plain_material)
 	defer framebuffer.destroy(&plain)
@@ -61,10 +59,7 @@ test_clearcoat_environment_reflection_follows_coat_roughness :: proc(t: ^testing
 	defer materials.destroy(&loaded)
 	base := make_solid_texture(t, 0xFFB08050)
 	defer texture.destroy(&base)
-	textures := tiled.Pbr_Scene_Textures {
-		base        = &base,
-		environment = &loaded.environment,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base}, environment = &loaded.environment }
 	smooth := white_material(0.55)
 	smooth.env_specular_scale = 1
 	smooth.clearcoat, smooth.clearcoat_roughness = 1, 0.05
@@ -86,9 +81,7 @@ test_lower_dielectric_specular_dims_the_highlight :: proc(t: ^testing.T) {
 	defer meshes.destroy(&mesh)
 	base := make_solid_texture(t, 0xFFFFFFFF)
 	defer texture.destroy(&base)
-	textures := tiled.Pbr_Scene_Textures {
-		base = &base,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base} }
 	full := white_material(0.1)
 	quarter := full
 	quarter.specular_factor = 0.25
@@ -141,22 +134,22 @@ test_black_specular_texels_reflect_nothing :: proc(t: ^testing.T) {
 	full := white_material(0.2)
 	none := full
 	none.specular_color_factor = {}
-	shiny := render_pbr(t, &mesh, {base = &base}, full)
+	shiny := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, full)
 	defer framebuffer.destroy(&shiny)
-	matte := render_pbr(t, &mesh, {base = &base}, none)
+	matte := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, none)
 	defer framebuffer.destroy(&matte)
 	testing.expect(t, !same_color(shiny, matte), "the highlight counts for something")
 
 	maps := [?]tiled.Pbr_Scene_Textures {
-		{base = &base, specular_color = &black_colour},
-		{base = &base, specular = &no_strength},
+		{ slots = #partial {.Base_Color = &base, .Specular_Color = &black_colour} },
+		{ slots = #partial {.Base_Color = &base, .Specular = &no_strength} },
 	}
 	for textures in maps {
 		mapped := render_pbr(t, &mesh, textures, full)
 		defer framebuffer.destroy(&mapped)
 		testing.expect(t, same_color(mapped, matte))
 	}
-	strong := render_pbr(t, &mesh, {base = &base, specular = &full_strength}, full)
+	strong := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Specular = &full_strength} }, full)
 	defer framebuffer.destroy(&strong)
 	testing.expect(t, same_color(strong, shiny), "black colour in the strength map")
 }
@@ -167,9 +160,7 @@ test_unlit_ignores_every_lighting_input :: proc(t: ^testing.T) {
 	defer meshes.destroy(&mesh)
 	base := make_solid_texture(t, 0xFFB08050)
 	defer texture.destroy(&base)
-	textures := tiled.Pbr_Scene_Textures {
-		base = &base,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base} }
 	dull := white_material(0.1)
 	dull.unlit = true
 	metal := pbr.Material {
@@ -225,7 +216,7 @@ test_authored_lights_replace_the_sun_and_add_punctual_light :: proc(t: ^testing.
 		material: pbr.Material,
 		lights: []gltf.Light,
 	) -> framebuffer.Framebuffer {
-		return render_pbr(t, mesh, {base = base, lights = lights}, material)
+		return render_pbr(t, mesh, { slots = #partial {.Base_Color = base}, lights = lights }, material)
 	}
 	default_sun := render_lit(t, &mesh, &base, material, nil)
 	defer framebuffer.destroy(&default_sun)
@@ -261,11 +252,11 @@ test_transmission_shows_the_background_copy :: proc(t: ^testing.T) {
 	glass := plain
 	glass.transmission = 1
 
-	opaque := render_pbr(t, &mesh, {base = &base}, plain)
+	opaque := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, plain)
 	defer framebuffer.destroy(&opaque)
-	unbound := render_pbr(t, &mesh, {base = &base}, glass)
+	unbound := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, glass)
 	defer framebuffer.destroy(&unbound)
-	seen := render_pbr(t, &mesh, {base = &base, transmission = &background}, glass)
+	seen := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base}, background = &background }, glass)
 	defer framebuffer.destroy(&seen)
 
 	testing.expect(t, same_color(opaque, unbound), "no background copy must render opaque")
@@ -286,9 +277,9 @@ test_transmissive_surfaces_scatter_no_diffuse_light :: proc(t: ^testing.T) {
 	glass := white_material(0.8)
 	glass.transmission = 1
 
-	opaque := render_pbr(t, &mesh, {base = &base}, white_material(0.8))
+	opaque := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, white_material(0.8))
 	defer framebuffer.destroy(&opaque)
-	seen := render_pbr(t, &mesh, {base = &base, transmission = &background}, glass)
+	seen := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base}, background = &background }, glass)
 	defer framebuffer.destroy(&seen)
 	lit, through := int(red(center_pixel(opaque))), int(red(center_pixel(seen)))
 	testing.expectf(t, through * 3 < lit, "glass %d, opaque %d", through, lit)
@@ -313,7 +304,7 @@ test_thicker_volumes_tint_what_is_behind_them :: proc(t: ^testing.T) {
 	reds: [3]int
 	for thickness, i in ([]f32{0, 0.25, 2}) {
 		glass.thickness = thickness
-		fb := render_pbr(t, &mesh, {base = &base, transmission = &background}, glass)
+		fb := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base}, background = &background }, glass)
 		defer framebuffer.destroy(&fb)
 		reds[i], greens[i] = int(red(center_pixel(fb))), int(green(center_pixel(fb)))
 	}
@@ -331,9 +322,9 @@ test_emissive_factor_adds_only_its_colour :: proc(t: ^testing.T) {
 	glowing := plain
 	glowing.emissive = {1, 0, 0}
 
-	control := render_pbr(t, &mesh, {base = &base}, plain)
+	control := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, plain)
 	defer framebuffer.destroy(&control)
-	emissive := render_pbr(t, &mesh, {base = &base}, glowing)
+	emissive := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, glowing)
 	defer framebuffer.destroy(&emissive)
 	before, after := center_pixel(control), center_pixel(emissive)
 	testing.expectf(t, red(after) > red(before), "%08x -> %08x", before, after)
@@ -353,11 +344,11 @@ test_occlusion_map_darkens_by_its_strength :: proc(t: ^testing.T) {
 	occluded := unused
 	occluded.occlusion_strength = 1
 
-	control := render_pbr(t, &mesh, {base = &base}, unused)
+	control := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, unused)
 	defer framebuffer.destroy(&control)
-	dark := render_pbr(t, &mesh, {base = &base, occlusion = &black}, occluded)
+	dark := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Occlusion = &black} }, occluded)
 	defer framebuffer.destroy(&dark)
-	ignored := render_pbr(t, &mesh, {base = &base, occlusion = &black}, unused)
+	ignored := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Occlusion = &black} }, unused)
 	defer framebuffer.destroy(&ignored)
 
 	testing.expect(t, green(center_pixel(dark)) < green(center_pixel(control)), "not darkened")
@@ -369,9 +360,7 @@ test_occlusion_map_darkens_by_its_strength :: proc(t: ^testing.T) {
 test_shadows_darken_the_receiver_and_keep_the_ambient_fill :: proc(t: ^testing.T) {
 	base := make_solid_texture(t, 0xFF808080)
 	defer texture.destroy(&base)
-	textures := tiled.Pbr_Scene_Textures {
-		base = &base,
-	}
+	textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = &base} }
 	material := white_material(1)
 
 	face_on := make_test_triangle({0, 0.6, 0.8})
@@ -408,11 +397,11 @@ test_clearcoat_map_scales_the_coat :: proc(t: ^testing.T) {
 	uncoated := coated
 	uncoated.clearcoat = 0
 
-	control := render_pbr(t, &mesh, {base = &base}, uncoated)
+	control := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base} }, uncoated)
 	defer framebuffer.destroy(&control)
-	none := render_pbr(t, &mesh, {base = &base, clearcoat = &no_coat}, coated)
+	none := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Clearcoat = &no_coat} }, coated)
 	defer framebuffer.destroy(&none)
-	full := render_pbr(t, &mesh, {base = &base, clearcoat = &full_coat}, coated)
+	full := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &base, .Clearcoat = &full_coat} }, coated)
 	defer framebuffer.destroy(&full)
 	testing.expect_value(t, center_pixel(none), center_pixel(control))
 	testing.expect(t, center_pixel(full) != center_pixel(control), "coat map removes the coat")

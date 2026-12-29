@@ -1,12 +1,11 @@
 package tiled
 
 import "core:math"
-import "core:slice"
 import "src:camera"
 import environments "src:environment"
-import "src:framebuffer"
 import "src:gltf"
 import "src:logs"
+import materials "src:material"
 import "src:openness"
 import "src:pbr"
 import "src:shade"
@@ -27,35 +26,11 @@ authored_sun :: proc(lights: []gltf.Light) -> (sun: gltf.Light, found: bool) {
 }
 
 Pbr_Scene_Textures :: struct {
-	base:                  ^texture.Texture,
-	metallic_roughness:    ^texture.Texture,
-	normal_map:            ^texture.Texture,
-	emissive:              ^texture.Texture,
-	occlusion:             ^texture.Texture,
-	clearcoat:             ^texture.Texture,
-	clearcoat_roughness:   ^texture.Texture,
-	specular:              ^texture.Texture,
-	specular_color:        ^texture.Texture,
-	retroreflection:       ^texture.Texture,
-	sheen_color:           ^texture.Texture,
-	sheen_roughness:       ^texture.Texture,
-	anisotropy:            ^texture.Texture,
-	iridescence:           ^texture.Texture,
-	iridescence_thickness: ^texture.Texture,
-	thickness:             ^texture.Texture,
-	transmission:          ^texture.Texture,
-	transmission_factor:   ^texture.Texture,
-	lights:                []gltf.Light,
-	environment:           ^environments.Ibl,
-	openness:              ^openness.Volume, // nil = nothing blocks reflections
-}
-
-// Validated draw state shared by the serial and tiled scene entries:
-// framebuffer cleared, camera and light rig built, shader uniforms filled
-// (no shadow map bound yet).
-Pbr_Draw_State :: struct {
-	shader:                shade.Shader,
-	light_view_projection: vmath.Mat4,
+	slots:       [pbr.Texture_Slot]^texture.Texture,
+	background:  ^texture.Texture, // captured frame behind transmissive surfaces
+	lights:      []gltf.Light,
+	environment: ^environments.Ibl,
+	openness:    ^openness.Volume, // nil = nothing blocks reflections
 }
 
 // Whether `tex` can be sampled as a texture of `space`; none always can.
@@ -76,147 +51,145 @@ usable :: proc(tex: ^texture.Texture, space: texture.Color_Space, name: string) 
 	return false
 }
 
-pbr_draw_state :: proc(
-	fb: ^framebuffer.Framebuffer,
-	textures: ^Pbr_Scene_Textures,
-	material: pbr.Material,
-	cam: camera.Camera,
-	shading: shade.Shading,
-	clear_framebuffer := true,
-) -> (
-	state: Pbr_Draw_State,
-	ok: bool,
-) {
-	if shading == .Pbr {
-		if !usable(textures.base, .Srgb, "base color") ||
-		   !usable(textures.metallic_roughness, .Encoded_Bytes, "metallic-roughness") ||
-		   !usable(textures.normal_map, .Encoded_Bytes, "normal map") ||
-		   !usable(textures.emissive, .Srgb, "emissive") ||
-		   !usable(textures.occlusion, .Encoded_Bytes, "occlusion") ||
-		   !usable(textures.clearcoat, .Encoded_Bytes, "clearcoat") ||
-		   !usable(textures.clearcoat_roughness, .Encoded_Bytes, "clearcoat roughness") ||
-		   !usable(textures.specular, .Encoded_Bytes, "specular") ||
-		   !usable(textures.specular_color, .Srgb, "specular color") ||
-		   !usable(textures.sheen_color, .Srgb, "sheen color") ||
-		   !usable(textures.retroreflection, .Encoded_Bytes, "retroreflection") ||
-		   !usable(textures.sheen_roughness, .Encoded_Bytes, "sheen roughness") ||
-		   !usable(textures.anisotropy, .Encoded_Bytes, "anisotropy") ||
-		   !usable(textures.iridescence, .Encoded_Bytes, "iridescence") ||
-		   !usable(textures.iridescence_thickness, .Encoded_Bytes, "iridescence thickness") ||
-		   !usable(textures.thickness, .Encoded_Bytes, "thickness") ||
-		   !usable(textures.transmission, .Encoded_Bytes, "background") ||
-		   !usable(textures.transmission_factor, .Encoded_Bytes, "transmission") {
-			return {}, false
-		}
-		if environment := textures.environment; environment != nil {
-			irradiance := len(environment.irradiance.levels)
-			reflections := len(environment.specular.levels)
-			if irradiance == 0 || reflections == 0 {
-				logs.error(
-					.Render,
-					"environment has %d levels of irradiance and %d of reflections, both need at least 1",
-					irradiance,
-					reflections,
-				)
-				return {}, false
-			}
-		}
+// Whether the scene textures can be sampled as `shading` needs them: PBR
+// slots in their slot colour spaces, and an environment with both maps.
+validate_textures :: proc(textures: ^Pbr_Scene_Textures, shading: shade.Shading) -> bool {
+	if shading != .Pbr {
+		return true
 	}
-	if clear_framebuffer {
-		slice.fill(fb.color, SCENE_CLEAR_COLOR)
-		framebuffer.clear_hdr(fb, SCENE_CLEAR_COLOR)
-		slice.fill(fb.depth, 0)
+	for slot in pbr.Texture_Slot {
+		usable(textures.slots[slot], materials.slot_space[slot], materials.slot_name[slot]) or_return
 	}
 
+	usable(textures.background, .Encoded_Bytes, "background") or_return
+	if environment := textures.environment; environment != nil {
+		irradiance := len(environment.irradiance.levels)
+		reflections := len(environment.specular.levels)
+		if irradiance == 0 || reflections == 0 {
+			logs.error(
+				.Render,
+				"environment has %d levels of irradiance and %d of reflections, both need at least 1",
+				irradiance,
+				reflections,
+			)
+			return false
+		}
+	}
+	return true
+}
+
+// The camera's model-view-projection for a framebuffer of the given size,
+// with the sub-pixel jitter the temporal renderer asks for.
+view_projection :: proc(width, height: int, cam: camera.Camera) -> vmath.Mat4 {
 	direction, camera_up := camera.direction(cam)
 	view := vmath.look_at(cam.position, cam.position + direction, camera_up)
-	aspect := f32(fb.width) / f32(fb.height)
+	aspect := f32(width) / f32(height)
 	fov_y, near_plane, far_plane := camera.lens(cam)
 	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
 
 	// Clip w is -z, so these terms shift the picture by whole units of it.
-	projection[2][0] -= cam.jitter.x * 2 / f32(fb.width)
-	projection[2][1] += cam.jitter.y * 2 / f32(fb.height)
+	projection[2][0] -= cam.jitter.x * 2 / f32(width)
+	projection[2][1] += cam.jitter.y * 2 / f32(height)
+	return vmath.mul(projection, view)
+}
+
+@(private)
+Light_Rig :: struct {
+	sun_direction:         vmath.Vec3, // toward the sun, for shading
+	sun_radiance:          vmath.Vec3,
+	sun_scale:             f32,
+	sun_gloss:             f32, // 1, or 0 for a sun without highlights
+	light_view_projection: vmath.Mat4,
+	punctual:              [dynamic; shade.MAX_PUNCTUAL_LIGHTS]shade.Punctual_Light,
+}
+
+// The scene's lights: the first directional is the sun, the rest punctual.
+light_rig :: proc(textures: ^Pbr_Scene_Textures) -> Light_Rig {
+	rig: Light_Rig
 	sun_toward := vmath.normalize(shadow.DEFAULT_SUN_TOWARD)
-	sun_radiance := vmath.Vec3{shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE}
-	sun_scale: f32 = shade.SCENE_SUN_SCALE
-	sun_gloss: f32 = 1
-	punctual: [shade.MAX_PUNCTUAL_LIGHTS]shade.Punctual_Light
-	punctual_count := 0
+	rig.sun_radiance = {shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE}
+	rig.sun_scale = shade.SCENE_SUN_SCALE
+	rig.sun_gloss = 1
 	if len(textures.lights) > 0 {
 		if light, found := authored_sun(textures.lights); found {
 			radiance := light.color * light.intensity
 			sun_toward = -light.direction
-			sun_radiance = radiance
-			sun_gloss = 0 if light.reflected else 1
-			sun_scale =
+			rig.sun_radiance = radiance
+			rig.sun_gloss = 0 if light.reflected else 1
+			rig.sun_scale =
 				radiance.x + radiance.y + radiance.z > 0 ? (radiance.x + radiance.y + radiance.z) / 3 : 0
 		} else {
-			sun_radiance = {}
-			sun_scale = 0
+			rig.sun_radiance = {}
+			rig.sun_scale = 0
 		}
 
 		sun_taken := false
+		dropped := false
 		for light in textures.lights {
-			if punctual_count >= shade.MAX_PUNCTUAL_LIGHTS {
-				break
-			}
 			if light.kind == .Directional {
 				if !sun_taken {
 					sun_taken = true
 					continue
 				}
 			}
-			punctual[punctual_count] = {
-				radiance     = light.color * light.intensity,
-				position     = light.position,
-				direction    = light.direction,
-				range        = light.range,
-				inner_cosine = light.kind == .Spot ? math.cos(light.inner_cone) : 0,
-				outer_cosine = light.kind == .Spot ? math.cos(light.outer_cone) : 0,
-				kind         = shade.Punctual_Kind(light.kind),
+			if len(rig.punctual) >= shade.MAX_PUNCTUAL_LIGHTS {
+				if !dropped {
+					dropped = true
+					logs.error(.Render, "more than %d punctual lights; the rest are dropped", shade.MAX_PUNCTUAL_LIGHTS)
+				}
+				continue
 			}
-			punctual_count += 1
+			append(
+				&rig.punctual,
+				shade.Punctual_Light {
+					radiance     = light.color * light.intensity,
+					position     = light.position,
+					direction    = light.direction,
+					range        = light.range,
+					inner_cosine = light.kind == .Spot ? math.cos(light.inner_cone) : 0,
+					outer_cosine = light.kind == .Spot ? math.cos(light.outer_cone) : 0,
+					kind         = light.kind,
+				},
+			)
 		}
 	}
+	rig.sun_direction = sun_toward
+	rig.light_view_projection = shadow.light_view_projection(sun_toward)
+	return rig
+}
 
-	sun := sun_toward
-	state.light_view_projection = shadow.light_view_projection(sun_toward)
-	state.shader = shade.Shader {
-		model_view_projection         = vmath.mul(projection, view),
-		light_view_projection         = state.light_view_projection,
-		texture                       = textures.base,
-		sun_direction                 = sun,
-		ambient                       = shade.SCENE_AMBIENT,
-		sun_scale                     = sun_scale,
-		sun_radiance                  = sun_radiance,
-		sun_gloss                     = sun_gloss,
-		punctual                      = punctual,
-		punctual_count                = punctual_count,
-		shadow_bias                   = shadow.BIAS,
-		shadow_slope                  = shadow.SLOPE,
-		shading                       = shading,
-		material                      = material,
-		metallic_roughness_texture    = textures.metallic_roughness,
-		normal_map                    = textures.normal_map,
-		emissive_texture              = textures.emissive,
-		occlusion_texture             = textures.occlusion,
-		clearcoat_texture             = textures.clearcoat,
-		clearcoat_roughness_texture   = textures.clearcoat_roughness,
-		specular_texture              = textures.specular,
-		specular_color_texture        = textures.specular_color,
-		retroreflection_texture       = textures.retroreflection,
-		sheen_color_texture           = textures.sheen_color,
-		sheen_roughness_texture       = textures.sheen_roughness,
-		anisotropy_texture            = textures.anisotropy,
-		iridescence_texture           = textures.iridescence,
-		iridescence_thickness_texture = textures.iridescence_thickness,
-		thickness_texture             = textures.thickness,
-		transmission_texture          = textures.transmission,
-		transmission_factor_texture   = textures.transmission_factor,
-		environment                   = textures.environment,
-		openness                      = textures.openness,
-		eye_position                  = cam.position,
-	}
-	return state, true
+// The shader uniforms of one draw, validated. No shadow map bound yet, and
+// nothing cleared: clearing is the caller's, after validation.
+pbr_shader :: proc(
+	width, height: int,
+	textures: ^Pbr_Scene_Textures,
+	material: pbr.Material,
+	cam: camera.Camera,
+	shading: shade.Shading,
+) -> (
+	shader: shade.Shader,
+	ok: bool,
+) {
+	validate_textures(textures, shading) or_return
+	rig := light_rig(textures)
+	return shade.Shader {
+			model_view_projection = view_projection(width, height, cam),
+			light_view_projection = rig.light_view_projection,
+			textures              = textures.slots,
+			background            = textures.background,
+			sun_direction         = rig.sun_direction,
+			ambient               = shade.SCENE_AMBIENT,
+			sun_scale             = rig.sun_scale,
+			sun_radiance          = rig.sun_radiance,
+			sun_gloss             = rig.sun_gloss,
+			punctual              = rig.punctual,
+			shadow_bias           = shadow.BIAS,
+			shadow_slope          = shadow.SLOPE,
+			shading               = shading,
+			material              = material,
+			environment           = textures.environment,
+			openness              = textures.openness,
+			eye_position          = cam.position,
+		},
+		true
 }

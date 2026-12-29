@@ -49,18 +49,18 @@ shade_scaled :: proc(
 		},
 	}
 	material := pbr.material_default()
-	material.base_transform = transform
-	material.base_texcoord = set
+	material.transforms[.Base_Color] = transform
+	material.texcoords[.Base_Color] = set
 	material.alpha_mode = alpha_mode
 	shader := Shader {
-		texture       = tex,
-		material      = material,
-		shading       = .Pbr,
-		eye_position  = {0, 0, 3},
+		textures = #partial{.Base_Color = tex},
+		material = material,
+		shading = .Pbr,
+		eye_position = {0, 0, 3},
 		sun_direction = {0, 0, 1},
-		sun_radiance  = {1, 1, 1},
-		sun_gloss     = 1,
-		ambient       = 1,
+		sun_radiance = {1, 1, 1},
+		sun_gloss = 1,
+		ambient = 1,
 	}
 	base := pbr_draw_material(&shader)
 	store_diffuse_quads(colors[0][:], nil, 4, &shader, quads)

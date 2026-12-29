@@ -52,19 +52,17 @@ variant_textures :: proc(
 	textures: tiled.Pbr_Scene_Textures,
 	material: pbr.Material,
 ) {
-	base := &loaded.base_color_texture
+	base := &loaded.textures[.Base_Color]
 	if variant.base_encoded {
 		base = encoded_base
 	}
 
-	textures = tiled.Pbr_Scene_Textures {
-		base = base,
-	}
+	textures = tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = base} }
 	if variant.use_mr {
-		textures.metallic_roughness = &loaded.metallic_roughness_texture
+		textures.slots[.Metallic_Roughness] = &loaded.textures[.Metallic_Roughness]
 	}
 	if variant.use_normal {
-		textures.normal_map = &loaded.normal_map_texture
+		textures.slots[.Normal] = &loaded.textures[.Normal]
 	}
 	if variant.use_env {
 		textures.environment = &loaded.environment
@@ -111,7 +109,7 @@ run_gltf :: proc(args: []string) {
 		first_material.factors.base_color.z,
 		first_material.factors.metallic,
 		first_material.factors.perceptual_roughness,
-		"yes" if first_material.has_base_color_texture else "no",
+		"yes" if .Base_Color in first_material.present else "no",
 	)
 
 	view := render.frame_gltf(&submeshes, f32(640) / f32(480))
@@ -130,11 +128,7 @@ run_gltf :: proc(args: []string) {
 	defer tiled.renderer_destroy(&renderer)
 	renderer.state.use_hierarchical_z = bench_hierarchical_z_enabled()
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
-	if !tiled.shadow_map_submeshes(
-		&renderer.state,
-		shadows.light_view_projection(),
-		&submeshes,
-	) {
+	if !tiled.shadow_map_draws(&renderer.state, shadows.light_view_projection(), tiled.submesh_casters(&submeshes)) {
 		bench_fail("gltf render failed")
 	}
 
@@ -156,23 +150,17 @@ run_gltf :: proc(args: []string) {
 		for i in 0 ..< len(submeshes^) {
 			sub := &submeshes^[i]
 			textures := tiled.Pbr_Scene_Textures{}
-			if sub.material.has_base_color_texture {
-				textures.base = &sub.material.base_color_texture
+			if .Base_Color in sub.material.present {
+				textures.slots[.Base_Color] = &sub.material.textures[.Base_Color]
 			} else {
-				textures.base = white
+				textures.slots[.Base_Color] = white
 			}
 			if !tiled.draw_mesh(
 				fb,
-				&sub.mesh,
-				&textures,
-				{},
+				{&sub.mesh, textures, {}, nil},
 				cam,
 				&renderer.state,
-				true,
-				.Diffuse,
-				nil,
-				nil,
-				i == 0,
+				{.Diffuse, true, i == 0, 0, 0, nil},
 				true,
 			) {
 				return false
@@ -231,19 +219,21 @@ run_pbr_profile :: proc(args: []string) {
 	}
 
 	defer materials.destroy(&loaded)
-	if !loaded.has_base_color_texture {
+	if .Base_Color not_in loaded.present {
 		fmt.eprintln("pbr-profile requires a base-color texture")
 		os.exit(1)
 	}
 
 	// Encoded base: mip-0 texels of the sRGB base rearranged to row-major,
 	// re-encoded as byte-domain.
-	base_level := loaded.base_color_texture.levels[0]
+	base_level := loaded.textures[.Base_Color].levels[0]
 	pixels := make([]u32, base_level.width * base_level.height, context.temp_allocator)
 	for row in 0 ..< base_level.height {
 		for col in 0 ..< base_level.width {
-			pixels[row * base_level.width + col] =
-				texture.texel(&base_level, texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col))
+			pixels[row * base_level.width + col] = texture.texel(
+				&base_level,
+				texture.layout_index(.Tiled_4x4, base_level.width, base_level.height, row, col),
+			)
 		}
 	}
 

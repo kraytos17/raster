@@ -2,7 +2,6 @@ package pbr
 
 import "core:math"
 import "core:math/linalg"
-import "core:slice"
 import "src:vmath"
 
 MINIMUM_ALPHA :: f32(0.045)
@@ -13,106 +12,91 @@ Alpha_Mode :: enum {
 	Blend,
 }
 
+// A punctual light's shape.
+Light_Kind :: enum u8 {
+	Directional,
+	Point,
+	Spot,
+}
+
 Uv_Transform :: struct {
 	offset:   vmath.Vec2,
 	rotation: f32,
 	scale:    vmath.Vec2,
 }
 
+// One texture slot of a material. The arrays indexed by slot replace the
+// per-slot fields this used to enumerate.
+Texture_Slot :: enum u8 {
+	Base_Color,
+	Metallic_Roughness,
+	Normal,
+	Emissive,
+	Occlusion,
+	Clearcoat,
+	Clearcoat_Roughness,
+	Specular,
+	Specular_Color,
+	Retroreflection,
+	Sheen_Color,
+	Sheen_Roughness,
+	Anisotropy,
+	Iridescence,
+	Iridescence_Thickness,
+	Thickness,
+	Transmission,
+}
+
+Texture_Slots :: bit_set[Texture_Slot;u32]
+
 Material :: struct {
-	base_color:                      vmath.Vec3, // linear-light RGB
-	metallic:                        f32,
-	perceptual_roughness:            f32,
+	base_color:                    vmath.Vec3, // linear-light RGB
+	metallic:                      f32,
+	perceptual_roughness:          f32,
 	// Image-based specular weight; 0 keeps sun-only highlights.
-	env_specular_scale:              f32,
-	clearcoat:                       f32,
-	clearcoat_roughness:             f32,
-	specular_factor:                 f32,
-	specular_texcoord:               int,
-	specular_color_factor:           vmath.Vec3,
-	specular_color_texcoord:         int,
-	specular_transform:              Uv_Transform,
-	specular_color_transform:        Uv_Transform,
+	env_specular_scale:            f32,
+	clearcoat:                     f32,
+	clearcoat_roughness:           f32,
+	specular_factor:               f32,
+	specular_color_factor:         vmath.Vec3,
 	// How much of the highlight goes back toward the light, 0 to 1.
-	retroreflection:                 f32,
-	retroreflection_texcoord:        int,
-	retroreflection_transform:       Uv_Transform,
-	unlit:                           bool,
-	ior:                             f32,
-	sheen_color_factor:              vmath.Vec3,
-	sheen_color_texcoord:            int,
-	sheen_roughness_factor:          f32,
-	sheen_roughness_texcoord:        int,
-	sheen_color_transform:           Uv_Transform,
-	sheen_roughness_transform:       Uv_Transform,
-	anisotropy:                      f32,
-	anisotropy_rotation:             f32,
-	anisotropy_texcoord:             int,
-	anisotropy_transform:            Uv_Transform,
-	anisotropy_direction:            vmath.Vec2,
-	iridescence:                     f32,
-	iridescence_ior:                 f32,
-	iridescence_thickness_minimum:   f32,
-	iridescence_thickness_maximum:   f32,
-	iridescence_thickness:           f32,
-	iridescence_texcoord:            int,
-	iridescence_transform:           Uv_Transform,
-	iridescence_thickness_texcoord:  int,
-	iridescence_thickness_transform: Uv_Transform,
-	transmission:                    f32,
+	retroreflection:               f32,
+	unlit:                         bool,
+	ior:                           f32,
+	sheen_color_factor:            vmath.Vec3,
+	sheen_roughness_factor:        f32,
+	anisotropy:                    f32,
+	anisotropy_rotation:           f32,
+	anisotropy_direction:          vmath.Vec2,
+	iridescence:                   f32,
+	iridescence_ior:               f32,
+	iridescence_thickness_minimum: f32,
+	iridescence_thickness_maximum: f32,
+	iridescence_thickness:         f32,
+	transmission:                  f32,
 	// Of a volume, along the view ray through it, in scene units; 0 is a thin wall.
-	thickness:                       f32,
-	thickness_texcoord:              int,
-	thickness_transform:             Uv_Transform,
-	attenuation_color:               vmath.Vec3,
-	attenuation_distance:            f32,
-	transmission_texcoord:           int,
-	transmission_transform:          Uv_Transform,
-	emissive:                        vmath.Vec3,
-	occlusion_strength:              f32,
-	double_sided:                    bool,
-	alpha:                           f32,
-	alpha_cutoff:                    f32,
-	alpha_mode:                      Alpha_Mode,
-	base_texcoord:                   int,
-	mr_texcoord:                     int,
-	normal_texcoord:                 int,
-	occlusion_texcoord:              int,
-	emissive_texcoord:               int,
-	clearcoat_texcoord:              int,
-	coat_rough_texcoord:             int,
-	base_transform:                  Uv_Transform,
-	mr_transform:                    Uv_Transform,
-	normal_transform:                Uv_Transform,
-	occlusion_transform:             Uv_Transform,
-	emissive_transform:              Uv_Transform,
-	clearcoat_transform:             Uv_Transform,
-	coat_rough_transform:            Uv_Transform,
+	thickness:                     f32,
+	attenuation_color:             vmath.Vec3,
+	attenuation_distance:          f32,
+	emissive:                      vmath.Vec3,
+	occlusion_strength:            f32,
+	double_sided:                  bool,
+	alpha:                         f32,
+	alpha_cutoff:                  f32,
+	alpha_mode:                    Alpha_Mode,
+	texcoords:                     [Texture_Slot]int,
+	transforms:                    [Texture_Slot]Uv_Transform,
 }
 
 // Whether any texture slot samples the second coordinate set, which then needs
 // its own screen derivatives.
 uses_texcoord1 :: proc(material: Material) -> bool {
-	coords := [?]int {
-		material.base_texcoord,
-		material.mr_texcoord,
-		material.normal_texcoord,
-		material.occlusion_texcoord,
-		material.emissive_texcoord,
-		material.clearcoat_texcoord,
-		material.coat_rough_texcoord,
-		material.specular_texcoord,
-		material.specular_color_texcoord,
-		material.retroreflection_texcoord,
-		material.sheen_color_texcoord,
-		material.sheen_roughness_texcoord,
-		material.anisotropy_texcoord,
-		material.iridescence_texcoord,
-		material.iridescence_thickness_texcoord,
-		material.thickness_texcoord,
-		material.transmission_texcoord,
+	for texcoord in material.texcoords {
+		if texcoord == 1 {
+			return true
+		}
 	}
-	return slice.contains(coords[:], 1)
+	return false
 }
 
 @(private = "file")
@@ -255,11 +239,19 @@ fresnel0_to_ior :: proc(f0: f32) -> f32 {
 	return (1 + s) / (1 - s)
 }
 
+// The sensitivity of a colourprint measure to optical path difference:
+// weights, positions and variances of four spectral bands.
+SENSITIVITY_WEIGHT :: [4]f32{5.4856e-13, 4.4201e-13, 5.2481e-13, 9.7470e-14}
+
+SENSITIVITY_POSITION :: [4]f32{1.6810e6, 1.7953e6, 2.2084e6, 2.2399e6}
+
+SENSITIVITY_VARIANCE :: [4]f32{4.3278e9, 9.3046e9, 6.6121e9, 4.5282e9}
+
 eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3) -> vmath.Vec3 {
 	phase := 2 * f32(math.PI) * opd * 1.0e-9
-	val := vmath.Vec3{5.4856e-13, 4.4201e-13, 5.2481e-13}
-	pos := vmath.Vec3{1.6810e6, 1.7953e6, 2.2084e6}
-	var := vmath.Vec3{4.3278e9, 9.3046e9, 6.6121e9}
+	val := vmath.Vec3{SENSITIVITY_WEIGHT[0], SENSITIVITY_WEIGHT[1], SENSITIVITY_WEIGHT[2]}
+	pos := vmath.Vec3{SENSITIVITY_POSITION[0], SENSITIVITY_POSITION[1], SENSITIVITY_POSITION[2]}
+	var := vmath.Vec3{SENSITIVITY_VARIANCE[0], SENSITIVITY_VARIANCE[1], SENSITIVITY_VARIANCE[2]}
 	xyz := vmath.Vec3 {
 		val.x *
 		math.sqrt(2 * f32(math.PI) * var.x) *
@@ -276,10 +268,10 @@ eval_sensitivity :: proc(opd: f32, shift: vmath.Vec3) -> vmath.Vec3 {
 	}
 
 	xyz.x +=
-		9.7470e-14 *
-		math.sqrt(2 * f32(math.PI) * 4.5282e9) *
-		math.cos(2.2399e6 * phase + shift.x) *
-		math.exp(-4.5282e9 * phase * phase)
+		SENSITIVITY_WEIGHT[3] *
+		math.sqrt(2 * f32(math.PI) * SENSITIVITY_VARIANCE[3]) *
+		math.cos(SENSITIVITY_POSITION[3] * phase + shift.x) *
+		math.exp(-SENSITIVITY_VARIANCE[3] * phase * phase)
 
 	xyz /= 1.0685e-7
 	return {
@@ -799,83 +791,43 @@ resolve_textured_material :: proc(
 		mr_linear,
 		has_mr_texture,
 	)
-	return Material {
-		base_color = base_color,
-		metallic = metallic,
-		perceptual_roughness = roughness,
-		env_specular_scale = factors.env_specular_scale,
-		clearcoat = vmath.saturate(factors.clearcoat),
-		clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness),
-		specular_factor = vmath.saturate(factors.specular_factor),
-		specular_texcoord = factors.specular_texcoord,
-		specular_color_factor = {
-			max(factors.specular_color_factor.x, 0),
-			max(factors.specular_color_factor.y, 0),
-			max(factors.specular_color_factor.z, 0),
-		},
-		specular_color_texcoord = factors.specular_color_texcoord,
-		retroreflection = vmath.saturate(factors.retroreflection),
-		retroreflection_texcoord = factors.retroreflection_texcoord,
-		retroreflection_transform = resolve_uv_transform(factors.retroreflection_transform),
-		emissive = factors.emissive,
-		occlusion_strength = vmath.saturate(factors.occlusion_strength),
-		double_sided = factors.double_sided,
-		unlit = factors.unlit,
-		ior = factors.ior,
-		alpha = factors.alpha,
-		alpha_cutoff = vmath.saturate(factors.alpha_cutoff),
-		alpha_mode = factors.alpha_mode,
-		base_texcoord = factors.base_texcoord,
-		mr_texcoord = factors.mr_texcoord,
-		normal_texcoord = factors.normal_texcoord,
-		occlusion_texcoord = factors.occlusion_texcoord,
-		emissive_texcoord = factors.emissive_texcoord,
-		clearcoat_texcoord = factors.clearcoat_texcoord,
-		coat_rough_texcoord = factors.coat_rough_texcoord,
-		base_transform = resolve_uv_transform(factors.base_transform),
-		mr_transform = resolve_uv_transform(factors.mr_transform),
-		normal_transform = resolve_uv_transform(factors.normal_transform),
-		occlusion_transform = resolve_uv_transform(factors.occlusion_transform),
-		emissive_transform = resolve_uv_transform(factors.emissive_transform),
-		clearcoat_transform = resolve_uv_transform(factors.clearcoat_transform),
-		coat_rough_transform = resolve_uv_transform(factors.coat_rough_transform),
-		specular_transform = resolve_uv_transform(factors.specular_transform),
-		specular_color_transform = resolve_uv_transform(factors.specular_color_transform),
-		sheen_color_factor = {
-			vmath.saturate(factors.sheen_color_factor.x),
-			vmath.saturate(factors.sheen_color_factor.y),
-			vmath.saturate(factors.sheen_color_factor.z),
-		},
-		sheen_color_texcoord = factors.sheen_color_texcoord,
-		sheen_roughness_factor = vmath.saturate(factors.sheen_roughness_factor),
-		sheen_roughness_texcoord = factors.sheen_roughness_texcoord,
-		sheen_color_transform = resolve_uv_transform(factors.sheen_color_transform),
-		sheen_roughness_transform = resolve_uv_transform(factors.sheen_roughness_transform),
-		anisotropy = vmath.saturate(factors.anisotropy),
-		anisotropy_rotation = factors.anisotropy_rotation,
-		anisotropy_texcoord = factors.anisotropy_texcoord,
-		anisotropy_transform = resolve_uv_transform(factors.anisotropy_transform),
-		iridescence = vmath.saturate(factors.iridescence),
-		iridescence_ior = factors.iridescence_ior,
-		iridescence_thickness_minimum = factors.iridescence_thickness_minimum,
-		iridescence_thickness_maximum = factors.iridescence_thickness_maximum,
-		iridescence_texcoord = factors.iridescence_texcoord,
-		iridescence_transform = resolve_uv_transform(factors.iridescence_transform),
-		iridescence_thickness_texcoord = factors.iridescence_thickness_texcoord,
-		iridescence_thickness_transform = resolve_uv_transform(
-			factors.iridescence_thickness_transform,
-		),
-		transmission = vmath.saturate(factors.transmission),
-		thickness = max(factors.thickness, 0),
-		thickness_texcoord = factors.thickness_texcoord,
-		thickness_transform = resolve_uv_transform(factors.thickness_transform),
-		attenuation_color = {
-			vmath.saturate(factors.attenuation_color.x),
-			vmath.saturate(factors.attenuation_color.y),
-			vmath.saturate(factors.attenuation_color.z),
-		},
-		attenuation_distance = factors.attenuation_distance,
-		transmission_texcoord = factors.transmission_texcoord,
-		transmission_transform = resolve_uv_transform(factors.transmission_transform),
+
+	resolved := factors
+	resolved.base_color = base_color
+	resolved.metallic = metallic
+	resolved.perceptual_roughness = roughness
+	resolved.anisotropy_direction = {}
+	resolved.iridescence_thickness = 0
+	resolved.clearcoat = vmath.saturate(factors.clearcoat)
+	resolved.clearcoat_roughness = vmath.saturate(factors.clearcoat_roughness)
+	resolved.specular_factor = vmath.saturate(factors.specular_factor)
+	resolved.specular_color_factor = {
+		max(factors.specular_color_factor.x, 0),
+		max(factors.specular_color_factor.y, 0),
+		max(factors.specular_color_factor.z, 0),
 	}
+
+	resolved.retroreflection = vmath.saturate(factors.retroreflection)
+	resolved.occlusion_strength = vmath.saturate(factors.occlusion_strength)
+	resolved.alpha_cutoff = vmath.saturate(factors.alpha_cutoff)
+	resolved.sheen_color_factor = {
+		vmath.saturate(factors.sheen_color_factor.x),
+		vmath.saturate(factors.sheen_color_factor.y),
+		vmath.saturate(factors.sheen_color_factor.z),
+	}
+
+	resolved.sheen_roughness_factor = vmath.saturate(factors.sheen_roughness_factor)
+	resolved.anisotropy = vmath.saturate(factors.anisotropy)
+	resolved.iridescence = vmath.saturate(factors.iridescence)
+	resolved.transmission = vmath.saturate(factors.transmission)
+	resolved.thickness = max(factors.thickness, 0)
+	resolved.attenuation_color = {
+		vmath.saturate(factors.attenuation_color.x),
+		vmath.saturate(factors.attenuation_color.y),
+		vmath.saturate(factors.attenuation_color.z),
+	}
+	for &transform in resolved.transforms {
+		transform = resolve_uv_transform(transform)
+	}
+	return resolved
 }

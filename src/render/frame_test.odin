@@ -182,8 +182,8 @@ test_clay_and_base_override_replace_base_colour :: proc(t: ^testing.T) {
 	green_texture := make_solid_texture(t, 0xFF00FF00)
 	defer texture.destroy(&green_texture)
 	material := &scene.submeshes[0].material
-	material.base_color_texture = red_texture
-	material.has_base_color_texture = true
+	material.textures[.Base_Color] = red_texture
+	material.present += {.Base_Color}
 
 	shown :: proc(t: ^testing.T, frame: Frame) -> vmath.Vec3 {
 		fb := draw_frame(t, frame)
@@ -447,53 +447,53 @@ test_submesh_textures_bind_to_their_own_slots :: proc(t: ^testing.T) {
 	material: materials.Loaded
 	textures: tiled.Pbr_Scene_Textures
 	bind_submesh_textures(&material, &textures, &white, nil)
-	testing.expect(t, textures.base == &white, "white stands in for a missing base map")
-	testing.expect(t, textures.normal_map == nil && textures.environment == nil, "unbound maps")
+	testing.expect(t, textures.slots[.Base_Color] == &white, "white stands in for a missing base map")
+	testing.expect(t, textures.slots[.Normal] == nil && textures.environment == nil, "unbound maps")
 
-	material.has_base_color_texture = true
-	material.has_metallic_roughness_texture = true
-	material.has_normal_map_texture = true
-	material.has_emissive_texture = true
-	material.has_occlusion_texture = true
-	material.has_clearcoat_texture = true
-	material.has_clearcoat_roughness_texture = true
-	material.has_specular_texture = true
-	material.has_specular_color_texture = true
-	material.has_sheen_color_texture = true
-	material.has_sheen_roughness_texture = true
-	material.has_anisotropy_texture = true
-	material.has_iridescence_texture = true
-	material.has_iridescence_thickness_texture = true
-	material.has_transmission_texture = true
-	material.has_thickness_texture = true
+	material.present += {.Base_Color}
+	material.present += {.Metallic_Roughness}
+	material.present += {.Normal}
+	material.present += {.Emissive}
+	material.present += {.Occlusion}
+	material.present += {.Clearcoat}
+	material.present += {.Clearcoat_Roughness}
+	material.present += {.Specular}
+	material.present += {.Specular_Color}
+	material.present += {.Sheen_Color}
+	material.present += {.Sheen_Roughness}
+	material.present += {.Anisotropy}
+	material.present += {.Iridescence}
+	material.present += {.Iridescence_Thickness}
+	material.present += {.Transmission}
+	material.present += {.Thickness}
 	material.has_environment = true
 	textures = {}
 	bind_submesh_textures(&material, &textures, &white, nil)
 	bound := [?][2]rawptr {
-		{textures.base, &material.base_color_texture},
-		{textures.metallic_roughness, &material.metallic_roughness_texture},
-		{textures.normal_map, &material.normal_map_texture},
-		{textures.emissive, &material.emissive_texture},
-		{textures.occlusion, &material.occlusion_texture},
-		{textures.clearcoat, &material.clearcoat_texture},
-		{textures.clearcoat_roughness, &material.clearcoat_roughness_texture},
-		{textures.specular, &material.specular_texture},
-		{textures.specular_color, &material.specular_color_texture},
-		{textures.sheen_color, &material.sheen_color_texture},
-		{textures.sheen_roughness, &material.sheen_roughness_texture},
-		{textures.anisotropy, &material.anisotropy_texture},
-		{textures.iridescence, &material.iridescence_texture},
-		{textures.iridescence_thickness, &material.iridescence_thickness_texture},
-		{textures.thickness, &material.thickness_texture},
+		{textures.slots[.Base_Color], &material.textures[.Base_Color]},
+		{textures.slots[.Metallic_Roughness], &material.textures[.Metallic_Roughness]},
+		{textures.slots[.Normal], &material.textures[.Normal]},
+		{textures.slots[.Emissive], &material.textures[.Emissive]},
+		{textures.slots[.Occlusion], &material.textures[.Occlusion]},
+		{textures.slots[.Clearcoat], &material.textures[.Clearcoat]},
+		{textures.slots[.Clearcoat_Roughness], &material.textures[.Clearcoat_Roughness]},
+		{textures.slots[.Specular], &material.textures[.Specular]},
+		{textures.slots[.Specular_Color], &material.textures[.Specular_Color]},
+		{textures.slots[.Sheen_Color], &material.textures[.Sheen_Color]},
+		{textures.slots[.Sheen_Roughness], &material.textures[.Sheen_Roughness]},
+		{textures.slots[.Anisotropy], &material.textures[.Anisotropy]},
+		{textures.slots[.Iridescence], &material.textures[.Iridescence]},
+		{textures.slots[.Iridescence_Thickness], &material.textures[.Iridescence_Thickness]},
+		{textures.slots[.Thickness], &material.textures[.Thickness]},
 		// The material's map scales its transmission factor; the copy of the
 		// frame is bound by gltf_frame.
-		{textures.transmission_factor, &material.transmission_texture},
+		{textures.slots[.Transmission], &material.textures[.Transmission]},
 		{textures.environment, &material.environment},
 	}
 	for pair, i in bound {
 		testing.expectf(t, pair[0] == pair[1], "slot %d", i)
 	}
-	testing.expect(t, textures.transmission == nil, "frame copy bound without a frame")
+	testing.expect(t, textures.background == nil, "frame copy bound without a frame")
 }
 
 @(test)
@@ -566,9 +566,9 @@ test_obj_frame_uses_the_prepared_shadow_map :: proc(t: ^testing.T) {
 	renderer: tiled.Renderer
 	testing.expect(t, tiled.renderer_init(&renderer, 2), "renderer")
 	defer tiled.renderer_destroy(&renderer)
-	inline_shadows := render_pbr(t, &mesh, {base = &white}, {}, face_camera(), true, .Diffuse)
+	inline_shadows := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &white} }, {}, face_camera(), true, .Diffuse)
 	defer framebuffer.destroy(&inline_shadows)
-	lit := render_pbr(t, &mesh, {base = &white}, {}, face_camera(), false, .Diffuse)
+	lit := render_pbr(t, &mesh, { slots = #partial {.Base_Color = &white} }, {}, face_camera(), false, .Diffuse)
 	defer framebuffer.destroy(&lit)
 
 	for soft in ([]bool{true, false}) {

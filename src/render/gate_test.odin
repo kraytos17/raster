@@ -72,7 +72,7 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 	defer materials.destroy(&loaded)
 
 	// The sRGB base's mip 0, row-major again and read as plain bytes.
-	level := loaded.base_color_texture.levels[0]
+	level := loaded.textures[.Base_Color].levels[0]
 	pixels := make([]u32, level.width * level.height, context.temp_allocator)
 	for row in 0 ..< level.height {
 		for col in 0 ..< level.width {
@@ -95,14 +95,12 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 	defer tiled.renderer_destroy(&renderer)
 
 	for variant in PBR_GATE_VARIANTS {
-		textures := tiled.Pbr_Scene_Textures {
-			base = variant.base_encoded ? &encoded_base : &loaded.base_color_texture,
-		}
+		textures := tiled.Pbr_Scene_Textures { slots = #partial {.Base_Color = variant.base_encoded ? &encoded_base : &loaded.textures[.Base_Color]} }
 		if variant.use_mr {
-			textures.metallic_roughness = &loaded.metallic_roughness_texture
+			textures.slots[.Metallic_Roughness] = &loaded.textures[.Metallic_Roughness]
 		}
 		if variant.use_normal {
-			textures.normal_map = &loaded.normal_map_texture
+			textures.slots[.Normal] = &loaded.textures[.Normal]
 		}
 		if variant.use_env {
 			textures.environment = &loaded.environment
@@ -141,13 +139,10 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 			t,
 			tiled.draw_mesh(
 				&tiled_fb,
-				&mesh,
-				&textures,
-				material,
+				{&mesh, textures, material, nil},
 				PBR_ANCHOR_CAMERA,
 				&renderer.state,
-				true,
-				variant.shading,
+				{variant.shading, true, true, 0, 0, nil},
 			),
 			"%s: tiled render",
 			variant.name,

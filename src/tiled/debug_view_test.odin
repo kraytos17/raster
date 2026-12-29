@@ -51,7 +51,7 @@ test_debug_views_show_the_surface_property :: proc(t: ^testing.T) {
 	draws := [1]Draw {
 		{
 			mesh = &mesh,
-			textures = {base = &red, metallic_roughness = &half},
+			textures = { slots = #partial {.Base_Color = &red, .Metallic_Roughness = &half} },
 			material = material,
 		},
 	}
@@ -114,7 +114,7 @@ test_debug_depth_view_is_brighter_when_nearer :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, texture.Error.None)
 	defer texture.destroy(&white)
 	for &draw in draws {
-		draw.textures.base = &white
+		draw.textures.slots[.Base_Color] = &white
 	}
 
 	fb := view_of(t, .Depth, draws[:])

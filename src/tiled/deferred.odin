@@ -1,5 +1,7 @@
 package tiled
 
+import "base:intrinsics"
+
 // Tile-local visibility for deferred shading. The geometry pass resolves depth
 // (depth plane and Hi-Z are updated exactly as in forward shading) and records
 // which triangle each pixel shows; the shade pass then interpolates and shades
@@ -158,13 +160,11 @@ rasterize_prepared_deferred :: proc(
 		material := &shader.material
 		ctx.fb, ctx.source, ctx.fetched = fb, source, false
 		ctx.z_ndc = setup.z_ndc
-		ctx.cutout = {
-			texture   = shader.texture,
-			texcoord  = material.base_texcoord,
-			transform = material.base_transform,
-			alpha     = material.alpha,
-			cutoff    = vmath.saturate(material.alpha_cutoff),
-		}
+		ctx.cutout = shade.cutout_of(
+			material,
+			shader.textures[.Base_Color],
+			vmath.saturate(material.alpha_cutoff),
+		)
 		raster.rasterize_triangle_quads(
 			Deferred_Geometry_Ctx,
 			setup,
@@ -248,7 +248,7 @@ fetch_visible :: proc(
 			}
 
 			tri := entry.triangles[slot]
-			bucket := int(u64(uintptr(tri)) * 0x9E3779B97F4A7C15 >> 55)
+			bucket := int(u64(uintptr(tri)) * 0x9E3779B97F4A7C15 >> (64 - intrinsics.count_trailing_zeros(u64(FETCH_BUCKETS))))
 			for buffer.buckets[bucket] != 0 && buffer.fetched[buffer.buckets[bucket] - 1] != tri {
 				bucket = (bucket + 1) % FETCH_BUCKETS
 			}

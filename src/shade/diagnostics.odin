@@ -4,13 +4,7 @@ package shade
 // merges happen at the worker-completion barrier, never concurrently). Field
 // order matches the bench print order.
 Stats :: struct {
-	source_triangles:                u64,
-	frustum_rejected_triangles:      u64,
-	clipped_triangles:               u64,
-	prepared_triangles:              u64,
-	rasterized_triangle_submissions: u64,
-	source_chunks:                   u64,
-	frustum_rejected_chunks:         u64,
+	using local:                    Stats_Local,
 	hiz_culled_camera_submissions:   u64,
 }
 

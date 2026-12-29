@@ -3,6 +3,8 @@ package raster
 import cm "core:math"
 import "src:framebuffer"
 
+#assert(framebuffer.TILE_SIZE == 16)
+
 HIZ_LEVEL_COUNT :: 5
 
 HIZ_NODE_COUNT :: 341

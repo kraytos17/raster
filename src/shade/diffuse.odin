@@ -2,9 +2,6 @@ package shade
 
 import "core:simd"
 import colors "src:color"
-import "src:framebuffer"
-import meshes "src:mesh"
-import "src:raster"
 import "src:shadow"
 import "src:texture"
 import "src:wide"
@@ -21,28 +18,31 @@ store_diffuse_quads :: proc(
 	quads: []Shading_Quad,
 ) {
 	material := &shader.material
-	base := &shader.texture.levels[0]
+	base := &shader.textures[.Base_Color].levels[0]
 	bytes: [2][4]simd.f32x4
 	visible: u32
 	for quad, i in quads {
-		set := 1 if material.base_texcoord == 1 else 0
+		set := 1 if material.texcoords[.Base_Color] == 1 else 0
 		uv := quad.samples.uv1 if set == 1 else quad.samples.uv
 		u, v := simd.to_array(uv.x), simd.to_array(uv.y)
 
-		apply_uv_transform(&u, &v, material.base_transform)
+		apply_uv_transform(&u, &v, material.transforms[.Base_Color])
 		lods: [4]f32
 		if quad.mixed == nil {
-			derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
+			derivatives := transform_derivatives(
+				quad.derivatives[set],
+				material.transforms[.Base_Color],
+			)
 			lods = texture.mip_lod(derivatives, base.width, base.height)
 		} else {
 			room: texture.Lane_Derivatives = ---
-			mixed := transform_mixed(&quad.mixed[set], material.base_transform, &room)
+			mixed := transform_mixed(&quad.mixed[set], material.transforms[.Base_Color], &room)
 			for &lod, lane in lods {
 				lod = texture.mip_lod(mixed.sets[mixed.of[lane]], base.width, base.height)
 			}
 		}
 
-		bytes[i] = texture.sample_trilinear_bytes4_lods(shader.texture, u, v, lods)
+		bytes[i] = texture.sample_trilinear_bytes4_lods(shader.textures[.Base_Color], u, v, lods)
 		visible |= quad.visible << uint(4 * i)
 	}
 
@@ -58,12 +58,14 @@ store_diffuse_quads :: proc(
 		normal.x * simd.f32x8(sun.x) + normal.y * simd.f32x8(sun.y) + normal.z * simd.f32x8(sun.z)
 
 	sunlight := simd.f32x8(shader.sun_scale)
-	if shader.soft_shadow != nil {
+	switch source in shader.shadow {
+	case ^shadow.Soft:
 		sunlight *= simd.from_array(
-			shadow.soft_visibility_lanes(shader.soft_shadow, light, normal, sun, visible),
+			shadow.soft_visibility_lanes(source, light, normal, sun, visible),
 		)
-	} else {
-		sunlight = simd.select(shadow_lit_lanes(shader, light, ndotl), sunlight, simd.f32x8(0))
+	case ^shadow.Map:
+		sunlight = simd.select(shadow_lit_lanes(source, shader, light, ndotl), sunlight, simd.f32x8(0))
+	case nil:
 	}
 
 	full := simd.f32x8(255)
@@ -126,108 +128,4 @@ store_diffuse_quads :: proc(
 			}
 		}
 	}
-}
-
-// Rasterizes one clipped triangle with the diffuse shader into the color
-// and depth planes of `fb`.
-draw_floor_triangle :: proc(
-	fb: ^framebuffer.Framebuffer,
-	shader: ^Shader,
-	a, b, c: raster.Clip_Vertex,
-	stats: ^Stats_Local = nil,
-) {
-	inverse_w: [3]f32
-	reverse_z: [3]f32
-	screen: [3]raster.Screen_Point
-	verts := [3]raster.Clip_Vertex{a, b, c}
-	for corner in 0 ..< 3 {
-		clip := verts[corner].pos
-		inverse_w[corner] = 1 / clip.w
-		reverse_z[corner] = clip.z * inverse_w[corner]
-		screen[corner] = raster.viewport_to_screen(
-			clip.x * inverse_w[corner],
-			clip.y * inverse_w[corner],
-			fb.width,
-			fb.height,
-		)
-	}
-
-	fixup_backfacing(&verts, &screen, &inverse_w, &reverse_z, shader.material.double_sided)
-	setup, err := raster.make_screen_triangle(screen, inverse_w, reverse_z)
-	if err != .None {
-		return
-	}
-	if stats != nil {
-		stats.prepared_triangles += 1
-	}
-	tri := Prepared_Triangle {
-		setup    = setup,
-		vertices = verts,
-	}
-
-	rasterize_prepared(fb, shader, &tri, .Diffuse)
-	if stats != nil {
-		stats.rasterized_triangle_submissions += 1
-	}
-}
-
-// Serial draw of the whole mesh. With chunks, only chunks surviving the
-// frustum test are drawn, in order; without chunks every triangle is.
-draw_floor_mesh :: proc(
-	fb: ^framebuffer.Framebuffer,
-	shader: ^Shader,
-	mesh: ^meshes.Mesh,
-	diagnostics: ^Stats = nil,
-	chunks: []meshes.Chunk = nil,
-) -> bool {
-	local: Stats_Local
-	triangle_count := len(mesh.indices) / 3
-	if len(chunks) == 0 {
-		for triangle_index in 0 ..< triangle_count {
-			if !draw_floor_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
-				diagnostics_merge(&local, diagnostics)
-				return false
-			}
-		}
-
-		diagnostics_merge(&local, diagnostics)
-		return true
-	}
-	for chunk in chunks {
-		local.source_chunks += 1
-		if meshes.chunk_outside_clip_frustum(shader.model_view_projection, chunk, 1.0) {
-			local.frustum_rejected_chunks += 1
-			continue
-		}
-
-		for triangle_index in chunk.first_triangle ..< min(chunk.first_triangle + chunk.triangle_count, triangle_count) {
-			if !draw_floor_triangle_indexed(fb, shader, mesh, triangle_index, &local) {
-				diagnostics_merge(&local, diagnostics)
-				return false
-			}
-		}
-	}
-
-	diagnostics_merge(&local, diagnostics)
-	return true
-}
-
-@(private = "file")
-draw_floor_triangle_indexed :: proc(
-	fb: ^framebuffer.Framebuffer,
-	shader: ^Shader,
-	mesh: ^meshes.Mesh,
-	triangle_index: int,
-	stats: ^Stats_Local,
-) -> bool {
-	fan: raster.Clip_Fan = ---
-	ok := clip_source_triangle(Shader, vertex, shader, mesh, triangle_index, 1, &fan, stats)
-	if !ok {
-		return false
-	}
-	for clipped in 0 ..< fan.count {
-		tri := fan.triangles[clipped]
-		draw_floor_triangle(fb, shader, tri[0], tri[1], tri[2], stats)
-	}
-	return true
 }

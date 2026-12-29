@@ -206,7 +206,7 @@ run_thread_scaling :: proc(
 
 		defer framebuffer.destroy(&tiled_fb)
 		textures := tiled.Pbr_Scene_Textures {
-			base = texture,
+			slots = #partial{.Base_Color = texture},
 		}
 
 		tiled_render :: proc(
@@ -216,7 +216,7 @@ run_thread_scaling :: proc(
 			cam: camera.Camera,
 			renderer: ^tiled.Renderer,
 		) -> bool {
-			return tiled.draw_mesh(fb, mesh, textures, {}, cam, &renderer.state, true, .Diffuse)
+			return tiled.draw_mesh(fb, {mesh, textures^, {}, nil}, cam, &renderer.state, {.Diffuse, true, true, 0, 0, nil})
 		}
 		for _ in 0 ..< warmups {
 			if !tiled_render(&tiled_fb, mesh, &textures, cam, &renderer) {
@@ -355,7 +355,7 @@ run_scene_cull_config :: proc(
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
 	defer tiled.renderer_destroy(&renderer)
 	textures := tiled.Pbr_Scene_Textures {
-		base = texture,
+		slots = #partial{.Base_Color = texture},
 	}
 
 	run_once := proc(
@@ -369,15 +369,10 @@ run_scene_cull_config :: proc(
 	) -> bool {
 		return tiled.draw_mesh(
 			fb,
-			mesh,
-			textures,
-			{},
+			{mesh, textures^, {}, chunks},
 			cam,
 			&renderer.state,
-			true,
-			.Diffuse,
-			diagnostics,
-			chunks,
+			{.Diffuse, true, true, 0, 0, diagnostics},
 		)
 	}
 	for _ in 0 ..< warmups {

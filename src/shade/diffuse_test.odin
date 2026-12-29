@@ -26,12 +26,12 @@ reference_pixel :: proc(
 	under: Pixel,
 ) -> Pixel {
 	material := &shader.material
-	texel := texture.sample_trilinear(shader.texture, u, v, lod)
+	texel := texture.sample_trilinear(shader.textures[.Base_Color], u, v, lod)
 	normal := vmath.normalize(sample.normal)
 	visibility: f32
-	if shader.soft_shadow != nil {
+	if soft, ok := shader.shadow.(^shadow.Soft); ok {
 		visibility = shadow.soft_visibility(
-			shader.soft_shadow,
+			soft,
 			sample.light,
 			normal,
 			shader.sun_direction,
@@ -100,22 +100,26 @@ test_store_diffuse_quads_matches_one_pixel_at_a_time :: proc(t: ^testing.T) {
 	differing, changed := 0, 0
 	for _ in 0 ..< 4000 {
 		material := pbr.material_default()
-		material.base_texcoord = rand.int_max(2)
+		material.texcoords[.Base_Color] = rand.int_max(2)
 		if rand.float32() < 0.3 {
-			material.base_transform = {{unit(), unit()}, unit(), {unit() + 0.5, 1}}
+			material.transforms[.Base_Color] = {{unit(), unit()}, unit(), {unit() + 0.5, 1}}
 		}
 		material.alpha, material.alpha_cutoff = unit(), rand.float32()
 		material.alpha_mode = rand.choice_enum(pbr.Alpha_Mode)
 		shader := Shader {
-			texture       = &textures[rand.int_max(2)],
+			textures = #partial{.Base_Color = &textures[rand.int_max(2)]},
 			sun_direction = vmath.normalize({unit() - 0.5, unit() - 0.5, 1}),
-			ambient       = unit(),
-			sun_scale     = unit(),
-			shadow_bias   = shadow.BIAS,
-			shadow_slope  = shadow.SLOPE,
-			shadow_map    = &hard if rand.float32() < 0.8 else nil,
-			soft_shadow   = &soft if rand.float32() < 0.4 else nil,
-			material      = material,
+			ambient = unit(),
+			sun_scale = unit(),
+			shadow_bias = shadow.BIAS,
+			shadow_slope = shadow.SLOPE,
+			material = material,
+		}
+		if rand.float32() < 0.8 {
+			shader.shadow = &hard
+		}
+		if rand.float32() < 0.4 {
+			shader.shadow = &soft
 		}
 
 		all_samples: [2]Quad_Samples
@@ -162,11 +166,14 @@ test_store_diffuse_quads_matches_one_pixel_at_a_time :: proc(t: ^testing.T) {
 		}
 		want_color, want_hdr := color, hdr
 		for quad, i in quads[:count] {
-			uv := quad.samples.uv1 if material.base_texcoord == 1 else quad.samples.uv
+			uv := quad.samples.uv1 if material.texcoords[.Base_Color] == 1 else quad.samples.uv
 			u, v := simd.to_array(uv.x), simd.to_array(uv.y)
-			apply_uv_transform(&u, &v, material.base_transform)
-			set := 1 if material.base_texcoord == 1 else 0
-			derivatives := transform_derivatives(quad.derivatives[set], material.base_transform)
+			apply_uv_transform(&u, &v, material.transforms[.Base_Color])
+			set := 1 if material.texcoords[.Base_Color] == 1 else 0
+			derivatives := transform_derivatives(
+				quad.derivatives[set],
+				material.transforms[.Base_Color],
+			)
 			lod := texture.mip_lod(derivatives, 16, 16)
 			for &sample, lane in pixels[i] {
 				if quad.visible & (1 << uint(lane)) == 0 {

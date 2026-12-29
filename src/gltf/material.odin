@@ -264,20 +264,20 @@ decode_pbr_core :: proc(doc: ^Doc, mat_obj: json.Object, material: ^mats.Loaded)
 		mats.destroy(material)
 		return metallic_err
 	}
-
 	if metallic < 0 || metallic > 1 {
 		logs.debug(.Gltf, "metallicFactor is %v, clamped to 0 to 1", metallic)
 	}
+
 	material.factors.metallic = vmath.saturate(f32(metallic))
 	roughness, roughness_err := factor_number(pbr_obj, "roughnessFactor", 1)
 	if roughness_err != .None {
 		mats.destroy(material)
 		return roughness_err
 	}
-
 	if roughness < 0 || roughness > 1 {
 		logs.debug(.Gltf, "roughnessFactor is %v, clamped to 0 to 1", roughness)
 	}
+
 	material.factors.perceptual_roughness = vmath.saturate(f32(roughness))
 	if err := decode_texture_slot(
 		doc,
@@ -285,12 +285,7 @@ decode_pbr_core :: proc(doc: ^Doc, mat_obj: json.Object, material: ^mats.Loaded)
 		pbr_obj,
 		"baseColorTexture",
 		.Srgb,
-		{
-			&material.base_color_texture,
-			&material.has_base_color_texture,
-			&material.factors.base_texcoord,
-			&material.factors.base_transform,
-		},
+		{material, .Base_Color},
 	); err != .None {
 		return err
 	}
@@ -300,22 +295,15 @@ decode_pbr_core :: proc(doc: ^Doc, mat_obj: json.Object, material: ^mats.Loaded)
 		pbr_obj,
 		"metallicRoughnessTexture",
 		.Encoded_Bytes,
-		{
-			&material.metallic_roughness_texture,
-			&material.has_metallic_roughness_texture,
-			&material.factors.mr_texcoord,
-			&material.factors.mr_transform,
-		},
+		{material, .Metallic_Roughness},
 	)
 }
 
 // Where one material texture slot stores what it decodes.
 @(private)
 Texture_Dest :: struct {
-	tex:       ^texture.Texture,
-	has:       ^bool,
-	texcoord:  ^int,
-	transform: ^pbr.Uv_Transform,
+	material: ^mats.Loaded,
+	slot:     pbr.Texture_Slot,
 }
 
 // Whether the occlusion map is the metallic-roughness map: the same image, read
@@ -370,11 +358,11 @@ decode_texture_slot :: proc(
 		return err
 	}
 
-	dest.tex^ = tex
-	dest.has^ = true
-	dest.texcoord^ = coord
+	dest.material.textures[dest.slot] = tex
+	dest.material.present += {dest.slot}
+	dest.material.factors.texcoords[dest.slot] = coord
 	if tf_present {
-		dest.transform^ = tf
+		dest.material.factors.transforms[dest.slot] = tf
 	}
 	return .None
 }
@@ -426,12 +414,7 @@ decode_material :: proc(
 		mat_obj,
 		"emissiveTexture",
 		.Srgb,
-		{
-			&material.emissive_texture,
-			&material.has_emissive_texture,
-			&material.factors.emissive_texcoord,
-			&material.factors.emissive_transform,
-		},
+		{&material, .Emissive},
 	); slot_err != .None {
 		return {}, slot_err
 	}
@@ -441,12 +424,7 @@ decode_material :: proc(
 		mat_obj,
 		"normalTexture",
 		.Encoded_Bytes,
-		{
-			&material.normal_map_texture,
-			&material.has_normal_map_texture,
-			&material.factors.normal_texcoord,
-			&material.factors.normal_transform,
-		},
+		{&material, .Normal},
 	); slot_err != .None {
 		return {}, slot_err
 	}
@@ -462,7 +440,6 @@ decode_material :: proc(
 			mats.destroy(&material)
 			return {}, strength_err
 		}
-
 		if strength < 0 || strength > 1 {
 			logs.debug(
 				.Gltf,
@@ -471,6 +448,7 @@ decode_material :: proc(
 				strength,
 			)
 		}
+
 		material.factors.occlusion_strength = vmath.saturate(f32(strength))
 		if occlusion_is_packed(doc, mat_obj) {
 			// decode_pbr_core loads the image; only how to look it up is read here.
@@ -483,20 +461,15 @@ decode_material :: proc(
 			}
 
 			material.occlusion_in_metallic_roughness = true
-			material.factors.occlusion_texcoord = coord
-			material.factors.occlusion_transform = transform
+			material.factors.texcoords[.Occlusion] = coord
+			material.factors.transforms[.Occlusion] = transform
 		} else if slot_err := decode_texture_slot(
 			doc,
 			&material,
 			mat_obj,
 			"occlusionTexture",
 			.Encoded_Bytes,
-			{
-				&material.occlusion_texture,
-				&material.has_occlusion_texture,
-				&material.factors.occlusion_texcoord,
-				&material.factors.occlusion_transform,
-			},
+			{&material, .Occlusion},
 		); slot_err != .None {
 			return {}, slot_err
 		}

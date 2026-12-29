@@ -444,21 +444,21 @@ test_any_texture_slot_on_the_second_set_needs_its_derivatives :: proc(t: ^testin
 	material := material_default()
 	testing.expect(t, !uses_texcoord1(material), "first set only")
 	slots := []^int {
-		&material.base_texcoord,
-		&material.mr_texcoord,
-		&material.normal_texcoord,
-		&material.occlusion_texcoord,
-		&material.emissive_texcoord,
-		&material.clearcoat_texcoord,
-		&material.coat_rough_texcoord,
-		&material.specular_texcoord,
-		&material.specular_color_texcoord,
-		&material.sheen_color_texcoord,
-		&material.sheen_roughness_texcoord,
-		&material.anisotropy_texcoord,
-		&material.iridescence_texcoord,
-		&material.iridescence_thickness_texcoord,
-		&material.transmission_texcoord,
+		&material.texcoords[.Base_Color],
+		&material.texcoords[.Metallic_Roughness],
+		&material.texcoords[.Normal],
+		&material.texcoords[.Occlusion],
+		&material.texcoords[.Emissive],
+		&material.texcoords[.Clearcoat],
+		&material.texcoords[.Clearcoat_Roughness],
+		&material.texcoords[.Specular],
+		&material.texcoords[.Specular_Color],
+		&material.texcoords[.Sheen_Color],
+		&material.texcoords[.Sheen_Roughness],
+		&material.texcoords[.Anisotropy],
+		&material.texcoords[.Iridescence],
+		&material.texcoords[.Iridescence_Thickness],
+		&material.texcoords[.Transmission],
 	}
 	for slot, i in slots {
 		slot^ = 1
@@ -477,8 +477,8 @@ test_resolve_keeps_draw_factors_and_defaults_unset_uv_scales :: proc(t: ^testing
 	factors.alpha_mode = .Blend
 	factors.ior = 1.8
 	factors.env_specular_scale = 0.5
-	factors.emissive_texcoord = 1
-	factors.normal_transform = {
+	factors.texcoords[.Emissive] = 1
+	factors.transforms[.Normal] = {
 		offset = {0.5, 0.25},
 		scale  = {0, 3},
 	}
@@ -490,10 +490,10 @@ test_resolve_keeps_draw_factors_and_defaults_unset_uv_scales :: proc(t: ^testing
 	testing.expect_value(t, resolved.alpha_mode, Alpha_Mode.Blend)
 	testing.expect_value(t, resolved.ior, f32(1.8))
 	testing.expect_value(t, resolved.env_specular_scale, f32(0.5))
-	testing.expect_value(t, resolved.emissive_texcoord, 1)
+	testing.expect_value(t, resolved.texcoords[.Emissive], 1)
 	// A flattened axis is deliberate; only an all zero scale means unset.
-	testing.expect_value(t, resolved.normal_transform, factors.normal_transform)
-	testing.expect_value(t, resolved.base_transform.scale, vmath.Vec2{1, 1})
+	testing.expect_value(t, resolved.transforms[.Normal], factors.transforms[.Normal])
+	testing.expect_value(t, resolved.transforms[.Base_Color].scale, vmath.Vec2{1, 1})
 }
 
 @(test)

@@ -123,13 +123,10 @@ expect_tiled_matches_serial :: proc(
 	defer framebuffer.destroy(&fb)
 	ok := tiled.draw_mesh(
 		&fb,
-		mesh,
-		&textures,
-		material,
+		{mesh, textures, material, nil},
 		cam,
 		&renderer.state,
-		shadows_enabled,
-		shading,
+		{shading, shadows_enabled, true, 0, 0, nil},
 	)
 	testing.expect(t, ok, "tiled render ok", loc = loc)
 	testing.expect(t, slice.equal(fb.color, serial.color), "tiled color parity", loc = loc)

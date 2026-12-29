@@ -137,18 +137,23 @@ sun_visibility8 :: proc(
 	if wanted == 0 {
 		return {}, false
 	}
-	if shader.soft_shadow != nil {
+	switch source in shader.shadow {
+	case ^shadow.Soft:
 		visibility = shadow.soft_visibility_lanes(
-			shader.soft_shadow,
+			source,
 			light,
-			unit if shader.normal_map == nil else normalize3(geometric),
+			unit if shader.textures[.Normal] == nil else normalize3(geometric),
 			shader.sun_direction,
 			wanted,
 		)
-	} else {
-		lit := wanted & u32(transmute(u8)simd.extract_msbs(shadow_lit_lanes(shader, light, no_l)))
+	case ^shadow.Map:
+		lit := wanted & u32(transmute(u8)simd.extract_msbs(shadow_lit_lanes(source, shader, light, no_l)))
 		for &lane, i in visibility {
 			lane = f32((lit >> uint(i)) & 1)
+		}
+	case nil:
+		for &lane, i in visibility {
+			lane = f32((wanted >> uint(i)) & 1)
 		}
 	}
 	return visibility, visibility != {}
@@ -187,13 +192,88 @@ store_pbr_quads :: proc(
 	base: ^pbr.Material,
 	quads: []Shading_Quad,
 ) {
-	zero, one := simd.f32x8(0), simd.f32x8(1)
 	factors := &shader.material
 	quad_textures: [2]Quad_Textures = ---
-	visible: u32
+	textures, visible := gather_quads8(&quad_textures, quads)
+	geometry := geometry8(shader, factors, textures, quads)
+	// Zeroing it would cost every pixel; a layer's fields are set with its flag.
+	lobe: Lobe8 = ---
+	lobe.has_brushed, lobe.has_film = base.anisotropy != 0, base.iridescence != 0
+	view_lobe8(&lobe, shader, factors, base, geometry, textures)
+	surface := surface8(shader, factors, base, geometry, textures, &lobe)
+	if base.unlit {
+		store8(color, hdr, width, base, quads, surface.base_color, surface.alpha, visible)
+		return
+	}
+
+	layers := layers8(shader, factors, base, geometry, textures, &lobe, surface.roughness)
+	direct := direct_lights8(shader, &lobe, geometry, quads, visible)
+	ambient := ambient8(shader, factors, &lobe, geometry, surface, layers)
+	compose8(
+		color,
+		hdr,
+		width,
+		shader,
+		factors,
+		base,
+		quads,
+		&lobe,
+		geometry,
+		surface,
+		layers,
+		ambient,
+		direct,
+		textures,
+		visible,
+	)
+}
+
+// The gathered lanes of one or two quads: positions, normals and their kin.
+@(private)
+Geometry8 :: struct {
+	geometric, position:          Vec8x3,
+	vertex_color, tangent, light: [4]simd.f32x8,
+	mapped:                       Vec8x3,
+}
+
+// The per-pixel surface scalars and colours every later stage reads.
+@(private)
+Surface8 :: struct {
+	base_color, emissive, occlusion: Vec8x3,
+	alpha, roughness, dielectric:    simd.f32x8,
+	view_dot:                        simd.f32x8,
+}
+
+// What the extra material layers (brushed, film, coat, sheen, transmission)
+// contribute, decided before any light is gathered.
+@(private)
+Layers8 :: struct {
+	coat_roughness:  simd.f32x8,
+	transmission:    simd.f32x8,
+	kept_diffuse:    simd.f32x8,
+	sheen:           Vec8x3,
+	ambient_scaling: simd.f32x8,
+	transmits:       bool,
+}
+
+// The ambient light: irradiance, env specular and the coat lobe.
+@(private)
+Ambient8 :: struct {
+	irradiance, specular, coat_light: Vec8x3,
+	direct:                           Vec8x3,
+}
+
+@(private)
+gather_quads8 :: #force_inline proc(
+	storage: ^[2]Quad_Textures,
+	quads: []Shading_Quad,
+) -> (
+	textures: []Quad_Textures,
+	visible: u32,
+) {
 	for quad, i in quads {
 		uv, uv1 := &quad.samples.uv, &quad.samples.uv1
-		quad_textures[i] = {
+		storage[i] = {
 			uvs         = {
 				{simd.to_array(uv.x), simd.to_array(uv.y)},
 				{simd.to_array(uv1.x), simd.to_array(uv1.y)},
@@ -203,40 +283,61 @@ store_pbr_quads :: proc(
 		}
 		visible |= quad.visible << uint(4 * i)
 	}
+	return storage[:len(quads)], visible
+}
 
-	textures := quad_textures[:len(quads)]
+@(private)
+geometry8 :: #force_inline proc(
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	textures: []Quad_Textures,
+	quads: []Shading_Quad,
+) -> Geometry8 {
+	geometry: Geometry8
 	// A single quad fills both halves; the second has no visible lanes.
 	first, second := quads[0].samples, quads[len(quads) - 1].samples
-	geometric := join3(first.normal, second.normal)
-	position := join3(first.position, second.position)
-	vertex_color := join4(first.color, second.color)
-	tangent := join4(first.tangent, second.tangent)
-	mapped := geometric
-	if shader.normal_map != nil {
+	geometry.geometric = join3(first.normal, second.normal)
+	geometry.position = join3(first.position, second.position)
+	geometry.vertex_color = join4(first.color, second.color)
+	geometry.tangent = join4(first.tangent, second.tangent)
+	geometry.light = join4(first.light, second.light)
+	geometry.mapped = geometry.geometric
+	if shader.textures[.Normal] != nil {
 		texel := sample_slot8(
 			textures,
-			shader.normal_map,
-			factors.normal_texcoord,
-			&factors.normal_transform,
+			shader.textures[.Normal],
+			factors.texcoords[.Normal],
+			&factors.transforms[.Normal],
 		)
-		mapped = mapped_normal8(tangent, geometric, texel)
+		geometry.mapped = mapped_normal8(geometry.tangent, geometry.geometric, texel)
 	}
+	return geometry
+}
 
+@(private)
+view_lobe8 :: #force_inline proc(
+	lobe: ^Lobe8,
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	base: ^pbr.Material,
+	geometry: Geometry8,
+	textures: []Quad_Textures,
+) {
 	eye := splat3(shader.eye_position)
-	// Zeroing it would cost every pixel; a layer's fields are set with its flag.
-	lobe: Lobe8 = ---
-	lobe.has_brushed, lobe.has_film = base.anisotropy != 0, base.iridescence != 0
-	lobe.normal = normalize3(mapped)
-	lobe.view = normalize3({eye.x - position.x, eye.y - position.y, eye.z - position.z})
+	lobe.normal = normalize3(geometry.mapped)
+	lobe.view = normalize3(
+		{eye.x - geometry.position.x, eye.y - geometry.position.y, eye.z - geometry.position.z},
+	)
+
 	view_dot := dot8(lobe.normal, lobe.view)
 	lobe.no_v = sat8(view_dot)
 	lobe.has_retro = base.retroreflection != 0
 	if lobe.has_retro {
 		texel := sample_slot8(
 			textures,
-			shader.retroreflection_texture,
-			factors.retroreflection_texcoord,
-			&factors.retroreflection_transform,
+			shader.textures[.Retroreflection],
+			factors.texcoords[.Retroreflection],
+			&factors.transforms[.Retroreflection],
 		)
 
 		lobe.retro = sat8(simd.f32x8(base.retroreflection) * texel.x)
@@ -245,60 +346,75 @@ store_pbr_quads :: proc(
 			lobe.mirrored[c] = lobe.normal[c] * twice - lobe.view[c]
 		}
 	}
+}
+
+@(private)
+surface8 :: #force_inline proc(
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	base: ^pbr.Material,
+	geometry: Geometry8,
+	textures: []Quad_Textures,
+	lobe: ^Lobe8,
+) -> Surface8 {
+	one := simd.f32x8(1)
+	surface: Surface8
 	albedo := sample_slot8(
 		textures,
-		shader.texture,
-		factors.base_texcoord,
-		&factors.base_transform,
+		shader.textures[.Base_Color],
+		factors.texcoords[.Base_Color],
+		&factors.transforms[.Base_Color],
 	)
 	metal_rough := sample_slot8(
 		textures,
-		shader.metallic_roughness_texture,
-		factors.mr_texcoord,
-		&factors.mr_transform,
+		shader.textures[.Metallic_Roughness],
+		factors.texcoords[.Metallic_Roughness],
+		&factors.transforms[.Metallic_Roughness],
 	)
 	emissive := sample_slot8(
 		textures,
-		shader.emissive_texture,
-		factors.emissive_texcoord,
-		&factors.emissive_transform,
+		shader.textures[.Emissive],
+		factors.texcoords[.Emissive],
+		&factors.transforms[.Emissive],
 	)
+
 	// Usually one image holds both.
 	occlusion := metal_rough
-	if shader.occlusion_texture != shader.metallic_roughness_texture ||
-	   factors.occlusion_texcoord != factors.mr_texcoord ||
-	   factors.occlusion_transform != factors.mr_transform {
+	if shader.textures[.Occlusion] != shader.textures[.Metallic_Roughness] ||
+	   factors.texcoords[.Occlusion] != factors.texcoords[.Metallic_Roughness] ||
+	   factors.transforms[.Occlusion] != factors.transforms[.Metallic_Roughness] {
 		occlusion = sample_slot8(
 			textures,
-			shader.occlusion_texture,
-			factors.occlusion_texcoord,
-			&factors.occlusion_transform,
+			shader.textures[.Occlusion],
+			factors.texcoords[.Occlusion],
+			&factors.transforms[.Occlusion],
 		)
 	}
+
 	// The strength is in the map's alpha channel.
 	specular_factor := one
-	if shader.specular_texture != nil {
+	if shader.textures[.Specular] != nil {
 		specular_factor = sample_alpha8(
 			textures,
-			shader.specular_texture,
-			factors.specular_texcoord,
-			&factors.specular_transform,
+			shader.textures[.Specular],
+			factors.texcoords[.Specular],
+			&factors.transforms[.Specular],
 		)
 	}
 	specular_color := sample_slot8(
 		textures,
-		shader.specular_color_texture,
-		factors.specular_color_texcoord,
-		&factors.specular_color_transform,
+		shader.textures[.Specular_Color],
+		factors.texcoords[.Specular_Color],
+		&factors.transforms[.Specular_Color],
 	)
 
 	alpha := one
 	if base.alpha_mode != .Opaque {
 		alpha = sample_alpha8(
 			textures,
-			shader.texture,
-			factors.base_texcoord,
-			&factors.base_transform,
+			shader.textures[.Base_Color],
+			factors.texcoords[.Base_Color],
+			&factors.transforms[.Base_Color],
 		)
 	}
 
@@ -313,30 +429,48 @@ store_pbr_quads :: proc(
 	limit := simd.f32x8(1 / pbr.dielectric_f0(base^))
 	base_color: Vec8x3
 	for c in 0 ..< 3 {
-		base_color[c] = sat8(simd.f32x8(factors.base_color[c]) * albedo[c]) * vertex_color[c]
+		base_color[c] =
+			sat8(simd.f32x8(factors.base_color[c]) * albedo[c]) * geometry.vertex_color[c]
 		emissive[c] *= simd.f32x8(base.emissive[c])
 		colour := simd.f32x8(base.specular_color_factor[c]) * specular_color[c]
 		tint := strength * simd.select(simd.lanes_lt(colour, limit), colour, limit)
 		lobe.diffuse[c] = base_color[c] * dielectric
 		lobe.f0[c] = d0 * dielectric * tint + base_color[c] * metal
 	}
-	if base.unlit {
-		store8(color, hdr, width, base, quads, base_color, alpha, visible)
-		return
-	}
+	surface.base_color = base_color
+	surface.emissive = emissive
+	surface.occlusion = occlusion
+	surface.alpha = alpha
+	surface.roughness = roughness
+	surface.dielectric = dielectric
+	surface.view_dot = dot8(lobe.normal, lobe.view)
+	return surface
+}
 
+@(private)
+layers8 :: #force_inline proc(
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	base: ^pbr.Material,
+	geometry: Geometry8,
+	textures: []Quad_Textures,
+	lobe: ^Lobe8,
+	roughness: simd.f32x8,
+) -> Layers8 {
+	zero, one := simd.f32x8(0), simd.f32x8(1)
+	layers: Layers8
 	lobe.alpha2 = roughness_alpha2(roughness)
 	if lobe.has_brushed {
 		stretch := simd.f32x8(base.anisotropy)
 		cosine := simd.f32x8(math.cos(factors.anisotropy_rotation))
 		sine := simd.f32x8(math.sin(factors.anisotropy_rotation))
 		direction := [2]simd.f32x8{cosine, sine}
-		if shader.anisotropy_texture != nil {
+		if shader.textures[.Anisotropy] != nil {
 			texel := sample_slot8(
 				textures,
-				shader.anisotropy_texture,
-				factors.anisotropy_texcoord,
-				&factors.anisotropy_transform,
+				shader.textures[.Anisotropy],
+				factors.texcoords[.Anisotropy],
+				&factors.transforms[.Anisotropy],
 			)
 
 			stretch = sat8(stretch * texel.z)
@@ -348,18 +482,18 @@ store_pbr_quads :: proc(
 			direction.x = simd.select(set, cosine * x - sine * y, direction.x)
 			direction.y = simd.select(set, sine * x + cosine * y, direction.y)
 		}
-		brushed_init8(&lobe.brushed, &lobe, tangent, direction, stretch, roughness)
+		brushed_init8(&lobe.brushed, lobe, geometry.tangent, direction, stretch, roughness)
 	}
 	if lobe.has_film {
 		film := &lobe.film
 		film.ior = base.iridescence_ior if base.iridescence_ior >= 1 else 1.3
 		film.strength = simd.f32x8(base.iridescence)
-		if shader.iridescence_texture != nil {
+		if shader.textures[.Iridescence] != nil {
 			texel := sample_slot8(
 				textures,
-				shader.iridescence_texture,
-				factors.iridescence_texcoord,
-				&factors.iridescence_transform,
+				shader.textures[.Iridescence],
+				factors.texcoords[.Iridescence],
+				&factors.transforms[.Iridescence],
 			)
 			film.strength = sat8(film.strength * texel.x)
 		}
@@ -368,12 +502,12 @@ store_pbr_quads :: proc(
 		thickest := base.iridescence_thickness_maximum
 		unset := simd.f32x8(thickest if thickest != 0 else 400)
 		film.thickness = unset
-		if shader.iridescence_thickness_texture != nil {
+		if shader.textures[.Iridescence_Thickness] != nil {
 			texel := sample_slot8(
 				textures,
-				shader.iridescence_thickness_texture,
-				factors.iridescence_thickness_texcoord,
-				&factors.iridescence_thickness_transform,
+				shader.textures[.Iridescence_Thickness],
+				factors.texcoords[.Iridescence_Thickness],
+				&factors.transforms[.Iridescence_Thickness],
 			)
 
 			thinnest := simd.f32x8(base.iridescence_thickness_minimum)
@@ -383,15 +517,15 @@ store_pbr_quads :: proc(
 	}
 
 	transmission, kept_diffuse: simd.f32x8
-	transmits := base.transmission != 0 && shader.transmission_texture != nil
+	transmits := base.transmission != 0 && shader.background != nil
 	if transmits {
 		transmission = simd.f32x8(base.transmission)
-		if shader.transmission_factor_texture != nil {
+		if shader.textures[.Transmission] != nil {
 			texel := sample_slot8(
 				textures,
-				shader.transmission_factor_texture,
-				factors.transmission_texcoord,
-				&factors.transmission_transform,
+				shader.textures[.Transmission],
+				factors.texcoords[.Transmission],
+				&factors.transforms[.Transmission],
 			)
 			transmission = sat8(transmission * texel.x)
 		}
@@ -408,15 +542,15 @@ store_pbr_quads :: proc(
 	if lobe.has_coat {
 		coat := sample_slot8(
 			textures,
-			shader.clearcoat_texture,
-			factors.clearcoat_texcoord,
-			&factors.clearcoat_transform,
+			shader.textures[.Clearcoat],
+			factors.texcoords[.Clearcoat],
+			&factors.transforms[.Clearcoat],
 		)
 		rough := sample_slot8(
 			textures,
-			shader.clearcoat_roughness_texture,
-			factors.coat_rough_texcoord,
-			&factors.coat_rough_transform,
+			shader.textures[.Clearcoat_Roughness],
+			factors.texcoords[.Clearcoat_Roughness],
+			&factors.transforms[.Clearcoat_Roughness],
 		)
 
 		lobe.coat = sat8(simd.f32x8(base.clearcoat) * coat.z)
@@ -430,21 +564,21 @@ store_pbr_quads :: proc(
 	if lobe.has_sheen {
 		sheen = sample_slot8(
 			textures,
-			shader.sheen_color_texture,
-			factors.sheen_color_texcoord,
-			&factors.sheen_color_transform,
+			shader.textures[.Sheen_Color],
+			factors.texcoords[.Sheen_Color],
+			&factors.transforms[.Sheen_Color],
 		)
 		for c in 0 ..< 3 {
 			sheen[c] *= simd.f32x8(base.sheen_color_factor[c])
 		}
 
 		rough := one
-		if shader.sheen_roughness_texture != nil {
+		if shader.textures[.Sheen_Roughness] != nil {
 			rough = sample_alpha8(
 				textures,
-				shader.sheen_roughness_texture,
-				factors.sheen_roughness_texcoord,
-				&factors.sheen_roughness_transform,
+				shader.textures[.Sheen_Roughness],
+				factors.texcoords[.Sheen_Roughness],
+				&factors.transforms[.Sheen_Roughness],
 			)
 		}
 
@@ -461,38 +595,68 @@ store_pbr_quads :: proc(
 			one,
 		)
 	}
+	layers.coat_roughness = coat_roughness
+	layers.transmission = transmission
+	layers.kept_diffuse = kept_diffuse
+	layers.sheen = sheen
+	layers.ambient_scaling = ambient_scaling
+	layers.transmits = transmits
+	return layers
+}
 
+@(private)
+direct_lights8 :: #force_inline proc(
+	shader: ^Shader,
+	lobe: ^Lobe8,
+	geometry: Geometry8,
+	quads: []Shading_Quad,
+	visible: u32,
+) -> Vec8x3 {
+	_, one := simd.f32x8(0), simd.f32x8(1)
 	direct: Vec8x3
 	visibility, any_lit := sun_visibility8(
 		shader,
-		join4(first.light, second.light),
-		geometric,
+		geometry.light,
+		geometry.geometric,
 		lobe.normal,
 		visible,
 	)
 	if any_lit {
 		direct = direct8(
-			&lobe,
+			lobe,
 			splat3(shader.sun_direction),
 			splat3(shader.sun_radiance),
 			simd.from_array(visibility),
 			shader.sun_gloss,
 		)
 	}
-	for i in 0 ..< shader.punctual_count {
-		light := &shader.punctual[i]
+	for &light in shader.punctual {
 		added: Vec8x3
 		switch light.kind {
 		case .Directional:
-			added = direct8(&lobe, splat3(-light.direction), splat3(light.radiance), one)
+			added = direct8(lobe, splat3(-light.direction), splat3(light.radiance), one)
 		case .Point, .Spot:
-			added = local_light8(&lobe, position, light)
+			added = local_light8(lobe, geometry.position, &light)
 		}
 		for c in 0 ..< 3 {
 			direct[c] += added[c]
 		}
 	}
+	return direct
+}
 
+@(private)
+ambient8 :: #force_inline proc(
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	lobe: ^Lobe8,
+	geometry: Geometry8,
+	surface: Surface8,
+	layers: Layers8,
+) -> Ambient8 {
+	zero := simd.f32x8(0)
+	ambient: Ambient8
+	view_dot := surface.view_dot
 	irradiance := splat3({shader.ambient, shader.ambient, shader.ambient})
 	specular, coat_light: Vec8x3
 	if ibl := shader.environment; ibl != nil {
@@ -506,12 +670,22 @@ store_pbr_quads :: proc(
 			x, y, z := wide.reflection(n.x, n.y, n.z, v.x, v.y, v.z, view_dot)
 			share: simd.f32x8
 			if shader.openness != nil {
-				share = open_share8(shader.openness, position, geometric, {x, y, z})
+				share = open_share8(
+					shader.openness,
+					geometry.position,
+					geometry.geometric,
+					{x, y, z},
+				)
 			}
 
 			x, z = environments.into_map(ibl.turn, x, z)
 			mirror_u, mirror_v := wide.octahedral_encode(x, y, z)
-			environment := environments.sample8(&ibl.specular, mirror_u, mirror_v, roughness * top)
+			environment := environments.sample8(
+				&ibl.specular,
+				mirror_u,
+				mirror_v,
+				surface.roughness * top,
+			)
 			if shader.openness != nil {
 				for c in 0 ..< 3 {
 					environment[c] = blocked(environment[c], irradiance[c], share)
@@ -522,9 +696,19 @@ store_pbr_quads :: proc(
 				// at itself.
 				back_x, back_z := environments.into_map(ibl.turn, v.x, v.z)
 				back_u, back_v := wide.octahedral_encode(back_x, v.y, back_z)
-				back := environments.sample8(&ibl.specular, back_u, back_v, roughness * top)
+				back := environments.sample8(
+					&ibl.specular,
+					back_u,
+					back_v,
+					surface.roughness * top,
+				)
 				if shader.openness != nil {
-					back_share := open_share8(shader.openness, position, geometric, v)
+					back_share := open_share8(
+						shader.openness,
+						geometry.position,
+						geometry.geometric,
+						v,
+					)
 					for c in 0 ..< 3 {
 						back[c] = blocked(back[c], irradiance[c], back_share)
 					}
@@ -537,15 +721,15 @@ store_pbr_quads :: proc(
 				}
 			}
 
-			dfg_x, dfg_y := wide.brdf_dfg(view_dot, roughness)
-			ambient_scale := scale * ambient_scaling if lobe.has_sheen else scale
+			dfg_x, dfg_y := wide.brdf_dfg(view_dot, surface.roughness)
+			ambient_scale := scale * layers.ambient_scaling if lobe.has_sheen else scale
 			specular = split_sum8(environment, lobe.f0, dfg_x, dfg_y, ambient_scale)
 			if lobe.has_coat {
 				environment = environments.sample8(
 					&ibl.specular,
 					mirror_u,
 					mirror_v,
-					coat_roughness * top,
+					layers.coat_roughness * top,
 				)
 				if shader.openness != nil {
 					for c in 0 ..< 3 {
@@ -553,7 +737,7 @@ store_pbr_quads :: proc(
 					}
 				}
 
-				dfg_x, dfg_y = wide.brdf_dfg(view_dot, coat_roughness)
+				dfg_x, dfg_y = wide.brdf_dfg(view_dot, layers.coat_roughness)
 				coat_f0 := splat3({0.04, 0.04, 0.04})
 				coat_light = split_sum8(environment, coat_f0, dfg_x, dfg_y, scale)
 				for c in 0 ..< 3 {
@@ -563,54 +747,90 @@ store_pbr_quads :: proc(
 		}
 	}
 
+	ambient.irradiance = irradiance
+	ambient.specular = specular
+	ambient.coat_light = coat_light
+	return ambient
+}
+
+@(private)
+compose8 :: #force_inline proc(
+	color: []u32,
+	hdr: [][3]f32,
+	width: int,
+	shader: ^Shader,
+	factors: ^pbr.Material,
+	base: ^pbr.Material,
+	quads: []Shading_Quad,
+	lobe: ^Lobe8,
+	geometry: Geometry8,
+	surface: Surface8,
+	layers: Layers8,
+	ambient: Ambient8,
+	direct: Vec8x3,
+	textures: []Quad_Textures,
+	visible: u32,
+) {
+	_, one := simd.f32x8(0), simd.f32x8(1)
 	transmitted: Vec8x3
 	through: Mask8
-	if transmits {
+	if layers.transmits {
 		thickness := simd.f32x8(base.thickness)
-		if shader.thickness_texture != nil {
+		if shader.textures[.Thickness] != nil {
 			texel := sample_slot8(
 				textures,
-				shader.thickness_texture,
-				factors.thickness_texcoord,
-				&factors.thickness_transform,
+				shader.textures[.Thickness],
+				factors.texcoords[.Thickness],
+				&factors.transforms[.Thickness],
 			)
 			thickness *= texel.y
 		}
 		transmitted, through = transmitted8(
 			shader,
 			base,
-			&lobe,
-			position,
-			base_color,
-			transmission,
+			lobe,
+			geometry.position,
+			surface.base_color,
+			layers.transmission,
 			thickness,
-			roughness,
+			surface.roughness,
 			visible,
 		)
 	}
 
-	ambient_occlusion := sat8(one + (occlusion.x - one) * simd.f32x8(base.occlusion_strength))
+	ambient_occlusion := sat8(
+		one + (surface.occlusion.x - one) * simd.f32x8(base.occlusion_strength),
+	)
+
 	result: Vec8x3
 	for c in 0 ..< 3 {
-		diffuse := base_color[c] * (irradiance[c] * dielectric) * ambient_occlusion
+		diffuse :=
+			surface.base_color[c] *
+			(ambient.irradiance[c] * surface.dielectric) *
+			ambient_occlusion
 		if lobe.has_sheen {
 			layered :=
-				(base_color[c] * dielectric * ambient_scaling + sheen[c] * lobe.sheen_energy_v) *
-				irradiance[c] *
+				(surface.base_color[c] * surface.dielectric * layers.ambient_scaling +
+					layers.sheen[c] * lobe.sheen_energy_v) *
+				ambient.irradiance[c] *
 				ambient_occlusion
 			diffuse = simd.select(lobe.sheened, layered, diffuse)
 		}
-		if transmits {
-			diffuse = simd.select(through, diffuse * kept_diffuse, diffuse)
+		if layers.transmits {
+			diffuse = simd.select(through, diffuse * layers.kept_diffuse, diffuse)
 		}
 
 		result[c] =
-			direct[c] + diffuse + specular[c] * ambient_occlusion + coat_light[c] + emissive[c]
-		if transmits {
+			direct[c] +
+			diffuse +
+			ambient.specular[c] * ambient_occlusion +
+			ambient.coat_light[c] +
+			surface.emissive[c]
+		if layers.transmits {
 			result[c] += transmitted[c]
 		}
 	}
-	store8(color, hdr, width, base, quads, result, alpha, visible)
+	store8(color, hdr, width, base, quads, result, surface.alpha, visible)
 }
 
 // Writes the visible lanes that pass the alpha test.

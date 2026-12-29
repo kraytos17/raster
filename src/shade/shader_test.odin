@@ -17,7 +17,7 @@ test_diffuse_quad_lighting_matches_hand_arithmetic :: proc(t: ^testing.T) {
 	defer texture.destroy(&tex)
 
 	shader := Shader {
-		texture       = &tex,
+		textures      = #partial {.Base_Color = &tex},
 		sun_direction = vmath.normalize(vmath.Vec3{0, 3, 4}),
 		ambient       = SCENE_AMBIENT,
 		sun_scale     = SCENE_SUN_SCALE,
@@ -44,7 +44,7 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 	defer shadows.destroy(&shadow)
 
 	shader := Shader {
-		shadow_map  = &shadow,
+		shadow      = &shadow,
 		shadow_bias = shadows.BIAS,
 	}
 	// Light clip (0, 0, 0.5, 1) maps to the map center.
@@ -52,7 +52,8 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 
 	lit :: proc(shader: ^Shader, light: vmath.Vec4) -> bool {
 		lanes := [4]simd.f32x4{light.x, light.y, light.z, light.w}
-		return simd.reduce_and(shadow_lit_lanes(shader, lanes, simd.f32x4(1))) != 0
+		depth_map, _ := shader.shadow.(^shadows.Map)
+		return simd.reduce_and(shadow_lit_lanes(depth_map, shader, lanes, simd.f32x4(1))) != 0
 	}
 
 	// Empty map (all 0): the point is in front of every occluder, lit.
@@ -65,7 +66,7 @@ test_shadow_lookup_detects_occluder :: proc(t: ^testing.T) {
 	testing.expect(t, !lit(&shader, light_clip), "occluder shadows the point")
 
 	// No shadow map at all: always lit.
-	shader.shadow_map = nil
+	shader.shadow = nil
 	testing.expect(t, lit(&shader, light_clip), "no map is lit")
 }
 

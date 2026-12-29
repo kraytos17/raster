@@ -6,6 +6,7 @@ import "src:asset"
 import "src:logs"
 import materials "src:material"
 import meshes "src:mesh"
+import "src:pbr"
 import "src:vmath"
 
 @(private)
@@ -259,14 +260,8 @@ Authored_Camera :: struct {
 	far:      f32,
 }
 
-Light_Kind :: enum u8 {
-	Directional,
-	Point,
-	Spot,
-}
-
 Light :: struct {
-	kind:       Light_Kind,
+	kind:       pbr.Light_Kind,
 	color:      vmath.Vec3,
 	intensity:  f32,
 	range:      f32,
