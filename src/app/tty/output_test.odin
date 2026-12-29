@@ -19,10 +19,8 @@ two_frames :: proc(
 	testing.expect_value(t, err, framebuffer.Error.None)
 	defer framebuffer.destroy(&frame)
 	out: Output
-	output_init(&out)
+	output_init(&out, protocol, use_shm)
 	defer output_destroy(&out)
-	out.protocol = protocol
-	out.use_shm = use_shm
 
 	grid := Cell_Grid {
 		cols   = 10,

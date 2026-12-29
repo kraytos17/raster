@@ -9,7 +9,7 @@ import "base:runtime"
 import "core:strings"
 import executors "src:executor"
 import "src:framebuffer"
-import "src:term/sgr"
+import "src:term/escape"
 
 // Frames a palette and its lookup table stay in use.
 @(private = "file")
@@ -18,7 +18,7 @@ PALETTE_LIFETIME :: 30
 @(private = "file")
 TABLE_CHUNKS :: 32
 
-@(private = "file")
+@(private = "file", rodata)
 BAYER := [8][8]int {
 	{0, 32, 8, 40, 2, 34, 10, 42},
 	{48, 16, 56, 24, 50, 18, 58, 26},
@@ -48,12 +48,10 @@ Sixel_Band :: struct {
 State :: struct {
 	width, height: int,
 	age:           int, // frames encoded with the current palette
-	palette:       [256][3]int,
-	palette_count: int,
+	palette:       [dynamic; 256][3]int,
 	table:         [32768]u8,
 	source:        [dynamic][3]u8,
 	work, tmp:     [dynamic][3]int,
-	boxes:         [dynamic]Sixel_Box,
 	bands:         [dynamic]Sixel_Band,
 	allocator:     runtime.Allocator,
 }
@@ -64,7 +62,6 @@ init :: proc(allocator := context.allocator) -> ^State {
 	state.source = make([dynamic][3]u8, allocator)
 	state.work = make([dynamic][3]int, allocator)
 	state.tmp = make([dynamic][3]int, allocator)
-	state.boxes = make([dynamic]Sixel_Box, allocator)
 	state.bands = make([dynamic]Sixel_Band, allocator)
 	return state
 }
@@ -80,7 +77,6 @@ destroy :: proc(state: ^State) {
 	delete(state.source)
 	delete(state.work)
 	delete(state.tmp)
-	delete(state.boxes)
 	free(state, state.allocator)
 }
 
@@ -93,22 +89,9 @@ Sixel_Ctx :: struct {
 
 @(private = "file")
 resample_band :: proc(c: ^Sixel_Ctx, band: int) {
-	direct := c.px_w == c.fb.width && c.px_h == c.fb.height
-	for dy in band * 6 ..< min(band * 6 + 6, c.px_h) {
-		fy0 := f32(dy) * f32(c.fb.height) / f32(c.px_h)
-		fy1 := f32(dy + 1) * f32(c.fb.height) / f32(c.px_h)
-		for dx in 0 ..< c.px_w {
-			rgb: u32
-			if direct {
-				rgb = c.fb.color[dy * c.px_w + dx]
-			} else {
-				fx0 := f32(dx) * f32(c.fb.width) / f32(c.px_w)
-				fx1 := f32(dx + 1) * f32(c.fb.width) / f32(c.px_w)
-				rgb = framebuffer.box_average(c.fb, fx0, fy0, fx1, fy1)
-			}
-			c.state.source[dy * c.px_w + dx] = {u8(rgb >> 16), u8(rgb >> 8), u8(rgb)}
-		}
-	}
+	y0 := band * 6
+	y1 := min(y0 + 6, c.px_h)
+	framebuffer.resample_rgb(c.fb, c.px_w, c.px_h, y0, y1, c.state.source[y0 * c.px_w:y1 * c.px_w])
 }
 
 @(private = "file")
@@ -168,9 +151,8 @@ build_palette :: proc(state: ^State) {
 
 	resize(&state.tmp, len(state.work))
 	work := state.work[:]
-	boxes := &state.boxes
-	clear(boxes)
-	append(boxes, measure_box(work, 0, len(work)))
+	boxes: [dynamic; 256]Sixel_Box
+	append(&boxes, measure_box(work, 0, len(work)))
 	for len(boxes) < 256 {
 		best := -1
 		best_population := 0
@@ -189,20 +171,22 @@ build_palette :: proc(state: ^State) {
 		count := box.end - box.start
 		split := box.start + max(1, min(count - 1, count / 2))
 		boxes[best] = measure_box(work, box.start, split)
-		inject_at(boxes, best + 1, measure_box(work, split, box.end))
+		inject_at(&boxes, best + 1, measure_box(work, split, box.end))
 	}
 
-	state.palette_count = len(boxes)
-	for box, i in boxes {
+	clear(&state.palette)
+	for box in boxes {
 		sum: [3]int
 		for color in work[box.start:box.end] {
 			sum += color
 		}
 
 		n := box.end - box.start
+		entry: [3]int
 		for c in 0 ..< 3 {
-			state.palette[i][c] = (sum[c] + n / 2) / n
+			entry[c] = (sum[c] + n / 2) / n
 		}
+		append(&state.palette, entry)
 	}
 }
 
@@ -217,10 +201,10 @@ fill_table_chunk :: proc(c: ^Sixel_Ctx, chunk: int) {
 		b := (key & 31) << 3 | 4
 		best := 0
 		best_error := max(int)
-		for i in 0 ..< state.palette_count {
-			dr := r - state.palette[i][0]
-			dg := g - state.palette[i][1]
-			db := b - state.palette[i][2]
+		for entry, i in state.palette {
+			dr := r - entry[0]
+			dg := g - entry[1]
+			db := b - entry[2]
 			error := 30 * dr * dr + 59 * dg * dg + 11 * db * db
 			if error < best_error {
 				best, best_error = i, error
@@ -234,7 +218,7 @@ fill_table_chunk :: proc(c: ^Sixel_Ctx, chunk: int) {
 write_run :: proc(out: ^strings.Builder, ch: byte, run: int) {
 	if run >= 4 {
 		strings.write_byte(out, '!')
-		sgr.write_uint(out, run)
+		escape.write_uint(out, run)
 		strings.write_byte(out, ch)
 		return
 	}
@@ -291,7 +275,7 @@ encode_band :: proc(c: ^Sixel_Ctx, index: int) {
 		}
 
 		strings.write_byte(&band.out, '#')
-		sgr.write_uint(&band.out, color)
+		escape.write_uint(&band.out, color)
 		run_char: byte = 0
 		run := 0
 		for bits in band.masks[slot[color] * c.px_w:][:c.px_w] {
@@ -352,10 +336,10 @@ encode_frame :: proc(
 	state.age += 1
 	executors.dispatch(Sixel_Ctx, executor, band_count, &ctx, encode_band)
 	strings.write_string(builder, "\x1bPq\"1;1;")
-	sgr.write_uint(builder, px_w)
+	escape.write_uint(builder, px_w)
 	strings.write_byte(builder, ';')
-	sgr.write_uint(builder, px_h)
-	for i in 0 ..< state.palette_count {
+	escape.write_uint(builder, px_h)
+	for entry, i in state.palette {
 		used := false
 		for band in state.bands[:band_count] {
 			used |= band.used[i]
@@ -365,11 +349,11 @@ encode_frame :: proc(
 		}
 
 		strings.write_byte(builder, '#')
-		sgr.write_uint(builder, i)
+		escape.write_uint(builder, i)
 		strings.write_string(builder, ";2")
 		for c in 0 ..< 3 {
 			strings.write_byte(builder, ';')
-			sgr.write_uint(builder, (state.palette[i][c] * 100 + 127) / 255)
+			escape.write_uint(builder, (entry[c] * 100 + 127) / 255)
 		}
 	}
 	for band, i in state.bands[:band_count] {

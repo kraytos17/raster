@@ -71,3 +71,25 @@ box_average :: proc(fb: ^Framebuffer, fx0, fy0, fx1, fy1: f32) -> u32 {
 	b := color.encode_byte(sum_b * inv)
 	return (min(r, 255) << 16) | (min(g, 255) << 8) | min(b, 255)
 }
+
+// Resamples rows [y0, y1) of the framebuffer to px_w x px_h into out
+// (one [3]u8 per output pixel, row-major from y0).
+resample_rgb :: proc(fb: ^Framebuffer, px_w, px_h, y0, y1: int, out: [][3]u8) {
+	if px_w == fb.width && px_h == fb.height {
+		for dy in y0 ..< y1 {
+			for dx in 0 ..< px_w {
+				out[(dy - y0) * px_w + dx] = color.unpack_rgb8(fb.color[dy * px_w + dx])
+			}
+		}
+		return
+	}
+	for dy in y0 ..< y1 {
+		fy0 := f32(dy) * f32(fb.height) / f32(px_h)
+		fy1 := f32(dy + 1) * f32(fb.height) / f32(px_h)
+		for dx in 0 ..< px_w {
+			fx0 := f32(dx) * f32(fb.width) / f32(px_w)
+			fx1 := f32(dx + 1) * f32(fb.width) / f32(px_w)
+			out[(dy - y0) * px_w + dx] = color.unpack_rgb8(box_average(fb, fx0, fy0, fx1, fy1))
+		}
+	}
+}

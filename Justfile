@@ -1,7 +1,5 @@
 odin := env("ODIN_BIN", "odin")
 collection := "-collection:src=src"
-# The checker flags of ols.json, warnings as errors.
-vet := "-vet -vet-shadowing -vet-tabs -vet-atomic-access -strict-style -disallow-do -warnings-as-errors"
 
 default:
 	@just --list
@@ -40,11 +38,7 @@ dev *args: native
 
 # Parse, type-check, and vet every package, several at once.
 check:
-	#!/usr/bin/env sh
-	find src -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
-		# Library packages have no entry point to check for.
-		entry=$(grep -qs "^main :: proc" DIR/*.odin || echo -no-entry-point)
-		{{ odin }} check DIR {{ collection }} {{ vet }} $entry'
+	@find src -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh scripts/check.sh DIR
 
 # Run the tests of every package that has them, several packages at once. Each
 # package's output is printed when it finishes.

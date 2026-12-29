@@ -1,12 +1,11 @@
 package cells
 
-import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
 import executors "src:executor"
 import "src:framebuffer"
-import "src:term/sgr"
+import "src:term/escape"
 
 // Glyph repertoire. Quadrant doubles horizontal detail; Half uses only
 // space and the upper half block (safest on terminals that render block
@@ -19,16 +18,28 @@ Mode :: enum {
 	Braille,
 }
 
+@(rodata)
+SUB_DIMS := [Mode][2]int{.Quadrant = {2, 2}, .Half = {1, 2}, .Braille = {2, 4}}
+
+@(rodata)
+NEXT_MODE := [Mode]Mode{.Quadrant = .Braille, .Braille = .Half, .Half = .Quadrant}
+
+@(rodata)
+MODE_NAMES := [Mode]string{.Quadrant = "quad", .Half = "half", .Braille = "braille"}
+
+// One cell's packed key: background, foreground, glyph bits, set flag.
+Cell_Key :: bit_field u64 {
+	bg:   u32 | 24,
+	fg:   u32 | 24,
+	bits: u16 | 15,
+	set:  bool | 1,
+}
+
+#assert(size_of(Cell_Key) == size_of(u64))
+
 sub_dims :: proc(mode: Mode) -> (sub_w, sub_h: int) {
-	switch mode {
-	case .Half:
-		return 1, 2
-	case .Quadrant:
-		return 2, 2
-	case .Braille:
-		return 2, 4
-	}
-	return 2, 2
+	dims := SUB_DIMS[mode]
+	return dims[0], dims[1]
 }
 
 // Upper bound on render pixels so huge terminals stay interactive.
@@ -38,32 +49,25 @@ MAX_RENDER_PIXELS :: 480_000
 // frame's per-cell keys for diff emission. Resize reallocates/zeroes the
 // key table, forcing a full redraw.
 State :: struct {
-	prev:      []u64,
-	cells:     []u64,
-	sub:       []u32,
-	cols:      int,
-	rows:      int,
-	allocator: runtime.Allocator,
+	prev:  [dynamic]u64,
+	cells: [dynamic]u64,
+	sub:   [dynamic]u32,
+	cols:  int,
+	rows:  int,
 }
 
 init :: proc(allocator := context.allocator) -> State {
-	return {allocator = allocator}
+	return {
+		prev = make([dynamic]u64, allocator),
+		cells = make([dynamic]u64, allocator),
+		sub = make([dynamic]u32, allocator),
+	}
 }
 
 destroy :: proc(p: ^State) {
-	if p.prev != nil {
-		delete(p.prev, p.allocator)
-		p.prev = nil
-	}
-	if p.sub != nil {
-		delete(p.sub, p.allocator)
-		p.sub = nil
-	}
-	if p.cells != nil {
-		delete(p.cells, p.allocator)
-		p.cells = nil
-	}
-
+	delete(p.prev)
+	delete(p.sub)
+	delete(p.cells)
 	p.cols = 0
 	p.rows = 0
 }
@@ -120,19 +124,15 @@ fit :: proc(
 	cols, rows: int,
 	cell_aspect: f32,
 	sub_w, sub_h: int,
-) -> (
-	origin_x, origin_y, used_w, used_h: int,
-) {
+) -> escape.Rect {
 	ncols, nrows := grid(cols, rows)
 	r := cell_aspect > 0 ? cell_aspect : 2
 	sw := ncols * sub_w
 	sh := nrows * sub_h
 	scale := min(f32(ncols) / f32(fb_w), f32(nrows) * r / f32(fb_h))
-	used_w = clamp(int(math.round(f32(fb_w) * scale * f32(sub_w))), 1, sw)
-	used_h = clamp(int(math.round(f32(fb_h) * scale * f32(sub_h) / r)), 1, sh)
-	origin_x = (sw - used_w) / 2
-	origin_y = (sh - used_h) / 2
-	return origin_x, origin_y, used_w, used_h
+	used_w := clamp(int(math.round(f32(fb_w) * scale * f32(sub_w))), 1, sw)
+	used_h := clamp(int(math.round(f32(fb_h) * scale * f32(sub_h) / r)), 1, sh)
+	return {x = (sw - used_w) / 2, y = (sh - used_h) / 2, w = used_w, h = used_h}
 }
 
 // Encodes one framebuffer into true-color ANSI quadrant-block cells
@@ -164,10 +164,7 @@ encode :: proc(
 	cell_count := ncols * nrows
 	if ncols != p.cols || nrows != p.rows {
 		if len(p.prev) < cell_count {
-			if p.prev != nil {
-				delete(p.prev, p.allocator)
-			}
-			p.prev = make([]u64, cell_count, p.allocator)
+			resize(&p.prev, cell_count)
 		}
 
 		slice.fill(p.prev[:cell_count], u64(0))
@@ -179,13 +176,10 @@ encode :: proc(
 	sw := ncols * sub_w
 	sh := nrows * sub_h
 	if len(p.sub) < sw * sh {
-		if p.sub != nil {
-			delete(p.sub, p.allocator)
-		}
-		p.sub = make([]u32, sw * sh, p.allocator)
+		resize(&p.sub, sw * sh)
 	}
 
-	origin_x, origin_y, used_w, used_h := fit(
+	rect := fit(
 		fit_width if fit_width > 0 else fb.width,
 		fit_height if fit_height > 0 else fb.height,
 		cols,
@@ -194,6 +188,7 @@ encode :: proc(
 		sub_w,
 		sub_h,
 	)
+	origin_x, origin_y, used_w, used_h := rect.x, rect.y, rect.w, rect.h
 
 	// Whole source pixels per subpixel, when the fit divides evenly. The
 	// fractional weights then are all exactly 1, so the whole-pixel average
@@ -215,10 +210,7 @@ encode :: proc(
 
 	executors.dispatch(Downsample_Ctx, executor, sh, &downsample, downsample_row)
 	if len(p.cells) < cell_count {
-		if p.cells != nil {
-			delete(p.cells, p.allocator)
-		}
-		p.cells = make([]u64, cell_count, p.allocator)
+		resize(&p.cells, cell_count)
 	}
 	cells := Cell_Ctx {
 		p     = p,
@@ -249,23 +241,20 @@ encode :: proc(
 			}
 
 			p.prev[index] = key
-			bits := int((key >> 48) & 0x7FFF)
-			fg := u32(key >> 24) & 0xFF_FFFF
-			bg := u32(key) & 0xFF_FFFF
+			key_info := transmute(Cell_Key)key
+			bits := int(key_info.bits)
+			fg := key_info.fg
+			bg := key_info.bg
 			if cur_x != cx || cur_y != cy {
-				strings.write_string(builder, "\x1b[")
-				sgr.write_small_uint(builder, cy + 1)
-				strings.write_byte(builder, ';')
-				sgr.write_small_uint(builder, cx + 1)
-				strings.write_byte(builder, 'H')
+				escape.move_cursor(builder, cx, cy)
 				cur_x, cur_y = cx, cy
 			}
 			if bits != 0 && fg != last_fg {
-				sgr.write_color(builder, "\x1b[38;2;", fg)
+				escape.write_color(builder, escape.FG_COLOR, fg)
 				last_fg = fg
 			}
 			if bg != last_bg {
-				sgr.write_color(builder, "\x1b[48;2;", bg)
+				escape.write_color(builder, escape.BG_COLOR, bg)
 				last_bg = bg
 			}
 			if mode == .Braille {

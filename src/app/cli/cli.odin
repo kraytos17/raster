@@ -185,13 +185,6 @@ REQUIRES: [Option]string = #partial {
 	.Frames        = "a frame count (0 = unlimited)",
 }
 
-@(private = "file", rodata)
-GLYPH_NAMES: [cells.Mode]string = {
-	.Quadrant = "quad",
-	.Half     = "half",
-	.Braille  = "braille",
-}
-
 parse :: proc(args: []string) -> (Options, bool) {
 	options := defaults()
 
@@ -238,7 +231,7 @@ parse :: proc(args: []string) -> (Options, bool) {
 			}
 			index += 1
 		case .Glyphs:
-			if at, ok := slice.linear_search(slice.enumerated_array(&GLYPH_NAMES), value); ok {
+			if at, ok := slice.linear_search(slice.enumerated_array(&cells.MODE_NAMES), value); ok {
 				glyphs = cells.Mode(at)
 			} else {
 				bad += {.Glyphs}

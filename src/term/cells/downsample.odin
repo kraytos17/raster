@@ -1,15 +1,16 @@
 package cells
 
+import "base:intrinsics"
 import "src:framebuffer"
 
 // Quadrant glyphs indexed by the foreground subpixel mask. Bits: 1=top-left,
 // 2=top-right, 4=bottom-left (bit 8, bottom-right, is always background, so
 // every two-color partition of a 2x2 block is representable).
-@(private)
+@(private, rodata)
 QUADRANT_GLYPHS := [8]string{" ", "▘", "▝", "▀", "▖", "▌", "▞", "▛"}
 
 // Candidate preference order (ties resolve to the earliest entry).
-@(private = "file")
+@(private = "file", rodata)
 CANDIDATE_MASKS := [8]int{0, 3, 5, 1, 2, 4, 6, 7}
 
 @(private)
@@ -75,7 +76,7 @@ choose_cell_row :: proc(c: ^Cell_Ctx, cy: int) {
 		}
 
 		bits, fg, bg := choose_cell(colors_all, c.sub_w, c.sub_h, c.mode)
-		c.p.cells[cy * c.ncols + cx] = u64(1) << 63 | u64(bits) << 48 | u64(fg) << 24 | u64(bg)
+		c.p.cells[cy * c.ncols + cx] = transmute(u64)Cell_Key{bg = u32(bg), fg = u32(fg), bits = u16(bits), set = true}
 	}
 }
 
@@ -207,10 +208,7 @@ choose_cell :: proc(colors: [8][3]int, sub_w, sub_h: int, mode: Mode) -> (bits: 
 	sums, squares: [16][3]int
 	counts: [16]int
 	for mask in 1 ..< 1 << uint(n) {
-		bit := 0
-		for (1 << uint(bit)) != mask & -mask {
-			bit += 1
-		}
+		bit := int(intrinsics.count_trailing_zeros(u32(mask)))
 
 		prev := mask - (1 << uint(bit))
 		counts[mask] = counts[prev] + 1

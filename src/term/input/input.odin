@@ -27,6 +27,23 @@ ESCAPE_TIMEOUT :: 50 * time.Millisecond
 // Keys that move the camera for as long as they are held.
 MOVEMENT :: bit_set[Key]{.Forward, .Back, .Left, .Right, .Rise, .Fall}
 
+// Every key that moves the camera, held or tapped.
+MOVES_CAMERA :: MOVEMENT + bit_set[Key]{.Wheel_Forward, .Wheel_Back}
+
+// Kitty keyboard modifiers, in protocol bit order.
+Modifier :: enum u16 {
+	Shift,
+	Alt,
+	Ctrl,
+	Super,
+	Meta,
+	Hyper,
+	Caps_Lock,
+	Num_Lock,
+}
+
+Modifiers :: bit_set[Modifier; u16]
+
 // Turns on the kitty keyboard protocol, asking for every key as an escape code
 // with press, repeat and release, and for focus changes; then asks whether the
 // terminal took it. A terminal without the protocol ignores all of it.
@@ -37,8 +54,7 @@ DISABLE_HELD_KEYS :: "\x1b[?1004l\x1b[<u"
 // escape sequences stay pending until completed. A lone ESC only becomes
 // Quit after it stays alone for ESCAPE_TIMEOUT, as observed by input_tick.
 Parser :: struct {
-	pending:   [PENDING_CAPACITY]u8,
-	length:    int,
+	pending:   [dynamic; PENDING_CAPACITY]u8,
 	esc_since: time.Tick, // first tick that saw the lone ESC, zero = none
 	enhanced:  bool, // the terminal reports releases
 	held:      bit_set[Key], // movement keys down now; only when enhanced
@@ -70,7 +86,7 @@ Event :: enum {
 // The key code, modifier bits and event of `code;modifiers:event` parameters,
 // each of which may be left out.
 @(private = "file")
-key_event :: proc(params: []u8) -> (code, modifiers: int, event: Event) {
+key_event :: proc(params: []u8) -> (code: int, modifiers: Modifiers, event: Event) {
 	fields: [2][2]int // of the first two `;` fields, their first two `:` parts
 	field, part: int
 	for b in params {
@@ -87,7 +103,13 @@ key_event :: proc(params: []u8) -> (code, modifiers: int, event: Event) {
 	}
 
 	event = .Release if fields[1][1] == 3 else .Repeat if fields[1][1] == 2 else .Press
-	return fields[0][0], max(fields[1][0] - 1, 0), event
+	modifiers_int := max(fields[1][0] - 1, 0)
+	for m in Modifier {
+		if modifiers_int & (1 << uint(m)) != 0 {
+			modifiers += {m}
+		}
+	}
+	return fields[0][0], modifiers, event
 }
 
 // Records an event of `key`: movement keys are held from press to release, and
@@ -108,9 +130,6 @@ apply_event :: proc(parser: ^Parser, key: Key, event: Event, keys: ^[dynamic]Key
 
 @(private = "file")
 handle_csi :: proc(parser: ^Parser, params: []u8, final: u8, keys: ^[dynamic]Key) {
-	CTRL :: 4
-	ALT :: 2
-
 	// The answer to the query in ENABLE_HELD_KEYS.
 	if len(params) > 0 && params[0] == '?' {
 		if final == 'u' {
@@ -125,7 +144,7 @@ handle_csi :: proc(parser: ^Parser, params: []u8, final: u8, keys: ^[dynamic]Key
 	}
 	if final == 'u' {
 		code, modifiers, event := key_event(params)
-		if modifiers & CTRL != 0 && (code == 'c' || code == 'C') && event == .Press {
+		if .Ctrl in modifiers && (code == 'c' || code == 'C') && event == .Press {
 			append(keys, Key.Quit)
 			return
 		}
@@ -141,7 +160,7 @@ handle_csi :: proc(parser: ^Parser, params: []u8, final: u8, keys: ^[dynamic]Key
 			ok = false
 		}
 		// A chord is not a key, but its release still lets go.
-		if ok && (modifiers & (CTRL | ALT) == 0 || event == .Release) {
+		if ok && ((.Ctrl not_in modifiers && .Alt not_in modifiers) || event == .Release) {
 			apply_event(parser, key, event, keys)
 		}
 		return
@@ -205,17 +224,10 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 	if len(bytes) > 0 {
 		parser.esc_since = {}
 	}
-	for b in bytes {
-		if parser.length >= PENDING_CAPACITY {
-			break
-		}
-
-		parser.pending[parser.length] = b
-		parser.length += 1
-	}
+	append(&parser.pending, ..bytes)
 
 	index := 0
-	parse: for index < parser.length {
+	parse: for index < len(parser.pending) {
 		b := parser.pending[index]
 		if b != 27 {
 			if key, ok := plain_key(b); ok {
@@ -225,7 +237,7 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 			index += 1
 			continue
 		}
-		if index + 1 >= parser.length {
+		if index + 1 >= len(parser.pending) {
 			break parse // lone ESC at the end: wait for the rest or a tick
 		}
 
@@ -233,10 +245,10 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 		switch next {
 		case '[':
 			end := index + 2
-			for end < parser.length && parser.pending[end] >= 0x20 && parser.pending[end] <= 0x3F {
+			for end < len(parser.pending) && parser.pending[end] >= 0x20 && parser.pending[end] <= 0x3F {
 				end += 1
 			}
-			if end >= parser.length {
+			if end >= len(parser.pending) {
 				if end - index > 48 {
 					index += 1 // runaway sequence: drop the ESC and resync
 					continue
@@ -254,7 +266,7 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 			index = end + 1
 			continue
 		case 'O':
-			if index + 2 >= parser.length {
+			if index + 2 >= len(parser.pending) {
 				break parse // incomplete SS3: wait
 			}
 			if key, ok := arrow_key(parser.pending[index + 2]); ok {
@@ -268,17 +280,13 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 	}
 
 	// Unconsumed tail (incomplete sequence) stays pending.
-	remaining := parser.length - index
-	for i in 0 ..< remaining {
-		parser.pending[i] = parser.pending[index + i]
-	}
-	parser.length = remaining
+	remove_range(&parser.pending, 0, index)
 }
 
 // Call once per frame. A lone ESC with no continuation bytes for
 // ESCAPE_TIMEOUT is a real Escape key press and becomes Quit.
 tick :: proc(parser: ^Parser, keys: ^[dynamic]Key, now: time.Tick) {
-	if parser.length != 1 || parser.pending[0] != 27 {
+	if len(parser.pending) != 1 || parser.pending[0] != 27 {
 		parser.esc_since = {}
 		return
 	}
@@ -286,7 +294,7 @@ tick :: proc(parser: ^Parser, keys: ^[dynamic]Key, now: time.Tick) {
 		parser.esc_since = now
 	} else if time.tick_diff(parser.esc_since, now) >= ESCAPE_TIMEOUT {
 		append(keys, Key.Quit)
-		parser.length = 0
+		clear(&parser.pending)
 		parser.esc_since = {}
 	}
 }

@@ -28,7 +28,7 @@ test_input_csi_and_ss3_arrows_never_quit :: proc(t: ^testing.T) {
 
 	feed_text(&parser, "\x1bOA\x1bOB", &keys)
 	expect_keys(t, keys, {.Forward, .Back}, "SS3 arrows")
-	testing.expect_value(t, parser.length, 0)
+	testing.expect_value(t, len(parser.pending), 0)
 }
 
 // With the kitty keyboard protocol a movement key is down from its press to its
@@ -111,7 +111,7 @@ test_input_lone_escape_quits_after_timeout :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(keys), 0)
 	tick(&parser, &keys, time.tick_add(start, ESCAPE_TIMEOUT))
 	expect_keys(t, keys, {.Quit}, "lone ESC quits")
-	testing.expect_value(t, parser.length, 0)
+	testing.expect_value(t, len(parser.pending), 0)
 }
 
 @(test)
@@ -160,7 +160,7 @@ test_input_malformed_and_runaway_sequences_resync :: proc(t: ^testing.T) {
 	runaway := "\x1b[111111111111111111111111111111111111111111111111111111111111"
 	feed_text(&parser, runaway, &keys)
 	testing.expect_value(t, len(keys), 0)
-	testing.expect_value(t, parser.length, 0)
+	testing.expect_value(t, len(parser.pending), 0)
 	feed_text(&parser, "w", &keys)
 	expect_keys(t, keys, {.Forward}, "keys decode again after a runaway")
 }
@@ -201,7 +201,7 @@ test_input_sequences_decode_however_reads_split_them :: proc(t: ^testing.T) {
 				split,
 				keys[:],
 			)
-			testing.expect_value(t, parser.length, 0)
+			testing.expect_value(t, len(parser.pending), 0)
 		}
 	}
 }
@@ -216,7 +216,7 @@ test_input_escape_followed_by_a_key_is_that_key :: proc(t: ^testing.T) {
 	feed_text(&parser, "\x1bw", &keys)
 	tick(&parser, &keys, time.tick_now())
 	expect_keys(t, keys, {.Forward}, "Alt-key")
-	testing.expect_value(t, parser.length, 0)
+	testing.expect_value(t, len(parser.pending), 0)
 }
 
 @(test)

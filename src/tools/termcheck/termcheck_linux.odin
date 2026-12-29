@@ -16,6 +16,7 @@ import "core:sys/linux"
 import "core:sys/posix"
 import "core:time"
 import "src:gltf"
+import "src:term/caps"
 import "src:tools/decode"
 
 @(private = "file")
@@ -25,10 +26,12 @@ RASTER :: "./bin/raster"
 TIOCSWINSZ :: 0x5414
 
 @(private = "file")
+IMAGE_STARTS := #partial [caps.Protocol]string{.Kitty = "\x1b_Ga=T", .Sixel = "\x1bPq", .ITerm2 = "\x1b]1337;File="}
+
 Session :: struct {
 	master:   posix.FD,
 	pid:      posix.pid_t,
-	protocol: string,
+	protocol: caps.Protocol,
 	exited:   bool,
 	status:   c.int,
 	failures: ^int,
@@ -55,7 +58,7 @@ run :: proc(model: string) -> bool {
 	os.unset_env("TMUX")
 	// A scenario is mostly waiting, so each protocol gets a process of its own
 	// and they run at once.
-	protocols := [?]string{"unicode", "kitty", "sixel", "iterm2"}
+	protocols := [?]caps.Protocol{.Unicode, .Kitty, .Sixel, .ITerm2}
 	children: [len(protocols)]posix.pid_t
 	for protocol, i in protocols {
 		children[i] = posix.fork()
@@ -81,7 +84,7 @@ run :: proc(model: string) -> bool {
 check :: proc(s: ^Session, ok: bool, format: string, args: ..any) {
 	// One write a line, as the scenarios share the output.
 	message := fmt.tprintf(format, ..args)
-	fmt.printfln("%s %s: %s", "ok  " if ok else "FAIL", s.protocol, message)
+	fmt.printfln("%s %s: %s", "ok  " if ok else "FAIL", caps.PROTOCOL_NAMES[s.protocol], message)
 	s.failures^ += 0 if ok else 1
 }
 
@@ -185,18 +188,10 @@ contains :: proc(output: []byte, sequence: string) -> bool {
 // else an image and no cell glyphs.
 @(private = "file")
 check_drawn :: proc(s: ^Session, output: []byte, cols, rows: int, what: string) {
-	image_start: string
-	switch s.protocol {
-	case "kitty":
-		image_start = "\x1b_Ga=T"
-	case "sixel":
-		image_start = "\x1bPq"
-	case "iterm2":
-		image_start = "\x1b]1337;File="
-	}
+	image_start := IMAGE_STARTS[s.protocol]
 	if image_start != "" {
 		check(s, contains(output, image_start), "%s emits an image", what)
-		if s.protocol == "sixel" {
+		if s.protocol == .Sixel {
 			check(s, contains(output, ";2;"), "%s defines a palette", what)
 		}
 
@@ -227,13 +222,13 @@ check_drawn :: proc(s: ^Session, output: []byte, cols, rows: int, what: string) 
 }
 
 @(private = "file")
-run_scenario :: proc(protocol, model: string, animated: bool, failures: ^int) {
+run_scenario :: proc(protocol: caps.Protocol, model: string, animated: bool, failures: ^int) {
 	s := Session {
 		protocol = protocol,
 		failures = failures,
 	}
 
-	os.set_env("RASTER_TERM_PROTOCOL", protocol)
+	os.set_env("RASTER_TERM_PROTOCOL", caps.PROTOCOL_NAMES[protocol])
 	defer os.unset_env("RASTER_TERM_PROTOCOL")
 	// spawn sets s.master whether or not it succeeds.
 	defer if s.master >= 0 {
@@ -268,7 +263,7 @@ run_scenario :: proc(protocol, model: string, animated: bool, failures: ^int) {
 	send(&s, "[A")
 	drain(&s, 300 * time.Millisecond)
 	check(&s, alive(&s), "alive after a split ESC [ A")
-	if protocol == "unicode" {
+	if protocol == .Unicode {
 		send(&s, "g")
 		toggled := drain(&s, 600 * time.Millisecond)
 		check(&s, alive(&s) && len(toggled) > 0, "glyph toggle redraws without quitting")
@@ -296,6 +291,6 @@ run_scenario :: proc(protocol, model: string, animated: bool, failures: ^int) {
 		contains(tail, "\x1b[?1049l") &&
 		contains(tail, "\x1b[?25h") &&
 		contains(tail, "\x1b[?1006l") &&
-		(protocol != "kitty" || contains(tail, "\x1b_Ga=d"))
+		(protocol != .Kitty || contains(tail, "\x1b_Ga=d"))
 	check(&s, restored, "terminal state restored on exit")
 }

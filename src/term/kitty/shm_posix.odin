@@ -4,6 +4,8 @@ package kitty
 import "core:fmt"
 import "core:strings"
 import "core:sys/posix"
+import srgb "src:color"
+import "src:term/escape"
 
 // A new object only this user can read and write.
 @(private = "file")
@@ -44,10 +46,11 @@ shm_write :: proc(name: cstring, colors: []u32) -> bool {
 
 	defer posix.munmap(mapped, uint(size))
 	pixels := ([^]u8)(mapped)
-	for color, i in colors {
-		pixels[i * 3] = u8(color >> 16)
-		pixels[i * 3 + 1] = u8(color >> 8)
-		pixels[i * 3 + 2] = u8(color)
+	for pixel, i in colors {
+		rgb := srgb.unpack_rgb8(pixel)
+		pixels[i * 3] = rgb[0]
+		pixels[i * 3 + 1] = rgb[1]
+		pixels[i * 3 + 2] = rgb[2]
 	}
 	return true
 }
@@ -59,8 +62,7 @@ shm_encode_frame :: proc(
 	shm: ^Shm,
 	colors: []u32,
 	px_w, px_h: int,
-	used_cols, used_rows: int,
-	origin_col, origin_row: int,
+	place: escape.Rect,
 ) -> bool {
 	shm.sequence += 1
 	buffer: [64]u8
@@ -80,17 +82,17 @@ shm_encode_frame :: proc(
 		"a=T,f=24,t=s,i=1,q=2,s=%d,v=%d,c=%d,r=%d",
 		px_w,
 		px_h,
-		used_cols,
-		used_rows,
+		place.w,
+		place.h,
 	)
 
-	start := strings.builder_len(builder^)
-	fmt.sbprintf(builder, "\x1b[%d;%dH", origin_row + 1, origin_col + 1)
-	if !shm_command(builder, control, name) {
-		resize(&builder.buf, start)
-		return false
-	}
+	escape.move_cursor(builder, place.x, place.y)
+	shm_command(builder, control, name)
 	return true
+}
+
+shm_remove :: proc(name: cstring) {
+	posix.shm_unlink(name)
 }
 
 shm_destroy :: proc(shm: ^Shm) {

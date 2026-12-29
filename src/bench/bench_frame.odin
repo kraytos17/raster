@@ -327,7 +327,7 @@ run_present :: proc(args: []string) {
 
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
-	origin_c, origin_r, used_c, used_r := cells.fit(width, height, cols, rows, 2, 1, 1)
+	rect := cells.fit(width, height, cols, rows, 2, 1, 1)
 	samples := make([]f64, reps)
 	defer delete(samples)
 
@@ -355,30 +355,10 @@ run_present :: proc(args: []string) {
 				if !ok {
 					bench_fail("png encode failed")
 				}
-				kitty.encode_frame(
-					&builder,
-					png[:],
-					1,
-					width,
-					height,
-					used_c,
-					used_r,
-					origin_c,
-					origin_r,
-				)
+				kitty.encode_frame(&builder, png[:], 1, width, height, rect)
 				delete(png)
 			case .Kitty_Shm:
-				if !kitty.shm_encode_frame(
-					&builder,
-					&shm,
-					fb.color,
-					width,
-					height,
-					used_c,
-					used_r,
-					origin_c,
-					origin_r,
-				) {
+				if !kitty.shm_encode_frame(&builder, &shm, fb.color, width, height, rect) {
 					bench_fail("shared memory encode failed")
 				}
 			case .ITerm2:
@@ -387,7 +367,7 @@ run_present :: proc(args: []string) {
 					bench_fail("png encode failed")
 				}
 
-				iterm2.encode_frame(&builder, png[:], used_c, used_r, origin_c, origin_r)
+				iterm2.encode_frame(&builder, png[:], rect)
 				delete(png)
 			case .Sixel:
 				if !sixels.encode_frame(&builder, &fb, width, height, sixel, executor) {

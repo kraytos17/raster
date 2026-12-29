@@ -4,13 +4,14 @@ import "core:encoding/base64"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "src:term/escape"
 
 @(test)
 test_iterm2_frame_clears_its_area_and_round_trips :: proc(t: ^testing.T) {
 	builder := strings.builder_make()
 	defer strings.builder_destroy(&builder)
 	png := []byte{0x89, 'P', 'N', 'G', 9, 8, 7}
-	encode_frame(&builder, png, 3, 2, 4, 5)
+	encode_frame(&builder, png, escape.Rect{x = 4, y = 5, w = 3, h = 2})
 	out := strings.to_string(builder)
 
 	// Both rows are blanked first, or a larger earlier image shows around it.

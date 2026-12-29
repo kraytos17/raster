@@ -13,6 +13,7 @@ import "src:logs"
 import "src:resolution"
 import "src:term/caps"
 import "src:term/cells"
+import "src:term/escape"
 import "src:term/input"
 import "src:tiled"
 
@@ -95,14 +96,17 @@ loop :: proc(
 	logs.hold_console()
 	defer logs.release_console()
 	held_keys := false
-	defer raw_leave(&raw_mode, output.protocol, held_keys)
+	protocol: caps.Protocol
+	defer raw_leave(&raw_mode, &protocol, &held_keys)
 
-	protocol, proto_forced, sync_output, wrap_tmux := select_term_protocol(mode.protocol)
+	term := caps.detect(mode.protocol, cli.os_env)
+	protocol = term.protocol
+	proto_forced, sync_output, wrap_tmux := term.forced, term.sync_output, term.tmux
 	fps := mode.fps
 	frame_interval := time.Second / time.Duration(fps) if fps > 0 else 0
-	write_all_string(ENTER)
+	write_all_string(escape.ENTER)
 	if raw_mode.active {
-		write_all_string(ENTER_MOUSE)
+		write_all_string(escape.ENTER_MOUSE)
 	}
 	if protocol == .Unicode && !proto_forced && raw_mode.active {
 		if kitty_query_supported() {
@@ -110,15 +114,15 @@ loop :: proc(
 		}
 	}
 
-	output_init(&output)
-	defer output_destroy(&output)
-	output.protocol, output.sync_output, output.wrap_tmux = protocol, sync_output, wrap_tmux
-	output.use_shm =
+	use_shm :=
 		protocol == .Kitty &&
 		!wrap_tmux &&
 		raw_mode.active &&
 		cterm.is_terminal(os.stdin) &&
 		kitty_shm_supported()
+	output_init(&output, protocol, use_shm)
+	defer output_destroy(&output)
+	output.sync_output, output.wrap_tmux = sync_output, wrap_tmux
 	// Last, as the probes above would swallow the answer. Not through tmux,
 	// which does not pass the protocol on.
 	if protocol == .Kitty && raw_mode.active && !wrap_tmux {
@@ -132,7 +136,7 @@ loop :: proc(
 	// Images are shown pixel for pixel, where a large drop in size is plain to
 	// see: never below 70 percent of each side. Only through shared memory: an
 	// image sent as PNG needs every size it can drop.
-	if output.use_shm {
+	if use_shm {
 		scaler.coarsest = resolution.SHARP_LEVEL
 	}
 	logs.info(
@@ -140,7 +144,7 @@ loop :: proc(
 		"protocol %v (forced %v), shared memory %v, synchronized output %v, tmux %v, raw input %v",
 		protocol,
 		proto_forced,
-		output.use_shm,
+		use_shm,
 		sync_output,
 		wrap_tmux,
 		raw_mode.active,
@@ -181,7 +185,7 @@ loop :: proc(
 		grid_changed := new_grid.cols != grid.cols || new_grid.rows != grid.rows
 		if new_grid != grid {
 			grid = new_grid
-			width, height := render_size(output.protocol, grid)
+			width, height := render_size(protocol, grid)
 			if width != fb.width || height != fb.height {
 				if resize_err := framebuffer.set_size(fb, width, height); resize_err != .None {
 					failure = {.Resize, resize_err}
@@ -249,7 +253,7 @@ loop :: proc(
 		}
 
 		drawn_supersampled = sharpen && still
-		antialias := !options.no_antialias && output.protocol != .Unicode
+		antialias := !options.no_antialias && protocol != .Unicode
 		camera := input_state.camera
 		failure = scenes.draw(scene, &frame, &samples_fb, camera, drawn_supersampled, antialias)
 		if failure.step != .None {
@@ -261,7 +265,7 @@ loop :: proc(
 
 		strings.builder_reset(&output.builder)
 		if output.sync_output {
-			strings.write_string(&output.builder, "\x1b[?2026h")
+			strings.write_string(&output.builder, escape.SYNC_BEGIN)
 		}
 
 		wrap_start := strings.builder_len(output.builder)
@@ -280,10 +284,10 @@ loop :: proc(
 			resolution.record(&scaler, cost_ms)
 		}
 		if output.wrap_tmux {
-			caps.tmux_wrap(&output.builder, wrap_start)
+			escape.tmux_wrap(&output.builder, wrap_start)
 		}
 		if output.sync_output {
-			strings.write_string(&output.builder, "\x1b[?2026l")
+			strings.write_string(&output.builder, escape.SYNC_END)
 		}
 		if strings.builder_len(output.builder) > 0 {
 			write_all_string(strings.to_string(output.builder))

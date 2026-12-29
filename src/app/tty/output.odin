@@ -1,6 +1,5 @@
 package tty
 
-import "core:fmt"
 import "core:math"
 import "core:strings"
 import executors "src:executor"
@@ -8,6 +7,7 @@ import "src:framebuffer"
 import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
+import "src:term/escape"
 import "src:term/iterm2"
 import "src:term/kitty"
 import sixels "src:term/sixel"
@@ -64,33 +64,76 @@ query_cell_grid :: proc() -> Cell_Grid {
 	return grid
 }
 
+Kitty_Output :: struct {
+	shm:        kitty.Shm,
+	use_shm:    bool,
+	image_sent: bool,
+}
+
+ITerm2_Output :: struct {}
+
+Sixel_Output :: struct {
+	state: ^sixels.State,
+}
+
+// The image protocol in use; nil means cell glyphs.
+Image_Output :: union {
+	Kitty_Output,
+	ITerm2_Output,
+	Sixel_Output,
+}
+
 // The protocol frames are written in and the buffers that encoding reuses.
 @(private)
 Output :: struct {
-	protocol:    caps.Protocol,
-	wrap_tmux:   bool,
-	sync_output: bool,
-	use_shm:     bool,
-	image_sent:  bool,
-	shm:         kitty.Shm,
-	sixel:       ^sixels.State,
+	image:       Image_Output,
 	pres:        cells.State,
 	builder:     strings.Builder,
+	sync_output: bool,
+	wrap_tmux:   bool,
 }
 
 @(private)
-output_init :: proc(out: ^Output) {
-	out.sixel = sixels.init()
+output_protocol :: proc(out: ^Output) -> caps.Protocol {
+	switch _ in out.image {
+	case Kitty_Output:
+		return .Kitty
+	case ITerm2_Output:
+		return .ITerm2
+	case Sixel_Output:
+		return .Sixel
+	case nil:
+		return .Unicode
+	}
+	return .Unicode
+}
+
+@(private)
+output_init :: proc(out: ^Output, protocol: caps.Protocol, use_shm := false) {
 	out.builder = strings.builder_make()
 	out.pres = cells.init()
+	switch protocol {
+	case .Kitty:
+		out.image = Kitty_Output{use_shm = use_shm}
+	case .ITerm2:
+		out.image = ITerm2_Output{}
+	case .Sixel:
+		out.image = Sixel_Output{state = sixels.init()}
+	case .Unicode:
+	}
 }
 
 @(private)
 output_destroy :: proc(out: ^Output) {
+	switch &variant in &out.image {
+	case Kitty_Output:
+		kitty.shm_destroy(&variant.shm)
+	case Sixel_Output:
+		sixels.destroy(variant.state)
+	case ITerm2_Output, nil:
+	}
 	cells.destroy(&out.pres)
 	strings.builder_destroy(&out.builder)
-	sixels.destroy(out.sixel)
-	kitty.shm_destroy(&out.shm)
 }
 
 // Appends the frame to out.builder, falling back to cell glyphs when an image
@@ -104,7 +147,7 @@ encode_frame :: proc(
 	executor: ^executors.Executor,
 	full_width, full_height: int,
 ) {
-	if out.protocol == .Unicode {
+	if out.image == nil {
 		cells.encode(
 			&out.pres,
 			frame,
@@ -117,119 +160,111 @@ encode_frame :: proc(
 			full_width,
 			full_height,
 		)
-	} else {
-		origin_c, origin_r, used_c, used_r := cells.fit(
-			full_width,
-			full_height,
+		return
+	}
+
+	rect := cells.fit(
+		full_width,
+		full_height,
+		grid.cols,
+		grid.rows,
+		grid.aspect,
+		1,
+		1,
+	)
+
+	encoded_image := false
+	switch &variant in &out.image {
+	case Kitty_Output:
+		if variant.use_shm {
+			if variant.image_sent {
+				kitty.delete_frame(&out.builder, 1)
+			}
+			encoded_image = kitty.shm_encode_frame(
+				&out.builder,
+				&variant.shm,
+				frame.color,
+				frame.width,
+				frame.height,
+				rect,
+			)
+
+			variant.image_sent |= encoded_image
+			variant.use_shm = encoded_image
+			if !encoded_image {
+				logs.warn(
+					.Terminal,
+					"shared memory stopped working, images are sent as PNG from here on, slower",
+				)
+			}
+		}
+		if encoded_image {
+			break
+		}
+
+		png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
+		if png_ok {
+			if variant.image_sent {
+				kitty.delete_frame(&out.builder, 1)
+			}
+
+			kitty.encode_frame(&out.builder, png_bytes[:], 1, frame.width, frame.height, rect)
+
+			delete(png_bytes)
+			variant.image_sent = true
+			encoded_image = true
+		}
+	case ITerm2_Output:
+		png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
+		if png_ok {
+			iterm2.encode_frame(&out.builder, png_bytes[:], rect)
+
+			delete(png_bytes)
+			encoded_image = true
+		}
+	case Sixel_Output:
+		escape.move_cursor(&out.builder, rect.x, rect.y)
+		encoded_image = sixels.encode_frame(
+			&out.builder,
+			frame,
+			frame.width,
+			frame.height,
+			variant.state,
+			executor,
+		)
+	case nil:
+	}
+	if !encoded_image {
+		logs.warn(
+			.Terminal,
+			"a %dx%d image cannot be encoded for %v, drawn as characters",
+			frame.width,
+			frame.height,
+			output_protocol(out),
+		)
+		switch &variant in &out.image {
+		case Kitty_Output:
+			if variant.image_sent {
+				kitty.delete_frame(&out.builder, 1)
+				variant.image_sent = false
+			}
+		case ITerm2_Output, Sixel_Output, nil:
+		}
+
+		// The presenter remembers the last glyph frame; without a reset it
+		// would skip cells it believes are already on screen.
+		cells.reset(&out.pres)
+		cells.encode(
+			&out.pres,
+			frame,
 			grid.cols,
 			grid.rows,
 			grid.aspect,
-			1,
-			1,
+			glyphs,
+			&out.builder,
+			executor,
+			full_width,
+			full_height,
 		)
-
-		encoded_image := false
-		switch out.protocol {
-		case .Kitty:
-			if out.use_shm {
-				if out.image_sent {
-					kitty.delete_frame(&out.builder, 1)
-				}
-				encoded_image = kitty.shm_encode_frame(
-					&out.builder,
-					&out.shm,
-					frame.color,
-					frame.width,
-					frame.height,
-					used_c,
-					used_r,
-					origin_c,
-					origin_r,
-				)
-
-				out.image_sent |= encoded_image
-				out.use_shm = encoded_image
-				if !encoded_image {
-					logs.warn(
-						.Terminal,
-						"shared memory stopped working, images are sent as PNG from here on, slower",
-					)
-				}
-			}
-			if encoded_image {
-				break
-			}
-
-			png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
-			if png_ok {
-				if out.image_sent {
-					kitty.delete_frame(&out.builder, 1)
-				}
-
-				kitty.encode_frame(
-					&out.builder,
-					png_bytes[:],
-					1,
-					frame.width,
-					frame.height,
-					used_c,
-					used_r,
-					origin_c,
-					origin_r,
-				)
-
-				delete(png_bytes)
-				out.image_sent = true
-				encoded_image = true
-			}
-		case .ITerm2:
-			png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
-			if png_ok {
-				iterm2.encode_frame(&out.builder, png_bytes[:], used_c, used_r, origin_c, origin_r)
-
-				delete(png_bytes)
-				encoded_image = true
-			}
-		case .Sixel:
-			fmt.sbprintf(&out.builder, "\x1b[%d;%dH", origin_r + 1, origin_c + 1)
-			encoded_image = sixels.encode_frame(
-				&out.builder,
-				frame,
-				frame.width,
-				frame.height,
-				out.sixel,
-				executor,
-			)
-		case .Unicode:
-		}
-		if !encoded_image {
-			logs.warn(
-				.Terminal,
-				"a %dx%d image cannot be encoded for %v, drawn as characters",
-				frame.width,
-				frame.height,
-				out.protocol,
-			)
-			if out.protocol == .Kitty && out.image_sent {
-				kitty.delete_frame(&out.builder, 1)
-				out.image_sent = false
-			}
-
-			// The presenter remembers the last glyph frame; without a reset it
-			// would skip cells it believes are already on screen.
-			cells.reset(&out.pres)
-			cells.encode(
-				&out.pres,
-				frame,
-				grid.cols,
-				grid.rows,
-				grid.aspect,
-				glyphs,
-				&out.builder,
-				executor,
-				full_width,
-				full_height,
-			)
-		}
 	}
 }

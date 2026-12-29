@@ -343,8 +343,8 @@ test_fit_centers_the_image_and_keeps_its_aspect :: proc(t: ^testing.T) {
 		{2, 1, 0, 0, {0, 0, 1, 1}},
 	}
 	for c in cases {
-		x, y, w, h := fit(c.fb_w, c.fb_h, c.cols, c.rows, 2, 1, 1)
-		got := [4]int{x, y, w, h}
+		rect := fit(c.fb_w, c.fb_h, c.cols, c.rows, 2, 1, 1)
+		got := [4]int{rect.x, rect.y, rect.w, rect.h}
 		testing.expectf(t, got == c.want, "%v: got %v", c, got)
 	}
 }
@@ -354,8 +354,8 @@ test_unknown_cell_aspect_is_taken_as_two :: proc(t: ^testing.T) {
 	for aspect in ([]f32{0, -1}) {
 		w, h := render_size(100, 41, aspect)
 		testing.expect_value(t, [2]int{w, h}, [2]int{400, 320})
-		x, y, used_w, used_h := fit(400, 100, 100, 41, aspect, 1, 1)
-		testing.expect_value(t, [4]int{x, y, used_w, used_h}, [4]int{0, 13, 100, 13})
+		rect2 := fit(400, 100, 100, 41, aspect, 1, 1)
+		testing.expect_value(t, [4]int{rect2.x, rect2.y, rect2.w, rect2.h}, [4]int{0, 13, 100, 13})
 	}
 }
 

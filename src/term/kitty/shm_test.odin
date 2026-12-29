@@ -6,6 +6,7 @@ import "core:slice"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "src:term/escape"
 
 // The bytes of shared-memory object `name`, or ok = false if it does not exist.
 @(private = "file")
@@ -33,7 +34,7 @@ test_shm_frames_hold_rgb_and_are_reclaimed :: proc(t: ^testing.T) {
 	defer shm_destroy(&shm)
 
 	pixels := []u32{0xFF11_2233, 0x0044_5566}
-	ok := shm_encode_frame(&builder, &shm, pixels, 2, 1, 4, 3, 5, 6)
+	ok := shm_encode_frame(&builder, &shm, pixels, 2, 1, escape.Rect{x = 5, y = 6, w = 4, h = 3})
 	testing.expect(t, ok, "shared memory available")
 
 	buffer: [64]u8
@@ -52,7 +53,7 @@ test_shm_frames_hold_rgb_and_are_reclaimed :: proc(t: ^testing.T) {
 
 	// A terminal that never consumes them leaves only the latest few linked.
 	for _ in 0 ..< SHM_RING {
-		testing.expect(t, shm_encode_frame(&builder, &shm, pixels, 2, 1, 4, 3, 0, 0), "frame")
+		testing.expect(t, shm_encode_frame(&builder, &shm, pixels, 2, 1, escape.Rect{x = 0, y = 0, w = 4, h = 3}), "frame")
 	}
 	_, found = read_object(first, 6)
 	testing.expect(t, !found, "the oldest object is unlinked")

@@ -18,3 +18,8 @@ aces_inverse :: proc "contextless" (mapped: f32) -> f32 {
 unpack_linear :: #force_inline proc "contextless" (pixel: u32) -> [3]f32 {
 	return {byte_to_linear(pixel >> 16), byte_to_linear(pixel >> 8), byte_to_linear(pixel)}
 }
+
+// The sRGB bytes of a packed 0xAARRGGBB pixel, red first.
+unpack_rgb8 :: #force_inline proc "contextless" (pixel: u32) -> [3]u8 {
+	return {u8(pixel >> 16), u8(pixel >> 8), u8(pixel)}
+}

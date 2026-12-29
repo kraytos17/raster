@@ -1,5 +1,6 @@
 package caps
 
+import "core:slice"
 import "core:strings"
 
 // Image display protocols a terminal may support. Unicode is the universal
@@ -13,20 +14,37 @@ Protocol :: enum {
 	Sixel,
 }
 
+@(rodata)
+PROTOCOL_NAMES := [Protocol]string{.Unicode = "unicode", .Kitty = "kitty", .ITerm2 = "iterm2", .Sixel = "sixel"}
+
 // Maps an override string (CLI flag or env value) to a protocol.
 // Unknown and "auto" values return forced=false (fall through to detection).
 from_override :: proc(value: string) -> (protocol: Protocol, forced: bool) {
-	switch value {
-	case "kitty":
-		return .Kitty, true
-	case "iterm2":
-		return .ITerm2, true
-	case "sixel":
-		return .Sixel, true
-	case "unicode":
-		return .Unicode, true
+	index, found := slice.linear_search(slice.enumerated_array(&PROTOCOL_NAMES), value)
+	return Protocol(index), found
+}
+
+Terminal :: struct {
+	protocol:    Protocol,
+	forced:      bool,
+	sync_output: bool,
+	tmux:        bool,
+}
+
+// One detection result: the protocol (an explicit override wins over the
+// environment), synchronized-output support and tmux presence.
+detect :: proc(override: Maybe(Protocol), lookup: Env_Lookup) -> Terminal {
+	protocol, forced := from_env(lookup)
+	if chosen, ok := override.?; ok {
+		protocol, forced = chosen, true
 	}
-	return .Unicode, false
+	_, tmux := lookup("TMUX")
+	return {protocol = protocol, forced = forced, sync_output = sync_supported(lookup), tmux = tmux}
+}
+
+@(private = "file")
+is_modern_term :: proc(term: string) -> bool {
+	return strings.contains(term, "kitty") || strings.contains(term, "ghostty") || strings.contains(term, "wezterm")
 }
 
 // Resolves the terminal image protocol from environment variables.
@@ -53,9 +71,7 @@ from_env :: proc(
 		}
 	}
 	if term, ok := lookup("TERM"); ok {
-		if strings.contains(term, "kitty") ||
-		   strings.contains(term, "ghostty") ||
-		   strings.contains(term, "wezterm") {
+		if is_modern_term(term) {
 			return .Kitty, false
 		}
 		if strings.contains(term, "iterm") {
@@ -77,37 +93,8 @@ sync_supported :: proc(lookup: proc(name: string) -> (string, bool)) -> bool {
 			return true
 		}
 	}
-	if term, ok := lookup("TERM"); ok {
-		if strings.contains(term, "kitty") ||
-		   strings.contains(term, "ghostty") ||
-		   strings.contains(term, "wezterm") {
-			return true
-		}
+	if term, ok := lookup("TERM"); ok && is_modern_term(term) {
+		return true
 	}
 	return false
-}
-
-// Wraps the builder segment appended since `start` in a tmux passthrough
-// sequence: ESC P tmux; <segment with every ESC doubled> ESC \.
-tmux_wrap :: proc(builder: ^strings.Builder, start: int) {
-	full := strings.to_string(builder^)
-	prefix_str := strings.clone(full[:start], context.temp_allocator)
-	segment := strings.clone(full[start:], context.temp_allocator)
-	wrapped := make([dynamic]byte, 0, len(segment) * 2 + 16, context.temp_allocator)
-	defer delete(wrapped)
-
-	apc_prefix := "\x1bPtmux;"
-	append(&wrapped, ..transmute([]byte)apc_prefix)
-	for byte in transmute([]byte)segment {
-		if byte == 0x1B {
-			append(&wrapped, 0x1B)
-		}
-		append(&wrapped, byte)
-	}
-
-	suffix := "\x1b\\"
-	append(&wrapped, ..transmute([]byte)suffix)
-	strings.builder_reset(builder)
-	strings.write_string(builder, prefix_str)
-	strings.write_bytes(builder, wrapped[:])
 }

@@ -5,12 +5,12 @@ import "core:strings"
 import "core:sys/posix"
 import cterm "core:terminal"
 import "core:time"
-import "src:app/cli"
 import scenes "src:app/scene"
 import cameras "src:camera"
 import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
+import "src:term/escape"
 import inputs "src:term/input"
 import "src:term/kitty"
 
@@ -19,14 +19,6 @@ Size :: struct {
 	xpixel, ypixel: int,
 	ok:             bool,
 }
-
-ENTER :: "\x1b[?1049h\x1b[?25l\x1b[2J"
-
-ENTER_MOUSE :: "\x1b[?1000h\x1b[?1006h"
-
-LEAVE_MOUSE :: "\x1b[?1006l\x1b[?1000l"
-
-LEAVE :: "\x1b[0m\x1b[?1049l\x1b[?25h"
 
 write_all_stdout :: proc(input: []byte) {
 	bytes := input
@@ -48,8 +40,8 @@ write_all_string :: proc(text: string) {
 // waits up to 100 ms for the response (terminated by the DA1 reply).
 // Response bytes are consumed here and never reach the input parser.
 kitty_query_supported :: proc() -> bool {
-	write_all_string("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c")
-	supported := kitty_reply_ok("i=31")
+	write_all_string(kitty.QUERY)
+	supported := await_reply("i=31") == .Ok
 	logs.debug(.Terminal, "kitty graphics: %v", supported)
 	return supported
 }
@@ -58,26 +50,23 @@ kitty_query_supported :: proc() -> bool {
 // on this machine can.
 kitty_shm_supported :: proc() -> bool {
 	buffer: [64]u8
-	name := kitty.shm_name(buffer[:], 0)
-	if !kitty.shm_write(name, {0}) {
-		return false
-	}
-
-	defer posix.shm_unlink(name)
 	query := strings.builder_make(context.temp_allocator)
-	if !kitty.shm_command(&query, "i=32,s=1,v=1,a=q,t=s,f=24", name) {
+	name, ok := kitty.shm_probe(&query, buffer[:])
+	if !ok {
 		return false
 	}
 
-	strings.write_string(&query, "\x1b[c")
+	defer kitty.shm_remove(name)
 	write_all_string(strings.to_string(query))
-	supported := kitty_reply_ok("i=32")
+	supported := await_reply("i=32") == .Ok
 	logs.debug(.Terminal, "images through shared memory: %v", supported)
 	return supported
 }
 
-// Reads the reply to a graphics query followed by a device-attributes request.
-kitty_reply_ok :: proc(id: string) -> bool {
+// Waits up to 100 ms for the reply to a graphics query (id) followed by a
+// device-attributes request. Response bytes are consumed here and never
+// reach the input parser.
+await_reply :: proc(id: string) -> kitty.Reply {
 	acc: [2048]u8
 	acc_len := 0
 	start := time.tick_now()
@@ -88,18 +77,24 @@ kitty_reply_ok :: proc(id: string) -> bool {
 			take := min(n, len(acc) - acc_len)
 			copy(acc[acc_len:acc_len + take], tmp[:take])
 			acc_len += take
-			text := string(acc[:acc_len])
-			if idx := strings.index(text, id); idx >= 0 && strings.contains(text[idx:], "OK") {
-				return true
-			}
-			if acc_len >= 2 && acc[acc_len - 1] == 'c' {
-				return false
+			switch kitty.read_reply(acc[:acc_len], id) {
+			case .Ok:
+				return .Ok
+			case .Refused:
+				return .Refused
+			case .Pending:
 			}
 		} else {
 			time.sleep(2 * time.Millisecond)
 		}
 	}
-	return false
+	return .Pending
+}
+
+// Swallows the releases still on their way so they are not typed into the shell.
+drain_replies :: proc() {
+	write_all_string(inputs.DISABLE_HELD_KEYS + "\x1b[c")
+	_ = await_reply("\x00")
 }
 
 Raw_Mode :: struct {
@@ -137,44 +132,19 @@ raw_enter :: proc() -> Raw_Mode {
 }
 
 @(private)
-raw_leave :: proc(mode: ^Raw_Mode, protocol: caps.Protocol, held_keys: bool) {
+raw_leave :: proc(mode: ^Raw_Mode, protocol: ^caps.Protocol, held_keys: ^bool) {
 	if mode.active {
-		if held_keys {
-			// Waiting for the reply swallows releases still on their way, which
-			// would otherwise be typed into the shell.
-			write_all_string(inputs.DISABLE_HELD_KEYS + "\x1b[c")
-			kitty_reply_ok("\x00")
+		if held_keys^ {
+			drain_replies()
 		}
 
 		posix.tcsetattr(mode.fd, .TCSANOW, &mode.saved)
-		write_all_string(LEAVE_MOUSE)
+		write_all_string(escape.LEAVE_MOUSE)
 	}
-	if protocol == .Kitty {
-		del_builder := strings.builder_make()
-		kitty.delete_frame(&del_builder, 1)
-		write_all_string(strings.to_string(del_builder))
-		strings.builder_destroy(&del_builder)
+	if protocol^ == .Kitty {
+		write_all_string(kitty.DELETE_FRAME_1)
 	}
-	write_all_string(LEAVE)
-}
-
-@(private)
-select_term_protocol :: proc(
-	protocol_override: Maybe(caps.Protocol),
-) -> (
-	protocol: caps.Protocol,
-	proto_forced: bool,
-	sync_output: bool,
-	wrap_tmux: bool,
-) {
-	protocol, proto_forced = caps.from_env(cli.os_env)
-	if p2, forced := protocol_override.?; forced {
-		protocol, proto_forced = p2, true
-	}
-
-	sync_output = caps.sync_supported(cli.os_env)
-	_, wrap_tmux = os.lookup_env_alloc("TMUX", context.temp_allocator)
-	return protocol, proto_forced, sync_output, wrap_tmux
+	write_all_string(escape.LEAVE)
 }
 
 @(private)
@@ -225,20 +195,13 @@ poll_input :: proc(
 			scene.anim_index = (scene.anim_index + 1) % max(1, scene.anim_count)
 			scene.anim_time = 0
 		case .Toggle_Glyphs:
-			switch state.glyphs {
-			case .Quadrant:
-				state.glyphs = .Braille
-			case .Braille:
-				state.glyphs = .Half
-			case .Half:
-				state.glyphs = .Quadrant
-			}
+			state.glyphs = cells.NEXT_MODE[state.glyphs]
 			cells.reset(pres)
 		}
 		if key != .Quit {
 			state.dirty = true
 		}
-		if key != .Quit && key != .Toggle_Glyphs && key != .Next_Animation {
+		if key in inputs.MOVES_CAMERA {
 			state.camera_touched = true
 		}
 	}

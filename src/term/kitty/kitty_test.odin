@@ -4,6 +4,7 @@ import "core:encoding/base64"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "src:term/escape"
 
 @(private = "file")
 Chunk :: struct {
@@ -46,7 +47,7 @@ test_kitty_frame_is_chunked_and_round_trips :: proc(t: ^testing.T) {
 
 		builder := strings.builder_make()
 		defer strings.builder_destroy(&builder)
-		encode_frame(&builder, png, 7, 20, 10, 3, 2, 4, 5)
+		encode_frame(&builder, png, 7, 20, 10, escape.Rect{x = 4, y = 5, w = 3, h = 2})
 		out := strings.to_string(builder)
 		testing.expectf(t, strings.has_prefix(out, "\x1b[6;5H\x1b_G"), "%d: cursor", size)
 

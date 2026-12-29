@@ -1,6 +1,5 @@
 package caps
 
-import "core:strings"
 import "core:testing"
 
 // `from_env` takes a plain proc, so the variables it sees live in a thread local.
@@ -88,25 +87,5 @@ test_synchronized_output_is_used_only_on_terminals_known_to_honor_it :: proc(t: 
 		test_env = c.env
 		got := sync_supported(table_lookup)
 		testing.expectf(t, got == c.want, "%v: got %v", c.env, got)
-	}
-}
-
-@(test)
-test_tmux_wrap_doubles_escapes_only_after_start :: proc(t: ^testing.T) {
-	Case :: struct {
-		before, segment, want: string,
-	}
-	cases := []Case {
-		{"\x1b[H", "\x1b_Gabc\x1b\\", "\x1b[H\x1bPtmux;\x1b\x1b_Gabc\x1b\x1b\\\x1b\\"},
-		{"", "abc", "\x1bPtmux;abc\x1b\\"},
-		{"pre", "", "pre\x1bPtmux;\x1b\\"},
-	}
-	for c in cases {
-		builder := strings.builder_make()
-		defer strings.builder_destroy(&builder)
-		strings.write_string(&builder, c.before)
-		strings.write_string(&builder, c.segment)
-		tmux_wrap(&builder, len(c.before))
-		testing.expect_value(t, strings.to_string(builder), c.want)
 	}
 }
