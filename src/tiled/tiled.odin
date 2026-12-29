@@ -277,15 +277,14 @@ CLEAR_ROWS :: 32
 // Empties the depth plane and leaves the colours, for a frame that is to be covered
 // whole.
 clear_depth :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
-	clear_band :: proc(fb: ^framebuffer.Framebuffer, band: int) {
-		first := band * CLEAR_ROWS
-		last := min(first + CLEAR_ROWS, fb.height)
+	clear_band :: proc(fb: ^framebuffer.Framebuffer, first, last: int) {
 		slice.fill(fb.depth[first * fb.width:last * fb.width], 0)
 	}
-	executors.execute(
+	executors.execute_rows(
 		framebuffer.Framebuffer,
 		&renderer.state.executor,
-		(fb.height + CLEAR_ROWS - 1) / CLEAR_ROWS,
+		fb.height,
+		CLEAR_ROWS,
 		fb,
 		clear_band,
 	)

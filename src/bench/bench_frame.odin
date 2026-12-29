@@ -271,7 +271,7 @@ run_frame :: proc(args: []string) {
 		median(samples[.Tonemap]),
 		median(samples[.Antialias]),
 		1000 / total,
-		checksum_framebuffer(image_pixels),
+		framebuffer.checksum(image_pixels),
 	)
 	if len(args) > 7 {
 		image := targa.Image {

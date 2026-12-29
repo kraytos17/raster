@@ -13,6 +13,7 @@ import environments "src:environment"
 import "src:executor"
 import "src:framebuffer"
 import "src:gltf"
+import meshes "src:mesh"
 import "src:pbr"
 import shadows "src:shadow"
 import "src:tiled"
@@ -39,16 +40,11 @@ Ground :: struct {
 }
 
 bounds :: proc(submeshes: []gltf.Submesh) -> (mins, maxs: vmath.Vec3) {
-	mins, maxs = max(f32), min(f32)
+	box := meshes.EMPTY_BOUNDS
 	for sub in submeshes {
-		for p in sub.mesh.positions {
-			for c in 0 ..< 3 {
-				mins[c] = min(mins[c], p[c])
-				maxs[c] = max(maxs[c], p[c])
-			}
-		}
+		meshes.grow(&box, sub.mesh.positions[:])
 	}
-	return mins, maxs
+	return box.min, box.max
 }
 
 ground_init :: proc(submeshes: []gltf.Submesh, allocator := context.allocator) -> Ground {
@@ -703,11 +699,9 @@ hidden :: proc(ctx: ^Backdrop_Ctx, left, right, top, bottom: int) -> bool {
 }
 
 @(private = "file")
-backdrop_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
+backdrop_band :: proc(ctx: ^Backdrop_Ctx, top, bottom: int) {
 	fb := ctx.fb
 	width := fb.width
-	top := band * BAND_ROWS
-	bottom := min(top + BAND_ROWS, fb.height)
 	for x0 := 0; x0 < width; x0 += RUN {
 		if hidden(ctx, x0, min(x0 + RUN, width), top, bottom) {
 			continue
@@ -755,11 +749,9 @@ CHUNK :: 128
 // backdrop_band for a panorama. It has detail, so it is looked up at every pixel;
 // only the shade on its ground is worked out at every second one.
 @(private = "file")
-panorama_band :: proc(ctx: ^Backdrop_Ctx, band: int) {
+panorama_band :: proc(ctx: ^Backdrop_Ctx, top, bottom: int) {
 	fb := ctx.fb
 	width := fb.width
-	top := band * BAND_ROWS
-	bottom := min(top + BAND_ROWS, fb.height)
 	for left := 0; left < width; left += CHUNK {
 		right := min(left + CHUNK, width)
 		if hidden(ctx, left, right, top, bottom) {
@@ -854,11 +846,10 @@ Copy_Ctx :: struct {
 
 // Copies the kept scenery to where the depth plane shows nothing.
 @(private = "file")
-copy_band :: proc(ctx: ^Copy_Ctx, band: int) {
+copy_band :: proc(ctx: ^Copy_Ctx, first, last: int) {
 	fb := ctx.fb
 	width := fb.width
-	top := band * BAND_ROWS
-	for y in top ..< min(top + BAND_ROWS, fb.height) {
+	for y in first ..< last {
 		row := y * width
 		depth := fb.depth[row:][:width]
 		for x := 0; x < width; x += 1 {
@@ -880,8 +871,7 @@ draw_kept :: proc(
 	ctx: ^Backdrop_Ctx,
 	cache: ^Cache,
 	renderer: ^tiled.Renderer,
-	bands: int,
-	draw_band: proc(ctx: ^Backdrop_Ctx, band: int),
+	draw_band: proc(ctx: ^Backdrop_Ctx, first, last: int),
 ) -> bool {
 	fb := ctx.fb
 	if !cache.kept || cache.width != fb.width || cache.height != fb.height {
@@ -897,12 +887,14 @@ draw_kept :: proc(
 
 		all := ctx^
 		all.fb, all.behind, all.jitter = &plane, false, {}
-		executor.execute_interruptible(
+		executor.execute_rows(
 			Backdrop_Ctx,
 			&renderer.state.executor,
-			bands,
+			fb.height,
+			BAND_ROWS,
 			&all,
 			draw_band,
+			true,
 		)
 
 		cache.width, cache.height = fb.width, fb.height
@@ -910,7 +902,15 @@ draw_kept :: proc(
 	}
 
 	kept := Copy_Ctx{fb, cache.hdr[:]}
-	executor.execute_interruptible(Copy_Ctx, &renderer.state.executor, bands, &kept, copy_band)
+	executor.execute_rows(
+		Copy_Ctx,
+		&renderer.state.executor,
+		fb.height,
+		BAND_ROWS,
+		&kept,
+		copy_band,
+		true,
+	)
 	return true
 }
 
@@ -929,7 +929,7 @@ draw :: proc(
 	direction, world_up := camera.direction(cam)
 	right := vmath.normalize(vmath.cross(direction, world_up))
 	up := vmath.cross(right, direction)
-	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
+	fov_y, _, _ := camera.lens(cam)
 	half := math.tan(fov_y / 2)
 	ctx := Backdrop_Ctx {
 		fb       = fb,
@@ -961,10 +961,17 @@ draw :: proc(
 		}
 	}
 
-	bands := (fb.height + BAND_ROWS - 1) / BAND_ROWS
 	draw_band := panorama_band if panorama else backdrop_band
-	if behind && cache != nil && draw_kept(&ctx, cache, renderer, bands, draw_band) {
+	if behind && cache != nil && draw_kept(&ctx, cache, renderer, draw_band) {
 		return
 	}
-	executor.execute_interruptible(Backdrop_Ctx, &renderer.state.executor, bands, &ctx, draw_band)
+	executor.execute_rows(
+		Backdrop_Ctx,
+		&renderer.state.executor,
+		fb.height,
+		BAND_ROWS,
+		&ctx,
+		draw_band,
+		true,
+	)
 }

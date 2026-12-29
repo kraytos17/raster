@@ -19,9 +19,7 @@ Capture_Ctx :: struct {
 }
 
 @(private = "file")
-capture_band_worker :: proc(ctx: ^Capture_Ctx, band: int) {
-	first := band * CAPTURE_BAND_ROWS
-	last := min(first + CAPTURE_BAND_ROWS, ctx.tex.levels[ctx.level].height)
+capture_band_worker :: proc(ctx: ^Capture_Ctx, first, last: int) {
 	capture_rows(ctx, first, last)
 }
 
@@ -81,9 +79,14 @@ capture_frame :: proc(
 			capture_rows(&ctx, 0, rows)
 			continue
 		}
-
-		bands := (rows + CAPTURE_BAND_ROWS - 1) / CAPTURE_BAND_ROWS
-		executor.execute(Capture_Ctx, &renderer.state.executor, bands, &ctx, capture_band_worker)
+		executor.execute_rows(
+			Capture_Ctx,
+			&renderer.state.executor,
+			rows,
+			CAPTURE_BAND_ROWS,
+			&ctx,
+			capture_band_worker,
+		)
 	}
 	return tex, true
 }

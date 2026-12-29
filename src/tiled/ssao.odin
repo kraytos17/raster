@@ -87,9 +87,7 @@ ambient_occlusion :: proc(
 		return
 	}
 
-	near := cam.near_plane if cam.near_plane > 0 else camera.DEFAULT_NEAR
-	far := cam.far_plane if cam.far_plane > 0 else camera.DEFAULT_FAR
-	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
+	fov_y, near, far := camera.lens(cam)
 	tan_y := math.tan(fov_y / 2)
 	ctx := Occlusion_Ctx {
 		fb      = fb,
@@ -114,11 +112,16 @@ ambient_occlusion :: proc(
 			point = {math.cos(angle), math.sin(angle)} * distance
 		}
 	}
-
-	bands := (height + BAND_ROWS - 1) / BAND_ROWS
 	for stage in Stage {
 		ctx.stage = stage
-		executor.execute(Occlusion_Ctx, &renderer.state.executor, bands, &ctx, occlusion_band)
+		executor.execute_rows(
+			Occlusion_Ctx,
+			&renderer.state.executor,
+			height,
+			BAND_ROWS,
+			&ctx,
+			occlusion_band,
+		)
 	}
 }
 
@@ -259,9 +262,9 @@ apply_row :: proc(ctx: ^Occlusion_Ctx, y: int) {
 }
 
 @(private = "file")
-occlusion_band :: proc(ctx: ^Occlusion_Ctx, band: int) {
+occlusion_band :: proc(ctx: ^Occlusion_Ctx, first, last: int) {
 	buffers := ctx.buffers
-	for y in band * BAND_ROWS ..< min((band + 1) * BAND_ROWS, ctx.height) {
+	for y in first ..< last {
 		row := y * ctx.width
 		switch ctx.stage {
 		case .Depth:

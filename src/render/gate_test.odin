@@ -61,14 +61,6 @@ PBR_GATE_VARIANTS := [8]Pbr_Gate_Variant {
 	{name = "diffuse with sRGB base", shading = .Diffuse, checksum = 0x7cd70c3b974807f5},
 }
 
-@(private = "file")
-gate_checksum :: proc(pixels: []u32) -> (hash: u64) {
-	for texel in pixels {
-		hash = hash * 0x100000001B3 + u64(texel)
-	}
-	return
-}
-
 // The benchmark's scene renders to the pinned pixels through both the serial and
 // the tiled path, with identical depth.
 @(test)
@@ -162,17 +154,17 @@ test_pbr_profile_checksums_hold_serial_and_tiled :: proc(t: ^testing.T) {
 		)
 		testing.expectf(
 			t,
-			gate_checksum(serial.color) == variant.checksum,
+			framebuffer.checksum(serial.color) == variant.checksum,
 			"%s: serial checksum %x",
 			variant.name,
-			gate_checksum(serial.color),
+			framebuffer.checksum(serial.color),
 		)
 		testing.expectf(
 			t,
-			gate_checksum(tiled_fb.color) == variant.checksum,
+			framebuffer.checksum(tiled_fb.color) == variant.checksum,
 			"%s: tiled checksum %x",
 			variant.name,
-			gate_checksum(tiled_fb.color),
+			framebuffer.checksum(tiled_fb.color),
 		)
 		testing.expectf(t, slice.equal(serial.depth, tiled_fb.depth), "%s: depth", variant.name)
 	}

@@ -95,8 +95,14 @@ bloom :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 
 	run :: proc(ctx: ^Bloom_Ctx, renderer: ^Renderer, stage: Stage, level, rows: int) {
 		ctx.stage, ctx.level = stage, level
-		bands := (rows + BAND_ROWS - 1) / BAND_ROWS
-		executor.execute(Bloom_Ctx, &renderer.state.executor, bands, ctx, bloom_band)
+		executor.execute_rows(
+			Bloom_Ctx,
+			&renderer.state.executor,
+			rows,
+			BAND_ROWS,
+			ctx,
+			bloom_band,
+		)
 	}
 
 	run(&ctx, renderer, .Extract, 0, ctx.sizes[0].y)
@@ -210,12 +216,11 @@ upsample_at :: #force_inline proc(line: []Rgb, x: int, taps: Taps) -> Rgb {
 }
 
 @(private = "file")
-bloom_band :: proc(ctx: ^Bloom_Ctx, band: int) {
+bloom_band :: proc(ctx: ^Bloom_Ctx, first, last: int) {
 	fb := ctx.fb
 	level := ctx.level
 	size := ctx.sizes[level]
-	rows := fb.height if ctx.stage == .Apply else size.y
-	for y in band * BAND_ROWS ..< min((band + 1) * BAND_ROWS, rows) {
+	for y in first ..< last {
 		switch ctx.stage {
 		case .Extract:
 			out := ctx.buffers.levels[0][y * size.x:][:size.x]

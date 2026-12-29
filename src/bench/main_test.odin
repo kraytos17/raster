@@ -29,12 +29,6 @@ test_parse_count_is_strict :: proc(t: ^testing.T) {
 }
 
 // Checksums are compared between builds: the value is pinned, and order counts.
-@(test)
-test_framebuffer_checksum_is_stable :: proc(t: ^testing.T) {
-	testing.expect_value(t, checksum_framebuffer(nil), u64(0))
-	testing.expect_value(t, checksum_framebuffer({1, 2}), u64(0x0000_0100_0000_01B5))
-	testing.expect(t, checksum_framebuffer({1, 2}) != checksum_framebuffer({2, 1}), "order")
-}
 
 @(test)
 test_heap_churn_is_deterministic_per_seed :: proc(t: ^testing.T) {

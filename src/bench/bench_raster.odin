@@ -70,7 +70,7 @@ run_shade_only :: proc(args: []string) {
 	}
 
 	slice.sort(times)
-	checksum := checksum_framebuffer(fb.color)
+	checksum := framebuffer.checksum(fb.color)
 	fmt.printf(
 		"shade-only serial: %d triangles at %dx%d, median %.3f ms/frame (%d runs, 2 warmups), checksum=%016x\n",
 		len(mesh.indices) / 3,

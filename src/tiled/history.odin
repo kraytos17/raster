@@ -193,9 +193,7 @@ history_end :: proc(history: ^History, reuse: ^Reuse) {
 @(private = "file")
 view_of :: proc(cam: camera.Camera, size: [2]int) -> View {
 	forward, up := camera.direction(cam)
-	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
-	near := cam.near_plane if cam.near_plane > 0 else camera.DEFAULT_NEAR
-	far := cam.far_plane if cam.far_plane > 0 else camera.DEFAULT_FAR
+	fov_y, near, far := camera.lens(cam)
 	half := math.tan(fov_y * 0.5)
 	return {
 		position = cam.position,

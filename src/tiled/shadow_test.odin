@@ -62,7 +62,7 @@ test_tiled_shadow_map_matches_serial :: proc(t: ^testing.T) {
 	}
 	append(&mesh.indices, 3, 4, 5, 6, 7, 8)
 
-	light := scene_light_view_projection()
+	light := shadows.light_view_projection()
 	serial := shadows.init()
 	defer shadows.destroy(&serial)
 	tiled_map := shadows.init()
@@ -145,7 +145,7 @@ test_submesh_shadow_map_casts_between_parts :: proc(t: ^testing.T) {
 		cam := camera.Camera {
 			position = {0, 0, 3.5},
 		}
-		light := scene_light_view_projection()
+		light := shadows.light_view_projection()
 		// A soft map rendered earlier must not stay in use.
 		testing.expect(t, soft_shadow_map(state, {}, nil), "soft map")
 		testing.expect(t, shadow_map_submeshes(state, light, submeshes), "shadow map")

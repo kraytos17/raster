@@ -14,6 +14,19 @@ Camera :: struct {
 	jitter:     [2]f32, // offset of the image right and down, in pixels
 }
 
+// The lens of a camera, with the defaults where it sets none.
+lens :: proc(cam: Camera) -> (fov_y, near_plane, far_plane: f32) {
+	return cam.fov_y if cam.fov_y > 0 else DEFAULT_FOV_Y,
+		cam.near_plane if cam.near_plane > 0 else DEFAULT_NEAR,
+		cam.far_plane if cam.far_plane > 0 else DEFAULT_FAR
+}
+
+// The forward and right directions of a yaw, level with the ground.
+heading :: proc(yaw: f32) -> (forward, right: vmath.Vec3) {
+	s, c := math.sincos(yaw)
+	return {s, 0, -c}, {c, 0, s}
+}
+
 from_forward :: proc(position, forward: vmath.Vec3, fov_y, near_plane, far_plane: f32) -> Camera {
 	return {
 		position = position,

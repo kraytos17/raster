@@ -62,9 +62,7 @@ fly_move :: proc(
 	keys: bit_set[Fly_Key],
 	speed, dt: f32,
 ) -> bool {
-	s, c := math.sincos(camera.yaw)
-	forward := vmath.Vec3{s, 0, -c}
-	right := vmath.Vec3{c, 0, s}
+	forward, right := cameras.heading(camera.yaw)
 	goal: vmath.Vec3
 	if .Forward in keys {
 		goal += forward

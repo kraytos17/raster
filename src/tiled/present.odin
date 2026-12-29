@@ -12,9 +12,8 @@ Tonemap_Ctx :: struct {
 }
 
 @(private = "file")
-tonemap_band_worker :: proc(ctx: ^Tonemap_Ctx, band: int) {
-	begin := band * PRESENT_BAND_ROWS
-	framebuffer.tonemap_rows(ctx.fb, begin, min(begin + PRESENT_BAND_ROWS, ctx.fb.height))
+tonemap_band_worker :: proc(ctx: ^Tonemap_Ctx, first, last: int) {
+	framebuffer.tonemap_rows(ctx.fb, first, last)
 }
 
 // `framebuffer.tonemap` split into row bands across the renderer's workers.
@@ -22,9 +21,14 @@ tonemap :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) {
 	ctx := Tonemap_Ctx {
 		fb = fb,
 	}
-
-	bands := (fb.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
-	executor.execute(Tonemap_Ctx, &renderer.state.executor, bands, &ctx, tonemap_band_worker)
+	executor.execute_rows(
+		Tonemap_Ctx,
+		&renderer.state.executor,
+		fb.height,
+		PRESENT_BAND_ROWS,
+		&ctx,
+		tonemap_band_worker,
+	)
 }
 
 @(private = "file")
@@ -34,10 +38,8 @@ Supersample_Ctx :: struct {
 }
 
 @(private = "file")
-supersample_band_worker :: proc(ctx: ^Supersample_Ctx, band: int) {
-	begin := band * PRESENT_BAND_ROWS
-	end := min(begin + PRESENT_BAND_ROWS, ctx.fb.height / 2)
-	framebuffer.supersample_rows(ctx.fb, ctx.out, begin, end)
+supersample_band_worker :: proc(ctx: ^Supersample_Ctx, first, last: int) {
+	framebuffer.supersample_rows(ctx.fb, ctx.out, first, last)
 }
 
 // `framebuffer.supersample_rows` split into row bands across the renderer's
@@ -47,12 +49,11 @@ supersample :: proc(fb: ^framebuffer.Framebuffer, out: []u32, renderer: ^Rendere
 		fb  = fb,
 		out = out,
 	}
-
-	bands := (fb.height / 2 + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
-	executor.execute(
+	executor.execute_rows(
 		Supersample_Ctx,
 		&renderer.state.executor,
-		bands,
+		fb.height / 2,
+		PRESENT_BAND_ROWS,
 		&ctx,
 		supersample_band_worker,
 	)
@@ -65,10 +66,8 @@ Accumulate_Ctx :: struct {
 }
 
 @(private = "file")
-accumulate_band_worker :: proc(ctx: ^Accumulate_Ctx, band: int) {
-	begin := band * PRESENT_BAND_ROWS
-	end := min(begin + PRESENT_BAND_ROWS, ctx.acc.height)
-	framebuffer.accumulate_rows(ctx.acc, ctx.pixels, begin, end)
+accumulate_band_worker :: proc(ctx: ^Accumulate_Ctx, first, last: int) {
+	framebuffer.accumulate_rows(ctx.acc, ctx.pixels, first, last)
 }
 
 // Adds one display image of the accumulator's size to it and replaces the image
@@ -78,9 +77,14 @@ accumulate :: proc(acc: ^framebuffer.Accumulator, pixels: []u32, renderer: ^Rend
 		acc    = acc,
 		pixels = pixels,
 	}
-
-	bands := (acc.height + PRESENT_BAND_ROWS - 1) / PRESENT_BAND_ROWS
-	executor.execute(Accumulate_Ctx, &renderer.state.executor, bands, &ctx, accumulate_band_worker)
+	executor.execute_rows(
+		Accumulate_Ctx,
+		&renderer.state.executor,
+		acc.height,
+		PRESENT_BAND_ROWS,
+		&ctx,
+		accumulate_band_worker,
+	)
 	acc.count += 1
 }
 
@@ -92,11 +96,10 @@ Antialias_Ctx :: struct {
 }
 
 @(private = "file")
-antialias_band_worker :: proc(ctx: ^Antialias_Ctx, band: int) {
-	begin := band * PRESENT_BAND_ROWS
-	end := min(begin + PRESENT_BAND_ROWS, ctx.fb.height)
+antialias_band_worker :: proc(ctx: ^Antialias_Ctx, first, last: int) {
 	length := framebuffer.luma_strip_length(ctx.fb.width, PRESENT_BAND_ROWS)
-	framebuffer.antialias_rows(ctx.fb, ctx.lumas[band * length:][:length], ctx.out, begin, end)
+	strip := first / PRESENT_BAND_ROWS
+	framebuffer.antialias_rows(ctx.fb, ctx.lumas[strip * length:][:length], ctx.out, first, last)
 }
 
 // Smooths the edges of the tonemapped image. The result belongs to `renderer`
@@ -113,7 +116,13 @@ antialias :: proc(fb: ^framebuffer.Framebuffer, renderer: ^Renderer) -> (pixels:
 		lumas = renderer.lumas[:],
 		out   = renderer.antialiased[:],
 	}
-
-	executor.execute(Antialias_Ctx, &renderer.state.executor, bands, &ctx, antialias_band_worker)
+	executor.execute_rows(
+		Antialias_Ctx,
+		&renderer.state.executor,
+		fb.height,
+		PRESENT_BAND_ROWS,
+		&ctx,
+		antialias_band_worker,
+	)
 	return renderer.antialiased[:], true
 }

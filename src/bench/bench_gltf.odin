@@ -132,7 +132,7 @@ run_gltf :: proc(args: []string) {
 	renderer.state.use_deferred_shading = bench_deferred_enabled()
 	if !tiled.shadow_map_submeshes(
 		&renderer.state,
-		tiled.scene_light_view_projection(),
+		shadows.light_view_projection(),
 		&submeshes,
 	) {
 		bench_fail("gltf render failed")
@@ -193,7 +193,7 @@ run_gltf :: proc(args: []string) {
 	fmt.printf(
 		"gltf render: %.3f ms/frame, checksum=%016x\n",
 		time.duration_milliseconds(time.since(start)),
-		checksum_framebuffer(fb.color),
+		framebuffer.checksum(fb.color),
 	)
 }
 
@@ -397,7 +397,7 @@ run_pbr_profile :: proc(args: []string) {
 
 		slice.sort(times)
 		framebuffer.tonemap(&fb)
-		checksum := checksum_framebuffer(fb.color)
+		checksum := framebuffer.checksum(fb.color)
 		fmt.printf(
 			"pbr-profile %s: median %.3f ms/frame, checksum=%016x\n",
 			variant.name,

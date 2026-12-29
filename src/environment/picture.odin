@@ -4,8 +4,8 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:simd"
 import "core:sync"
-import "core:thread"
 import "src:asset"
+import "src:executor"
 import "src:logs"
 import "src:vmath"
 
@@ -35,6 +35,11 @@ Build :: struct {
 	picture:  ^Picture,
 	taps:     int, // samples per side of a texel
 	next:     int, // row, atomic
+}
+
+@(private = "file")
+build_all :: proc(build: ^Build, worker: int) {
+	build_rows(build)
 }
 
 // The picture has about the detail of the panorama, up to one 4096 pixels wide.
@@ -67,30 +72,12 @@ picture_init :: proc(
 		picture  = &picture,
 		taps     = max(1, panorama.width / (2 * size)),
 	}
-
-	workers: [MAX_THREADS - 1]^thread.Thread
-	for &worker, i in workers {
-		// A thread that fails to start leaves its share to the others.
-		worker = thread.create_and_start_with_data(&build, proc(data: rawptr) {
-			context.assertion_failure_proc = logs.failed_assertion
-			logs.name_thread("backdrop")
-			build_rows((^Build)(data))
-		})
-		if worker == nil {
-			logs.debug(
-				.Environment,
-				"backdrop thread %d did not start, the others do its share",
-				i,
-			)
-		}
-	}
-
-	build_rows(&build)
-	for worker in workers {
-		if worker != nil {
-			thread.join(worker)
-			thread.destroy(worker)
-		}
+	if missing := executor.fan_out(MAX_THREADS - 1, &build, build_all, "backdrop"); missing > 0 {
+		logs.debug(
+			.Environment,
+			"%d backdrop threads did not start, the others do their share",
+			missing,
+		)
 	}
 	for i in 0 ..< stride {
 		for at in ([4][2]int{{i, 0}, {i, size + 1}, {0, i}, {size + 1, i}}) {

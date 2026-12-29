@@ -66,7 +66,7 @@ soft_shadow_map :: proc(
 	casters: []Shadow_Caster,
 	sun_size: f32 = 0,
 ) -> bool {
-	sun: vmath.Vec3 = {0, 3, 4} if sun_toward == {} else sun_toward
+	sun: vmath.Vec3 = shadow.DEFAULT_SUN_TOWARD if sun_toward == {} else sun_toward
 	soft := &state.soft_shadow
 	soft.view, soft.texel = soft_shadow_view(vmath.normalize(sun), casters)
 	soft.size = sun_size if sun_size > 0 else shadow.DEFAULT_SUN_SIZE

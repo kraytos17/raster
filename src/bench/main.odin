@@ -219,14 +219,6 @@ check_layout_key :: proc(key: string) {
 	}
 }
 
-checksum_framebuffer :: proc(pixels: []u32) -> u64 {
-	hash: u64
-	for texel in pixels {
-		hash = hash * 0x100000001B3 + u64(texel)
-	}
-	return hash
-}
-
 // One render through either path. All scratch is caller-owned; the task
 // only borrows it for the duration of the benchmark.
 Render_Task :: struct {

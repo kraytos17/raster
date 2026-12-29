@@ -8,8 +8,8 @@ package openness
 import "core:math"
 import "core:simd"
 import "core:sync"
-import "core:thread"
 import "core:time"
+import "src:executor"
 import "src:logs"
 import meshes "src:mesh"
 import "src:vmath"
@@ -76,17 +76,14 @@ Worker :: struct {
 // or there is no memory for it.
 build :: proc(casters: []^meshes.Mesh) -> (volume: Volume) {
 	start := time.tick_now()
-	low, high := vmath.Vec3(max(f32)), vmath.Vec3(min(f32))
+	box := meshes.EMPTY_BOUNDS
 	most := 0
 	for mesh in casters {
 		most = max(most, len(mesh.positions))
-		for p in mesh.positions {
-			for axis in 0 ..< 3 {
-				low[axis], high[axis] = min(low[axis], p[axis]), max(high[axis], p[axis])
-			}
-		}
+		meshes.grow(&box, mesh.positions[:])
 	}
 
+	low, high := box.min, box.max
 	sides := high - low
 	longest := max(sides.x, sides.y, sides.z)
 	if !(longest > 0) || math.is_inf(longest) {
@@ -139,7 +136,6 @@ build :: proc(casters: []^meshes.Mesh) -> (volume: Volume) {
 		copy(before, cells)
 		fill_solid(&volume, before)
 	}
-
 	logs.debug(
 		.Load,
 		"openness around %d meshes: %dx%dx%d cells of %.4f, in %.1f ms",
@@ -171,34 +167,19 @@ axis_frame :: proc(index: int) -> matrix[3, 3]f32 {
 // Runs `run` on every worker, the first of them here.
 @(private = "file")
 run_all :: proc(workers: ^[MAX_THREADS]Worker, run: proc(worker: ^Worker)) {
-	workers[0].job.next = 0
-	threads: [MAX_THREADS - 1]^thread.Thread
+	sync.atomic_store(&workers[0].job.next, 0)
 	for &worker in workers {
 		worker.run = run
 	}
-	for &started, i in threads {
-		// A thread that fails to start leaves its share to the others.
-		started = thread.create_and_start_with_data(&workers[i + 1], run_thread, context)
-		if started == nil {
-			logs.debug(.Load, "openness thread %d did not start, the others do its share", i)
-		}
-	}
-
-	run(&workers[0])
-	for started in threads {
-		if started != nil {
-			thread.join(started)
-			thread.destroy(started)
-		}
+	if missing := executor.fan_out(MAX_THREADS - 1, workers, run_one, "openness", context);
+	   missing > 0 {
+		logs.debug(.Load, "%d openness threads did not start, the others do their share", missing)
 	}
 }
 
 @(private = "file")
-run_thread :: proc(data: rawptr) {
-	context.assertion_failure_proc = logs.failed_assertion
-	logs.name_thread("openness")
-	worker := (^Worker)(data)
-	worker.run(worker)
+run_one :: proc(workers: ^[MAX_THREADS]Worker, index: int) {
+	workers[index].run(&workers[index])
 }
 
 @(private = "file")

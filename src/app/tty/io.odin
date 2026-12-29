@@ -1,6 +1,5 @@
 package tty
 
-import "core:math"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
@@ -13,7 +12,6 @@ import "src:term/caps"
 import "src:term/cells"
 import inputs "src:term/input"
 import "src:term/kitty"
-import "src:vmath"
 
 Size :: struct {
 	cols, rows:     int,
@@ -265,8 +263,7 @@ poll_input :: proc(
 
 @(private = "file")
 move :: proc(camera: ^cameras.Camera, key: inputs.Key, distance: f32) {
-	forward := vmath.Vec3{math.sin(camera.yaw), 0, -math.cos(camera.yaw)}
-	right := vmath.Vec3{math.cos(camera.yaw), 0, math.sin(camera.yaw)}
+	forward, right := cameras.heading(camera.yaw)
 	#partial switch key {
 	case .Forward:
 		camera.position += forward * distance

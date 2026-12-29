@@ -13,6 +13,7 @@ import meshes "src:mesh"
 import "src:openness"
 import "src:pbr"
 import "src:shade"
+import "src:shadow"
 import "src:texture"
 import "src:tiled"
 import "src:vmath"
@@ -245,7 +246,7 @@ gltf_shadows :: proc(
 	} else {
 		ok = tiled.shadow_map_submeshes(
 			&renderer.state,
-			tiled.scene_light_view_projection(sun_toward),
+			shadow.light_view_projection(sun_toward),
 			submeshes,
 			variant_index,
 		)
@@ -484,7 +485,7 @@ obj_prepare :: proc(renderer: ^tiled.Renderer, mesh: ^meshes.Mesh, soft: bool) -
 	}
 	return tiled.shadow_map(
 		&renderer.state.shadow_map,
-		tiled.scene_light_view_projection(),
+		shadow.light_view_projection(),
 		mesh,
 		&renderer.state,
 	)

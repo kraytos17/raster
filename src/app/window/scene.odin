@@ -1,5 +1,6 @@
 package window
 
+import "src:shadow"
 // What the window shows: the model list, the loaded model with its lights and
 // floor, and how one frame of it is drawn.
 
@@ -321,14 +322,14 @@ sun :: proc(model: ^Model) -> vmath.Vec3 {
 	if light, found := tiled.authored_sun(model.lights[:]); found {
 		return vmath.normalize(-light.direction)
 	}
-	return vmath.normalize(vmath.Vec3{0, 3, 4})
+	return vmath.normalize(shadow.DEFAULT_SUN_TOWARD)
 }
 
 // The light a panorama gives, or one without strength if nothing stands out in it:
 // all its light then comes from the surroundings.
 @(private)
 sun_of_sky :: proc(sky: ^Sky) -> environments.Sun {
-	return sky.sun if sky.has_sun else {toward = vmath.normalize(vmath.Vec3{0, 3, 4})}
+	return sky.sun if sky.has_sun else {toward = vmath.normalize(shadow.DEFAULT_SUN_TOWARD)}
 }
 
 @(private)

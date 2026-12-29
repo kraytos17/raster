@@ -7,9 +7,9 @@ package gltf
 
 import "core:encoding/json"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "src:asset"
+import "src:executor"
 import "src:logs"
 import "src:texture"
 
@@ -180,10 +180,7 @@ run_jobs :: proc(queue: ^Build_Queue) {
 }
 
 @(private = "file")
-build_worker :: proc(data: rawptr) {
-	context.assertion_failure_proc = logs.failed_assertion
-	logs.name_thread("texture")
-	queue := (^Build_Queue)(data)
+build_worker :: proc(queue: ^Build_Queue, worker: int) {
 	context.allocator = queue.doc.allocator
 	run_jobs(queue)
 }
@@ -218,16 +215,8 @@ prebuild_textures :: proc(doc: ^Doc, material_indices: []int, pack_above := PACK
 @(private = "file")
 run_queue :: proc(queue: ^Build_Queue) {
 	sync.atomic_store(&queue.next, 0)
-	workers: [MAX_BUILD_THREADS - 1]^thread.Thread
 	wanted := clamp(len(queue.doc.prebuilt), 1, MAX_BUILD_THREADS) - 1
-	missing := 0
-	for &worker in workers[:wanted] {
-		// A thread that fails to start leaves its share to the others.
-		worker = thread.create_and_start_with_data(queue, build_worker)
-		if worker == nil {
-			missing += 1
-		}
-	}
+	missing := executor.fan_out(wanted, queue, build_worker, "texture")
 	if missing > 0 {
 		logs.info(
 			.Gltf,
@@ -235,14 +224,6 @@ run_queue :: proc(queue: ^Build_Queue) {
 			missing,
 			wanted,
 		)
-	}
-
-	run_jobs(queue)
-	for worker in workers {
-		if worker != nil {
-			thread.join(worker)
-			thread.destroy(worker)
-		}
 	}
 }
 

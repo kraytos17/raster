@@ -58,29 +58,6 @@ Pbr_Draw_State :: struct {
 	light_view_projection: vmath.Mat4,
 }
 
-// Fixed sun light rig (camera-independent): light view-projection matrix
-// shared by serial and tiled shadow rendering.
-scene_light_view_projection :: proc(sun_toward: vmath.Vec3 = {}) -> vmath.Mat4 {
-	sun :=
-		vmath.length_squared(sun_toward) > 0 ? vmath.normalize(sun_toward) : vmath.normalize(vmath.Vec3{0, 3, 4})
-	light_eye := vmath.Vec3 {
-		sun.x * shadow.EYE_DISTANCE,
-		sun.y * shadow.EYE_DISTANCE,
-		sun.z * shadow.EYE_DISTANCE,
-	}
-
-	light_view := vmath.look_at(light_eye, {0, 0, 0}, {0, 1, 0})
-	light_projection := vmath.ortho_reverse_z(
-		-shadow.HALF_EXTENT,
-		shadow.HALF_EXTENT,
-		-shadow.HALF_EXTENT,
-		shadow.HALF_EXTENT,
-		shadow.NEAR,
-		shadow.FAR,
-	)
-	return vmath.mul(light_projection, light_view)
-}
-
 // Whether `tex` can be sampled as a texture of `space`; none always can.
 @(private = "file")
 usable :: proc(tex: ^texture.Texture, space: texture.Color_Space, name: string) -> bool {
@@ -154,15 +131,13 @@ pbr_draw_state :: proc(
 	direction, camera_up := camera.direction(cam)
 	view := vmath.look_at(cam.position, cam.position + direction, camera_up)
 	aspect := f32(fb.width) / f32(fb.height)
-	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
-	near_plane := cam.near_plane if cam.near_plane > 0 else camera.DEFAULT_NEAR
-	far_plane := cam.far_plane if cam.far_plane > 0 else camera.DEFAULT_FAR
+	fov_y, near_plane, far_plane := camera.lens(cam)
 	projection := vmath.perspective_reverse_z(fov_y, aspect, near_plane, far_plane)
 
 	// Clip w is -z, so these terms shift the picture by whole units of it.
 	projection[2][0] -= cam.jitter.x * 2 / f32(fb.width)
 	projection[2][1] += cam.jitter.y * 2 / f32(fb.height)
-	sun_toward := vmath.normalize(vmath.Vec3{0, 3, 4})
+	sun_toward := vmath.normalize(shadow.DEFAULT_SUN_TOWARD)
 	sun_radiance := vmath.Vec3{shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE, shade.SCENE_SUN_SCALE}
 	sun_scale: f32 = shade.SCENE_SUN_SCALE
 	sun_gloss: f32 = 1
@@ -206,7 +181,7 @@ pbr_draw_state :: proc(
 	}
 
 	sun := sun_toward
-	state.light_view_projection = scene_light_view_projection(sun_toward)
+	state.light_view_projection = shadow.light_view_projection(sun_toward)
 	state.shader = shade.Shader {
 		model_view_projection         = vmath.mul(projection, view),
 		light_view_projection         = state.light_view_projection,

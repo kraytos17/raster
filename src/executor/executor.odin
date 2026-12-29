@@ -60,13 +60,9 @@ partition_range :: proc(item_count, worker_count, worker_index: int) -> (begin, 
 	return begin, end
 }
 
-// Visible CPUs on Linux; 0 elsewhere, which resolves to serial rendering.
+// CPUs visible to this process.
 hardware_concurrency :: proc() -> int {
-	when ODIN_OS == .Linux {
-		return linux_hardware_concurrency()
-	} else {
-		return 0
-	}
+	return os.get_processor_core_count()
 }
 
 // Worker count: an explicit positive request wins but stays capped;
@@ -265,4 +261,70 @@ executor_worker :: proc(data: rawptr) {
 		}
 		sync.mutex_unlock(&e.state_mutex)
 	}
+}
+
+// One-off fan-out for load-time work: extra threads plus the caller, who runs
+// index 0. A thread that fails to start leaves its share to the others; the
+// caller is told how many did not start.
+fan_out :: proc(
+	threads: int,
+	data: ^$T,
+	work: proc(data: ^T, worker: int),
+	name: string,
+	init_context: Maybe(runtime.Context) = nil,
+) -> (
+	missing: int,
+) {
+	extra := clamp(threads, 0, MAX_WORKERS - 1)
+	args: [MAX_WORKERS - 1]Fan_Out_Arg
+	started: [MAX_WORKERS - 1]^thread.Thread
+	has_context := init_context != nil
+	for index in 0 ..< extra {
+		args[index] = {
+			data         = data,
+			index        = index + 1,
+			work         = cast(Fan_Out_Fn)work,
+			name         = name,
+			init_context = init_context.? or_else {},
+			has_context  = has_context,
+		}
+
+		started[index] = thread.create_and_start_with_data(&args[index], fan_out_thread)
+		if started[index] == nil {
+			missing += 1
+		}
+	}
+
+	work(data, 0)
+	for started_thread in started {
+		if started_thread != nil {
+			thread.join(started_thread)
+			thread.destroy(started_thread)
+		}
+	}
+	return missing
+}
+
+Fan_Out_Fn :: #type proc(data: rawptr, worker: int)
+
+@(private = "file")
+Fan_Out_Arg :: struct {
+	data:         rawptr,
+	index:        int,
+	work:         Fan_Out_Fn,
+	name:         string,
+	init_context: runtime.Context,
+	has_context:  bool,
+}
+
+@(private = "file")
+fan_out_thread :: proc(data: rawptr) {
+	arg := (^Fan_Out_Arg)(data)
+	if arg.has_context {
+		context = arg.init_context
+	}
+
+	context.assertion_failure_proc = logs.failed_assertion
+	logs.name_thread(arg.name)
+	arg.work(arg.data, arg.index)
 }

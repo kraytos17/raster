@@ -7,9 +7,9 @@ import "core:c"
 import "core:math"
 import "core:os"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "src:camera"
+import "src:executor"
 import "src:logs"
 import meshes "src:mesh"
 import "src:vmath"
@@ -71,13 +71,9 @@ build_chain :: proc(mesh: ^meshes.Mesh, cache: string) -> (chain: Chain, made: b
 		return {}, false
 	}
 
-	low, high := mesh.positions[0], mesh.positions[0]
-	for p in mesh.positions {
-		for axis in 0 ..< 3 {
-			low[axis], high[axis] = min(low[axis], p[axis]), max(high[axis], p[axis])
-		}
-	}
-
+	box := meshes.EMPTY_BOUNDS
+	meshes.grow(&box, mesh.positions[:])
+	low, high := box.min, box.max
 	chain.center = (low + high) * 0.5
 	chain.radius = vmath.length(high - low) * 0.5
 	key: Key
@@ -189,11 +185,10 @@ run :: proc(data: rawptr) {
 		sync.atomic_add(&queue.made, int(made))
 	}
 }
+
 @(private = "file")
-run_thread :: proc(data: rawptr) {
-	context.assertion_failure_proc = logs.failed_assertion
-	logs.name_thread("simplifier")
-	run(data)
+simplify_all :: proc(queue: ^Queue, worker: int) {
+	run(queue)
 }
 
 // The levels of every mesh, made on several threads. Destroy each and delete the
@@ -220,25 +215,15 @@ build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
 		cache  = cache,
 	}
 
-	workers: [MAX_THREADS - 1]^thread.Thread
-	for &worker, i in workers[:clamp(len(list), 1, MAX_THREADS) - 1] {
-		// A thread that fails to start leaves its share to the others.
-		worker = thread.create_and_start_with_data(&queue, run_thread, context)
-		if worker == nil {
-			logs.debug(.Lod, "simplifier thread %d did not start, the others do its share", i)
-		}
-	}
-
-	run(&queue)
-	for worker in workers {
-		if worker != nil {
-			thread.join(worker)
-			thread.destroy(worker)
-		}
+	wanted := clamp(len(list), 1, MAX_THREADS) - 1
+	if missing := executor.fan_out(wanted, &queue, simplify_all, "simplifier", context);
+	   missing > 0 {
+		logs.debug(.Lod, "%d simplifier threads did not start, the others do their share", missing)
 	}
 	if cache != "" && sync.atomic_load(&queue.made) > 0 {
 		cache_trim(cache)
 	}
+
 	simplified, level_count := 0, 0
 	for chain in chains {
 		simplified += int(len(chain.levels) > 0)
@@ -259,7 +244,7 @@ build :: proc(list: []^meshes.Mesh, cache := "") -> []Chain {
 // The coarsest level that strays less than `pixels` on a screen `height` pixels
 // high from anywhere in the mesh's sphere, or nil for the full mesh.
 select :: proc(chain: ^Chain, cam: camera.Camera, height: int, pixels: f32) -> (level: ^Level) {
-	fov_y := cam.fov_y if cam.fov_y > 0 else camera.DEFAULT_FOV_Y
+	fov_y, _, _ := camera.lens(cam)
 	nearest := vmath.length(chain.center - cam.position) - chain.radius
 	if !(nearest > 0) {
 		return nil

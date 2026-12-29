@@ -81,6 +81,18 @@ set_quality :: proc(d: ^State, index: int) {
 	pulse_reset(&d.pulse)
 }
 
+// Milliseconds from `since_ns` to now.
+@(private = "file")
+elapsed_ms :: proc(since_ns: u64) -> f64 {
+	return f64(sdl3.GetTicksNS() - since_ns) * 1e-6
+}
+
+// Milliseconds from `from` to `to`.
+@(private = "file")
+ms_between :: proc(from, to: u64) -> f64 {
+	return f64(to - from) * 1e-6
+}
+
 // How much of the overlay is shown.
 @(private)
 Overlay :: enum {
@@ -290,7 +302,7 @@ KIND_NAMES := [Request_Kind]string {
 // How long the load that just finished took.
 @(private = "file")
 load_ms :: proc(d: ^State) -> f64 {
-	return f64(sdl3.GetTicksNS() - d.load_ns) * 1e-6
+	return elapsed_ms(d.load_ns)
 }
 
 // Asks for an image, in place of any still waiting to be loaded.
@@ -737,7 +749,7 @@ present_paced :: proc(d: ^State) {
 	// The graph shows the rate on screen, waiting for the display included, not just
 	// what drawing costs.
 	if d.drawn_ns != 0 {
-		ms := f32(f64(due - d.drawn_ns) * 1e-6)
+		ms := f32(ms_between(d.drawn_ns, due))
 		d.history[d.history_next] = ms
 		d.history_next = (d.history_next + 1) % HISTORY_FRAMES
 		pulse_frame(d, ms)
@@ -782,7 +794,7 @@ refine :: proc(d: ^State) -> scene.Failure {
 		return failure
 	}
 
-	resolution.estimate(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+	resolution.estimate(&d.scaler, elapsed_ms(start))
 	tiled.accumulate(&d.refine, frame.color, d.tiles)
 	if d.refine.count < min(SHOW_SAMPLES, target) {
 		return {}
@@ -846,7 +858,7 @@ settle :: proc(d: ^State) -> scene.Failure {
 			return failure
 		}
 
-		resolution.record(&d.scaler, f64(sdl3.GetTicksNS() - start) * 1e-6)
+		resolution.record(&d.scaler, elapsed_ms(start))
 		d.anim_time += 1.0 / resolution.MAX_FPS
 	}
 
@@ -920,7 +932,7 @@ update_frame :: proc(d: ^State, moving: bool) -> scene.Failure {
 	d.refine.count = 0
 	drop_refined(d, !moving || turning)
 	now := sdl3.GetTicksNS()
-	d.frame_ms = f32(f64(now - start) * 1e-6)
+	d.frame_ms = f32(ms_between(start, now))
 	if !resting {
 		// A frame that others will reuse, but had none to reuse itself, costs more than
 		// they will.

@@ -5,6 +5,7 @@ import "core:testing"
 import "src:gltf"
 import meshes "src:mesh"
 import "src:pbr"
+import shadows "src:shadow"
 import "src:texture"
 import "src:vmath"
 
@@ -40,7 +41,7 @@ shadow_coverage :: proc(t: ^testing.T, state: ^State, sub: gltf.Submesh) -> [2]i
 
 	testing.expect(
 		t,
-		shadow_map_submeshes(state, scene_light_view_projection(), &submeshes),
+		shadow_map_submeshes(state, shadows.light_view_projection(), &submeshes),
 		"hard shadow map",
 	)
 	hard := covered(state.shadow_map.depth)
