@@ -4,8 +4,9 @@ import "core:math/linalg"
 import "core:simd"
 
 // Quad math in SIMD lanes with the exact scalar operation order per lane, so
-// output is bit-identical to the scalar lane loops. x86-64 baseline has no
-// FMA instructions, so the compiler cannot fuse mul+add pairs and drift.
+// output is bit-identical to the scalar lane loops. Separate `*` and `+` are
+// not contracted; fusion happens only through fused_mul_add, fmuladd, or
+// matrix code paths, none of which these procs use.
 
 // Tangent-space perturb: axis normalize (zero-guarded),
 // bitangent = cross(normal, axis) * handedness, combination normalize

@@ -53,14 +53,14 @@ test: native
 	mkdir -p bin/test
 	find src -name '*_test.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
 		name=$(echo DIR | tr / -)
-		output=$({{ odin }} test DIR {{ collection }} -out:bin/test/$name 2>&1)
+		output=$({{ odin }} test DIR {{ collection }} -microarch:x86-64-v3 -out:bin/test/$name 2>&1)
 		status=$?
 		printf "%s: %s\n" DIR "$output"
 		exit $status'
 
 # Run one package's tests: `just test-one render`, `just test-one term/cells`.
 test-one pkg: native
-	{{ odin }} test src/{{ pkg }} {{ collection }}
+	{{ odin }} test src/{{ pkg }} {{ collection }} -microarch:x86-64-v3
 
 # Full verification: type-check, all tests, app, bench and tools builds.
 verify: check test build bench build-tools
