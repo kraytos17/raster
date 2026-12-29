@@ -83,7 +83,10 @@ fill_rigs :: proc(
 	for a in shared.anims {
 		for channel in a.channels {
 			if channel.path == .Weights {
-				max_weight_comps = max(max_weight_comps, a.samplers[channel.sampler].components)
+				max_weight_comps = max(
+					max_weight_comps,
+					a.samplers[channel.sampler].weights_components,
+				)
 			}
 		}
 	}
@@ -363,7 +366,12 @@ parse_anim_channel :: proc(
 		if len(sampler.output) < elements || len(sampler.output) % elements != 0 {
 			return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: sampler %d has %d weights, its %d keys need a multiple of %d", node_index, sampler_index, len(sampler.output), len(sampler.times), elements)
 		}
-		sampler.components = len(sampler.output) / elements
+
+		weights_per_key := len(sampler.output) / elements
+		if sampler.weights_components != 0 && sampler.weights_components != weights_per_key {
+			return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: sampler %d already has %d weights per key, not %d", node_index, sampler_index, sampler.weights_components, weights_per_key)
+		}
+		sampler.weights_components = weights_per_key
 	} else if len(sampler.output) < elements * expected_comps {
 		return {}, asset.fail(.Gltf, .MalformedGltf, "animation channel for node %d: sampler %d has %d outputs, its %d keys need %d", node_index, sampler_index, len(sampler.output) / expected_comps, len(sampler.times), elements)
 	}

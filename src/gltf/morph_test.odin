@@ -56,6 +56,36 @@ test_static_morph_weights :: proc(t: ^testing.T) {
 }
 
 // Targets whose mesh and node give no default weights start at zero and animate.
+// One sampler shared by a translation and a weights channel: the weights count
+// overwrote the sampler's components, and sampling the translation then read
+// past its four values.
+@(test)
+test_shared_sampler_weights_do_not_break_translation :: proc(t: ^testing.T) {
+	f := morph_geometry()
+	add_accessor(&f, []f32{0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0}, "VEC3") // 6: output
+	add_accessor(&f, []f32{0, 1}, "SCALAR") // 7: times
+	glb := scene_glb(
+		&f,
+		`{"mesh":0}`,
+		`{"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":4}]}]}`,
+		`,"animations":[{"samplers":[{"input":7,"output":6}],` +
+		`"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}},` +
+		`{"sampler":0,"target":{"node":0,"path":"weights"}}]}]`,
+	)
+	submeshes, ok := load_ok(t, glb)
+	if !ok {
+		return
+	}
+	defer destroy(&submeshes)
+	apply_animation(&submeshes[0], 0.5)
+	testing.expectf(
+		t,
+		submeshes[0].mesh.positions[1].x > 1,
+		"translated: %v",
+		submeshes[0].mesh.positions[1],
+	)
+}
+
 @(test)
 test_morph_targets_without_default_weights :: proc(t: ^testing.T) {
 	f := morph_geometry()

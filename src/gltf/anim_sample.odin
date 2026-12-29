@@ -107,15 +107,15 @@ sample_cubic :: proc(sampler: ^Sampler, time_s: f32) -> vmath.Vec4 {
 // Generic per-component sampling into out (morph weights: arbitrary
 // component counts). Linear/Step/CUBICSPLINE per component.
 @(private)
-sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
-	comps := min(len(out), sampler.components)
+sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32, components: int) {
+	comps := min(len(out), components)
 	if sampler.interpolation == .CubicSpline {
-		stride := sampler.components * 3
+		stride := components * 3
 		index, u := sampler_segment(sampler, time_s)
 		last := len(sampler.times) - 1
 		if index >= last {
 			for c in 0 ..< comps {
-				out[c] = sampler.output[last * stride + sampler.components + c]
+				out[c] = sampler.output[last * stride + components + c]
 			}
 			return
 		}
@@ -123,7 +123,7 @@ sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 		dt := sampler.times[index + 1] - sampler.times[index]
 		if dt == 0 {
 			for c in 0 ..< comps {
-				out[c] = sampler.output[index * stride + sampler.components + c]
+				out[c] = sampler.output[index * stride + components + c]
 			}
 			return
 		}
@@ -135,9 +135,9 @@ sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 		h01 := -2 * u3 + 3 * u2
 		h11 := u3 - u2
 		for c in 0 ..< comps {
-			v0 := sampler.output[index * stride + sampler.components + c]
-			m0 := sampler.output[index * stride + 2 * sampler.components + c]
-			v1 := sampler.output[(index + 1) * stride + sampler.components + c]
+			v0 := sampler.output[index * stride + components + c]
+			m0 := sampler.output[index * stride + 2 * components + c]
+			v1 := sampler.output[(index + 1) * stride + components + c]
 			m1 := sampler.output[(index + 1) * stride + c]
 			out[c] = h00 * v0 + dt * h10 * m0 + h01 * v1 + dt * h11 * m1
 		}
@@ -145,8 +145,8 @@ sample_all :: proc(sampler: ^Sampler, time_s: f32, out: []f32) {
 	}
 
 	index, alpha := sampler_segment(sampler, time_s)
-	base := index * sampler.components
-	next := min(index + 1, len(sampler.times) - 1) * sampler.components
+	base := index * components
+	next := min(index + 1, len(sampler.times) - 1) * components
 	factor := alpha
 	if sampler.interpolation == .Step {
 		factor = 0

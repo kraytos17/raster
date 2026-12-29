@@ -64,7 +64,7 @@ test_sample_linear_and_step :: proc(t: ^testing.T) {
 			interpolation = c.interpolation,
 		}
 		weights: [3]f32
-		sample_all(&sampler, c.time, weights[:])
+		sample_all(&sampler, c.time, weights[:], sampler.components)
 		testing.expectf(t, weights == c.want, "%v: %v", c, weights)
 		testing.expectf(t, sample_vec(&sampler, c.time).xyz == c.want, "vec %v", c)
 	}
@@ -86,7 +86,7 @@ test_sample_cubic_spline :: proc(t: ^testing.T) {
 	}
 	for c in ([]Case{{-1, 1}, {0, 1}, {0.5, 2.0625}, {2, 3}, {5, 3}}) {
 		weight: [1]f32
-		sample_all(&sampler, c.time, weight[:])
+		sample_all(&sampler, c.time, weight[:], sampler.components)
 		testing.expectf(t, weight[0] == c.want, "weight at %v: %v", c.time, weight[0])
 		value := sample_vec(&sampler, c.time).x
 		testing.expectf(t, value == c.want, "value at %v: %v", c.time, value)

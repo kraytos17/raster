@@ -25,10 +25,13 @@ Anim_Interpolation :: enum {
 }
 
 Sampler :: struct {
-	times:         []f32,
-	output:        []f32,
-	components:    int,
-	interpolation: Anim_Interpolation,
+	times:              []f32,
+	output:             []f32,
+	components:         int,
+	// Weights per key when a weights channel uses this sampler, 0 = none. Kept
+	// apart from `components`, which a shared sampler's other channels read.
+	weights_components: int,
+	interpolation:      Anim_Interpolation,
 }
 
 Channel :: struct {
@@ -256,8 +259,13 @@ pose_part :: proc(sub: ^Submesh, part: ^Anim_Part, anim: ^Animation, t: f32) {
 		for channel in anim.channels {
 			if channel.path == .Weights && channel.node == part.morph_node {
 				sampler := &anim.samplers[channel.sampler]
-				if sampler.components == part.morph_count {
-					sample_all(sampler, t, rig.scratch_weights[:part.morph_count])
+				if sampler.weights_components == part.morph_count {
+					sample_all(
+						sampler,
+						t,
+						rig.scratch_weights[:part.morph_count],
+						sampler.weights_components,
+					)
 				}
 			}
 		}
