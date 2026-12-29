@@ -15,7 +15,6 @@ decode_ext_clearcoat :: proc(
 	if coat_value, has_coat := field(extensions, "KHR_materials_clearcoat"); has_coat {
 		coat, coat_ok := as_object(coat_value)
 		if !coat_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -26,7 +25,6 @@ decode_ext_clearcoat :: proc(
 
 		coat_factor, coat_err := factor_number(coat, "clearcoatFactor", 0)
 		if coat_err != .None {
-			materials.destroy(material)
 			return coat_err
 		}
 
@@ -36,7 +34,6 @@ decode_ext_clearcoat :: proc(
 		material.factors.clearcoat = vmath.saturate(f32(coat_factor))
 		coat_rough, coat_rough_err := factor_number(coat, "clearcoatRoughnessFactor", 0)
 		if coat_rough_err != .None {
-			materials.destroy(material)
 			return coat_rough_err
 		}
 
@@ -44,26 +41,6 @@ decode_ext_clearcoat :: proc(
 			logs.debug(.Gltf, "clearcoatRoughnessFactor is %v, clamped to 0 to 1", coat_rough)
 		}
 		material.factors.clearcoat_roughness = vmath.saturate(f32(coat_rough))
-		if err := decode_texture_slot(
-			doc,
-			material,
-			coat,
-			"clearcoatTexture",
-			.Encoded_Bytes,
-			{material, .Clearcoat},
-		); err != .None {
-			return err
-		}
-		if err := decode_texture_slot(
-			doc,
-			material,
-			coat,
-			"clearcoatRoughnessTexture",
-			.Encoded_Bytes,
-			{material, .Clearcoat_Roughness},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -77,7 +54,6 @@ decode_ext_specular :: proc(
 	if spec_value, has_spec := field(extensions, "KHR_materials_specular"); has_spec {
 		spec, spec_ok := as_object(spec_value)
 		if !spec_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -88,7 +64,6 @@ decode_ext_specular :: proc(
 
 		spec_factor, spec_factor_err := factor_number(spec, "specularFactor", 1)
 		if spec_factor_err != .None {
-			materials.destroy(material)
 			return spec_factor_err
 		}
 
@@ -99,7 +74,6 @@ decode_ext_specular :: proc(
 		if color_value, has_color := field(spec, "specularColorFactor"); has_color {
 			color_factor, color_ok := as_array(color_value)
 			if !color_ok || len(color_factor) != 3 {
-				materials.destroy(material)
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -113,7 +87,6 @@ decode_ext_specular :: proc(
 			for index in 0 ..< 3 {
 				number, num_ok := float(color_factor[index])
 				if !num_ok {
-					materials.destroy(material)
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
@@ -139,26 +112,6 @@ decode_ext_specular :: proc(
 				max(f32(channels[2]), 0),
 			}
 		}
-		if err := decode_texture_slot(
-			doc,
-			material,
-			spec,
-			"specularTexture",
-			.Encoded_Bytes,
-			{material, .Specular},
-		); err != .None {
-			return err
-		}
-		if err := decode_texture_slot(
-			doc,
-			material,
-			spec,
-			"specularColorTexture",
-			.Srgb,
-			{material, .Specular_Color},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -172,7 +125,6 @@ decode_ext_retroreflection :: proc(
 	if value, present := field(extensions, "KHR_materials_retroreflection"); present {
 		retro, retro_ok := as_object(value)
 		if !retro_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -183,7 +135,6 @@ decode_ext_retroreflection :: proc(
 
 		factor, factor_err := factor_number(retro, "retroreflectionFactor", 0)
 		if factor_err != .None {
-			materials.destroy(material)
 			return factor_err
 		}
 		if factor < 0 || factor > 1 {
@@ -191,16 +142,6 @@ decode_ext_retroreflection :: proc(
 		}
 
 		material.factors.retroreflection = vmath.saturate(f32(factor))
-		if err := decode_texture_slot(
-			doc,
-			material,
-			retro,
-			"retroreflectionTexture",
-			.Encoded_Bytes,
-			{material, .Retroreflection},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -214,7 +155,6 @@ decode_ext_sheen :: proc(
 	if sheen_value, has_sheen := field(extensions, "KHR_materials_sheen"); has_sheen {
 		sheen, sheen_ok := as_object(sheen_value)
 		if !sheen_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -225,7 +165,6 @@ decode_ext_sheen :: proc(
 		if color_value, has_color := field(sheen, "sheenColorFactor"); has_color {
 			color_factor, color_ok := as_array(color_value)
 			if !color_ok || len(color_factor) != 3 {
-				materials.destroy(material)
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -239,7 +178,6 @@ decode_ext_sheen :: proc(
 			for index in 0 ..< 3 {
 				number, num_ok := float(color_factor[index])
 				if !num_ok {
-					materials.destroy(material)
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
@@ -267,7 +205,6 @@ decode_ext_sheen :: proc(
 
 		sheen_rough, sheen_rough_err := factor_number(sheen, "sheenRoughnessFactor", 0)
 		if sheen_rough_err != .None {
-			materials.destroy(material)
 			return sheen_rough_err
 		}
 
@@ -275,26 +212,6 @@ decode_ext_sheen :: proc(
 			logs.debug(.Gltf, "sheenRoughnessFactor is %v, clamped to 0 to 1", sheen_rough)
 		}
 		material.factors.sheen_roughness_factor = vmath.saturate(f32(sheen_rough))
-		if err := decode_texture_slot(
-			doc,
-			material,
-			sheen,
-			"sheenColorTexture",
-			.Srgb,
-			{material, .Sheen_Color},
-		); err != .None {
-			return err
-		}
-		if err := decode_texture_slot(
-			doc,
-			material,
-			sheen,
-			"sheenRoughnessTexture",
-			.Encoded_Bytes,
-			{material, .Sheen_Roughness},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -308,7 +225,6 @@ decode_ext_anisotropy :: proc(
 	if aniso_value, has_aniso := field(extensions, "KHR_materials_anisotropy"); has_aniso {
 		aniso, aniso_ok := as_object(aniso_value)
 		if !aniso_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -319,7 +235,6 @@ decode_ext_anisotropy :: proc(
 
 		strength, strength_err := factor_number(aniso, "anisotropyStrength", 0)
 		if strength_err != .None {
-			materials.destroy(material)
 			return strength_err
 		}
 
@@ -329,21 +244,10 @@ decode_ext_anisotropy :: proc(
 		material.factors.anisotropy = vmath.saturate(f32(strength))
 		rotation, rotation_err := factor_number(aniso, "anisotropyRotation", 0)
 		if rotation_err != .None {
-			materials.destroy(material)
 			return rotation_err
 		}
 
 		material.factors.anisotropy_rotation = f32(rotation)
-		if err := decode_texture_slot(
-			doc,
-			material,
-			aniso,
-			"anisotropyTexture",
-			.Encoded_Bytes,
-			{material, .Anisotropy},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -357,7 +261,6 @@ decode_ext_iridescence :: proc(
 	if irid_value, has_irid := field(extensions, "KHR_materials_iridescence"); has_irid {
 		irid, irid_ok := as_object(irid_value)
 		if !irid_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -368,7 +271,6 @@ decode_ext_iridescence :: proc(
 
 		factor, factor_err := factor_number(irid, "iridescenceFactor", 0)
 		if factor_err != .None {
-			materials.destroy(material)
 			return factor_err
 		}
 
@@ -378,11 +280,9 @@ decode_ext_iridescence :: proc(
 		material.factors.iridescence = vmath.saturate(f32(factor))
 		ior, ior_err := factor_number(irid, "iridescenceIor", 1.3)
 		if ior_err != .None {
-			materials.destroy(material)
 			return ior_err
 		}
 		if ior < 1 || ior > 3 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -394,11 +294,9 @@ decode_ext_iridescence :: proc(
 		material.factors.iridescence_ior = f32(ior)
 		thickness_min, tmin_err := factor_number(irid, "iridescenceThicknessMinimum", 100)
 		if tmin_err != .None {
-			materials.destroy(material)
 			return tmin_err
 		}
 		if thickness_min < 0 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -410,11 +308,9 @@ decode_ext_iridescence :: proc(
 		material.factors.iridescence_thickness_minimum = f32(thickness_min)
 		thickness_max, tmax_err := factor_number(irid, "iridescenceThicknessMaximum", 400)
 		if tmax_err != .None {
-			materials.destroy(material)
 			return tmax_err
 		}
 		if thickness_max < 0 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -424,26 +320,6 @@ decode_ext_iridescence :: proc(
 		}
 
 		material.factors.iridescence_thickness_maximum = f32(thickness_max)
-		if err := decode_texture_slot(
-			doc,
-			material,
-			irid,
-			"iridescenceTexture",
-			.Encoded_Bytes,
-			{material, .Iridescence},
-		); err != .None {
-			return err
-		}
-		if err := decode_texture_slot(
-			doc,
-			material,
-			irid,
-			"iridescenceThicknessTexture",
-			.Encoded_Bytes,
-			{material, .Iridescence_Thickness},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -457,7 +333,6 @@ decode_ext_transmission :: proc(
 	if trans_value, has_trans := field(extensions, "KHR_materials_transmission"); has_trans {
 		trans, trans_ok := as_object(trans_value)
 		if !trans_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -468,7 +343,6 @@ decode_ext_transmission :: proc(
 
 		trans_factor, trans_factor_err := factor_number(trans, "transmissionFactor", 0)
 		if trans_factor_err != .None {
-			materials.destroy(material)
 			return trans_factor_err
 		}
 
@@ -476,16 +350,6 @@ decode_ext_transmission :: proc(
 			logs.debug(.Gltf, "transmissionFactor is %v, clamped to 0 to 1", trans_factor)
 		}
 		material.factors.transmission = vmath.saturate(f32(trans_factor))
-		if err := decode_texture_slot(
-			doc,
-			material,
-			trans,
-			"transmissionTexture",
-			.Encoded_Bytes,
-			{material, .Transmission},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -499,7 +363,6 @@ decode_ext_volume :: proc(
 	if vol_value, has_vol := field(extensions, "KHR_materials_volume"); has_vol {
 		vol, vol_ok := as_object(vol_value)
 		if !vol_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -512,7 +375,6 @@ decode_ext_volume :: proc(
 		if color_value, has_color := field(vol, "attenuationColor"); has_color {
 			color_factor, color_ok := as_array(color_value)
 			if !color_ok || len(color_factor) != 3 {
-				materials.destroy(material)
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -526,7 +388,6 @@ decode_ext_volume :: proc(
 			for index in 0 ..< 3 {
 				number, num_ok := float(color_factor[index])
 				if !num_ok {
-					materials.destroy(material)
 					return asset.fail(
 						.Gltf,
 						.MalformedGltf,
@@ -554,7 +415,6 @@ decode_ext_volume :: proc(
 		if dist_value, has_dist := field(vol, "attenuationDistance"); has_dist {
 			dist_number, dist_ok := float(dist_value)
 			if !dist_ok || dist_number <= 0 {
-				materials.destroy(material)
 				return asset.fail(
 					.Gltf,
 					.MalformedGltf,
@@ -568,7 +428,6 @@ decode_ext_volume :: proc(
 
 		thickness, thickness_err := factor_number(vol, "thicknessFactor", 0)
 		if thickness_err != .None || thickness < 0 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -579,16 +438,6 @@ decode_ext_volume :: proc(
 		}
 
 		material.factors.thickness = f32(thickness)
-		if err := decode_texture_slot(
-			doc,
-			material,
-			vol,
-			"thicknessTexture",
-			.Encoded_Bytes,
-			{material, .Thickness},
-		); err != .None {
-			return err
-		}
 	}
 	return .None
 }
@@ -602,7 +451,6 @@ decode_ext_ior :: proc(
 	if ior_value, has_ior := field(extensions, "KHR_materials_ior"); has_ior {
 		ior_obj, ior_ok := as_object(ior_value)
 		if !ior_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -613,11 +461,9 @@ decode_ext_ior :: proc(
 
 		ior, ior_err := factor_number(ior_obj, "ior", 1.5)
 		if ior_err != .None {
-			materials.destroy(material)
 			return ior_err
 		}
 		if ior < 1 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -639,7 +485,6 @@ decode_ext_emissive_strength :: proc(
 	if es_value, has_es := field(extensions, "KHR_materials_emissive_strength"); has_es {
 		es_obj, es_ok := as_object(es_value)
 		if !es_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -650,11 +495,9 @@ decode_ext_emissive_strength :: proc(
 
 		strength, strength_err := factor_number(es_obj, "emissiveStrength", 1)
 		if strength_err != .None {
-			materials.destroy(material)
 			return strength_err
 		}
 		if strength < 0 {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,
@@ -678,7 +521,6 @@ decode_ext_unlit :: proc(
 ) -> asset.Error {
 	if unlit_value, has_unlit := field(extensions, "KHR_materials_unlit"); has_unlit {
 		if _, unlit_ok := as_object(unlit_value); !unlit_ok {
-			materials.destroy(material)
 			return asset.fail(
 				.Gltf,
 				.MalformedGltf,

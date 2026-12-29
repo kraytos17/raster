@@ -11,6 +11,8 @@ import "core:time"
 import "src:asset"
 import "src:executor"
 import "src:logs"
+import mats "src:material"
+import "src:pbr"
 import "src:texture"
 
 @(private = "file")
@@ -26,53 +28,6 @@ Texture_Job :: struct {
 
 // A material object's texture slot: the extension that holds it ("" for the
 // core material) and its key there.
-@(private = "file")
-Texture_Slot :: struct {
-	extension, key: string,
-	color_space:    texture.Color_Space,
-}
-
-@(private = "file")
-TEXTURE_SLOTS := [?]Texture_Slot {
-	{"pbrMetallicRoughness", "baseColorTexture", .Srgb},
-	{"pbrMetallicRoughness", "metallicRoughnessTexture", .Encoded_Bytes},
-	{"", "emissiveTexture", .Srgb},
-	{"", "normalTexture", .Encoded_Bytes},
-	{"", "occlusionTexture", .Encoded_Bytes},
-	{"KHR_materials_clearcoat", "clearcoatTexture", .Encoded_Bytes},
-	{"KHR_materials_clearcoat", "clearcoatRoughnessTexture", .Encoded_Bytes},
-	{"KHR_materials_specular", "specularTexture", .Encoded_Bytes},
-	{"KHR_materials_specular", "specularColorTexture", .Srgb},
-	{"KHR_materials_sheen", "sheenColorTexture", .Srgb},
-	{"KHR_materials_retroreflection", "retroreflectionTexture", .Encoded_Bytes},
-	{"KHR_materials_sheen", "sheenRoughnessTexture", .Encoded_Bytes},
-	{"KHR_materials_anisotropy", "anisotropyTexture", .Encoded_Bytes},
-	{"KHR_materials_iridescence", "iridescenceTexture", .Encoded_Bytes},
-	{"KHR_materials_iridescence", "iridescenceThicknessTexture", .Encoded_Bytes},
-	{"KHR_materials_transmission", "transmissionTexture", .Encoded_Bytes},
-	{"KHR_materials_volume", "thicknessTexture", .Encoded_Bytes},
-}
-
-// The object holding a slot of `material`, if the material has it.
-@(private = "file")
-slot_parent :: proc(material: json.Object, extension: string) -> (parent: json.Object, ok: bool) {
-	if extension == "" {
-		return material, true
-	}
-
-	parent = material
-	if extension != "pbrMetallicRoughness" {
-		extensions := field(material, "extensions") or_return
-		parent = as_object(extensions) or_return
-	}
-
-	value := field(parent, extension) or_return
-	return as_object(value)
-}
-
-// One job per image and colour space that the listed materials use.
-// Malformed entries are skipped: the decoder reports them.
-@(private = "file")
 collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 	materials, materials_err := array_field(doc.root, "materials")
 	if materials_err != .None {
@@ -94,13 +49,20 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 		if material_err != .None {
 			continue
 		}
-		for slot in TEXTURE_SLOTS {
-			parent := slot_parent(material, slot.extension) or_continue
-			value := field(parent, slot.key) or_continue
-			info := as_object(value) or_continue
-			if slot.key == "occlusionTexture" && occlusion_is_packed(doc, material) {
+		ext_obj, ext_ok := material["extensions"].(json.Object)
+		_, has_ext_field := material["extensions"]
+		for slot in pbr.Texture_Slot {
+			source := SLOT_SOURCES[slot]
+			parent, has_parent, _ := resolve_slot_parent(material, ext_obj, has_ext_field && ext_ok, source.parent)
+			if !has_parent {
 				continue
 			}
+			value := field(parent, source.key) or_continue
+			info := as_object(value) or_continue
+			if slot == .Occlusion && occlusion_is_packed(doc, material) {
+				continue
+			}
+			color_space := mats.slot_space[slot]
 
 			index, index_err := int_field(info, "index", -1)
 			if index_err != .None || index < 0 {
@@ -112,9 +74,9 @@ collect_jobs :: proc(doc: ^Doc, material_indices: []int) -> []Texture_Job {
 				continue
 			}
 
-			source, source_err := texture_source_index(texture_obj)
-			if source_err == .None && find_job(jobs[:], source, slot.color_space) == nil {
-				append(&jobs, Texture_Job{source = source, color_space = slot.color_space})
+			source_index, source_err := texture_source_index(texture_obj)
+			if source_err == .None && find_job(jobs[:], source_index, color_space) == nil {
+				append(&jobs, Texture_Job{source = source_index, color_space = color_space})
 			}
 		}
 	}
