@@ -1,9 +1,9 @@
 package catalogue
 
 import "core:os"
-import "core:strconv"
 import "core:strings"
 import "src:logs"
+import "src:manifest"
 
 PANORAMAS_PATH :: "assets/panoramas.txt"
 
@@ -69,15 +69,14 @@ parse_panoramas :: proc(source: string) -> (list: Panoramas, ok: bool) {
 			)
 			return list, false
 		}
-
 		entry := Panorama {
 			name = fields[0],
 			note = fields[3],
 		}
 
 		exposure_ok, height_ok: bool
-		entry.exposure, exposure_ok = strconv.parse_f32(fields[1])
-		entry.height, height_ok = strconv.parse_f32(fields[2])
+		entry.exposure, exposure_ok = manifest.parse_finite(fields[1])
+		entry.height, height_ok = manifest.parse_finite(fields[2])
 		if !exposure_ok || !height_ok || entry.exposure <= 0 || entry.height < 0 {
 			logs.debug(
 				.Load,

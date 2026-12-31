@@ -100,3 +100,12 @@ test_panorama_settings :: proc(t: ^testing.T) {
 		)
 	}
 }
+
+@(test)
+test_panoramas_reject_numbers_that_are_not_finite :: proc(t: ^testing.T) {
+	for line in ([]string{"x | nan | 2 | n", "x | 1 | inf | n"}) {
+		list, ok := parse_panoramas(line)
+		defer delete(list.entries)
+		testing.expectf(t, !ok, "%q", line)
+	}
+}
