@@ -1,13 +1,13 @@
 package surface
 
 import "core:encoding/json"
-import "core:os"
 import "core:strings"
 import "core:time"
 import "src:asset"
 import "src:gltf/document"
 import "src:images"
 import "src:logs"
+import "src:manifest"
 import "src:texture"
 
 @(private = "file")
@@ -94,7 +94,8 @@ image_bytes :: proc(
 
 	path := document.join_relative(doc, string(uri)) or_return
 	defer delete(path, doc.allocator)
-	contents, read_err := os.read_entire_file(path, doc.allocator)
+
+	contents, read_err := manifest.read_file(path, doc.allocator)
 	if read_err != nil {
 		return nil, false, asset.fail(
 			.Gltf,

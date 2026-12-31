@@ -84,7 +84,7 @@ load_bright :: proc(paths: []string) -> (env: Ibl, err: asset.Error) {
 		delete(images)
 	}
 	for path, i in paths {
-		data, read_err := os.read_entire_file(path, context.allocator)
+		data, read_err := manifest.read_file(path, context.allocator)
 		if read_err != nil {
 			return {}, asset.fail(.Environment, .FileNotFound, "cannot read %q: %v", path, read_err)
 		}

@@ -8,10 +8,10 @@ import "base:runtime"
 import "core:encoding/json"
 import "core:mem"
 import vmem "core:mem/virtual"
-import "core:os"
 import "core:strings"
 import "src:asset"
 import "src:logs"
+import "src:manifest"
 
 Buffer_Data :: struct {
 	data:  []byte,
@@ -174,7 +174,7 @@ resolve_buffers :: proc(doc: ^Doc, bin_data: []byte) -> asset.Error {
 				}
 
 				defer delete(path, doc.allocator)
-				contents, read_err := os.read_entire_file(path, doc_scratch_allocator(doc))
+				contents, read_err := manifest.read_file(path, doc_scratch_allocator(doc))
 				if read_err != nil {
 					return asset.fail(
 						.Gltf,

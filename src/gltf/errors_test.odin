@@ -121,3 +121,13 @@ test_rejects_malformed_documents :: proc(t: ^testing.T) {
 		expect_rejected(t, c.glb, c.want, c.label)
 	}
 }
+
+@(test)
+test_uri_to_an_endless_device_is_not_read :: proc(t: ^testing.T) {
+	glb := build_glb(
+		`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"../../../../../../../../../../dev/zero"}]}`,
+		{},
+	)
+	_, err := parse(glb, ".")
+	testing.expect_value(t, err, asset.Error.FileNotFound)
+}

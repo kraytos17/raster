@@ -333,7 +333,7 @@ load_image :: proc(path: string) -> (image: images.Image, err: asset.Error) {
 		return images.load_tga(path)
 	}
 
-	data, read_err := os.read_entire_file(path, context.allocator)
+	data, read_err := manifest.read_file(path, context.allocator)
 	if read_err != nil {
 		return {}, asset.fail(.Material, .FileNotFound, "cannot read image %q: %v", path, read_err)
 	}

@@ -8,6 +8,7 @@ import "core:encoding/endian"
 import "core:os"
 import "src:asset"
 import "src:logs"
+import "src:manifest"
 
 parse_tga :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 	HEADER_SIZE :: 18
@@ -81,7 +82,7 @@ parse_tga :: proc(data: []byte) -> (image: Image, err: asset.Error) {
 }
 
 load_tga :: proc(path: string) -> (image: Image, err: asset.Error) {
-	data, read_err := os.read_entire_file(path, context.allocator)
+	data, read_err := manifest.read_file(path, context.allocator)
 	if read_err != nil {
 		return {}, asset.fail(.Image, .FileNotFound, "cannot read %q: %v", path, read_err)
 	}

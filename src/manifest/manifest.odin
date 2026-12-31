@@ -1,10 +1,24 @@
 package manifest
 
 import "core:math"
+import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "src:asset"
+
+// The most read_file takes in.
+MAX_FILE_BYTES :: 1 << 30
+
+// Reads a file that another file names. Only a regular file of at most
+// MAX_FILE_BYTES is read: a path can lead to a device that never ends.
+read_file :: proc(path: string, allocator := context.allocator) -> (data: []byte, err: os.Error) {
+	info := os.stat(path, context.temp_allocator) or_return
+	if info.type != .Regular || info.size > MAX_FILE_BYTES {
+		return nil, .Invalid_File
+	}
+	return os.read_entire_file(path, allocator)
+}
 
 // Joins a descriptor-relative path. Absolute and empty paths are invalid.
 // The returned string is allocated with `allocator` and owned by the caller.
