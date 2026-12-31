@@ -160,6 +160,16 @@ decode_primitive :: proc(doc: ^Doc, primitive, compression: json.Object) -> asse
 		if accessor in doc.decoded_accessors {
 			continue
 		}
+		if !draco_buffer_fits(points, declared.components * declared.component_size) {
+			return asset.fail(
+				.Gltf,
+				.UnsupportedGltf,
+				"Draco attribute %q: %d points decode to more than %d bytes",
+				name,
+				points,
+				MAX_DRACO_BYTES,
+			)
+		}
 
 		values := make(
 			[]byte,
@@ -188,6 +198,14 @@ decode_primitive :: proc(doc: ^Doc, primitive, compression: json.Object) -> asse
 	return decode_indices(doc, mesh, int_field(primitive, "indices", -1) or_return)
 }
 
+// The most one decoded Draco buffer may take; a small stream can declare far more.
+MAX_DRACO_BYTES :: 1 << 29
+
+// Whether `count` elements of `size` bytes stay within MAX_DRACO_BYTES.
+draco_buffer_fits :: proc(count, size: int) -> bool {
+	return count >= 0 && size > 0 && count <= MAX_DRACO_BYTES / size
+}
+
 @(private = "file")
 decode_indices :: proc(doc: ^Doc, mesh: ^draco.Mesh, accessor: int) -> asset.Error {
 	declared, declared_err := declared_accessor(doc, accessor)
@@ -210,6 +228,17 @@ decode_indices :: proc(doc: ^Doc, mesh: ^draco.Mesh, accessor: int) -> asset.Err
 	}
 	if accessor in doc.decoded_accessors {
 		return .None
+	}
+	// The u32 indices the decoder writes are the larger of the two buffers.
+	if !draco_buffer_fits(count, size_of(u32)) {
+		return asset.fail(
+			.Gltf,
+			.UnsupportedGltf,
+			"Draco index accessor %d: %d indices decode to more than %d bytes",
+			accessor,
+			count,
+			MAX_DRACO_BYTES,
+		)
 	}
 
 	scratch := doc_scratch_allocator(doc)
