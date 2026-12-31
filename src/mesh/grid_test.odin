@@ -200,3 +200,14 @@ test_chunk_frustum_rejection_is_conservative :: proc(t: ^testing.T) {
 	testing.expect(t, chunk_outside_clip_frustum(move, sphere({0, 0, 0.5})), "moved out")
 	testing.expect(t, !chunk_outside_clip_frustum(move, sphere({-10, 0, 0.5})), "moved in")
 }
+
+@(test)
+test_chunks_of_huge_coordinates_stay_usable :: proc(t: ^testing.T) {
+	mesh := Mesh{}
+	defer destroy(&mesh)
+	append(&mesh.positions, vmath.Vec3{0, 0, 0}, vmath.Vec3{1, 0, 0}, vmath.Vec3{0, 1, 1e36})
+	append(&mesh.indices, 0, 1, 2)
+	chunks := make_chunks(&mesh, 4)
+	defer delete(chunks)
+	testing.expect(t, valid_chunks(chunks[:], 1))
+}

@@ -46,11 +46,20 @@ make_bounds :: proc(mesh: ^Mesh, first_triangle, triangle_count: int) -> Chunk {
 			radius_squared = max(radius_squared, vmath.length_squared(point - center))
 		}
 	}
+
+	radius := cm.sqrt(radius_squared)
+	// Huge coordinates overflow the sphere; one without bounds is never culled.
+	if !is_finite_f32(radius) ||
+	   !is_finite_f32(center.x) ||
+	   !is_finite_f32(center.y) ||
+	   !is_finite_f32(center.z) {
+		center, radius = {}, max(f32)
+	}
 	return Chunk {
 		first_triangle = first_triangle,
 		triangle_count = triangle_count,
 		bounds_center = center,
-		bounds_radius = cm.sqrt(radius_squared),
+		bounds_radius = radius,
 	}
 }
 
