@@ -42,7 +42,7 @@ Modifier :: enum u16 {
 	Num_Lock,
 }
 
-Modifiers :: bit_set[Modifier; u16]
+Modifiers :: bit_set[Modifier;u16]
 
 // Turns on the kitty keyboard protocol, asking for every key as an escape code
 // with press, repeat and release, and for focus changes; then asks whether the
@@ -245,7 +245,9 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 		switch next {
 		case '[':
 			end := index + 2
-			for end < len(parser.pending) && parser.pending[end] >= 0x20 && parser.pending[end] <= 0x3F {
+			for end < len(parser.pending) &&
+			    parser.pending[end] >= 0x20 &&
+			    parser.pending[end] <= 0x3F {
 				end += 1
 			}
 			if end >= len(parser.pending) {
