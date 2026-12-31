@@ -64,6 +64,10 @@ verify: check test build bench build-tools
 fuzz-build t="all": native
 	@sh scripts/fuzz.sh build {{ t }}
 
+# Regenerate the ignored seed files: `just fuzz-seeds --force`.
+fuzz-seeds *args:
+	@python3 scripts/fuzz-seeds.py {{ args }}
+
 fuzz t seconds="60": native
 	@sh scripts/fuzz.sh run {{ t }} {{ seconds }}
 

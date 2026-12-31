@@ -6,6 +6,7 @@ package gltf
 import "core:encoding/base64"
 import "core:encoding/endian"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -132,6 +133,22 @@ scene_glb :: proc(f: ^Fixture, nodes, meshes: string, extra := "", roots := "0")
 	return build_glb(scene_json(f, nodes, meshes, extra, roots), f.bin[:])
 }
 
+// Set by scripts/fuzz-seeds.py, to keep the files the tests build as fuzzing seeds.
+@(private = "file")
+SEED_DIR :: #config(RASTER_SEED_DIR, "")
+
+@(private = "file")
+dump_seed :: proc(glb: []u8) {
+	if len(glb) > 16384 {
+		return
+	}
+	hash: u64 = 0xcbf29ce484222325
+	for b in glb {
+		hash = (hash ~ u64(b)) * 0x100000001b3
+	}
+	_ = os.write_entire_file(fmt.tprintf("%s/%016x.glb", SEED_DIR, hash), glb)
+}
+
 build_glb :: proc(json_text: string, bin: []byte) -> []u8 {
 	json_padded := (len(json_text) + 3) / 4 * 4
 	bin_padded := (len(bin) + 3) / 4 * 4
@@ -147,6 +164,9 @@ build_glb :: proc(json_text: string, bin: []byte) -> []u8 {
 	endian.unchecked_put_u32le(out[bin_header:], u32(bin_padded))
 	endian.unchecked_put_u32le(out[bin_header + 4:], 0x004E4942)
 	copy(out[bin_header + 8:], bin)
+	when SEED_DIR != "" {
+		dump_seed(out)
+	}
 	return out
 }
 

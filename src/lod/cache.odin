@@ -41,7 +41,6 @@ Stored_Level :: struct {
 	error:       f32,
 }
 
-@(private)
 Key :: xxhash.XXH3_128_hash
 
 // Where levels are kept for this user, or "" without a cache directory.

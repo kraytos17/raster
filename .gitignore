@@ -25,3 +25,6 @@ plan/
 /assets/models/*/
 /assets/panoramas/
 /assets/textures/library/
+
+# Fuzzing seeds, made by scripts/fuzz-seeds.py
+/fuzz/seeds/

@@ -75,14 +75,15 @@ build_one() {
 	"$odin" build "fuzz/$t" -collection:src=src -build-mode:llvm-ir \
 		-use-single-module -no-entry-point -sanitize:address -debug \
 		-o:$opt -microarch:x86-64-v3 $(sanitize_flags "$t") -out:"$dir"
+	ll=$(ls "$dir"/*.ll | head -1)
 	# If Odin's own ASan instrumentation is in the IR already, clang must
 	# not instrument it a second time; coverage flags it either way.
-	if grep -q '__asan_report' "$dir/$t.ll"; then
+	if grep -q '__asan_report' "$ll"; then
 		cflags=fuzzer-no-link
 	else
 		cflags=fuzzer-no-link,address
 	fi
-	"$clang" -c -x ir "$dir/$t.ll" -O2 -g -march=x86-64-v3 \
+	"$clang" -c -x ir "$ll" -O2 -g -march=x86-64-v3 \
 		-fsanitize=$cflags -o "$dir/$t.o"
 	"$clangxx" -fsanitize=fuzzer,address "$dir/$t.o" \
 		bin/fuzz/native/libraster_native.a /usr/lib/libbasisu_encoder.a \
@@ -98,7 +99,12 @@ build() {
 	esac
 }
 
+seeds() {
+	python3 scripts/fuzz-seeds.py "$@"
+}
+
 run() {
+	seeds
 	t=$1
 	seconds=${2:-60}
 	bin=bin/fuzz/$t/fuzz
@@ -119,6 +125,7 @@ run() {
 }
 
 replay() {
+	seeds
 	case $1 in
 	all) for t in $(all_targets); do replay_one "$t"; done ;;
 	*) replay_one "$1" ;;
@@ -129,23 +136,21 @@ replay_one() {
 	t=$1
 	bin=bin/fuzz/$t/fuzz
 	[ -x "$bin" ] || { echo "fuzz.sh: build $t first" >&2; exit 1; }
-	"$bin" -runs=0 fuzz/seeds/$t/*.bin fuzz/seeds/$t/*.* fuzz/regressions/$t/* 2>/dev/null || true
-	# The glob above misses nothing when the dirs are populated; run the
-	# files properly, failing on the first crash.
 	count=0
 	for f in fuzz/seeds/$t/* fuzz/regressions/$t/*; do
 		[ -f "$f" ] || continue
 		count=$((count + 1))
-		if [ "$t" = text ]; then
-			"$bin" "$f" -close_fd_mask=2 >/dev/null 2>&1
-		else
-			"$bin" "$f" >/dev/null 2>&1
+		if ! out=$("$bin" "$f" 2>&1); then
+			printf '%s\n' "$out"
+			echo "$t: $f fails" >&2
+			exit 1
 		fi
 	done
 	echo "$t: replayed $count inputs"
 }
 
 min() {
+	seeds
 	t=$1
 	mkdir -p bin/fuzz/min/$t
 	"bin/fuzz/$t/fuzz" -merge=1 "bin/fuzz/min/$t" \
@@ -156,17 +161,19 @@ min() {
 }
 
 cov() {
+	seeds
 	t=$1
 	"bin/fuzz/$t/fuzz" -runs=0 -print_coverage=1 \
 		"bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" 2>&1 | tail -5
 }
 
 afl() {
+	seeds
 	t=$1
 	dir=bin/fuzz/$t
 	cc=$(command -v afl-clang-lto || command -v afl-clang-fast)
 	[ -n "$cc" ] || { echo "fuzz.sh: afl-clang-lto not found" >&2; exit 1; }
-	AFL_USE_ASAN=1 "$cc" -c -x ir "$dir/$t.ll" -O2 -g -march=x86-64-v3 -o "$dir/$t.afl.o"
+	AFL_USE_ASAN=1 "$cc" -c -x ir "$(ls "$dir"/*.ll | head -1)" -O2 -g -march=x86-64-v3 -o "$dir/$t.afl.o"
 	"$cc" "$dir/$t.afl.o" bin/fuzz/native/libraster_native.a \
 		/usr/lib/libbasisu_encoder.a -ldraco -lwebp -lzstd -lm -lpthread \
 		-o "$dir/afl"
@@ -177,12 +184,13 @@ afl() {
 
 case ${1:-} in
 build) build "${2:?target}" ;;
+seeds) shift; seeds "$@" ;;
 run) run "${2:?target}" "${3:-60}" ;;
 replay) replay "${2:?target}" ;;
 min) min "${2:?target}" ;;
 cov) cov "${2:?target}" ;;
 afl) afl "${2:?target}" ;;
 *)
-	echo "usage: fuzz.sh {build|run|replay|min|cov|afl} <target> [seconds]" >&2
+	echo "usage: fuzz.sh {build|seeds|run|replay|min|cov|afl} <target> [seconds]" >&2
 	exit 2 ;;
 esac
