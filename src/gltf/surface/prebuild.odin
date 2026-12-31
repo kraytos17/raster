@@ -17,7 +17,7 @@ import "src:pbr"
 import "src:texture"
 
 @(private = "file")
-MAX_BUILD_THREADS :: 8
+MAX_BUILD_THREADS :: #config(RASTER_LOAD_THREADS, 8)
 
 Texture_Job :: struct {
 	source:      int, // image index

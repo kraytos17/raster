@@ -38,14 +38,14 @@ dev *args: native
 
 # Parse, type-check, and vet every package, several at once.
 check:
-	@find src -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh scripts/check.sh DIR
+	@find src fuzz -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh scripts/check.sh DIR
 
 # Run the tests of every package that has them, several packages at once. Each
 # package's output is printed when it finishes.
 test: native
 	#!/usr/bin/env sh
 	mkdir -p bin/test
-	find src -name '*_test.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
+	find src fuzz -name '*_test.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c '
 		name=$(echo DIR | tr / -)
 		output=$({{ odin }} test DIR {{ collection }} -microarch:x86-64-v3 -out:bin/test/$name 2>&1)
 		status=$?
@@ -58,6 +58,29 @@ test-one pkg: native
 
 # Full verification: type-check, all tests, app, bench and tools builds.
 verify: check test build bench build-tools
+
+# Coverage-guided fuzzing of the parsers and the differential paths (Linux):
+# `just fuzz-build gltf`, `just fuzz gltf 300`, `just fuzz-replay`.
+fuzz-build t="all": native
+	@sh scripts/fuzz.sh build {{ t }}
+
+fuzz t seconds="60": native
+	@sh scripts/fuzz.sh run {{ t }} {{ seconds }}
+
+fuzz-all seconds="60": native
+	@for t in gltf meshopt images tga hdr obj draco rmat lod_cache input text simd raster encoders; do sh scripts/fuzz.sh run $$t {{ seconds }} || exit 1; done
+
+fuzz-replay t="all": native
+	@sh scripts/fuzz.sh replay {{ t }}
+
+fuzz-min t: native
+	@sh scripts/fuzz.sh min {{ t }}
+
+fuzz-cov t: native
+	@sh scripts/fuzz.sh cov {{ t }}
+
+fuzz-afl t: native
+	@sh scripts/fuzz.sh afl {{ t }}
 
 # Build the pbr-profile benchmark. Builds need x86-64-v3 (Haswell or newer)
 # unless x86-64-v4 is passed on an AVX-512 CPU.

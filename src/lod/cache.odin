@@ -77,7 +77,6 @@ file_path :: proc(directory: string, key: Key) -> string {
 }
 
 // The levels stored under `key`. False if there are none, or the file is damaged.
-@(private)
 cache_read :: proc(
 	directory: string,
 	key: Key,

@@ -24,14 +24,12 @@ MAX_SCREEN_AXIS :: 4096
 @(private = "file")
 MAX_PNG_PIXELS :: 1 << 26
 
-@(private)
 Cell :: struct {
 	mask:    u8, // foreground subpixels
 	braille: bool, // mask is a 2x4 braille pattern, else a 2x2 quadrant mask
 	fg, bg:  u32,
 }
 
-@(private)
 Screen :: struct {
 	cells:      map[[2]int]Cell, // keyed by {column, row}
 	cols, rows: int, // extent of everything ever written, clears included
@@ -59,7 +57,6 @@ BLOCK_GLYPHS := [16]rune {
 	'█',
 }
 
-@(private)
 screen_destroy :: proc(screen: ^Screen) {
 	delete(screen.cells)
 }
@@ -156,7 +153,6 @@ sgr_color :: proc(params, prefix: string) -> (color: u32, ok: bool) {
 }
 
 // Draws the screen into 0x00RRGGBB pixels, row-major and top row first.
-@(private)
 screen_pixels :: proc(
 	screen: Screen,
 	scale: int,
