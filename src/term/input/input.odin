@@ -250,11 +250,13 @@ feed :: proc(parser: ^Parser, bytes: []u8, keys: ^[dynamic]Key) {
 			    parser.pending[end] <= 0x3F {
 				end += 1
 			}
+			// The same limit whether or not the end has arrived, so that keys do
+			// not depend on how the reads were split.
+			if end - index > 48 {
+				index += 1 // runaway sequence: drop the ESC and resync
+				continue
+			}
 			if end >= len(parser.pending) {
-				if end - index > 48 {
-					index += 1 // runaway sequence: drop the ESC and resync
-					continue
-				}
 				break parse // incomplete CSI: wait for more bytes
 			}
 

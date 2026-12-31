@@ -258,3 +258,21 @@ test_input_upper_case_tab_and_modified_wheel :: proc(t: ^testing.T) {
 	feed_text(&parser, "\x1b[<68;1;1M\x1b[<81;1;1M", &keys)
 	expect_keys(t, keys, {.Wheel_Forward, .Wheel_Back}, "shift and control wheel")
 }
+
+@(test)
+test_overlong_sequences_decode_the_same_however_split :: proc(t: ^testing.T) {
+	text :=
+		"\x1b[<" + "3333333333" + "3333333333" + "3333333333" + "3333333333" + "3333333333" + "gu"
+	decode :: proc(text: string, split: int) -> (count: int) {
+		parser: Parser
+		keys: [dynamic]Key
+		defer delete(keys)
+		feed(&parser, transmute([]u8)text[:split], &keys)
+		feed(&parser, transmute([]u8)text[split:], &keys)
+		return len(keys)
+	}
+	whole := decode(text, len(text))
+	for split in 0 ..< len(text) {
+		testing.expect_value(t, decode(text, split), whole)
+	}
+}
