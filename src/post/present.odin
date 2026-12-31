@@ -1,7 +1,9 @@
 package post
 
+import "base:runtime"
 import "src:executor"
 import "src:framebuffer"
+import "src:texture"
 
 @(private = "file")
 PRESENT_BAND_ROWS :: 16
@@ -131,4 +133,31 @@ antialias :: proc(
 		antialias_band_worker,
 	)
 	return buffers.antialiased[:], true
+}
+
+// Planes the passes keep from one frame to the next.
+Buffers :: struct {
+	antialiased: [dynamic]u32, // antialias output
+	lumas:       [dynamic]u8, // brightness of its input
+	occlusion:   Occlusion_Buffers,
+	bloom:       Bloom_Buffers,
+	captured:    texture.Texture, // capture_frame's copy
+	allocator:   runtime.Allocator, // of the capture
+}
+
+init :: proc(buffers: ^Buffers, allocator := context.allocator) {
+	buffers^ = {
+		antialiased = make([dynamic]u32, allocator),
+		lumas       = make([dynamic]u8, allocator),
+		allocator   = allocator,
+	}
+}
+
+destroy :: proc(buffers: ^Buffers) {
+	delete(buffers.antialiased)
+	delete(buffers.lumas)
+	texture.destroy(&buffers.captured)
+	occlusion_destroy(&buffers.occlusion)
+	bloom_destroy(&buffers.bloom)
+	buffers^ = {}
 }

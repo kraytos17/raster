@@ -328,3 +328,64 @@ fan_out_thread :: proc(data: rawptr) {
 	logs.name_thread(arg.name)
 	arg.work(arg.data, arg.index)
 }
+
+// Runs `count` independent work items on the executor, or inline without one.
+dispatch :: proc(
+	$Ctx: typeid,
+	executor: ^Executor,
+	count: int,
+	ctx: ^Ctx,
+	work: proc(ctx: ^Ctx, index: int),
+) {
+	if executor == nil {
+		for index in 0 ..< count {
+			work(ctx, index)
+		}
+		return
+	}
+	execute(Ctx, executor, count, ctx, work)
+}
+
+// Row-band dispatch: work over [first, last) rows, `band` rows at a time.
+band_count :: #force_inline proc(rows, band: int) -> int {
+	return (rows + band - 1) / band
+}
+
+Rows_Job :: struct($Ctx: typeid) {
+	ctx:        ^Ctx,
+	work:       proc(ctx: ^Ctx, first, last: int),
+	rows, band: int,
+}
+
+@(private = "file")
+rows_tile :: proc(job: ^Rows_Job($Ctx), index: int) {
+	first := index * job.band
+	job.work(job.ctx, first, min(first + job.band, job.rows))
+}
+
+// Runs `work` over row bands of `rows` rows, blocking until all are done.
+execute_rows :: proc(
+	$Ctx: typeid,
+	e: ^Executor,
+	rows, band: int,
+	ctx: ^Ctx,
+	work: proc(ctx: ^Ctx, first, last: int),
+	interruptible := false,
+) {
+	if rows <= 0 || band <= 0 {
+		return
+	}
+	job := Rows_Job(Ctx) {
+		ctx  = ctx,
+		work = work,
+		rows = rows,
+		band = band,
+	}
+
+	count := band_count(rows, band)
+	if interruptible {
+		execute_interruptible(Rows_Job(Ctx), e, count, &job, rows_tile)
+	} else {
+		execute(Rows_Job(Ctx), e, count, &job, rows_tile)
+	}
+}

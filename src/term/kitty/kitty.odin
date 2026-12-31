@@ -1,11 +1,11 @@
 package kitty
 
-// Kitty graphics protocol encoder (APC G, base64 PNG, 4096-char chunks).
-// Reference: https://sw.kovidgoyal.net/kitty/graphics-protocol/
-
 import "core:fmt"
 import "core:strings"
 import "src:term/escape"
+
+// Kitty graphics protocol encoder (APC G, base64 PNG, 4096-char chunks).
+// Reference: https://sw.kovidgoyal.net/kitty/graphics-protocol/
 
 delete_frame :: proc(builder: ^strings.Builder, id: int) {
 	fmt.sbprintf(builder, "\x1b_Ga=d,i=%d,d=I\x1b\\", id)
@@ -79,4 +79,21 @@ shm_probe :: proc(query: ^strings.Builder, buffer: []u8) -> (name: cstring, ok: 
 	shm_command(query, "i=32,s=1,v=1,a=q,t=s,f=24", name)
 	strings.write_string(query, "\x1b[c")
 	return name, true
+}
+
+@(private)
+SHM_RING :: 8
+
+Shm :: struct {
+	sequence: u64,
+	pending:  [SHM_RING]u64, // sequence numbers still possibly linked, 0 = none
+}
+
+// Escape sequence that names a shared-memory object in a graphics command.
+shm_command :: proc(builder: ^strings.Builder, control: string, name: cstring) {
+	strings.write_string(builder, "\x1b_G")
+	strings.write_string(builder, control)
+	strings.write_byte(builder, ';')
+	escape.append_base64(builder, transmute([]byte)string(name))
+	strings.write_string(builder, "\x1b\\")
 }

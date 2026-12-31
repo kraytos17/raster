@@ -9,6 +9,20 @@ import "src:logs"
 import "src:term/caps"
 import "src:term/cells"
 
+WIDTH :: 640
+
+HEIGHT :: 480
+
+WINDOW_WIDTH :: 1280
+
+WINDOW_HEIGHT :: 720
+
+MIN_EXTENT :: 32
+
+MAX_EXTENT :: 8192
+
+DEFAULT_FPS :: 60
+
 Window_Mode :: struct {
 	size: Maybe([2]int), // nil = the default window size
 }
