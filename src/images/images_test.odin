@@ -157,3 +157,11 @@ test_running_out_of_memory_is_an_error :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, asset.Error.None)
 	testing.expect_value(t, [2]int{width, height}, [2]int{2, 2})
 }
+
+@(test)
+test_jpeg_with_a_huge_declared_size_is_rejected :: proc(t: ^testing.T) {
+	// SOI, then a frame header declaring 65535 x 65535.
+	header := [?]u8{0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8, 0xFF, 0xFF, 0xFF, 0xFF, 1, 1, 0x11, 0}
+	_, _, _, err := decode(header[:])
+	testing.expect_value(t, err, asset.Error.UnsupportedGltf)
+}

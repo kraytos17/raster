@@ -85,6 +85,20 @@ decode :: proc(
 			)
 		}
 	}
+	if is_jpeg {
+		jpeg_width, jpeg_height := jpeg_size(data)
+		if jpeg_width > 16384 ||
+		   jpeg_height > 16384 ||
+		   u64(jpeg_width) * u64(jpeg_height) > 64_000_000 {
+			return nil, 0, 0, asset.fail(
+				.Image,
+				.UnsupportedGltf,
+				"JPEG is %dx%d pixels, allowed is at most 16384 per side and 64000000 in total",
+				jpeg_width,
+				jpeg_height,
+			)
+		}
+	}
 
 	// The decoder's working copy, as large as the file: freed with this call.
 	decode_storage, storage_err := make([]byte, len(data) + 8192, allocator)
@@ -330,4 +344,36 @@ pixels_to_u32 :: proc(
 		result[index] = u32(a) << 24 | u32(r) << 16 | u32(g) << 8 | u32(b)
 	}
 	return result, .None
+}
+
+// The size a JPEG declares in its first frame header; 0 x 0 without one, which
+// the decoder then rejects.
+@(private = "file")
+jpeg_size :: proc(data: []byte) -> (width, height: u32) {
+	at := 2
+	for at + 4 <= len(data) {
+		if data[at] != 0xFF {
+			at += 1
+			continue
+		}
+
+		marker := data[at + 1]
+		switch marker {
+		case 0xFF:
+			at += 1 // fill byte
+			continue
+		case 0x00, 0x01, 0xD0 ..= 0xD9:
+			at += 2 // markers without a length
+			continue
+		case 0xC0 ..= 0xC3, 0xC5 ..= 0xC7, 0xC9 ..= 0xCB, 0xCD ..= 0xCF:
+			if at + 9 > len(data) {
+				return 0, 0
+			}
+			height = u32(data[at + 5]) << 8 | u32(data[at + 6])
+			width = u32(data[at + 7]) << 8 | u32(data[at + 8])
+			return width, height
+		}
+		at += 2 + int(data[at + 2]) << 8 + int(data[at + 3])
+	}
+	return 0, 0
 }
