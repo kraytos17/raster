@@ -102,14 +102,18 @@ sixel_case :: proc(r: ^common.Reader) {
 
 	a := strings.builder_make()
 	defer strings.builder_destroy(&a)
-	common.require(sixel.encode_frame(&a, &frame, width, height, serial), "sixel encodes serially")
 
+	common.require(sixel.encode_frame(&a, &frame, width, height, serial), "sixel encodes serially")
 	threaded := sixel.init()
 	defer sixel.destroy(threaded)
 
-	workers: executor.Executor
-	common.require(executor.init(&workers, 4), "executor starts")
-	defer executor.destroy(&workers)
+	// One set of threads for the whole run: starting them dominates otherwise.
+	@(static) workers: executor.Executor
+	@(static) started: bool
+	if !started {
+		common.require(executor.init(&workers, 4), "executor starts")
+		started = true
+	}
 
 	b := strings.builder_make()
 	defer strings.builder_destroy(&b)
@@ -161,6 +165,7 @@ kitty_case :: proc(r: ^common.Reader) {
 		strings.to_string(joined),
 		allocator = context.temp_allocator,
 	)
+
 	common.require(dec_err == nil, "kitty payload decodes")
 	common.require(len(decoded) == length, "kitty payload length round trips")
 	for b, i in payload {

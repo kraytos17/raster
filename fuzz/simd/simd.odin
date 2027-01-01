@@ -46,10 +46,7 @@ target :: proc(data: []byte) {
 		packed := simd.to_array(colors.encode_lanes(simd.from_array(values)))
 		for value, lane in values {
 			want: u32 = 0 if value != value else colors.encode_byte(value)
-			common.require(
-				transmute(u32)packed[lane] == want,
-				"encode_lanes differs from encode_byte",
-			)
+			common.require(u32(packed[lane]) == want, "encode_lanes differs from encode_byte")
 		}
 	case 2:
 		texture_case(&r)

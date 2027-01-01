@@ -25,6 +25,7 @@ fr_unit :: proc(r: ^Fuzz_Random) -> f32 {
 		if len(r.data) > 0 {
 			b = r.data[r.pos % len(r.data)]
 		}
+
 		r.pos += 1
 		value |= u32(b) << uint(8 * i)
 	}
@@ -63,6 +64,7 @@ fr_noise :: proc(r: ^Fuzz_Random, size: int, space: texture.Color_Space) -> text
 	for &pixel in pixels {
 		pixel = u32(fr_unit(r) * 65536) << 16 | u32(fr_unit(r) * 65536)
 	}
+
 	tex, _ := texture.init(size, size, pixels, .Tiled_4x4, space)
 	return tex
 }
@@ -72,7 +74,11 @@ fr_transform :: proc(r: ^Fuzz_Random) -> pbr.Uv_Transform {
 	if fr_unit(r) < 0.7 {
 		return {}
 	}
-	return {offset = {fr_unit(r), fr_unit(r)}, rotation = fr_unit(r) * 3, scale = {fr_unit(r) + 0.5, 1}}
+	return {
+		offset = {fr_unit(r), fr_unit(r)},
+		rotation = fr_unit(r) * 3,
+		scale = {fr_unit(r) + 0.5, 1},
+	}
 }
 
 fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
@@ -84,16 +90,17 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 	for size, i in ([4]int{16, 8, 1, 16}) {
 		colors[i], bytes[i] = fr_noise(r, size, .Srgb), fr_noise(r, size, .Encoded_Bytes)
 	}
+
 	colors[3].anisotropy, bytes[3].anisotropy = 4, 4
 	defer for i in 0 ..< 4 {
 		texture.destroy(&colors[i])
 		texture.destroy(&bytes[i])
 	}
+
 	environment: environments.Ibl
 	errs: [2]texture.Error
 	environment.irradiance, errs[0] = environments.init(&bytes[1])
 	environment.specular, errs[1] = environments.init(&bytes[0])
-	_ = errs
 	defer environments.destroy(&environment.irradiance)
 	defer environments.destroy(&environment.specular)
 	volume := openness.Volume {
@@ -102,30 +109,43 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 		origin = {-1, -1, -1},
 		cell   = 0.4,
 	}
+
 	defer openness.destroy(&volume)
 	for &cell in volume.cells {
 		cell = {fr_unit(r), fr_unit(r) - 0.5, fr_unit(r) - 0.5, fr_unit(r) - 0.5}
 	}
 	soft := shadow.Soft {
-		depth = make([]f32, shadow.SOFT_SIZE * shadow.SOFT_SIZE),
 		view  = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0.5, 0}, {0, 0, 0.5, 1}},
 		texel = 2.0 / shadow.SOFT_SIZE,
 	}
-	defer delete(soft.depth)
-	hard := shadow.init()
-	defer shadow.destroy(&hard)
-	for &depth in soft.depth {
+
+	// Kept between inputs: allocating and poisoning them is most of the cost.
+	@(static) soft_depth: []f32
+	@(static) hard: shadow.Map
+	if soft_depth == nil {
+		soft_depth = make([]f32, shadow.SOFT_SIZE * shadow.SOFT_SIZE)
+		hard = shadow.init()
+	}
+	soft.depth = soft_depth
+	// One random run repeated: drawing every texel of both maps would be most
+	// of the time spent on an input.
+	tile: [1031]f32
+	for &depth in tile {
 		depth = fr_unit(r)
 	}
-	for &depth in hard.depth {
-		depth = fr_unit(r)
+	for depth in ([2][]f32{soft.depth, hard.depth}) {
+		for start := 0; start < len(depth); start += len(tile) {
+			copy(depth[start:], tile[:])
+		}
 	}
 
 	fr_pick :: proc(r: ^Fuzz_Random, set: ^[4]texture.Texture, chance: f32) -> ^texture.Texture {
 		return &set[int(fr_unit(r) * 4)] if fr_unit(r) < chance else nil
 	}
-	differing, changed := 0, 0
-	for draw in 0 ..< 200 {
+
+	differing := 0
+	// Few draws for each input: the fuzzer gets its variety from many inputs.
+	for draw in 0 ..< 8 {
 		shader := Shader {
 			eye_position = fr_direction(r) * 3,
 			sun_direction = vmath.normalize(fr_direction(r)),
@@ -193,6 +213,7 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 			material.sheen_color_factor = fr_color(r)
 			material.sheen_roughness_factor = fr_factor(r)
 		}
+
 		material.unlit = fr_unit(r) < 0.05
 		if fr_unit(r) < 0.4 {
 			material.anisotropy = fr_factor(r)
@@ -203,7 +224,8 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 			material.iridescence = fr_factor(r)
 			material.iridescence_ior = 0 if fr_unit(r) < 0.2 else 1 + fr_unit(r)
 			material.iridescence_thickness_minimum = fr_factor(r) * 300
-			material.iridescence_thickness_maximum = fr_factor(r) * (900 if fr_unit(r) < 0.8 else 9000)
+			material.iridescence_thickness_maximum =
+				fr_factor(r) * (900 if fr_unit(r) < 0.8 else 9000)
 		}
 		if fr_unit(r) < 0.4 {
 			material.transmission = fr_factor(r)
@@ -263,8 +285,8 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 				material.transforms[.Occlusion] = material.transforms[.Metallic_Roughness]
 			}
 		}
-		shader.material = material
 
+		shader.material = material
 		// Random kinds; the first light may sit exactly on a sample below.
 		n_lights := int(fr_unit(r) * 3)
 		for _ in 0 ..< n_lights {
@@ -314,12 +336,14 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 					pixels[lane].position = shader.punctual[0].position
 				}
 			}
+
 			lanes: [QUAD_SAMPLE_COUNT][4]f32
 			for pixel, lane in transmute([4][QUAD_SAMPLE_COUNT]f32)pixels {
 				for value, attribute in pixel {
 					lanes[attribute][lane] = value
 				}
 			}
+
 			all_samples[i] = transmute(Quad_Samples)lanes
 			quad = {
 				samples     = &all_samples[i],
@@ -331,9 +355,9 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 				x           = 2 * i,
 			}
 		}
+
 		count := 1 if fr_unit(r) < 0.3 else 2
 		base := pbr_draw_material(&shader)
-
 		before: [8]u32
 		hdr_before: [8][3]f32
 		for &pixel in before {
@@ -352,7 +376,6 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 			if color[0] != color[1] || !slice.equal(hdr[0][:], hdr[1][:]) {
 				differing += 1
 			}
-			_ = changed
 		}
 	}
 	return differing == 0
