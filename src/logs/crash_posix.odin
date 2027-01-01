@@ -1,3 +1,4 @@
+#+build linux, darwin, freebsd, openbsd, netbsd
 package logs
 
 // A last line for a crash. The default action still follows, so a core dump is made
