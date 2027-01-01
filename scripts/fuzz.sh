@@ -39,6 +39,15 @@ max_len() {
 	esac
 }
 
+# libdraco sizes its buffers from the header before it can fail, gigabytes
+# from a few bytes, so the targets that reach it get a higher limit.
+malloc_limit() {
+	case $1 in
+	draco|gltf) echo 4096 ;;
+	*) echo 2048 ;;
+	esac
+}
+
 sanitize_flags() {
 	case $1 in
 	gltf|rmat) echo "-define:RASTER_LOAD_THREADS=1" ;;
@@ -120,7 +129,7 @@ run() {
 	fi
 	"$bin" "bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
 		-max_total_time="$seconds" -max_len="$(max_len "$t")" \
-		-timeout=10 -rss_limit_mb=4096 -malloc_limit_mb=2048 \
+		-timeout=10 -rss_limit_mb=4096 -malloc_limit_mb="$(malloc_limit "$t")" \
 		-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 "$@"
 }
 

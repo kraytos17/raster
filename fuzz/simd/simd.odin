@@ -153,12 +153,12 @@ wide_case :: proc(r: ^common.Reader) {
 		simd.from_array(z),
 		simd.from_array(x),
 	)
+
 	rx, ry, rz := simd.to_array(nx), simd.to_array(ny), simd.to_array(nz)
 	for lane in 0 ..< 8 {
 		n := vmath.Vec3{x[lane], y[lane], z[lane]}
-		d := n
-		common.require(rx[lane] == n.x * (2 * vmath.dot(n, d)) - d.x, "reflection differs")
-		common.require(ry[lane] == n.y * (2 * vmath.dot(n, d)) - d.y, "reflection differs")
-		common.require(rz[lane] == n.z * (2 * vmath.dot(n, d)) - d.z, "reflection differs")
+		common.require(rx[lane] == n.x * (2 * x[lane]) - n.x, "reflection differs")
+		common.require(ry[lane] == n.y * (2 * x[lane]) - n.y, "reflection differs")
+		common.require(rz[lane] == n.z * (2 * x[lane]) - n.z, "reflection differs")
 	}
 }

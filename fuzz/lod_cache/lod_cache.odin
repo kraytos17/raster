@@ -35,7 +35,8 @@ target :: proc(data: []byte) {
 	}
 
 	path := fmt.tprintf("%s/%032x.lod", dir, lod.Key(1))
-	common.require(os.write_entire_file(path, content) == nil, "cache file written")
+	write_err := os.write_entire_file(path, content)
+	common.require(write_err == nil, fmt.tprintf("cache file written: %v", write_err))
 	levels, ok := lod.cache_read(dir, lod.Key(1), vertex_count)
 	if !ok {
 		return

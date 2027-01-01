@@ -282,3 +282,18 @@ test_rejects_malformed_containers :: proc(t: ^testing.T) {
 		expect_rejected(t, c.data, .MalformedGltf, c.label)
 	}
 }
+
+@(test)
+test_view_into_empty_buffer_is_out_of_bounds :: proc(t: ^testing.T) {
+	// No BIN chunk: buffer 0 has no bytes, which is not the same as no view.
+	glb := build_glb(
+		`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],` +
+		`"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{}],` +
+		`"bufferViews":[{"buffer":0,"byteLength":36}],` +
+		`"accessors":[{"componentType":5126,"type":"VEC3","bufferView":0,"count":4000000000}]}`,
+		nil,
+	)
+	submeshes, err := parse(glb, ".")
+	defer destroy(&submeshes)
+	testing.expect_value(t, err, asset.Error.MalformedGltf)
+}

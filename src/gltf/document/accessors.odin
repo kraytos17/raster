@@ -181,6 +181,9 @@ Accessor :: struct {
 	type:       Accessor_Type,
 	component:  Component_Type,
 	normalized: bool,
+	// No bufferView: every element reads as zero. An empty buffer behind a view
+	// is not this, and fails the bounds check.
+	unbacked:   bool,
 }
 
 @(private = "file")
@@ -265,6 +268,7 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 			}
 
 			a.stride = 64
+			a.unbacked = true
 			return a, .None
 		}
 
@@ -302,6 +306,8 @@ accessor_open :: proc(doc: ^Doc, index: int) -> (a: Accessor, err: asset.Error) 
 	a.normalized = info.normalized
 	if info.buffer_index >= 0 {
 		a.data = doc.buffers[info.buffer_index].data
+	} else {
+		a.unbacked = true
 	}
 	return a, .None
 }
@@ -361,7 +367,7 @@ decode_accessor :: proc(
 	values: []T,
 	err: asset.Error,
 ) {
-	if a.data != nil && !accessor_in_bounds(a.data, a.offset, a.count, a.stride, packed) {
+	if !a.unbacked && !accessor_in_bounds(a.data, a.offset, a.count, a.stride, packed) {
 		return nil, asset.fail(
 			.Gltf,
 			.MalformedGltf,
@@ -378,7 +384,7 @@ decode_accessor :: proc(
 	}
 
 	values = make([]T, total, allocator)
-	if a.data != nil {
+	if !a.unbacked {
 		for element in 0 ..< a.count {
 			base := a.offset + element * a.stride
 			if base < 0 || base + packed > len(a.data) {
@@ -641,7 +647,7 @@ accessor_mat4s :: proc(
 	}
 
 	a := accessor_open(doc, index) or_return
-	if a.data == nil {
+	if a.unbacked {
 		values = make([]vmath.Mat4, count_value, allocator)
 		for i in 0 ..< count_value {
 			values[i] = vmath.IDENTITY
@@ -750,18 +756,16 @@ accessor_mat4s :: proc(
 	return values, count_value, .None
 }
 
-
 // Shared buffer-bounds pre-check for the accessor decoders: negative offset
 // or an end past the buffer is malformed. A count of zero underflows to a huge
 // end and is rejected too.
 @(private = "file")
 accessor_in_bounds :: proc(buffer: []byte, offset, count, stride, packed: int) -> bool {
-	if offset < 0 {
+	if offset < 0 || count < 1 || offset > len(buffer) || packed > len(buffer) - offset {
 		return false
 	}
-
-	end := u64(offset) + u64(count - 1) * u64(stride) + u64(packed)
-	return end <= u64(len(buffer))
+	// Divide: (count - 1) * stride can wrap.
+	return stride <= 0 || count - 1 <= (len(buffer) - offset - packed) / stride
 }
 
 accessor_optional :: proc(

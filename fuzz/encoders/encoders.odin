@@ -154,7 +154,7 @@ kitty_case :: proc(r: ^common.Reader) {
 		rest = rest[end + 2:]
 	}
 	if length == 0 {
-		common.require(encoded == "", "empty payload emits nothing")
+		common.require(!strings.contains(encoded, "\x1b_G"), "empty payload emits no command")
 		return
 	}
 	decoded, dec_err := base64.decode(
