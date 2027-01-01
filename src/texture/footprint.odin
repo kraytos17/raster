@@ -114,7 +114,9 @@ tiled_row :: #force_inline proc(y, span: $T/#simd[$N]i32) -> T {
 
 // A coordinate folded into [0, 1] under a wrap mode, in every lane.
 @(private)
-fold :: #force_inline proc(coordinate: $T/#simd[$N]f32, mode: Wrap) -> (folded: T) {
+fold :: #force_inline proc(raw: $T/#simd[$N]f32, mode: Wrap) -> (folded: T) {
+	// finite_coordinate in every lane.
+	coordinate := simd.select(simd.lanes_eq(raw - raw, T(0)), raw, T(0))
 	switch mode {
 	case .Repeat:
 		folded = coordinate - simd.floor(coordinate)
@@ -232,22 +234,30 @@ lookup_plan_trilinear :: #force_inline proc(lookup: ^Lookup, top: int, lods: sim
 	lookup.fraction = simd.select(simd.lanes_gt(low, I32x4(lowest)), simd.f32x4(1), part)
 }
 
+// A NaN lod is level 0, as in filter_plan. It also equals nothing, so lanes
+// grouped by lod must not see one.
+@(private)
+known_lods :: #force_inline proc(lods: [4]f32) -> [4]f32 {
+	values := simd.from_array(lods)
+	return simd.to_array(simd.select(simd.lanes_eq(values, values), values, simd.f32x4(0)))
+}
+
 // Finds two neighbouring levels that serve every lane.
 @(private = "file")
 lookup_plan :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, lods: [4]f32) {
+	known := known_lods(lods)
 	if tex.min_filter == .Linear_Mipmap_Linear && tex.mag_filter != .Nearest {
-		lookup_plan_trilinear(lookup, len(tex.levels) - 1, simd.from_array(lods))
+		lookup_plan_trilinear(lookup, len(tex.levels) - 1, simd.from_array(known))
 		return
 	}
 
 	lookup.split = false
 	fraction: f32
-	lookup.use_nearest, lookup.low_level, lookup.high_level, fraction = filter_plan(tex, lods[0])
-	if lods == lods[0] {
+	lookup.use_nearest, lookup.low_level, lookup.high_level, fraction = filter_plan(tex, known[0])
+	if known == known[0] {
 		lookup.fraction = simd.f32x4(fraction)
 		return
 	}
-
 	lows, highs := [4]int {
 			0 = lookup.low_level,
 		}, [4]int {
@@ -260,7 +270,7 @@ lookup_plan :: #force_inline proc(lookup: ^Lookup, tex: ^Texture, lods: [4]f32) 
 	lookup.split = lookup.use_nearest
 	for lane in 1 ..< 4 {
 		nearest: bool
-		nearest, lows[lane], highs[lane], fractions[lane] = filter_plan(tex, lods[lane])
+		nearest, lows[lane], highs[lane], fractions[lane] = filter_plan(tex, known[lane])
 		lookup.split ||= nearest
 	}
 

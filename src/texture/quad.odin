@@ -314,10 +314,11 @@ sample_trilinear_rgb4_lods :: proc(
 // One lookup for each different LOD of the lanes.
 @(private = "file")
 sample_split_rgb4 :: #force_no_inline proc(tex: ^Texture, u, v, lods: [4]f32) -> (color: Rgb4) {
-	wanted := simd.from_array(lods)
-	for lod, lane in lods {
+	known := known_lods(lods)
+	wanted := simd.from_array(known)
+	for lod, lane in known {
 		if lane > 0 &&
-		   (lod == lods[0] || lane > 1 && lod == lods[1] || lane > 2 && lod == lods[2]) {
+		   (lod == known[0] || lane > 1 && lod == known[1] || lane > 2 && lod == known[2]) {
 			continue
 		}
 

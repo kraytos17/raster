@@ -4,9 +4,17 @@ import cm "core:math"
 import "core:simd"
 import "src:wide"
 
+// NaN and infinity as 0: files can carry them in UVs, and a texel index made
+// from one is outside the texture. Finite values are unchanged.
+@(private)
+finite_coordinate :: #force_inline proc(x: f32) -> f32 {
+	return x if x - x == 0 else 0
+}
+
 // Fold a coordinate into [0, 1) under a wrap mode (nearest sampling).
 @(private)
-wrap_unit :: proc(coordinate: f32, mode: Wrap) -> f32 {
+wrap_unit :: proc(raw: f32, mode: Wrap) -> f32 {
+	coordinate := finite_coordinate(raw)
 	folded: f32
 	switch mode {
 	case .Repeat:
@@ -24,7 +32,7 @@ wrap_unit :: proc(coordinate: f32, mode: Wrap) -> f32 {
 // filtering under a wrap mode.
 @(private)
 wrap_axis :: proc(
-	coordinate: f32,
+	raw: f32,
 	mode: Wrap,
 	extent: int,
 	extent_f: f32,
@@ -32,6 +40,7 @@ wrap_axis :: proc(
 	index0, index1: int,
 	fraction: f32,
 ) {
+	coordinate := finite_coordinate(raw)
 	switch mode {
 	case .Repeat:
 		wrapped := coordinate - cm.floor(coordinate)
@@ -99,7 +108,7 @@ filter_plan :: proc(
 	fraction: f32,
 ) {
 	top_i := len(tex.levels) - 1
-	clamped := clamp(lod, 0, f32(top_i))
+	clamped := clamp(lod if lod == lod else 0, 0, f32(top_i))
 	if clamped <= 0 && tex.mag_filter == .Nearest {
 		return true, 0, 0, 0
 	}

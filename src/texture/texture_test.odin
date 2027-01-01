@@ -1,5 +1,6 @@
 package texture
 
+import "core:math"
 import "core:testing"
 import "src:color"
 import "src:vmath"
@@ -695,5 +696,35 @@ test_opaque_textures_sample_the_same_when_packed :: proc(t: ^testing.T) {
 		defer destroy(&holed)
 		testing.expect_value(t, pack_opaque(&holed), Error.None)
 		testing.expect_value(t, holed.levels[0].stride, 4)
+	}
+}
+
+@(test)
+test_non_finite_coordinates_and_lods_sample_inside_the_texture :: proc(t: ^testing.T) {
+	// A file can carry NaN or infinite UVs; every path has to stay in bounds.
+	pixels: [6 * 5]u32
+	for &pixel, i in pixels {
+		pixel = u32(i) * 0x01030507
+	}
+	odd := [4]f32{math.nan_f32(), math.inf_f32(1), math.inf_f32(-1), 0.25}
+	for layout in Layout {
+		tex, err := init(6, 5, pixels[:], layout)
+		testing.expect_value(t, err, Error.None)
+		defer destroy(&tex)
+		for wrap in Wrap {
+			tex.wrap_s, tex.wrap_t = wrap, wrap
+			for filter in ([2]Filter{.Nearest, .Linear}) {
+				tex.mag_filter = filter
+				for lod in ([4]f32{math.nan_f32(), math.inf_f32(1), 0, 1.5}) {
+					quad := sample_trilinear_quad4_lod(&tex, odd, odd.wzyx, lod)
+					rgb := sample_trilinear_rgb_quad4_lod(&tex, odd, odd.wzyx, lod)
+					for lane in 0 ..< 4 {
+						u, v := odd[lane], odd[3 - lane]
+						testing.expect_value(t, quad[lane], sample_trilinear(&tex, u, v, lod))
+						testing.expect_value(t, rgb[lane], sample_trilinear_rgb(&tex, u, v, lod))
+					}
+				}
+			}
+		}
 	}
 }
