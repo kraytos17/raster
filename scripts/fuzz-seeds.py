@@ -146,11 +146,17 @@ def write_text_seeds(selector: int, items: Iterable[bytes], prefix: str) -> None
 
 
 def run_cmd(command: Sequence[str]) -> None:
+    # The GLB seeds come out of the unit tests. A failing test must not stop the
+    # fuzzing that would help explain it: keep what was written.
+    is_test = tuple(command[1:2]) == ("test",)
     try:
         subprocess.run(command, cwd=REPO_ROOT, check=True, capture_output=True, text=True)
     except FileNotFoundError as exc:
         raise SystemExit(f"fuzz-seeds: missing executable {command[0]!r}") from exc
     except subprocess.CalledProcessError as exc:
+        if is_test:
+            print(f"fuzz-seeds: tests fail in {command[2]}, seeds may be incomplete", file=sys.stderr)
+            return
         raise SystemExit(
             f"fuzz-seeds: {' '.join(command)} failed:\n{exc.stdout}{exc.stderr}"
         ) from exc
