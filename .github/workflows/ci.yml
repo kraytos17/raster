@@ -94,3 +94,30 @@ jobs:
 
       - name: Window loop
         run: SDL_VIDEO_DRIVER=dummy ./bin/raster --frames 2
+
+  fuzz:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - *packages
+      - name: Install fuzzing packages
+        run: pacman -S --noconfirm --needed llvm compiler-rt python
+      - *checkout
+      - *odin
+
+      - name: Build the fuzz targets
+        run: just fuzz-build
+
+      - name: Replay seeds and regressions
+        run: just fuzz-replay
+
+      - name: Fuzz each target briefly
+        run: just fuzz-all 30
+
+      - name: Keep the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: bin/fuzz/artifacts

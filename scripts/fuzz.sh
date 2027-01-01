@@ -12,7 +12,8 @@
 # LLVM IR (-build-mode:llvm-ir), clang adds coverage and AddressSanitizer,
 # and libFuzzer is linked at the end. Linux x86-64 only.
 # OPT=none rebuilds a target without optimisation, to tell whether a
-# finding depends on it. JOBS=N runs N libFuzzer forks in `run`.
+# finding depends on it. JOBS=N runs N processes on one shared corpus in `run`
+# (libFuzzer's -fork crashes with ASan here).
 set -eu
 
 odin=${ODIN_BIN:-odin}
@@ -115,8 +116,20 @@ run() {
 	if [ -f "fuzz/dict/$t.dict" ]; then
 		set -- "$@" "-dict=fuzz/dict/$t.dict"
 	fi
-	if [ -n "${JOBS:-}" ]; then
-		set -- "$@" "-fork=$JOBS"
+	jobs=${JOBS:-1}
+	if [ "$jobs" -gt 1 ]; then
+		pids=
+		worker=0
+		while [ "$worker" -lt "$jobs" ]; do
+			JOBS=1 run "$t" "$seconds" >"bin/fuzz/artifacts/$t/worker-$worker.log" 2>&1 &
+			pids="$pids $!"
+			worker=$((worker + 1))
+		done
+		status=0
+		for pid in $pids; do
+			wait "$pid" || status=$?
+		done
+		return "$status"
 	fi
 	# libdraco allocates gigabytes from a few header bytes, which is not ours
 	# to fix: after such a stop (exit 71) draco goes on for the time left.
@@ -128,7 +141,7 @@ run() {
 		"$bin" "bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
 			-max_total_time="$left" -max_len="$(max_len "$t")" \
 			-timeout=10 -rss_limit_mb=4096 -malloc_limit_mb=2048 \
-			-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 "$@" || status=$?
+			-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 -reload=1 "$@" || status=$?
 		left=$((end - $(date +%s)))
 		if [ "$t" != draco ] || [ "$status" -ne 71 ] || [ "$left" -le 0 ]; then
 			break

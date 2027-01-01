@@ -3,7 +3,7 @@
 This page covers the `just` recipes, type checking, tests, running without a display,
 CI, the pre-commit hook and the development tools. Requirements and building are in
 [building.md](building.md), the code's structure and rules in
-[architecture.md](architecture.md).
+[architecture.md](architecture.md), fuzzing in [fuzzing.md](fuzzing.md).
 
 ## Recipes
 

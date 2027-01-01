@@ -72,7 +72,7 @@ fuzz t seconds="60": native
 	@sh scripts/fuzz.sh run {{ t }} {{ seconds }}
 
 fuzz-all seconds="60": native
-	@for t in gltf meshopt images tga hdr obj draco rmat lod_cache input text simd raster encoders; do sh scripts/fuzz.sh run $$t {{ seconds }} || exit 1; done
+	@for t in gltf meshopt images tga hdr obj draco rmat lod_cache input text simd raster encoders; do sh scripts/fuzz.sh run $t {{ seconds }} || exit 1; done
 
 fuzz-replay t="all": native
 	@sh scripts/fuzz.sh replay {{ t }}
