@@ -1541,3 +1541,17 @@ screenshot is freed after use.
 |---|---|---|
 | DamagedHelmet | 793 | 563 |
 | Sponza | 1004 | 807 |
+
+### Magnification filter at level 0
+
+**Problem.** At LOD 0 and below (magnification) a Linear mag filter fell through to
+the minification filter, so a texture with a Nearest minification filter sampled
+nearest-neighbour even though its mag filter said Linear.
+
+**Change.** `filter_plan` returns the mag filter at level 0 whenever the clamped
+LOD is 0, for every minification filter.
+
+**Result.** `pbr-profile` and DamagedHelmet checksums are unchanged. Duck changes
+where its sampler magnifies: `bench frame` with 2 frames, hard and soft shadows:
+640x480 `52a5000c6beac61f` (unchanged), `f5fa1bb14328283a`; 1920x1080
+`dbd832f4625fd351`, `a0193f6b75846332`.

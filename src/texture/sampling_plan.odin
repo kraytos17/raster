@@ -109,8 +109,10 @@ filter_plan :: proc(
 ) {
 	top_i := len(tex.levels) - 1
 	clamped := clamp(lod if lod == lod else 0, 0, f32(top_i))
-	if clamped <= 0 && tex.mag_filter == .Nearest {
-		return true, 0, 0, 0
+	// Magnification: the level-0 filter is the mag filter, whatever the
+	// minification filter says.
+	if clamped <= 0 {
+		return tex.mag_filter == .Nearest, 0, 0, 0
 	}
 	switch tex.min_filter {
 	case .Nearest:

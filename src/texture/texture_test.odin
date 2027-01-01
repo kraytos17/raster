@@ -131,6 +131,10 @@ test_filters_select_the_texels_and_levels :: proc(t: ^testing.T) {
 		{.Linear, .Linear_Mipmap_Nearest, 0.4, 0xFF404040},
 		{.Linear, .Linear_Mipmap_Nearest, 0.6, 0xFF7F7F7F},
 		{.Linear, .Nearest_Mipmap_Linear, 0.5, 0xFF404040},
+		{.Linear, .Nearest, -2, 0xFF404040},
+		{.Nearest, .Linear, -2, 0xFF000000},
+		{.Linear, .Nearest_Mipmap_Nearest, -1, 0xFF404040},
+		{.Nearest, .Nearest_Mipmap_Linear, -1, 0xFF000000},
 	}
 	for c in cases {
 		tex.mag_filter, tex.min_filter = c.mag, c.min
