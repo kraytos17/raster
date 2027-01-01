@@ -2,6 +2,7 @@ package framebuffer
 
 import cm "core:math"
 import "core:math/rand"
+import "core:slice"
 import "core:testing"
 import colors "src:color"
 
@@ -330,4 +331,25 @@ test_checksum_is_stable_and_ordered :: proc(t: ^testing.T) {
 	testing.expect_value(t, checksum(nil), u64(0))
 	testing.expect_value(t, checksum({1, 2}), u64(0x0000_0100_0000_01B5))
 	testing.expect(t, checksum({1, 2}) != checksum({2, 1}), "order")
+}
+
+@(test)
+test_encode_png_into_reuses_buffers :: proc(t: ^testing.T) {
+	fb := Framebuffer {
+		width  = 2,
+		height = 2,
+		color  = []u32{0xFF0000FF, 0x00FF00FF, 0x0000FFFF, 0xFFFFFFFF},
+	}
+	buf := make([dynamic]byte, 0)
+	pixels := make([dynamic]byte, 0)
+	defer {
+		delete(buf)
+		delete(pixels)
+	}
+	testing.expect(t, encode_png_into(&fb, 2, 2, &buf, &pixels))
+	testing.expect(t, encode_png_into(&fb, 4, 4, &buf, &pixels))
+	owned, ok := encode_png(&fb, 4, 4)
+	defer delete(owned)
+	testing.expect(t, ok)
+	testing.expect(t, slice.equal(buf[:], owned[:]))
 }

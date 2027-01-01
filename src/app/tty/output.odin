@@ -89,6 +89,8 @@ Output :: struct {
 	image:       Image_Output,
 	pres:        cells.State,
 	builder:     strings.Builder,
+	png_buf:     [dynamic]byte,
+	png_pixels:  [dynamic]byte,
 	sync_output: bool,
 	wrap_tmux:   bool,
 }
@@ -110,6 +112,8 @@ output_protocol :: proc(out: ^Output) -> caps.Protocol {
 
 @(private)
 output_init :: proc(out: ^Output, protocol: caps.Protocol, use_shm := false) {
+	out.png_buf = make([dynamic]byte, 0)
+	out.png_pixels = make([dynamic]byte, 0)
 	out.builder = strings.builder_make()
 	out.pres = cells.init()
 	switch protocol {
@@ -136,7 +140,10 @@ output_destroy :: proc(out: ^Output) {
 		sixels.destroy(variant.state)
 	case ITerm2_Output, nil:
 	}
+
 	cells.destroy(&out.pres)
+	delete(out.png_buf)
+	delete(out.png_pixels)
 	strings.builder_destroy(&out.builder)
 }
 
@@ -196,23 +203,30 @@ encode_frame :: proc(
 		if encoded_image {
 			break
 		}
-
-		png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
-		if png_ok {
+		if framebuffer.encode_png_into(
+			frame,
+			frame.width,
+			frame.height,
+			&out.png_buf,
+			&out.png_pixels,
+		) {
 			if variant.image_sent {
 				kitty.delete_frame(&out.builder, 1)
 			}
 
-			kitty.encode_frame(&out.builder, png_bytes[:], 1, frame.width, frame.height, rect)
-			delete(png_bytes)
+			kitty.encode_frame(&out.builder, out.png_buf[:], 1, frame.width, frame.height, rect)
 			variant.image_sent = true
 			encoded_image = true
 		}
 	case ITerm2_Output:
-		png_bytes, png_ok := framebuffer.encode_png(frame, frame.width, frame.height)
-		if png_ok {
-			iterm2.encode_frame(&out.builder, png_bytes[:], rect)
-			delete(png_bytes)
+		if framebuffer.encode_png_into(
+			frame,
+			frame.width,
+			frame.height,
+			&out.png_buf,
+			&out.png_pixels,
+		) {
+			iterm2.encode_frame(&out.builder, out.png_buf[:], rect)
 			encoded_image = true
 		}
 	case Sixel_Output:

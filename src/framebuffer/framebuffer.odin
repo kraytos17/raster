@@ -327,6 +327,41 @@ checksum :: proc(pixels: []u32) -> u64 {
 PNG_LEVEL :: deflate.Deflate_Level(2)
 
 // Resamples the framebuffer to px_w x px_h and encodes it as PNG bytes via
+// the stdlib encoder into caller-owned buffers, which are reused between
+// calls. Both buffers must be initialised dynamics; they keep their
+// capacity and `out` holds the PNG afterwards.
+encode_png_into :: proc(
+	fb: ^Framebuffer,
+	px_w, px_h: int,
+	out: ^[dynamic]byte,
+	pixels: ^[dynamic]byte,
+) -> bool {
+	if px_w < 1 || px_h < 1 || fb.width < 1 || fb.height < 1 {
+		return false
+	}
+
+	resize(pixels, px_w * px_h * 3)
+	resample_rgb(fb, px_w, px_h, 0, px_h, slice.reinterpret([][3]u8, pixels[:]))
+	img := image.Image {
+		width    = px_w,
+		height   = px_h,
+		channels = 3,
+		depth    = 8,
+		pixels   = pixels^,
+	}
+
+	clear(out)
+	err := png.save_to_buffer(
+		out,
+		&img,
+		level = PNG_LEVEL,
+		filter = .Up,
+		allocator = out.allocator,
+	)
+	return err == nil
+}
+
+// Resamples the framebuffer to px_w x px_h and encodes it as PNG bytes via
 // the stdlib encoder. Caller owns (and must delete) the returned buffer.
 encode_png :: proc(
 	fb: ^Framebuffer,
@@ -336,26 +371,12 @@ encode_png :: proc(
 	png_bytes: [dynamic]byte,
 	ok: bool,
 ) {
-	if px_w < 1 || px_h < 1 || fb.width < 1 || fb.height < 1 {
-		return {}, false
-	}
-
-	pixels := make([dynamic]byte, px_w * px_h * 3, allocator)
+	pixels := make([dynamic]byte, 0, allocator)
 	defer delete(pixels)
-	resample_rgb(fb, px_w, px_h, 0, px_h, slice.reinterpret([][3]u8, pixels[:]))
-	img := image.Image {
-		width    = px_w,
-		height   = px_h,
-		channels = 3,
-		depth    = 8,
-		pixels   = pixels,
-	}
-
-	buf := make([dynamic]byte, 0, allocator)
-	err := png.save_to_buffer(&buf, &img, level = PNG_LEVEL, filter = .Up, allocator = allocator)
-	if err != nil {
-		delete(buf)
+	png_bytes = make([dynamic]byte, 0, allocator)
+	if !encode_png_into(fb, px_w, px_h, &png_bytes, &pixels) {
+		delete(png_bytes)
 		return {}, false
 	}
-	return buf, true
+	return png_bytes, true
 }
