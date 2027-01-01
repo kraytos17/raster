@@ -38,7 +38,7 @@ dev *args: native
 
 # Parse, type-check, and vet every package, several at once.
 check:
-	@find src fuzz -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh scripts/check.sh DIR
+	@key="$({{ odin }} version) $(find src fuzz scripts/check.sh -printf '%T@\n' | sort -nr | head -1)"; CHECK_KEY="$key" find src fuzz -name '*.odin' -exec dirname {} + | sort -u | xargs -P "$(nproc)" -I DIR sh -c 'CHECK_KEY="$1" sh scripts/check.sh "$2"' _ "$key" DIR
 
 # Run the tests of every package that has them, several packages at once. Each
 # package's output is printed when it finishes.
@@ -57,7 +57,8 @@ test-one pkg: native
 	{{ odin }} test src/{{ pkg }} {{ collection }} -microarch:x86-64-v3
 
 # Full verification: type-check, all tests, app, bench and tools builds.
-verify: check test build bench build-tools
+verify: check test
+	@just build & p1=$!; just bench & p2=$!; just build-tools & p3=$!; s=0; wait $p1 || s=1; wait $p2 || s=1; wait $p3 || s=1; exit $s
 
 # Coverage-guided fuzzing of the parsers and the differential paths (Linux):
 # `just fuzz-build gltf`, `just fuzz gltf 300`, `just fuzz-replay`.

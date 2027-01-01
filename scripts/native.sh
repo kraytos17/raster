@@ -9,9 +9,16 @@ if [ -f "$lib" ] && [ -z "$(find native scripts/native.sh -newer "$lib" -print -
 fi
 
 mkdir -p bin/native
+pids=""
 for source in native/*.cpp native/meshoptimizer/*.cpp; do
 	object="bin/native/$(basename "$source" .cpp).o"
-	"${CXX:-clang++}" -O2 -fPIC -std=c++17 -Wall -Wextra -Werror -c "$source" -o "$object"
+	"${CXX:-clang++}" -O2 -fPIC -std=c++17 -Wall -Wextra -Werror -c "$source" -o "$object" &
+	pids="$pids $!"
 done
+status=0
+for pid in $pids; do
+	wait "$pid" || status=1
+done
+[ "$status" -eq 0 ] || exit 1
 rm -f "$lib"
 ar rcs "$lib" bin/native/*.o
