@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
+import random
 import re
 import shutil
 import struct
@@ -42,6 +43,10 @@ SOURCES: tuple[str, ...] = (
     "src/term/input/input_test.odin",
     "fuzz/raster",
     "fuzz/encoders",
+    "fuzz/render",
+    "fuzz/lod",
+    "fuzz/meshprep",
+    "fuzz/openness",
 )
 
 BYTE_ARRAY_RE = re.compile(r"0x[0-9a-fA-F]+|\b\d+\b")
@@ -280,6 +285,11 @@ def generate_seeds() -> None:
     write_seed("encoders", "cells", bytes([0]) + bytes(range(64)))
     write_seed("encoders", "sixel", bytes([1]) + struct.pack("<II", 8, 8) + bytes(range(192)))
     write_seed("encoders", "kitty", bytes([2]) + struct.pack("<I", 3000) + bytes((i * 7) % 251 for i in range(3000)))
+    # The later targets read their scenes out of the input bytes.
+    rng = random.Random(42)
+    for name, size in (("render", 8192), ("lod", 4096), ("meshprep", 4096), ("openness", 16384)):
+        for n in range(3):
+            write_seed(name, f"random{n}", rng.randbytes(size))
 
     # Parallel external encoders + Odin glTF seed test
     (STAGING_DIR / "draco").mkdir(parents=True, exist_ok=True)

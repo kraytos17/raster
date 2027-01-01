@@ -64,7 +64,6 @@ destroy :: proc(chain: ^Chain) {
 @(private = "file")
 ATTRIBUTES :: 5
 
-@(private = "file")
 build_chain :: proc(mesh: ^meshes.Mesh, cache: string) -> (chain: Chain, made: bool) {
 	count := len(mesh.positions)
 	if mesh.topology != .Triangles || len(mesh.indices) < 3 * MIN_TRIANGLES || count == 0 {

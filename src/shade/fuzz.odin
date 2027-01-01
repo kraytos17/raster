@@ -58,14 +58,42 @@ fr_color :: proc(r: ^Fuzz_Random) -> vmath.Vec3 {
 }
 
 @(private = "file")
-fr_noise :: proc(r: ^Fuzz_Random, size: int, space: texture.Color_Space) -> texture.Texture {
-	pixels := make([]u32, size * size)
-	defer delete(pixels)
-	for &pixel in pixels {
+fr_fill :: proc(r: ^Fuzz_Random, texels: []u32) {
+	for &pixel in texels {
 		pixel = u32(fr_unit(r) * 65536) << 16 | u32(fr_unit(r) * 65536)
 	}
+}
 
+// Kept between inputs: allocating fresh textures and letting ASan poison them
+// costs more than the shading under test.
+@(private = "file")
+fr_cached: [8]texture.Texture
+
+@(private = "file")
+fr_noise :: proc(r: ^Fuzz_Random, size: int, space: texture.Color_Space) -> texture.Texture {
+	for cached in fr_cached {
+		if len(cached.levels) > 0 &&
+		   cached.levels[0].width == size &&
+		   cached.color_space == space {
+			tex := cached
+			for &level in tex.levels {
+				fr_fill(r, level.texels)
+			}
+			return tex
+		}
+	}
+
+	pixels := make([]u32, size * size)
+	defer delete(pixels)
+
+	fr_fill(r, pixels)
 	tex, _ := texture.init(size, size, pixels, .Tiled_4x4, space)
+	for &cached in fr_cached {
+		if len(cached.levels) == 0 {
+			cached = tex
+			break
+		}
+	}
 	return tex
 }
 
@@ -92,17 +120,22 @@ fuzz_store_pbr :: proc(data: []byte) -> (equal: bool) {
 	}
 
 	colors[3].anisotropy, bytes[3].anisotropy = 4, 4
-	defer for i in 0 ..< 4 {
-		texture.destroy(&colors[i])
-		texture.destroy(&bytes[i])
+	environment: environments.Ibl
+	@(static) cached_irradiance, cached_specular: environments.Map
+	if len(cached_irradiance.texels) == 0 {
+		cached_irradiance, _ = environments.init(&bytes[1])
+		cached_specular, _ = environments.init(&bytes[0])
+	} else {
+		for &texel in cached_irradiance.texels {
+			texel = {fr_unit(r), fr_unit(r), fr_unit(r), 0}
+		}
+		for &texel in cached_specular.texels {
+			texel = {fr_unit(r), fr_unit(r), fr_unit(r), 0}
+		}
 	}
 
-	environment: environments.Ibl
-	errs: [2]texture.Error
-	environment.irradiance, errs[0] = environments.init(&bytes[1])
-	environment.specular, errs[1] = environments.init(&bytes[0])
-	defer environments.destroy(&environment.irradiance)
-	defer environments.destroy(&environment.specular)
+	environment.irradiance = cached_irradiance
+	environment.specular = cached_specular
 	volume := openness.Volume {
 		cells  = make([][4]f32, 4 * 5 * 6),
 		size   = {4, 5, 6},

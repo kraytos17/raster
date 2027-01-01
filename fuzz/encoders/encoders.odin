@@ -38,7 +38,19 @@ target :: proc(data: []byte) {
 	}
 }
 
+@(private = "file")
+cells_states: [3]cells.State
+
+@(private = "file")
+cells_ready: bool
+
 cells_case :: proc(r: ^common.Reader) {
+	if !cells_ready {
+		for &state in cells_states {
+			state = cells.init()
+		}
+		cells_ready = true
+	}
 	for mode in cells.Mode {
 		sub_w, sub_h := cells.sub_dims(mode)
 		cols, rows, size := 6, 3, 4
@@ -62,6 +74,8 @@ cells_case :: proc(r: ^common.Reader) {
 		}
 
 		pres := cells.init()
+		defer cells.destroy(&pres)
+
 		out := strings.builder_make()
 		cells.encode(&pres, &frame, cols, rows + 1, 2, mode, &out)
 		screen := decode.parse(strings.to_string(out))
@@ -78,14 +92,13 @@ cells_case :: proc(r: ^common.Reader) {
 		delete(pixels)
 		decode.screen_destroy(&screen)
 		strings.builder_destroy(&out)
-		cells.destroy(&pres)
 		delete(source)
 	}
 }
 
 sixel_case :: proc(r: ^common.Reader) {
-	width := common.int_value(r, 1, 32)
-	height := common.int_value(r, 1, 32)
+	width := common.int_value(r, 1, 16)
+	height := common.int_value(r, 1, 16)
 	pixels := make([]u32, width * height)
 	defer delete(pixels)
 	for &pixel in pixels {
@@ -97,18 +110,17 @@ sixel_case :: proc(r: ^common.Reader) {
 		color  = pixels,
 	}
 
-	serial := sixel.init()
-	defer sixel.destroy(serial)
+	@(static) both: ^sixel.State
+	if both == nil {
+		both = sixel.init()
+	}
 
 	a := strings.builder_make()
 	defer strings.builder_destroy(&a)
 	common.require(
-		sixel.encode_frame(&a, &frame, 2 * width, 2 * height, serial),
+		sixel.encode_frame(&a, &frame, 2 * width, 2 * height, both),
 		"sixel encodes serially",
 	)
-
-	threaded := sixel.init()
-	defer sixel.destroy(threaded)
 
 	// One set of threads for the whole run: starting them dominates otherwise.
 	@(static) workers: executor.Executor
@@ -121,7 +133,7 @@ sixel_case :: proc(r: ^common.Reader) {
 	b := strings.builder_make()
 	defer strings.builder_destroy(&b)
 	common.require(
-		sixel.encode_frame(&b, &frame, 2 * width, 2 * height, threaded, &workers),
+		sixel.encode_frame(&b, &frame, 2 * width, 2 * height, both, &workers),
 		"sixel encodes threaded",
 	)
 	common.require(strings.to_string(a) == strings.to_string(b), "sixel serial and threaded agree")

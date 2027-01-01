@@ -23,7 +23,7 @@ opt=${OPT:-speed}
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$here"
 
-target_list="gltf meshopt images tga hdr obj draco rmat lod_cache input text simd raster encoders"
+target_list="gltf meshopt images tga hdr obj draco rmat lod_cache input text simd raster encoders render lod meshprep openness"
 
 max_len() {
 	case $1 in
@@ -35,7 +35,10 @@ max_len() {
 	input) echo 128 ;;
 	simd) echo 8192 ;;
 	raster) echo 4096 ;;
-	encoders) echo 4096 ;;
+	encoders|meshprep) echo 4096 ;;
+	render) echo 8192 ;;
+	openness) echo 16384 ;;
+	lod) echo 16384 ;;
 	*) echo 4096 ;;
 	esac
 }

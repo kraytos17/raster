@@ -85,6 +85,14 @@ No input took more than a second. In builds without sanitizers the time goes to
 the decoders' own loops; removing bounds checks from the two largest
 (`texture.init` and `meshopt.Decode`) gained nothing.
 
+## Heap poisoning
+
+The fuzzer's allocator fills fresh blocks with `0xCD` and freed ones with
+`0xAB`. The three growing virtual-memory arenas (glTF document, material and
+OBJ) keep their usual behaviour: an overflow from one arena allocation into
+the next is not caught, though a use after the arena is destroyed faults
+because the mapping is gone.
+
 ## Coverage gaps
 
 `just fuzz-cov` on the grown corpora (337, 194, 266, 355, 192, 199, 37, 297, 158,
