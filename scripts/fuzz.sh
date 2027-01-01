@@ -39,22 +39,6 @@ max_len() {
 	esac
 }
 
-# libdraco sizes its buffers from the header before it can fail, gigabytes
-# from a few bytes, so the targets that reach it get a higher limit.
-malloc_limit() {
-	case $1 in
-	draco|gltf) echo 4096 ;;
-	*) echo 2048 ;;
-	esac
-}
-
-rss_limit() {
-	case $1 in
-	draco|gltf) echo 10240 ;;
-	*) echo 4096 ;;
-	esac
-}
-
 sanitize_flags() {
 	case $1 in
 	gltf|rmat) echo "-define:RASTER_LOAD_THREADS=1" ;;
@@ -134,10 +118,24 @@ run() {
 	if [ -n "${JOBS:-}" ]; then
 		set -- "$@" "-fork=$JOBS"
 	fi
-	"$bin" "bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
-		-max_total_time="$seconds" -max_len="$(max_len "$t")" \
-		-timeout=10 -rss_limit_mb="$(rss_limit "$t")" -malloc_limit_mb="$(malloc_limit "$t")" \
-		-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 "$@"
+	# libdraco allocates gigabytes from a few header bytes, which is not ours
+	# to fix: after such a stop (exit 71) draco goes on for the time left.
+	# libFuzzer's -ignore_ooms needs -fork, which crashes with ASan here.
+	end=$(($(date +%s) + seconds))
+	left=$seconds
+	while :; do
+		status=0
+		"$bin" "bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
+			-max_total_time="$left" -max_len="$(max_len "$t")" \
+			-timeout=10 -rss_limit_mb=4096 -malloc_limit_mb=2048 \
+			-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 "$@" || status=$?
+		left=$((end - $(date +%s)))
+		if [ "$t" != draco ] || [ "$status" -ne 71 ] || [ "$left" -le 0 ]; then
+			break
+		fi
+	done
+	[ "$t" = draco ] && [ "$status" -eq 71 ] && status=0
+	return "$status"
 }
 
 replay() {

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <memory>
 
 #include <draco/compression/decode.h>
@@ -32,12 +33,18 @@ extern "C" {
 void *rdraco_decode(const uint8_t *data, size_t size) {
     draco::DecoderBuffer buffer;
     buffer.Init(reinterpret_cast<const char *>(data), size);
-    draco::Decoder decoder;
-    auto mesh = decoder.DecodeMeshFromBuffer(&buffer);
-    if (!mesh.ok()) {
+    // Draco sizes buffers from counts in the header, gigabytes from a few
+    // bytes: a failed allocation must not unwind into the caller.
+    try {
+        draco::Decoder decoder;
+        auto mesh = decoder.DecodeMeshFromBuffer(&buffer);
+        if (!mesh.ok()) {
+            return nullptr;
+        }
+        return std::move(mesh).value().release();
+    } catch (const std::exception &) {
         return nullptr;
     }
-    return std::move(mesh).value().release();
 }
 
 uint32_t rdraco_points(const void *mesh) {
