@@ -40,6 +40,8 @@ SOURCES: tuple[str, ...] = (
     "src/images",
     "src/mesh/obj_test.odin",
     "src/term/input/input_test.odin",
+    "fuzz/raster",
+    "fuzz/encoders",
 )
 
 BYTE_ARRAY_RE = re.compile(r"0x[0-9a-fA-F]+|\b\d+\b")
@@ -251,6 +253,34 @@ def generate_seeds() -> None:
     write_text_seeds(6, [b"\x1b_Gi=7;OK\x1b\\", b"\x1b[?62;c"], "kitty")
     write_text_seeds(7, [b"kitty", b"\x05\x02"], "caps")
 
+    # raster: bytes the harness reads as three triangles' positions and attrs.
+    # Each float is encoded the way Reader.f32_value reads it: a u32 unit.
+    def fv(unit: float) -> bytes:
+        return struct.pack("<I", int(unit * 0xFFFFFFFF))
+
+    def tri(verts: list[tuple[tuple[float, float, float, float], float]]) -> bytes:
+        out = b""
+        for (x, y, z, w), attr in verts:
+            out += fv((x + 3) / 6) + fv((y + 3) / 6) + fv((z + 1) / 3) + fv((w + 1) / 4)
+            out += fv((attr + 2) / 4) * 24
+        return out
+
+    def guarded(payload: bytes, guard: float) -> bytes:
+        # guard_band is read after the three vertices
+        return payload + fv((guard - 1) / 7)
+
+    inside = [((0.0, 0.0, 0.0, 1.0), 0.0), ((0.5, 0.1, 0.2, 1.0), 0.5), ((-0.4, 0.3, -0.2, 1.0), -0.5)]
+    crossing = [((0.0, 0.0, 0.0, 0.4), 0.0), ((0.9, 0.2, 0.5, 1.0), 1.0), ((-0.9, -0.2, -0.5, 1.0), -1.0)]
+    behind = [((0.0, 0.0, 0.0, -1.0), 0.0), ((0.5, 0.0, 0.0, -1.0), 0.0), ((0.0, 0.5, 0.0, -1.0), 0.0)]
+    write_seed("raster", "inside", guarded(tri(inside), 2.0))
+    write_seed("raster", "crossing", guarded(tri(crossing), 4.0))
+    write_seed("raster", "behind", guarded(tri(behind), 1.0))
+
+    # encoders: one input per branch of the selector.
+    write_seed("encoders", "cells", bytes([0]) + bytes(range(64)))
+    write_seed("encoders", "sixel", bytes([1]) + struct.pack("<II", 8, 8) + bytes(range(192)))
+    write_seed("encoders", "kitty", bytes([2]) + struct.pack("<I", 3000) + bytes((i * 7) % 251 for i in range(3000)))
+
     # Parallel external encoders + Odin glTF seed test
     (STAGING_DIR / "draco").mkdir(parents=True, exist_ok=True)
     (STAGING_DIR / "gltf").mkdir(parents=True, exist_ok=True)
@@ -285,6 +315,24 @@ def generate_seeds() -> None:
         futures = [pool.submit(run_cmd, job) for job in jobs]
         for fut in as_completed(futures):
             fut.result()
+
+    # A glTF whose geometry is a Draco stream, so the gltf target reaches it.
+    drc = (STAGING_DIR / "draco" / "quad.drc").read_bytes()
+    draco_json = (
+        '{"asset":{"version":"2.0"},"extensionsUsed":["KHR_draco_mesh_compression"],'
+        '"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],'
+        '"meshes":[{"primitives":[{"attributes":{"POSITION":0},'
+        '"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}],'
+        f'"buffers":[{{"byteLength":{len(drc)}}}],'
+        f'"bufferViews":[{{"buffer":0,"byteLength":{len(drc)}}}],'
+        '"accessors":[{"componentType":5126,"count":4,"type":"VEC3"}]}'
+    ).encode()
+    draco_json += b" " * ((4 - len(draco_json) % 4) % 4)
+    draco_bin = drc + b"\x00" * ((4 - len(drc) % 4) % 4)
+    glb = b"glTF" + struct.pack("<II", 2, 12 + 8 + len(draco_json) + 8 + len(draco_bin))
+    glb += struct.pack("<I", len(draco_json)) + b"JSON" + draco_json
+    glb += struct.pack("<I", len(draco_bin)) + b"BIN\x00" + draco_bin
+    write_seed("gltf", "draco.glb", glb)
 
     shutil.rmtree(FINAL_DIR, ignore_errors=True)
     STAGING_DIR.rename(FINAL_DIR)

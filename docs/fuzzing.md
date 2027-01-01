@@ -33,7 +33,7 @@ compiler-rt and python3; seeds also need `draco_encoder` and `basisu`.
 | `just fuzz-all [seconds]` | Fuzz every target in turn |
 | `just fuzz-replay [t]` | Run the seeds and regressions once each |
 | `just fuzz-min t` | Shrink the corpus |
-| `just fuzz-cov t` | Show what the corpus covers |
+| `just fuzz-cov t` | List our functions the corpus never calls (`bin/fuzz/logs/<t>.coverage.txt` has the full report) |
 | `just fuzz-seeds [--force]` | Regenerate `fuzz/seeds` (not committed) |
 | `just fuzz-afl t` | Build the target for AFL++ |
 
@@ -84,3 +84,14 @@ input builds twice.
 No input took more than a second. In builds without sanitizers the time goes to
 the decoders' own loops; removing bounds checks from the two largest
 (`texture.init` and `meshopt.Decode`) gained nothing.
+
+## Coverage gaps
+
+`just fuzz-cov` on the grown corpora (337, 194, 266, 355, 192, 199, 37, 297, 158,
+199, 305, 353, 283 and 247 uncovered functions in total per target, most of them
+libraries). In our own code:
+
+- `simd`: `texture.lane_mip_lods`, the derivative-based mixed quad sampling.
+- `draco`: the integer attribute conversions in the shim; the seeds only carry
+  float positions.
+- `gltf`: `environment.destroy_ibl` is not on that path.

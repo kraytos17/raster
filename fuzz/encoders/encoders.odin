@@ -102,8 +102,11 @@ sixel_case :: proc(r: ^common.Reader) {
 
 	a := strings.builder_make()
 	defer strings.builder_destroy(&a)
+	common.require(
+		sixel.encode_frame(&a, &frame, 2 * width, 2 * height, serial),
+		"sixel encodes serially",
+	)
 
-	common.require(sixel.encode_frame(&a, &frame, width, height, serial), "sixel encodes serially")
 	threaded := sixel.init()
 	defer sixel.destroy(threaded)
 
@@ -118,7 +121,7 @@ sixel_case :: proc(r: ^common.Reader) {
 	b := strings.builder_make()
 	defer strings.builder_destroy(&b)
 	common.require(
-		sixel.encode_frame(&b, &frame, width, height, threaded, &workers),
+		sixel.encode_frame(&b, &frame, 2 * width, 2 * height, threaded, &workers),
 		"sixel encodes threaded",
 	)
 	common.require(strings.to_string(a) == strings.to_string(b), "sixel serial and threaded agree")

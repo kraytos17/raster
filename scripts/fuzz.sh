@@ -188,10 +188,17 @@ min() {
 }
 
 cov() {
-	seeds
 	t=$1
-	"bin/fuzz/$t/fuzz" -runs=0 -print_coverage=1 \
-		"bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" 2>&1 | tail -5
+	bin=bin/fuzz/$t/fuzz
+	mkdir -p bin/fuzz/logs "fuzz/seeds/$t"
+	"$bin" -runs=0 -print_coverage=1 \
+		"bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
+		> bin/fuzz/logs/$t.coverage.txt 2>&1
+	# Our own uncovered functions, without the runtime and library noise.
+	grep '^UNCOVERED_FUNC' bin/fuzz/logs/$t.coverage.txt |
+		grep -E ' (gltf|meshopt|mesh|images|texture|environment|material|lod|raster|wide|shade|color|catalogue|logs|prefs|cli|decode|framebuffer|executor|backdrop|post|tiled|openness|vmath|pbr|shadow|manifest|asset|document|surface|input|cells|sixel|kitty|escape)::| (gltf|meshopt|images|draco|rmat|lod_cache|input|text|simd|raster|encoders)_fuzz::' |
+		head -40
+	echo "$t: $(grep -c '^UNCOVERED_FUNC' bin/fuzz/logs/$t.coverage.txt) uncovered functions in total (full list bin/fuzz/logs/$t.coverage.txt)"
 }
 
 afl() {
