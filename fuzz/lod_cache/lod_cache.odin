@@ -4,6 +4,7 @@ import common "../common"
 import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
+import "core:sys/linux"
 import "src:lod"
 
 @(export, link_name = "LLVMFuzzerInitialize")
@@ -36,6 +37,10 @@ target :: proc(data: []byte) {
 
 	path := fmt.tprintf("%s/%032x.lod", dir, lod.Key(1))
 	write_err := os.write_entire_file(path, content)
+	// libFuzzer's alarm signal can interrupt the write.
+	for write_err == os.Platform_Error(linux.Errno.EINTR) {
+		write_err = os.write_entire_file(path, content)
+	}
 	common.require(write_err == nil, fmt.tprintf("cache file written: %v", write_err))
 	levels, ok := lod.cache_read(dir, lod.Key(1), vertex_count)
 	if !ok {

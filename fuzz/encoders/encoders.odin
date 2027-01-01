@@ -149,7 +149,7 @@ kitty_case :: proc(r: ^common.Reader) {
 			break
 		}
 
-		_, payload_part, _ := strings.partition(rest[:end], ";")
+		_, _, payload_part := strings.partition(rest[:end], ";")
 		strings.write_string(&joined, payload_part)
 		rest = rest[end + 2:]
 	}
@@ -161,7 +161,6 @@ kitty_case :: proc(r: ^common.Reader) {
 		strings.to_string(joined),
 		allocator = context.temp_allocator,
 	)
-
 	common.require(dec_err == nil, "kitty payload decodes")
 	common.require(len(decoded) == length, "kitty payload length round trips")
 	for b, i in payload {

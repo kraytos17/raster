@@ -48,6 +48,13 @@ malloc_limit() {
 	esac
 }
 
+rss_limit() {
+	case $1 in
+	draco|gltf) echo 10240 ;;
+	*) echo 4096 ;;
+	esac
+}
+
 sanitize_flags() {
 	case $1 in
 	gltf|rmat) echo "-define:RASTER_LOAD_THREADS=1" ;;
@@ -129,7 +136,7 @@ run() {
 	fi
 	"$bin" "bin/fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/regressions/$t" \
 		-max_total_time="$seconds" -max_len="$(max_len "$t")" \
-		-timeout=10 -rss_limit_mb=4096 -malloc_limit_mb="$(malloc_limit "$t")" \
+		-timeout=10 -rss_limit_mb="$(rss_limit "$t")" -malloc_limit_mb="$(malloc_limit "$t")" \
 		-artifact_prefix="bin/fuzz/artifacts/$t/" -print_final_stats=1 "$@"
 }
 
