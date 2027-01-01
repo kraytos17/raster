@@ -195,18 +195,19 @@ cov() {
 }
 
 afl() {
-	seeds
 	t=$1
 	dir=bin/fuzz/$t
-	cc=$(command -v afl-clang-lto || command -v afl-clang-fast)
-	[ -n "$cc" ] || { echo "fuzz.sh: afl-clang-lto not found" >&2; exit 1; }
+	# afl-clang-lto crashes lld on Odin's IR.
+	cc=$(command -v afl-clang-fast) || { echo "fuzz.sh: afl-clang-fast not found" >&2; exit 1; }
+	[ -f "$dir/$t.o" ] || { echo "fuzz.sh: build $t first" >&2; exit 1; }
 	AFL_USE_ASAN=1 "$cc" -c -x ir "$(ls "$dir"/*.ll | head -1)" -O2 -g -march=x86-64-v3 -o "$dir/$t.afl.o"
-	"$cc" "$dir/$t.afl.o" bin/fuzz/native/libraster_native.a \
-		/usr/lib/libbasisu_encoder.a -ldraco -lwebp -lzstd -lm -lpthread \
-		-o "$dir/afl"
-	mkdir -p "bin/fuzz/afl-in/$t"
+	# The native code without libFuzzer's coverage, and AFL++'s own main.
+	AFL_USE_ASAN=1 "${cc}++" "$dir/$t.afl.o" /usr/lib/afl/libAFLDriver.a \
+		bin/native/libraster_native.a /usr/lib/libbasisu_encoder.a \
+		-ldraco -lwebp -lzstd -lm -lpthread -o "$dir/afl"
+	mkdir -p "bin/fuzz/afl-in/$t" bin/fuzz/afl
 	cp bin/fuzz/corpus/$t/* fuzz/seeds/$t/* "bin/fuzz/afl-in/$t"/ 2>/dev/null || true
-	echo "run: afl-fuzz -i bin/fuzz/afl-in/$t -o bin/fuzz/afl/$t -- $dir/afl"
+	echo "run: AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 afl-fuzz -t 10000 -m none -i bin/fuzz/afl-in/$t -o bin/fuzz/afl/$t -- $dir/afl"
 }
 
 case ${1:-} in
