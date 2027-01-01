@@ -10,6 +10,7 @@ Draco and KTX2 seeds require draco_encoder and basisu on PATH.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import re
 import shutil
@@ -301,4 +302,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Parallel campaigns share the staging directory, so generate one at a time.
+    STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(STAMP_PATH.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        sys.exit(main())
