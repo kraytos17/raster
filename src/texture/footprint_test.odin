@@ -1,5 +1,6 @@
 package texture
 
+import "core:simd"
 import "core:testing"
 
 @(private = "file")
@@ -189,5 +190,21 @@ test_footprint_cache_keeps_the_lod_of_each_derivative :: proc(t: ^testing.T) {
 			sample_trilinear_rgb_quad4(&tex, u, v, derivatives, &cache),
 			sample_trilinear_rgb_quad4(&tex, u, v, derivatives),
 		)
+	}
+}
+
+// A NaN derivative must not make a lane pick another level than its set would.
+@(test)
+test_mixed_lods_match_uniform_with_nan_derivatives :: proc(t: ^testing.T) {
+	nan := transmute(f32)u32(0x7FC0_0000)
+	sets := [4]Quad_Derivatives {
+		{duv_dx = {nan, 0}, duv_dy = {0, 4}},
+		{duv_dx = {4, 0}, duv_dy = {nan, 0}},
+		{duv_dx = {nan, nan}, duv_dy = {nan, nan}},
+		{duv_dx = {2, 0}, duv_dy = {0, 8}},
+	}
+	lods := simd.to_array(mip_lods(sets, 16, 16))
+	for set, i in sets {
+		testing.expect_value(t, lods[i], mip_lod(set, 16, 16))
 	}
 }

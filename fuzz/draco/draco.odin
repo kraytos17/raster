@@ -35,10 +35,19 @@ target :: proc(data: []byte) {
 	if faces > 0 {
 		draco.indices(mesh, raw_data(indices))
 	}
+	if points == 0 || points > 1 << 16 {
+		return
+	}
 
-	attrs := make([]byte, points * 12)
+	// Every attribute in every glTF component type; a wrong component count is
+	// refused by the shim.
+	attrs := make([]byte, points * 4 * size_of(f32))
 	defer delete(attrs)
-	if points > 0 {
-		draco.attribute(mesh, 0, 5126, 3, raw_data(attrs))
+	for id in u32(0) ..< 4 {
+		for component_type in ([6]i32{5120, 5121, 5122, 5123, 5125, 5126}) {
+			for components in u32(1) ..= 4 {
+				draco.attribute(mesh, id, component_type, components, raw_data(attrs))
+			}
+		}
 	}
 }

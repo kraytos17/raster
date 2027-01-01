@@ -97,6 +97,38 @@ texture_case :: proc(r: ^common.Reader) {
 			common.require(got_bits == want_bits, "quad rgb sampler differs from scalar")
 		}
 	}
+	mixed_case(r, &tex)
+}
+
+// Lanes with different derivatives must sample as each set does on its own.
+mixed_case :: proc(r: ^common.Reader, tex: ^texture.Texture) {
+	derivatives: texture.Lane_Derivatives
+	derivatives.count = common.int_value(r, 1, 4)
+	for &set in derivatives.sets[:derivatives.count] {
+		set.duv_dx = {common.f32_bits(r), common.f32_bits(r)}
+		set.duv_dy = {common.f32_bits(r), common.f32_bits(r)}
+	}
+	for &of in derivatives.of {
+		of = common.int_value(r, 0, derivatives.count - 1)
+	}
+
+	u := [4]f32{common.f32_bits(r), common.f32_bits(r), common.f32_bits(r), common.f32_bits(r)}
+	v := [4]f32{common.f32_bits(r), common.f32_bits(r), common.f32_bits(r), common.f32_bits(r)}
+	packed := texture.sample_trilinear_quad4_mixed(tex, u, v, &derivatives, nil)
+	rgb := texture.rgb4_lanes(texture.sample_trilinear_rgb4_mixed(tex, u, v, &derivatives, nil))
+	for lane in 0 ..< 4 {
+		set := derivatives.sets[derivatives.of[lane]]
+		common.require(
+			packed[lane] == texture.sample_trilinear_quad4(tex, u, v, set)[lane],
+			"mixed quad sampler differs from uniform",
+		)
+
+		want := texture.sample_trilinear_rgb_quad4(tex, u, v, set)[lane]
+		common.require(
+			transmute([3]u32)rgb[lane] == transmute([3]u32)want,
+			"mixed rgb sampler differs from uniform",
+		)
+	}
 }
 
 wide_case :: proc(r: ^common.Reader) {

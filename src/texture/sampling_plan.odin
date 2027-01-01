@@ -173,6 +173,10 @@ mip_lods :: proc(
 	dx_y := simd.f32x4{d[0][1], d[1][1], d[2][1], d[3][1]} * h
 	dy_x := simd.f32x4{d[0][2], d[1][2], d[2][2], d[3][2]} * w
 	dy_y := simd.f32x4{d[0][3], d[1][3], d[2][3], d[3][3]} * h
-	rho := simd.max(simd.sqrt(dx_x * dx_x + dx_y * dx_y), simd.sqrt(dy_x * dy_x + dy_y * dy_y))
+	along := simd.sqrt(dx_x * dx_x + dx_y * dx_y)
+	down := simd.sqrt(dy_x * dy_x + dy_y * dy_y)
+	// A NaN length is ignored, as mip_lod's reduce_max ignores it.
+	rho := simd.select(simd.lanes_eq(along, along), simd.max(down, along), down)
+	rho = simd.select(simd.lanes_eq(down, down), rho, along)
 	return simd.select(simd.lanes_gt(rho, simd.f32x4(1)), wide.log2(rho), simd.f32x4(0))
 }

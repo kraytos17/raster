@@ -306,7 +306,18 @@ def generate_seeds() -> None:
             "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvn 0 0 1\nvt 0 0\nf 1/1/1 2/1/1 3/1/1\nf 2/1/1 4/1/1 3/1/1\n",
             encoding="utf-8",
         )
+        # Byte colours, so one attribute is stored as integers.
+        color_ply = Path(tmp_dir, "color.ply")
+        color_ply.write_text(
+            "ply\nformat ascii 1.0\nelement vertex 3\n"
+            "property float x\nproperty float y\nproperty float z\n"
+            "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+            "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+            "0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n3 0 1 2\n",
+            encoding="utf-8",
+        )
         jobs: list[tuple[str, ...]] = [
+            ("draco_encoder", "-i", str(color_ply), "-o", str(STAGING_DIR / "draco/color.drc")),
             ("draco_encoder", "-i", str(quad_obj), "-o", str(STAGING_DIR / "draco/quad.drc")),
             ("draco_encoder", "-i", str(quad_obj), "-o", str(STAGING_DIR / "draco/quad_l0.drc"), "-cl", "0"),
             ("draco_encoder", "-i", "assets/models/raster_milestone.obj", "-o", str(STAGING_DIR / "draco/milestone.drc")),

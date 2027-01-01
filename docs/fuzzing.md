@@ -93,13 +93,8 @@ OBJ) keep their usual behaviour: an overflow from one arena allocation into
 the next is not caught, though a use after the arena is destroyed faults
 because the mapping is gone.
 
-## Coverage gaps
+## Coverage
 
-`just fuzz-cov` on the grown corpora (337, 194, 266, 355, 192, 199, 37, 297, 158,
-199, 305, 353, 283 and 247 uncovered functions in total per target, most of them
-libraries). In our own code:
-
-- `simd`: `texture.lane_mip_lods`, the derivative-based mixed quad sampling.
-- `draco`: the integer attribute conversions in the shim; the seeds only carry
-  float positions.
-- `gltf`: `environment.destroy_ibl` is not on that path.
+`just fuzz-cov t` lists the functions a target's corpus never calls. Most are
+library code. A function only has to be reached by one target:
+`environment.destroy_ibl`, for example, is covered by `rmat`, not `gltf`.
